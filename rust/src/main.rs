@@ -7,7 +7,7 @@ fn main() {
         for objective in [Objective::Fastest, Objective::AverageKillTurn] {
             for result in Solver::optimize(60, objective) {
                 println!(
-                    "Deck M/B/Mox/Lotus={:?}, earliest={:?} at {:.4}%, average={:?}, win={:.4}%, total={:.6}",
+                    "Deck M/B/Mox/Lotus/Wheel={:?}, earliest={:?} at {:.4}%, average={:?}, win={:.4}%, total={:.6}",
                     result.deck,
                     result.earliest_turn,
                     result.earliest_turn_probability * 100.0,
@@ -18,10 +18,10 @@ fn main() {
             }
         }
     } else {
-        let deck = [18, 38, 2, 2];
+        let deck = [18, 38, 2, 2, 0];
         let fastest = Solver::new(deck).solve(Objective::Fastest);
         let average = Solver::new(deck).solve(Objective::AverageKillTurn);
-        println!("Deck M/B/Mox/Lotus={deck:?}");
+        println!("Deck M/B/Mox/Lotus/Wheel={deck:?}");
         println!(
             "Fastest: turn {:?}, probability {:.4}%, total={:.6}",
             fastest.earliest_turn,

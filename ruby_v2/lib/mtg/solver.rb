@@ -99,7 +99,7 @@ class MTG::Solver
     enumerate_starting_hands(
       card_types: @card_types,
       index: 0,
-      cards_to_draw: @initial_draw,
+      cards_to_draw: [@initial_draw, @decksize].min,
       hand: Hash.new(0),
       &block
     )
