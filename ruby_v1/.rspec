@@ -1,0 +1,5 @@
+--color
+--tty
+-r spec_helper
+-I lib
+--order rand
