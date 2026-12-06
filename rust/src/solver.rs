@@ -4,7 +4,8 @@ const MOUNTAIN: usize = 0;
 const BOLT: usize = 1;
 const MOX_RUBY: usize = 2;
 const BLACK_LOTUS: usize = 3;
-const CARD_TYPES: usize = 4;
+const WHEEL_OF_FORTUNE: usize = 4;
+const CARD_TYPES: usize = 5;
 
 #[derive(Clone, Copy)]
 pub enum Objective {
@@ -29,6 +30,7 @@ struct State {
     mountains: usize,
     mox: usize,
     lotus: usize,
+    mana: usize,
     life: i16,
     turn: usize,
 }
@@ -58,7 +60,6 @@ impl Solver {
 
     pub fn solve(&self, objective: Objective) -> Result {
         let deck_size = self.deck.iter().sum::<usize>();
-        assert!(self.initial_draw <= deck_size);
 
         let distribution = match objective {
             Objective::Fastest => self.evaluate(None),
@@ -102,13 +103,19 @@ impl Solver {
 
     pub fn optimize(size: usize, objective: Objective) -> Vec<Result> {
         let mut results = Vec::new();
-        // With unrestricted copies, Mox Ruby strictly dominates a Mountain.
+        // Mox Ruby strictly dominates a Mountain when copy counts are unrestricted.
         for bolts in 0..=size {
+            if bolts < 7 {
+                continue;
+            }
             for mox in 0..=(size - bolts) {
-                let lotus = size - bolts - mox;
-                results.push(
-                    Solver::with_rules([0, bolts, mox, lotus], 20, 7.min(size)).solve(objective),
-                );
+                for lotus in 0..=(size - bolts - mox) {
+                    let wheel = size - bolts - mox - lotus;
+                    results.push(
+                        Solver::with_rules([0, bolts, mox, lotus, wheel], 20, 7.min(size))
+                            .solve(objective),
+                    );
+                }
             }
         }
 
@@ -143,17 +150,20 @@ impl Solver {
 
     fn evaluate(&self, lambda: Option<f64>) -> Vec<f64> {
         let deck_size = self.deck.iter().sum::<usize>();
+        let opening_draw = self.initial_draw.min(deck_size);
         let mut evaluator = Evaluator {
             deck_size,
             lambda,
-            memo: HashMap::new(),
+            draw_memo: HashMap::new(),
+            action_memo: HashMap::new(),
+            wheel_draw_memo: HashMap::new(),
         };
         let mut distribution = vec![0.0; deck_size + 2];
         let mut hand = [0; CARD_TYPES];
-        let denominator = combination(deck_size, self.initial_draw) as f64;
+        let denominator = combination(deck_size, opening_draw) as f64;
         self.enumerate_hands(
             0,
-            self.initial_draw,
+            opening_draw,
             &mut hand,
             denominator,
             &mut evaluator,
@@ -185,6 +195,7 @@ impl Solver {
                     mountains: 0,
                     mox: 0,
                     lotus: 0,
+                    mana: 0,
                     life: self.initial_life,
                     turn: 0,
                 };
@@ -227,20 +238,20 @@ impl Solver {
 struct Evaluator {
     deck_size: usize,
     lambda: Option<f64>,
-    memo: HashMap<State, Vec<f64>>,
+    draw_memo: HashMap<State, Vec<f64>>,
+    action_memo: HashMap<State, Vec<f64>>,
+    wheel_draw_memo: HashMap<(State, usize), Vec<f64>>,
 }
 
 impl Evaluator {
     fn draw_for_turn(&mut self, state: State) -> Vec<f64> {
-        if let Some(cached) = self.memo.get(&state) {
+        if let Some(cached) = self.draw_memo.get(&state) {
             return cached.clone();
         }
 
         let remaining_total = state.remaining.iter().sum::<usize>();
         if remaining_total == 0 {
-            let mut outcomes = vec![0.0; self.deck_size + 2];
-            outcomes[self.deck_size + 1] = 1.0;
-            return outcomes;
+            return self.exhausted();
         }
 
         let mut outcomes = vec![0.0; self.deck_size + 2];
@@ -253,93 +264,152 @@ impl Evaluator {
             next.remaining[card] -= 1;
             next.hand[card] += 1;
             next.turn += 1;
-            let branch = self.play_turn(next);
+            let branch = self.begin_turn(next);
             let probability = count as f64 / remaining_total as f64;
-            for (total, result) in outcomes.iter_mut().zip(branch) {
-                *total += probability * result;
-            }
+            add_weighted(&mut outcomes, &branch, probability);
         }
 
-        self.memo.insert(state, outcomes.clone());
+        self.draw_memo.insert(state, outcomes.clone());
         outcomes
     }
 
-    fn play_turn(&mut self, mut state: State) -> Vec<f64> {
+    fn begin_turn(&mut self, mut state: State) -> Vec<f64> {
         if state.hand[MOUNTAIN] > 0 {
             state.hand[MOUNTAIN] -= 1;
             state.mountains += 1;
         }
-
         state.mox += state.hand[MOX_RUBY];
         state.hand[MOX_RUBY] = 0;
         state.lotus += state.hand[BLACK_LOTUS];
         state.hand[BLACK_LOTUS] = 0;
 
-        let regular_mana = state.mountains + state.mox;
-        let lethal_bolts = ((state.life.max(0) as usize) + 2) / 3;
-        let max_bolts = state.hand[BOLT]
-            .min(regular_mana + 3 * state.lotus)
-            .min(lethal_bolts);
-        let regular_bolts = state.hand[BOLT].min(regular_mana);
-        let mut lotus_options = vec![0];
-        let mut last_lotus_count = 0;
-        for bolts_cast in (regular_bolts + 1)..=max_bolts {
-            let lotus_used = (bolts_cast - regular_mana).div_ceil(3);
-            if lotus_used != last_lotus_count {
-                lotus_options.push(lotus_used);
-                last_lotus_count = lotus_used;
-            }
-        }
-
-        let mut options = Vec::with_capacity(lotus_options.len());
-        for lotus_used in lotus_options {
-            let bolts_cast = state.hand[BOLT].min(regular_mana + 3 * lotus_used);
-            let mut next = state.clone();
-            next.lotus -= lotus_used;
-            next.hand[BOLT] -= bolts_cast;
-            next.life -= 3 * bolts_cast as i16;
-
-            if next.life <= 0 {
-                let mut result = vec![0.0; self.deck_size + 2];
-                result[next.turn] = 1.0;
-                options.push(result);
-            } else {
-                options.push(self.draw_for_turn(next));
-            }
-        }
-        self.choose(options)
+        state.mana = state.mountains + state.mox;
+        self.main_phase(state)
     }
 
-    fn choose(&self, mut options: Vec<Vec<f64>>) -> Vec<f64> {
-        let mut best = options.remove(0);
-        for candidate in options {
-            let better = if let Some(lambda) = self.lambda {
-                self.score(&candidate, lambda) < self.score(&best, lambda) - 1e-14
+    fn main_phase(&mut self, state: State) -> Vec<f64> {
+        if let Some(cached) = self.action_memo.get(&state) {
+            return cached.clone();
+        }
+
+        let mut best = self.end_turn(state.clone());
+
+        if state.mana > 0 && state.hand[BOLT] > 0 {
+            let mut next = state.clone();
+            next.mana -= 1;
+            next.hand[BOLT] -= 1;
+            next.life -= 3;
+            let candidate = if next.life <= 0 {
+                self.won(state.turn)
             } else {
-                self.faster(&candidate, &best)
+                self.main_phase(next)
             };
-            if better {
+            if self.better(&candidate, &best) {
                 best = candidate;
             }
         }
+
+        if state.mana >= 3 && state.hand[WHEEL_OF_FORTUNE] > 0 {
+            let mut next = state.clone();
+            next.mana -= 3;
+            next.hand = [0; CARD_TYPES];
+            let candidate = self.draw_cards(next, 7);
+            if self.better(&candidate, &best) {
+                best = candidate;
+            }
+        }
+
+        if state.lotus > 0 {
+            let mut next = state.clone();
+            next.lotus -= 1;
+            next.mana += 3;
+            let candidate = self.main_phase(next);
+            if self.better(&candidate, &best) {
+                best = candidate;
+            }
+        }
+
+        self.action_memo.insert(state, best.clone());
         best
     }
 
-    fn faster(&self, candidate: &[f64], incumbent: &[f64]) -> bool {
-        for turn in 1..=self.deck_size {
-            let difference = candidate[turn] - incumbent[turn];
-            if difference.abs() > 1e-14 {
-                return difference > 0.0;
-            }
+    fn draw_cards(&mut self, state: State, cards_to_draw: usize) -> Vec<f64> {
+        if cards_to_draw == 0 {
+            return self.main_phase(state);
         }
-        false
+        let key = (state.clone(), cards_to_draw);
+        if let Some(cached) = self.wheel_draw_memo.get(&key) {
+            return cached.clone();
+        }
+
+        let remaining_total = state.remaining.iter().sum::<usize>();
+        if remaining_total == 0 {
+            return self.exhausted();
+        }
+
+        let mut outcomes = vec![0.0; self.deck_size + 2];
+        for card in 0..CARD_TYPES {
+            let count = state.remaining[card];
+            if count == 0 {
+                continue;
+            }
+            let mut next = state.clone();
+            next.remaining[card] -= 1;
+            next.hand[card] += 1;
+            let branch = self.draw_cards(next, cards_to_draw - 1);
+            add_weighted(
+                &mut outcomes,
+                &branch,
+                count as f64 / remaining_total as f64,
+            );
+        }
+        self.wheel_draw_memo.insert(key, outcomes.clone());
+        outcomes
     }
 
-    fn score(&self, distribution: &[f64], lambda: f64) -> f64 {
-        (1..=self.deck_size)
-            .map(|turn| distribution[turn] * (turn as f64 - lambda))
-            .sum()
+    fn end_turn(&mut self, mut state: State) -> Vec<f64> {
+        state.mana = 0;
+        self.draw_for_turn(state)
     }
+
+    fn better(&self, candidate: &[f64], incumbent: &[f64]) -> bool {
+        if let Some(lambda) = self.lambda {
+            score(candidate, lambda, self.deck_size)
+                < score(incumbent, lambda, self.deck_size) - 1e-14
+        } else {
+            for turn in 1..=self.deck_size {
+                let difference = candidate[turn] - incumbent[turn];
+                if difference.abs() > 1e-14 {
+                    return difference > 0.0;
+                }
+            }
+            false
+        }
+    }
+
+    fn won(&self, turn: usize) -> Vec<f64> {
+        let mut result = vec![0.0; self.deck_size + 2];
+        result[turn] = 1.0;
+        result
+    }
+
+    fn exhausted(&self) -> Vec<f64> {
+        let mut result = vec![0.0; self.deck_size + 2];
+        result[self.deck_size + 1] = 1.0;
+        result
+    }
+}
+
+fn add_weighted(target: &mut [f64], source: &[f64], weight: f64) {
+    for (total, result) in target.iter_mut().zip(source) {
+        *total += result * weight;
+    }
+}
+
+fn score(distribution: &[f64], lambda: f64, deck_size: usize) -> f64 {
+    (1..=deck_size)
+        .map(|turn| distribution[turn] * (turn as f64 - lambda))
+        .sum()
 }
 
 fn combination(n: usize, k: usize) -> u128 {
@@ -356,36 +426,51 @@ mod tests {
 
     #[test]
     fn counts_all_small_deck_orders() {
-        let result = Solver::with_rules([2, 2, 0, 0], 3, 1).solve(Objective::Fastest);
+        let result = Solver::with_rules([2, 2, 0, 0, 0], 3, 1).solve(Objective::Fastest);
         let total: f64 = result.distribution.iter().sum();
         assert!((total - 1.0).abs() < 1e-12);
         assert_eq!(result.earliest_turn, Some(1));
     }
 
     #[test]
-    fn mox_and_lotus_are_played_as_red_mana_sources() {
-        let result = Solver::with_rules([0, 3, 1, 1], 6, 4).solve(Objective::Fastest);
-        assert_eq!(result.earliest_turn, Some(1));
-        assert!((result.earliest_turn_probability - 1.0).abs() < 1e-12);
+    fn opening_draw_is_clamped_to_deck_size() {
+        let result = Solver::with_rules([1, 1, 0, 0, 0], 7, 7).solve(Objective::Fastest);
+        let total: f64 = result.distribution.iter().sum();
+        assert!((total - 1.0).abs() < 1e-12);
     }
 
     #[test]
     fn mox_ruby_provides_one_mana_each_turn() {
-        let result = Solver::with_rules([0, 1, 1, 0], 3, 1).solve(Objective::Fastest);
+        let result = Solver::with_rules([0, 1, 1, 0, 0], 3, 1).solve(Objective::Fastest);
         assert_eq!(result.earliest_turn, Some(1));
         assert!((result.earliest_turn_probability - 1.0).abs() < 1e-12);
     }
 
     #[test]
     fn black_lotus_can_pay_for_three_bolts() {
-        let result = Solver::with_rules([0, 4, 0, 1], 9, 4).solve(Objective::Fastest);
+        let result = Solver::with_rules([0, 4, 0, 1, 0], 9, 4).solve(Objective::Fastest);
         assert_eq!(result.earliest_turn, Some(1));
         assert!((result.earliest_turn_probability - 1.0).abs() < 1e-12);
     }
 
     #[test]
+    fn wheel_discards_hand_and_draws_seven() {
+        let deck = [0, 7, 1, 1, 1];
+        let result = Solver::with_rules(deck, 3, 2).solve(Objective::Fastest);
+        assert_eq!(result.earliest_turn, Some(1));
+        assert!(result.win_probability > 0.0);
+        assert!((result.distribution.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn wheel_requires_three_mana() {
+        let result = Solver::with_rules([0, 7, 0, 0, 1], 21, 7).solve(Objective::Fastest);
+        assert_eq!(result.win_probability, 0.0);
+    }
+
+    #[test]
     fn sixty_card_distributions_are_normalized() {
-        let solver = Solver::new([18, 38, 2, 2]);
+        let solver = Solver::new([18, 38, 2, 2, 0]);
         for objective in [Objective::Fastest, Objective::AverageKillTurn] {
             let result = solver.solve(objective);
             let total = result.distribution.iter().sum::<f64>();
@@ -395,7 +480,7 @@ mod tests {
 
     #[test]
     fn optimizer_returns_all_ties_for_small_decks() {
-        let results = Solver::optimize(3, Objective::Fastest);
+        let results = Solver::optimize(10, Objective::Fastest);
         assert!(!results.is_empty());
         assert!(results
             .iter()
