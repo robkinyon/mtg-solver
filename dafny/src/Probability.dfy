@@ -5,34 +5,36 @@ module ProbabilityKernel {
   import opened DeckKernel
   import opened CombinatoricsKernel
 
-  datatype Fraction = Fraction(numerator: nat, denominator: nat)
+  type PositiveNat = x: nat | x > 0 witness 1
+
+  datatype Fraction = Fraction(numerator: nat, denominator: PositiveNat)
+
+  function ToPositive(value: nat): PositiveNat
+    requires value > 0
+  {
+    value
+  }
 
   method Multiply(left: Fraction, right: Fraction)
       returns (product: Fraction)
-    requires left.denominator > 0
-    requires right.denominator > 0
     ensures product.numerator == left.numerator * right.numerator
     ensures product.denominator == left.denominator * right.denominator
-    ensures product.denominator > 0
   {
     product := Fraction(
       left.numerator * right.numerator,
-      left.denominator * right.denominator
+      ToPositive(left.denominator * right.denominator)
     );
   }
 
   method Add(left: Fraction, right: Fraction)
       returns (sum: Fraction)
-    requires left.denominator > 0
-    requires right.denominator > 0
     ensures sum.numerator ==
       left.numerator * right.denominator + right.numerator * left.denominator
     ensures sum.denominator == left.denominator * right.denominator
-    ensures sum.denominator > 0
   {
     sum := Fraction(
       left.numerator * right.denominator + right.numerator * left.denominator,
-      left.denominator * right.denominator
+      ToPositive(left.denominator * right.denominator)
     );
   }
 
@@ -45,17 +47,35 @@ module ProbabilityKernel {
     var size := DeckSize(deck);
     var drawCount := OpeningDraw(deck, requested);
 
+    assert drawCount <= size;
+    var denominatorValue := Binomial(size, drawCount);
+    BinomialPositive(size, drawCount);
     weight := Fraction(
       Binomial(deck.counts[0], hand.counts[0]) *
         Binomial(deck.counts[1], hand.counts[1]),
-      Binomial(size, drawCount)
+      ToPositive(denominatorValue)
     );
+  }
+
+  method SumFractions(fractions: seq<Fraction>)
+      returns (sum: Fraction)
+  {
+    sum := Fraction(0, ToPositive(1));
+    var index: nat := 0;
+
+    while index < |fractions|
+      decreases |fractions| - index
+      invariant index <= |fractions|
+    {
+      sum := Add(sum, fractions[index]);
+      index := index + 1;
+    }
   }
 
   method FractionTest()
   {
-    var half := Fraction(1, 2);
-    var quarter := Fraction(1, 4);
+    var half := Fraction(1, ToPositive(2));
+    var quarter := Fraction(1, ToPositive(4));
 
     var sum := Add(half, quarter);
     assert sum.numerator == 6;

@@ -15,6 +15,19 @@ module CombinatoricsKernel {
       Binomial(n - 1, k - 1) + Binomial(n - 1, k)
   }
 
+  lemma BinomialPositive(n: nat, k: nat)
+    requires k <= n
+    ensures Binomial(n, k) > 0
+    decreases n
+  {
+    if k == 0 || k == n {
+      // Boundary case.
+    } else {
+      BinomialPositive(n - 1, k - 1);
+      BinomialPositive(n - 1, k);
+    }
+  }
+
   function TotalCombinationsTwoTypes(n: nat, a: nat): nat
     requires a <= n
   {
