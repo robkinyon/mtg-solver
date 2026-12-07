@@ -14,7 +14,7 @@ if [[ -z "$Z3_PATH" || ! -x "$Z3_PATH" ]]; then
   exit 1
 fi
 
-SOURCES=(src/Deck.dfy src/GoldfishTurn.dfy src/OpeningTurn.dfy src/MountainBoltSimulation.dfy)
+SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/OpeningTurn.dfy src/MountainBoltSimulation.dfy src/OutcomeDistribution.dfy)
 BUILD_DIR=build
 
 verify() {
@@ -25,7 +25,7 @@ verify() {
 build() {
   echo "Building Dafny sources as C#"
   mkdir -p "$BUILD_DIR"
-  dafny build --solver-path "$Z3_PATH" --target cs --output "$BUILD_DIR/mtg-solver.dll" src/MountainBoltSimulation.dfy
+  dafny build --solver-path "$Z3_PATH" --target cs --output "$BUILD_DIR/mtg-solver.dll" src/Probability.dfy
 }
 
 clean() {
