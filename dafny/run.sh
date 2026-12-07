@@ -16,16 +16,71 @@ fi
 
 SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/OpeningTurn.dfy src/MountainBoltSimulation.dfy src/OutcomeDistribution.dfy src/Aggregation.dfy)
 BUILD_DIR=build
+TRANSLATION_OPTIONS=(
+  rs src/Aggregation.dfy
+  --solver-path "$Z3_PATH"
+  --enforce-determinism
+  --include-runtime
+  --output "$BUILD_DIR/Aggregation.rs"
+)
+TRANSLATION_STAMP="$BUILD_DIR/.aggregation-rust-translation-key"
+
+translation_key() {
+  local dafny_version z3_version
+  dafny_version=$(dafny --version 2>&1)
+  z3_version=$("$Z3_PATH" -version 2>&1)
+
+  {
+    printf '%s\0' "$dafny_version" "$z3_version" "${TRANSLATION_OPTIONS[@]}"
+    for source in "${SOURCES[@]}"; do
+      printf '%s\0' "$source"
+      sha256sum "$source"
+    done
+  } | sha256sum | cut -d' ' -f1
+}
 
 verify() {
   echo "Verifying Dafny sources"
   dafny verify --solver-path "$Z3_PATH" "${SOURCES[@]}"
 }
 
-build() {
-  echo "Building Dafny sources as C#"
+translate() {
   mkdir -p "$BUILD_DIR"
-  dafny build --solver-path "$Z3_PATH" --target cs --output "$BUILD_DIR/mtg-solver.dll" src/Probability.dfy
+
+  local cache_key cached_key
+  cache_key=$(translation_key)
+  cached_key=""
+  if [[ -f "$TRANSLATION_STAMP" ]]; then
+    IFS= read -r cached_key < "$TRANSLATION_STAMP" || true
+  fi
+
+  if [[ "$cached_key" == "$cache_key" &&
+        -s "$BUILD_DIR/Aggregation-rust/src/Aggregation.rs" &&
+        -s "$BUILD_DIR/Aggregation-rust/runtime/Cargo.toml" &&
+        -s "$BUILD_DIR/Aggregation-rust/runtime/src/lib.rs" &&
+        -s "$BUILD_DIR/Aggregation-rust/runtime/src/big_int.rs" &&
+        -s "$BUILD_DIR/Aggregation-rust/runtime/src/system/mod.rs" ]]; then
+    echo "Dafny Rust translation is up to date"
+    return
+  fi
+
+  echo "Translating Dafny sources to Rust"
+  rm -f "$TRANSLATION_STAMP"
+  dafny translate "${TRANSLATION_OPTIONS[@]}"
+  printf '%s\n' "$cache_key" > "$TRANSLATION_STAMP.tmp"
+  mv "$TRANSLATION_STAMP.tmp" "$TRANSLATION_STAMP"
+}
+
+run() {
+  translate
+  CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
+    cargo run --manifest-path cli/Cargo.toml -- "$@"
+}
+
+build() {
+  translate
+  CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
+    cargo build --manifest-path cli/Cargo.toml
 }
 
 clean() {
@@ -35,10 +90,12 @@ clean() {
 case "${1:-all}" in
   verify) verify ;;
   build) build ;;
+  run) shift; run "$@" ;;
+  translate) translate ;;
   clean) clean ;;
   all) verify && build ;;
   *)
-    echo "Usage: $0 [verify|build|clean|all]" >&2
+    echo "Usage: $0 [verify|build|run|translate|clean|all]" >&2
     exit 2
     ;;
 esac

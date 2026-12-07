@@ -20,6 +20,7 @@ module MountainBoltSimulationKernel {
     requires forall i | 0 <= i < CardCount ::
       openingHand.counts[i] <= deck.counts[i]
     ensures |remaining.counts| == CardCount
+    ensures outcome.Win? ==> outcome.turn <= |sequence| + 1
   {
     var afterOpeningRemaining := RemoveOpeningHand(deck, openingHand);
 
@@ -39,6 +40,7 @@ module MountainBoltSimulationKernel {
     if gameState.life == 0 {
       outcome := Win(gameState.turn);
       finalState := gameState;
+      assert outcome.turn <= |sequence| + 1;
       return;
     }
 
@@ -47,6 +49,7 @@ module MountainBoltSimulationKernel {
       decreases |sequence| - index
       invariant index <= |sequence|
       invariant |remaining.counts| == CardCount
+      invariant gameState.turn <= index + 1
     {
       var card := sequence[index];
       var remainingAfterDraw, drew := DrawCard(remaining, card);
@@ -73,6 +76,9 @@ module MountainBoltSimulationKernel {
         if gameState.life == 0 {
           outcome := Win(gameState.turn);
           finalState := gameState;
+          assert index < |sequence|;
+          assert outcome.turn <= index + 2;
+          assert outcome.turn <= |sequence| + 1;
           return;
         }
       }

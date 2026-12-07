@@ -1,4 +1,7 @@
+include "Combinatorics.dfy"
+
 module DeckKernel {
+  import opened CombinatoricsKernel
   const CardCount: nat := 2
 
   datatype Card = Mountain | Bolt
@@ -179,13 +182,47 @@ module DeckKernel {
       returns (hands: seq<Hand>)
     requires |deck.counts| == CardCount
     ensures UniqueHands(hands)
+    ensures |hands| ==
+      (if OpeningDraw(deck, requested) < deck.counts[0]
+        then OpeningDraw(deck, requested) else deck.counts[0]) -
+      (if OpeningDraw(deck, requested) > deck.counts[1]
+        then OpeningDraw(deck, requested) - deck.counts[1] else 0) + 1
     ensures forall hand <- hands ::
       |hand.counts| == CardCount &&
       hand.counts[0] + hand.counts[1] == OpeningDraw(deck, requested) &&
       forall i | 0 <= i < CardCount :: hand.counts[i] <= deck.counts[i]
   {
     var drawCount := OpeningDraw(deck, requested);
-    hands := EnumerateStartingHands(deck, 0, drawCount, drawCount, [0, 0]);
+    var minMountains := if drawCount > deck.counts[1] then drawCount - deck.counts[1] else 0;
+    var maxMountains := if drawCount < deck.counts[0] then drawCount else deck.counts[0];
+    assert drawCount <= DeckSize(deck);
+    assert minMountains <= maxMountains;
+    hands := [];
+
+    var mountainCount := minMountains;
+    while mountainCount <= maxMountains
+      decreases maxMountains - mountainCount
+      invariant minMountains <= mountainCount <= maxMountains + 1
+      invariant |hands| == mountainCount - minMountains
+      invariant forall i | 0 <= i < |hands| :: |hands[i].counts| == CardCount
+      invariant forall i | 0 <= i < |hands| :: hands[i].counts[0] == minMountains + i
+      invariant UniqueHands(hands)
+      invariant forall hand <- hands ::
+        |hand.counts| == CardCount &&
+        hand.counts[0] + hand.counts[1] == drawCount &&
+        forall i | 0 <= i < CardCount :: hand.counts[i] <= deck.counts[i]
+    {
+      var boltCount := drawCount - mountainCount;
+      var nextHand := Hand([mountainCount, boltCount]);
+      assert mountainCount <= deck.counts[0];
+      assert boltCount <= deck.counts[1];
+      assert nextHand.counts[0] + nextHand.counts[1] == drawCount;
+      assert forall i | 0 <= i < CardCount :: nextHand.counts[i] <= deck.counts[i];
+      assert mountainCount == minMountains + |hands|;
+      assert forall i | 0 <= i < |hands| :: hands[i].counts[0] != mountainCount;
+      hands := hands + [nextHand];
+      mountainCount := mountainCount + 1;
+    }
   }
 
   method TwoCardDeckTest()
@@ -226,11 +263,14 @@ module DeckKernel {
     decreases DeckSize(deck)
     ensures forall sequence <- sequences ::
       |sequence.cards| <= DeckSize(deck) + |prefix|
+    ensures |sequences| == Binomial(DeckSize(deck), deck.counts[0])
   {
     sequences := [];
 
     if deck.counts[0] == 0 && deck.counts[1] == 0 {
       sequences := [DrawSequence(prefix)];
+      assert DeckSize(deck) == 0;
+      assert Binomial(0, 0) == 1;
       return;
     }
 
@@ -244,6 +284,39 @@ module DeckKernel {
     if drewBolt {
       var tails := EnumerateDrawSequences(boltRemaining, prefix + [Bolt]);
       sequences := sequences + tails;
+    }
+
+    if deck.counts[0] == 0 {
+      assert deck.counts[1] > 0;
+      assert drewBolt;
+      assert boltRemaining.counts[0] == 0;
+      assert boltRemaining.counts[1] + 1 == deck.counts[1];
+      assert DeckSize(boltRemaining) + 1 == DeckSize(deck);
+      assert |sequences| == Binomial(DeckSize(boltRemaining), 0);
+      assert Binomial(DeckSize(deck), 0) == 1;
+      assert Binomial(DeckSize(boltRemaining), 0) == 1;
+    } else if deck.counts[1] == 0 {
+      assert deck.counts[0] > 0;
+      assert drewMountain;
+      assert mountainRemaining.counts[0] + 1 == deck.counts[0];
+      assert mountainRemaining.counts[1] == 0;
+      assert DeckSize(mountainRemaining) + 1 == DeckSize(deck);
+      assert |sequences| == Binomial(DeckSize(mountainRemaining), DeckSize(mountainRemaining));
+      assert Binomial(DeckSize(deck), DeckSize(deck)) == 1;
+      assert Binomial(DeckSize(mountainRemaining), DeckSize(mountainRemaining)) == 1;
+    } else {
+      assert deck.counts[0] > 0 && deck.counts[1] > 0;
+      assert drewMountain && drewBolt;
+      assert mountainRemaining.counts[0] + 1 == deck.counts[0];
+      assert mountainRemaining.counts[1] == deck.counts[1];
+      assert boltRemaining.counts[0] == deck.counts[0];
+      assert boltRemaining.counts[1] + 1 == deck.counts[1];
+      assert DeckSize(mountainRemaining) + 1 == DeckSize(deck);
+      assert DeckSize(boltRemaining) + 1 == DeckSize(deck);
+      assert deck.counts[0] < DeckSize(deck);
+      assert Binomial(DeckSize(deck), deck.counts[0]) ==
+        Binomial(DeckSize(deck) - 1, deck.counts[0] - 1) +
+        Binomial(DeckSize(deck) - 1, deck.counts[0]);
     }
   }
 
