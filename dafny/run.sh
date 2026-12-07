@@ -14,7 +14,7 @@ if [[ -z "$Z3_PATH" || ! -x "$Z3_PATH" ]]; then
   exit 1
 fi
 
-SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/OpeningTurn.dfy src/MountainBoltSimulation.dfy src/OutcomeDistribution.dfy)
+SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/OpeningTurn.dfy src/MountainBoltSimulation.dfy src/OutcomeDistribution.dfy src/Aggregation.dfy)
 BUILD_DIR=build
 
 verify() {

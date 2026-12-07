@@ -43,6 +43,10 @@ module ProbabilityKernel {
     requires |deck.counts| == CardCount
     requires |hand.counts| == CardCount
     requires forall i | 0 <= i < CardCount :: hand.counts[i] <= deck.counts[i]
+    ensures weight.numerator ==
+      Binomial(deck.counts[0], hand.counts[0]) *
+      Binomial(deck.counts[1], hand.counts[1])
+    ensures weight.denominator == Binomial(DeckSize(deck), OpeningDraw(deck, requested))
   {
     var size := DeckSize(deck);
     var drawCount := OpeningDraw(deck, requested);
@@ -55,6 +59,25 @@ module ProbabilityKernel {
         Binomial(deck.counts[1], hand.counts[1]),
       ToPositive(denominatorValue)
     );
+  }
+
+  method OpeningHandWeights(deck: Deck, requested: nat)
+      returns (weights: seq<Fraction>)
+    requires |deck.counts| == CardCount
+  {
+    var hands := StartingHands(deck, requested);
+    weights := [];
+
+    var index: nat := 0;
+    while index < |hands|
+      decreases |hands| - index
+      invariant index <= |hands|
+      invariant |weights| == index
+    {
+      var weight := OpeningHandFraction(deck, hands[index], requested);
+      weights := weights + [weight];
+      index := index + 1;
+    }
   }
 
   method SumFractions(fractions: seq<Fraction>)
@@ -70,6 +93,24 @@ module ProbabilityKernel {
       sum := Add(sum, fractions[index]);
       index := index + 1;
     }
+  }
+
+  method OpeningHandNormalizationTest()
+  {
+    var deck := Deck([1, 1]);
+    var mountainHand := Hand([1, 0]);
+    var boltHand := Hand([0, 1]);
+
+    var mountainWeight := OpeningHandFraction(deck, mountainHand, 1);
+    var boltWeight := OpeningHandFraction(deck, boltHand, 1);
+    var sum := Add(mountainWeight, boltWeight);
+
+    assert mountainWeight.numerator == 1;
+    assert mountainWeight.denominator == 2;
+    assert boltWeight.numerator == 1;
+    assert boltWeight.denominator == 2;
+    assert sum.numerator == 4;
+    assert sum.denominator == 4;
   }
 
   method FractionTest()
