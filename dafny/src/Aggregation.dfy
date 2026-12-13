@@ -19,67 +19,142 @@ module AggregationKernel {
     processed: nat
   )
 
-  // Cached results also record where a winning bucket may be nonzero.
-  datatype DrawSuffix = DrawSuffix(
-    distribution: AggregatedDistribution, firstTurn: nat, endTurn: nat)
+  datatype DrawState = DrawState(state: State, remaining: seq<nat>)
+  datatype FrontierKeys = NoKeys | KeyNode(head: DrawState, tail: FrontierKeys)
 
-  ghost predicate WinsInRange(counts: seq<nat>, firstTurn: nat, endTurn: nat)
+  ghost function KeysOf(keys: FrontierKeys): set<DrawState>
   {
-    firstTurn <= endTurn <= |counts| &&
-    forall turn | 0 <= turn < |counts| && !(firstTurn <= turn < endTurn) ::
-      counts[turn] == 0
+    if keys.NoKeys? then {} else {keys.head} + KeysOf(keys.tail)
   }
 
-  datatype DrawMemoKey = DrawMemoKey(state: State, remaining: seq<nat>)
+  ghost predicate DistinctKeys(keys: FrontierKeys)
+  {
+    keys.NoKeys? || (keys.head !in KeysOf(keys.tail) && DistinctKeys(keys.tail))
+  }
 
-  // Each solve owns a fresh table for its card catalog and turn range.
-  class DrawMemo {
-    const cards: seq<CardBehavior>
-    const turnCount: nat
-    const table: NativeDrawMemo.Cache<DrawMemoKey, DrawSuffix>
+  ghost function StoredWeight(weights: map<DrawState, nat>, key: DrawState): nat
+  {
+    if key in weights then weights[key] else 0
+  }
 
-    constructor(catalog: seq<CardBehavior>, bucketCount: nat)
-      ensures cards == catalog && turnCount == bucketCount
-      ensures fresh(table) && Valid()
+  ghost function PendingWeight(keys: FrontierKeys, weights: map<DrawState, nat>): nat
+  {
+    if keys.NoKeys? then 0 else
+      StoredWeight(weights, keys.head) + PendingWeight(keys.tail, weights)
+  }
+
+  lemma IncreasePendingWeight(keys: FrontierKeys, weights: map<DrawState, nat>,
+                              key: DrawState, amount: nat)
+    requires DistinctKeys(keys)
+    ensures PendingWeight(keys, weights[key := StoredWeight(weights, key) + amount]) ==
+      PendingWeight(keys, weights) + (if key in KeysOf(keys) then amount else 0)
+  {
+    if !keys.NoKeys? {
+      IncreasePendingWeight(keys.tail, weights, key, amount);
+    }
+  }
+
+  // The hash table merges weights. Dafny keeps the list of unique keys so
+  // iterating a completed layer needs no additional native operations.
+  class Frontier {
+    const turn: nat
+    const remaining: nat
+    const cardCount: nat
+    const table: NativeDrawMemo.Cache<DrawState, nat>
+    var keys: FrontierKeys
+
+    constructor(atTurn: nat, cardsRemaining: nat, width: nat)
+      ensures turn == atTurn && remaining == cardsRemaining && cardCount == width
+      ensures fresh(table) && Complete() && keys.NoKeys? && Total() == 0
     {
-      cards := catalog;
-      turnCount := bucketCount;
-      table := new NativeDrawMemo.Cache<DrawMemoKey, DrawSuffix>();
+      turn := atTurn;
+      remaining := cardsRemaining;
+      cardCount := width;
+      table := new NativeDrawMemo.Cache<DrawState, nat>();
+      keys := NoKeys;
+      reveal Valid();
+      reveal Complete();
+      reveal Total();
     }
 
-    ghost predicate Valid()
-      reads this, table
-    {
-      forall key | key in table.entries :: ValidEntry(key, table.entries[key])
-    }
-
-    ghost predicate ValidEntry(key: DrawMemoKey, result: DrawSuffix)
+    ghost predicate ValidKey(key: DrawState)
       reads this
     {
-      |result.distribution.turnCounts| == turnCount &&
-      IsNormalized(result.distribution) &&
-      WinsInRange(result.distribution.turnCounts, result.firstTurn, result.endTurn) &&
-      result.distribution.processed == Factorial(DeckKernel.SumCounts(key.remaining, 0))
+      key.state.turn == turn &&
+      |key.state.hand| == cardCount && |key.state.permanents| == cardCount &&
+      |key.remaining| == cardCount && DeckKernel.SumCounts(key.remaining, 0) == remaining
     }
 
-    method Get(key: DrawMemoKey, fallback: DrawSuffix)
-        returns (found: bool, result: DrawSuffix)
-      requires Valid()
-      ensures found <==> key in table.entries
-      ensures found ==> result == table.entries[key]
-      ensures !found ==> result == fallback
-      ensures found ==> ValidEntry(key, result)
+    opaque ghost predicate Valid()
+      reads this, table
     {
-      found, result := table.Get(key, fallback);
+      DistinctKeys(keys) && KeysOf(keys) <= table.entries.Keys &&
+      forall key | key in table.entries :: ValidKey(key) && table.entries[key] > 0
     }
 
-    method Put(key: DrawMemoKey, result: DrawSuffix)
-      requires Valid() && ValidEntry(key, result)
-      modifies table
-      ensures table.entries == old(table.entries)[key := result]
+    opaque ghost function Total(): nat
+      reads this, table
+    {
+      PendingWeight(keys, table.entries)
+    }
+
+    lemma ZeroWeightWhenEmpty()
+      requires keys.NoKeys?
+      ensures Total() == 0
+    {
+      reveal Total();
+    }
+
+    method Take() returns (key: DrawState, weight: nat)
+      requires Valid() && !keys.NoKeys?
+      modifies this
+      ensures Valid() && ValidKey(key) && weight > 0
+      ensures key == old(keys.head) && keys == old(keys.tail)
+      ensures old(Total()) == Total() + weight
+    {
+      reveal Valid();
+      reveal Total();
+      key := keys.head;
+      var found;
+      found, weight := table.Get(key, 0);
+      assert found;
+      // Release each key node now; dropping an entire linked list in Rust
+      // would recursively release the nodes and could overflow the stack.
+      keys := keys.tail;
+    }
+
+    opaque ghost predicate Complete()
+      reads this, table
+    {
+      Valid() && KeysOf(keys) == table.entries.Keys
+    }
+
+    lemma CompleteIsValid()
+      requires Complete()
       ensures Valid()
     {
-      table.Put(key, result);
+      reveal Complete();
+    }
+
+    method Add(key: DrawState, amount: nat)
+      requires Complete() && ValidKey(key) && amount > 0
+      modifies this, table
+      ensures Complete() && Total() == old(Total()) + amount
+      ensures table.entries == old(table.entries)[key := StoredWeight(old(table.entries), key) + amount]
+    {
+      reveal Complete();
+      reveal Valid();
+      reveal Total();
+      var found, previous := table.Get(key, 0);
+      ghost var before := table.entries;
+      ghost var priorKeys := keys;
+      assert previous == StoredWeight(before, key);
+      IncreasePendingWeight(priorKeys, before, key, amount);
+      table.Put(key, previous + amount);
+      if !found {
+        keys := KeyNode(key, keys);
+      }
+      assert KeysOf(keys) == table.entries.Keys;
     }
   }
 
@@ -97,7 +172,6 @@ module AggregationKernel {
     ensures distribution.exhausted == 0
     ensures distribution.processed == 0
     ensures IsNormalized(distribution)
-    ensures WinsInRange(distribution.turnCounts, 0, 0)
   {
     var base := EmptyDistribution(maxTurn);
     distribution := AggregatedDistribution(base.turnCounts, 0, 0);
@@ -166,217 +240,144 @@ module AggregationKernel {
     updated := AggregatedDistribution(counts, exhausted, distribution.processed + weight);
   }
 
-  lemma TurnPrefixThroughZeros(counts: seq<nat>, start: nat, end: nat)
-    requires start <= end <= |counts|
-    requires forall turn | start <= turn < end :: counts[turn] == 0
-    ensures TurnCountPrefix(counts, start) == TurnCountPrefix(counts, end)
-    decreases end - start
-  {
-    if start < end {
-      TurnPrefixThroughZeros(counts, start, end - 1);
-    }
-  }
-
-  // Only the parent accumulator is mutable. Cached child buckets stay immutable.
-  method AddScaledTurnCounts(
-      counts: array<nat>, suffix: seq<nat>, multiplier: nat,
-      firstTurn: nat, endTurn: nat)
-    requires counts.Length == |suffix|
-    requires WinsInRange(suffix, firstTurn, endTurn)
-    modifies counts
-    ensures forall i | 0 <= i < counts.Length ::
-      counts[i] == old(counts[i]) + multiplier * suffix[i]
-    ensures TurnCountPrefix(counts[..], counts.Length) ==
-      TurnCountPrefix(old(counts[..]), counts.Length) + multiplier * TurnCountPrefix(suffix, |suffix|)
-  {
-    ghost var initial := counts[..];
-    TurnPrefixThroughZeros(suffix, 0, firstTurn);
-    var turn := firstTurn;
-    while turn < endTurn
-      invariant firstTurn <= turn <= endTurn
-      invariant forall i | firstTurn <= i < turn ::
-        counts[i] == initial[i] + multiplier * suffix[i]
-      invariant forall i | 0 <= i < counts.Length && !(firstTurn <= i < turn) ::
-        counts[i] == initial[i]
-      invariant TurnCountPrefix(counts[..], counts.Length) ==
-        TurnCountPrefix(initial, counts.Length) + multiplier * TurnCountPrefix(suffix, turn)
-    {
-      ghost var before := counts[..];
-      var weight := suffix[turn];
-      if weight > 0 {
-        var amount := multiplier * weight;
-        counts[turn] := counts[turn] + amount;
-        assert counts[..] == before[turn := before[turn] + amount] by {
-          forall i | 0 <= i < counts.Length
-            ensures counts[..][i] == before[turn := before[turn] + amount][i]
-          {}
-        }
-        PrefixAfterAdd(before, turn, amount, counts.Length);
-      }
-      assert counts[turn] == initial[turn] + multiplier * suffix[turn];
-      assert TurnCountPrefix(suffix, turn + 1) ==
-        TurnCountPrefix(suffix, turn) + suffix[turn];
-      turn := turn + 1;
-    }
-    TurnPrefixThroughZeros(suffix, endTurn, |suffix|);
-    forall i | 0 <= i < counts.Length
-      ensures counts[i] == initial[i] + multiplier * suffix[i]
-    {
-      if !(firstTurn <= i < endTurn) {
-        assert suffix[i] == 0;
-      }
-    }
-  }
-
-  method MergeSuffixTurnCounts(
-      counts: array<nat>, firstTurn: nat, endTurn: nat, suffix: DrawSuffix, multiplier: nat)
-      returns (newFirst: nat, newEnd: nat)
-    requires counts.Length == |suffix.distribution.turnCounts|
-    requires WinsInRange(counts[..], firstTurn, endTurn)
-    requires WinsInRange(suffix.distribution.turnCounts, suffix.firstTurn, suffix.endTurn)
-    modifies counts
-    ensures WinsInRange(counts[..], newFirst, newEnd)
-    ensures TurnCountPrefix(counts[..], counts.Length) ==
-      TurnCountPrefix(old(counts[..]), counts.Length) +
-      multiplier * TurnCountPrefix(suffix.distribution.turnCounts, counts.Length)
-  {
-    ghost var before := counts[..];
-    AddScaledTurnCounts(counts, suffix.distribution.turnCounts, multiplier,
-      suffix.firstTurn, suffix.endTurn);
-    if suffix.firstTurn == suffix.endTurn {
-      newFirst, newEnd := firstTurn, endTurn;
-    } else if firstTurn == endTurn {
-      newFirst, newEnd := suffix.firstTurn, suffix.endTurn;
-    } else {
-      newFirst := if suffix.firstTurn < firstTurn then suffix.firstTurn else firstTurn;
-      newEnd := if suffix.endTurn > endTurn then suffix.endTurn else endTurn;
-    }
-    forall turn | 0 <= turn < counts.Length && !(newFirst <= turn < newEnd)
-      ensures counts[..][turn] == 0
-    {
-      assert !(firstTurn <= turn < endTurn);
-      assert !(suffix.firstTurn <= turn < suffix.endTurn);
-      assert before[turn] == 0;
-      assert suffix.distribution.turnCounts[turn] == 0;
-    }
-  }
-
-  method AddScaledAggregatedDistribution(
-      distribution: AggregatedDistribution,
-      suffix: DrawSuffix,
-      multiplier: nat)
-      returns (updated: AggregatedDistribution)
-    requires multiplier > 0
-    requires IsNormalized(distribution) && IsNormalized(suffix.distribution)
-    requires |distribution.turnCounts| == |suffix.distribution.turnCounts|
-    requires WinsInRange(suffix.distribution.turnCounts, suffix.firstTurn, suffix.endTurn)
-    ensures IsNormalized(updated)
-    ensures |updated.turnCounts| == |distribution.turnCounts|
-    ensures updated.processed == distribution.processed + multiplier * suffix.distribution.processed
-    ensures updated.exhausted == distribution.exhausted + multiplier * suffix.distribution.exhausted
-    ensures forall i | 0 <= i < |updated.turnCounts| ::
-      updated.turnCounts[i] == distribution.turnCounts[i] + multiplier * suffix.distribution.turnCounts[i]
-  {
-    var counts := new nat[|distribution.turnCounts|](
-      i requires 0 <= i < |distribution.turnCounts| => distribution.turnCounts[i]);
-    assert counts[..] == distribution.turnCounts;
-    AddScaledTurnCounts(counts, suffix.distribution.turnCounts, multiplier, suffix.firstTurn, suffix.endTurn);
-    updated := AggregatedDistribution(
-      counts[..], distribution.exhausted + multiplier * suffix.distribution.exhausted,
-      distribution.processed + multiplier * suffix.distribution.processed);
-  }
-
-  method AnalyzeMemoizedDrawSuffix(
-      state: State,
-      remaining: seq<nat>,
-      cards: seq<CardBehavior>,
-      factorials: seq<nat>,
-      empty: AggregatedDistribution,
-      cache: DrawMemo)
-      returns (result: DrawSuffix)
-    requires |state.hand| == |cards| && |state.permanents| == |cards|
-    requires |remaining| == |cards|
-    requires DeckKernel.SumCounts(remaining, 0) < |factorials|
-    requires FactorialTableIsExact(factorials)
+  method {:isolate_assertions} ExpandDraws(key: DrawState, weight: nat, cards: seq<CardBehavior>, next: Frontier)
+    requires weight > 0 && DeckKernel.SumCounts(key.remaining, 0) > 0
+    requires |key.remaining| == |cards|
+    requires |key.state.hand| == |cards| && |key.state.permanents| == |cards|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    requires state.turn + DeckKernel.SumCounts(remaining, 0) < |empty.turnCounts|
-    requires IsNormalized(empty) && empty.processed == 0
-    requires WinsInRange(empty.turnCounts, 0, 0)
-    requires cache.cards == cards && cache.turnCount == |empty.turnCounts|
-    requires cache.Valid()
-    modifies cache.table
-    ensures IsNormalized(result.distribution)
-    ensures |result.distribution.turnCounts| == |empty.turnCounts|
-    ensures result.distribution.processed == Factorial(DeckKernel.SumCounts(remaining, 0))
-    ensures WinsInRange(result.distribution.turnCounts, result.firstTurn, result.endTurn)
-    ensures cache.Valid()
-    decreases DeckKernel.SumCounts(remaining, 0)
+    requires next.Complete() && next.cardCount == |cards|
+    requires next.turn == key.state.turn + 1
+    requires next.remaining + 1 == DeckKernel.SumCounts(key.remaining, 0)
+    modifies next, next.table
+    ensures next.Complete()
+    ensures next.Total() == old(next.Total()) + weight * DeckKernel.SumCounts(key.remaining, 0)
   {
-    var key := DrawMemoKey(state, remaining);
-    var found, cached := cache.Get(key, DrawSuffix(empty, 0, 0));
-    if found {
-      result := cached;
-    } else {
-      var deckSize := DeckKernel.SumCounts(remaining, 0);
-      FactorialTableAt(factorials, deckSize);
-      if state.life == 0 {
-        FactorialPositive(deckSize);
-        var distribution := AddWeightedAggregatedOutcome(empty, Win(state.turn), factorials[deckSize]);
-        result := DrawSuffix(distribution, state.turn, state.turn + 1);
-      } else if deckSize == 0 {
-        var distribution := AddWeightedAggregatedOutcome(empty, Exhausted, 1);
-        result := DrawSuffix(distribution, 0, 0);
-      } else {
-        var zero: nat := 0;
-        var counts := new nat[|empty.turnCounts|](_ => zero);
-        ZeroPrefix(counts[..], counts.Length);
-        var firstTurn: nat := 0;
-        var endTurn: nat := 0;
-        var exhausted: nat := 0;
-        ghost var processed: nat := 0;
-        var cardIndex: nat := 0;
-        while cardIndex < |remaining|
-          decreases |remaining| - cardIndex
-          invariant cardIndex <= |remaining|
-          invariant exhausted + TurnCountPrefix(counts[..], counts.Length) == processed
-          invariant WinsInRange(counts[..], firstTurn, endTurn)
-          invariant cache.Valid()
-          invariant processed == Factorial(deckSize - 1) *
-            DeckKernel.SumPrefix(remaining, cardIndex)
-        {
-          if remaining[cardIndex] > 0 {
-            var afterDeck, drew := DrawCard(Deck(remaining), cardIndex);
-            assert drew;
-            assert DeckSize(afterDeck) + 1 == deckSize;
-            var afterDraw := cards[cardIndex].addToHand(state);
-            var afterTurn := RunTurn(afterDraw, cards);
-            var child := AnalyzeMemoizedDrawSuffix(
-              afterTurn, afterDeck.counts, cards, factorials, empty, cache);
-            var multiplier := remaining[cardIndex];
-            firstTurn, endTurn := MergeSuffixTurnCounts(
-              counts, firstTurn, endTurn, child, multiplier);
-            if child.distribution.exhausted > 0 {
-              exhausted := exhausted + multiplier * child.distribution.exhausted;
-            }
-            processed := processed + multiplier * child.distribution.processed;
-          }
-          CountPrefixAppend(remaining, cardIndex);
-          assert DeckKernel.SumPrefix(remaining, cardIndex + 1) ==
-            DeckKernel.SumPrefix(remaining, cardIndex) + remaining[cardIndex];
-          assert processed == Factorial(deckSize - 1) *
-            DeckKernel.SumPrefix(remaining, cardIndex + 1);
-          cardIndex := cardIndex + 1;
-        }
-        CountPrefixAllIsDeckSize(remaining);
-        assert CountPrefix(remaining, |remaining|) == deckSize;
-        assert deckSize * Factorial(deckSize - 1) == Factorial(deckSize);
-        result := DrawSuffix(AggregatedDistribution(counts[..], exhausted, factorials[deckSize]),
-          firstTurn, endTurn);
+    ghost var initial := next.Total();
+    for i: nat := 0 to |key.remaining|
+      invariant next.Complete()
+      invariant next.Total() == initial + weight * DeckKernel.SumPrefix(key.remaining, i)
+    {
+      if key.remaining[i] > 0 {
+        var afterDeck, drew := DrawCard(Deck(key.remaining), i);
+        assert drew;
+        var afterDraw := cards[i].addToHand(key.state);
+        assert afterDraw.turn == key.state.turn;
+        var afterTurn := RunTurn(afterDraw, cards);
+        next.Add(DrawState(afterTurn, afterDeck.counts), weight * key.remaining[i]);
       }
-      assert IsNormalized(result.distribution);
-      assert result.distribution.processed == Factorial(deckSize);
-      cache.Put(key, result);
+      CountPrefixAppend(key.remaining, i);
     }
+    CountPrefixAllIsDeckSize(key.remaining);
+  }
+
+  lemma ScaleFactorialStep(n: nat, weight: nat)
+    requires n > 0
+    ensures weight * Factorial(n) == weight * n * Factorial(n - 1)
+  {
+    assert Factorial(n) == n * Factorial(n - 1);
+    AssociateWeights(weight, n, Factorial(n - 1));
+  }
+
+  // This layer can only win on its own turn. Completion mass accounts for
+  // the remaining physical draw orders even if an outcome is already final.
+  method {:isolate_assertions} AdvanceFrontier(current: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>)
+      returns (next: Frontier, wins: nat, exhausted: nat)
+    requires current.Valid() && current.cardCount == |cards|
+    requires current.remaining < |factorials| && FactorialTableIsExact(factorials)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    modifies current
+    ensures current.Valid() && current.keys.NoKeys?
+    ensures fresh(next) && fresh(next.table) && next.Valid()
+    ensures next.cardCount == current.cardCount && next.turn == current.turn + 1
+    ensures next.remaining == (if current.remaining > 0 then current.remaining - 1 else 0)
+    ensures current.remaining == 0 ==> next.keys.NoKeys?
+    ensures wins + exhausted + next.Total() * Factorial(next.remaining) ==
+      old(current.Total()) * Factorial(current.remaining)
+  {
+    ghost var initial := current.Total();
+    var n := current.remaining;
+    var nextRemaining := if n > 0 then n - 1 else 0;
+    next := new Frontier(current.turn + 1, nextRemaining, |cards|);
+    FactorialTableAt(factorials, n);
+    FactorialTableAt(factorials, nextRemaining);
+    var suffixWeight := factorials[n];
+    wins, exhausted := 0, 0;
+    while !current.keys.NoKeys?
+      decreases current.keys
+      invariant current.Valid()
+      invariant next.Complete()
+      invariant n == 0 ==> next.keys.NoKeys?
+      invariant wins + exhausted + next.Total() * Factorial(nextRemaining) +
+        current.Total() * Factorial(n) == initial * Factorial(n)
+    {
+      ghost var before := current.Total();
+      ghost var finalized := wins + exhausted;
+      ghost var future := next.Total();
+      var key, weight := current.Take();
+      assert before == weight + current.Total();
+      if key.state.life == 0 {
+        wins := wins + weight * suffixWeight;
+      } else if n == 0 {
+        exhausted := exhausted + weight;
+      } else {
+        ExpandDraws(key, weight, cards, next);
+        assert next.Total() == future + weight * n;
+        calc {
+          next.Total() * Factorial(nextRemaining);
+          == (future + weight * n) * Factorial(nextRemaining);
+          == { WeightedSum(0, Factorial(nextRemaining), future, weight * n); }
+             future * Factorial(nextRemaining) + weight * n * Factorial(nextRemaining);
+          == { ScaleFactorialStep(n, weight); }
+             future * Factorial(nextRemaining) + weight * Factorial(n);
+        }
+      }
+      assert wins + exhausted + next.Total() * Factorial(nextRemaining) ==
+        finalized + future * Factorial(nextRemaining) + weight * Factorial(n);
+      calc {
+        before * Factorial(n);
+        == (weight + current.Total()) * Factorial(n);
+        == { WeightedSum(0, Factorial(n), weight, current.Total()); }
+           weight * Factorial(n) + current.Total() * Factorial(n);
+      }
+    }
+    current.ZeroWeightWhenEmpty();
+    next.CompleteIsValid();
+  }
+
+  method ResolveFrontiers(first: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>,
+                          maximumTurn: nat)
+      returns (distribution: AggregatedDistribution)
+    requires first.Valid() && first.cardCount == |cards|
+    requires first.remaining < |factorials| && FactorialTableIsExact(factorials)
+    requires first.turn + first.remaining <= maximumTurn
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    ensures IsNormalized(distribution)
+    modifies first
+    ensures distribution.processed == old(first.Total()) * Factorial(first.remaining)
+  {
+    ghost var expected := first.Total() * Factorial(first.remaining);
+    distribution := EmptyAggregatedDistribution(maximumTurn);
+    var current := first;
+    while !current.keys.NoKeys?
+      decreases if current.keys.NoKeys? then 0 else current.remaining + 1
+      invariant IsNormalized(distribution) && |distribution.turnCounts| == maximumTurn + 1
+      invariant current.Valid() && current.cardCount == |cards|
+      invariant current == first || fresh(current)
+      invariant current.remaining < |factorials|
+      invariant !current.keys.NoKeys? ==> current.turn + current.remaining <= maximumTurn
+      invariant distribution.processed + current.Total() * Factorial(current.remaining) ==
+        expected
+    {
+      var next, wins, exhausted := AdvanceFrontier(current, cards, factorials);
+      if wins > 0 {
+        distribution := AddWeightedAggregatedOutcome(distribution, Win(current.turn), wins);
+      }
+      if exhausted > 0 {
+        distribution := AddWeightedAggregatedOutcome(distribution, Exhausted, exhausted);
+      }
+      current := next;
+    }
+    current.ZeroWeightWhenEmpty();
   }
 
   function TurnCountPrefix(counts: seq<nat>, length: nat): nat
@@ -855,18 +856,13 @@ module AggregationKernel {
       drawCount: nat,
       life: nat,
       cards: seq<CardBehavior>,
-      factorials: seq<nat>,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
       handCounts: seq<nat>,
       weight: nat,
-      distribution: AggregatedDistribution,
-      cache: DrawMemo)
-      returns (updated: AggregatedDistribution)
+      frontier: Frontier)
     requires |cards| == |deck.counts|
-    requires DeckSize(deck) - drawCount < |factorials|
-    requires FactorialTableIsExact(factorials)
     requires DeckSize(deck) < |binomials|
     requires BinomialTableIsExact(binomials, drawCount)
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
@@ -877,16 +873,12 @@ module AggregationKernel {
     requires DeckKernel.SumCounts(handCounts, 0) + cardsLeft == drawCount
     requires drawCount == OpeningDraw(deck, drawCount)
     requires weight > 0
-    requires IsNormalized(distribution)
-    requires |distribution.turnCounts| == DeckSize(deck) + 2
-    requires cache.cards == cards && cache.turnCount == |distribution.turnCounts|
-    requires cache.Valid()
-    modifies cache.table
-    ensures cache.Valid()
-    ensures IsNormalized(updated)
-    ensures |updated.turnCounts| == |distribution.turnCounts|
-    ensures updated.processed == distribution.processed + weight *
-      VectorWeight(deck.counts, index, cardsLeft) * Factorial(DeckSize(deck) - drawCount)
+    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
+    modifies frontier, frontier.table
+    ensures frontier.Complete()
+    ensures frontier.Total() == old(frontier.Total()) + weight *
+      VectorWeight(deck.counts, index, cardsLeft)
     decreases |deck.counts| - index, 3, 0
   {
     var remainingDeckCount := DeckSize(deck) - drawCount;
@@ -898,18 +890,14 @@ module AggregationKernel {
         SumCountsPointwiseAdd(remaining.counts, hand.counts, deck.counts, 0);
         assert DeckSize(remaining) + DeckKernel.SumCounts(hand.counts, 0) == DeckSize(deck);
         assert DeckSize(remaining) == remainingDeckCount;
-        var emptySuffix := EmptyAggregatedDistribution(|distribution.turnCounts| - 1);
-        var suffix := AnalyzeMemoizedDrawSuffix(
-          afterOpeningTurn, remaining.counts, cards, factorials, emptySuffix, cache);
-        updated := AddScaledAggregatedDistribution(distribution, suffix, weight);
+        frontier.Add(DrawState(afterOpeningTurn, remaining.counts), weight);
         assert VectorWeight(deck.counts, index, cardsLeft) == 1;
       } else {
-        updated := distribution;
         assert VectorWeight(deck.counts, index, cardsLeft) == 0;
       }
     } else {
-      updated := AnalyzeHandTypeChoices(
-        deck, drawCount, life, cards, factorials, binomials, index, cardsLeft, handCounts, weight, distribution, cache);
+      AnalyzeHandTypeChoices(
+        deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight, frontier);
     }
   }
 
@@ -918,19 +906,14 @@ module AggregationKernel {
       drawCount: nat,
       life: nat,
       cards: seq<CardBehavior>,
-      factorials: seq<nat>,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
       handCounts: seq<nat>,
       count: nat,
       weight: nat,
-      distribution: AggregatedDistribution,
-      cache: DrawMemo)
-      returns (updated: AggregatedDistribution)
+      frontier: Frontier)
     requires |cards| == |deck.counts|
-    requires DeckSize(deck) - drawCount < |factorials|
-    requires FactorialTableIsExact(factorials)
     requires DeckSize(deck) < |binomials|
     requires BinomialTableIsExact(binomials, drawCount)
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
@@ -943,16 +926,12 @@ module AggregationKernel {
     requires DeckKernel.SumCounts(handCounts, 0) + cardsLeft == drawCount
     requires drawCount == OpeningDraw(deck, drawCount)
     requires weight > 0
-    requires IsNormalized(distribution)
-    requires |distribution.turnCounts| == DeckSize(deck) + 2
-    requires cache.cards == cards && cache.turnCount == |distribution.turnCounts|
-    requires cache.Valid()
-    modifies cache.table
-    ensures cache.Valid()
-    ensures IsNormalized(updated)
-    ensures |updated.turnCounts| == |distribution.turnCounts|
-    ensures updated.processed == distribution.processed +
-      weight * Factorial(DeckSize(deck) - drawCount) *
+    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
+    modifies frontier, frontier.table
+    ensures frontier.Complete()
+    ensures frontier.Total() == old(frontier.Total()) +
+      weight *
         Binomial(deck.counts[index], count) *
         VectorWeight(deck.counts, index + 1, cardsLeft - count)
     decreases |deck.counts| - index, 0, 0
@@ -973,16 +952,17 @@ module AggregationKernel {
     BinomialTableAt(binomials, drawCount, population, count);
     var nextWeight := weight * binomials[population][count];
     assert nextWeight > 0;
-    updated := AnalyzeHandTypes(
-      deck, drawCount, life, cards, factorials, binomials, index + 1, cardsLeft - count,
-      nextHandCounts, nextWeight, distribution, cache);
-    assert updated.processed == distribution.processed + nextWeight *
-      VectorWeight(deck.counts, index + 1, cardsLeft - count) *
-      Factorial(DeckSize(deck) - drawCount);
+    AnalyzeHandTypes(
+      deck, drawCount, life, cards, binomials, index + 1, cardsLeft - count,
+      nextHandCounts, nextWeight, frontier);
   }
 
   lemma AssociateWeights(scale: nat, first: nat, second: nat)
     ensures scale * first * second == scale * (first * second)
+  {}
+
+  lemma WeightedSum(initial: nat, weight: nat, first: nat, second: nat)
+    ensures initial + weight * first + weight * second == initial + weight * (first + second)
   {}
 
   method {:isolate_assertions} AnalyzeHandTypeChoiceRange(
@@ -990,7 +970,6 @@ module AggregationKernel {
       drawCount: nat,
       life: nat,
       cards: seq<CardBehavior>,
-      factorials: seq<nat>,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
@@ -998,12 +977,8 @@ module AggregationKernel {
       weight: nat,
       start: nat,
       end: nat,
-      distribution: AggregatedDistribution,
-      cache: DrawMemo)
-      returns (updated: AggregatedDistribution)
+      frontier: Frontier)
     requires |cards| == |deck.counts|
-    requires DeckSize(deck) - drawCount < |factorials|
-    requires FactorialTableIsExact(factorials)
     requires DeckSize(deck) < |binomials|
     requires BinomialTableIsExact(binomials, drawCount)
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
@@ -1017,50 +992,43 @@ module AggregationKernel {
     requires DeckKernel.SumCounts(handCounts, 0) + cardsLeft == drawCount
     requires drawCount == OpeningDraw(deck, drawCount)
     requires weight > 0
-    requires IsNormalized(distribution)
-    requires |distribution.turnCounts| == DeckSize(deck) + 2
-    requires cache.cards == cards && cache.turnCount == |distribution.turnCounts|
-    requires cache.Valid()
-    modifies cache.table
-    ensures cache.Valid()
-    ensures IsNormalized(updated)
-    ensures |updated.turnCounts| == |distribution.turnCounts|
-    ensures updated.processed == distribution.processed +
-      weight * Factorial(DeckSize(deck) - drawCount) *
+    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
+    modifies frontier, frontier.table
+    ensures frontier.Complete()
+    ensures frontier.Total() == old(frontier.Total()) +
+      weight *
         VectorWeightRange(deck.counts, index, cardsLeft, start, end)
     decreases |deck.counts| - index, 1, end - start
   {
-    if start == end {
-      updated := distribution;
-    } else {
-      var afterChoice := AnalyzeOneHandTypeChoice(
-        deck, drawCount, life, cards, factorials, binomials, index, cardsLeft, handCounts, start,
-        weight, distribution, cache);
-      ghost var factorialWeight := weight * Factorial(DeckSize(deck) - drawCount);
+    if start < end {
+      ghost var initial := frontier.Total();
+      AnalyzeOneHandTypeChoice(
+        deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, start,
+        weight, frontier);
       ghost var handWeight := Binomial(deck.counts[index], start);
       ghost var laterWeight := VectorWeight(deck.counts, index + 1, cardsLeft - start);
       ghost var firstWeight := handWeight * laterWeight;
       ghost var restWeight := VectorWeightRange(deck.counts, index, cardsLeft, start + 1, end);
-      assert afterChoice.processed == distribution.processed + factorialWeight * handWeight * laterWeight;
-      AssociateWeights(factorialWeight, handWeight, laterWeight);
-      assert afterChoice.processed == distribution.processed + factorialWeight * firstWeight;
+      AssociateWeights(weight, handWeight, laterWeight);
+      ghost var afterChoice := frontier.Total();
+      assert afterChoice == initial + weight * firstWeight;
       if start + 1 < end {
-        updated := AnalyzeHandTypeChoiceRange(
-          deck, drawCount, life, cards, factorials, binomials, index, cardsLeft, handCounts, weight,
-          start + 1, end, afterChoice, cache);
+        AnalyzeHandTypeChoiceRange(
+          deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
+          start + 1, end, frontier);
       } else {
         assert restWeight == 0;
-        updated := afterChoice;
       }
-      assert updated.processed == afterChoice.processed + factorialWeight * restWeight;
+      assert frontier.Total() == afterChoice + weight * restWeight;
       VectorWeightRangeFirstSplit(deck.counts, index, cardsLeft, start, end);
       assert VectorWeightRange(deck.counts, index, cardsLeft, start, end) == firstWeight + restWeight;
       calc {
-        updated.processed;
-        == distribution.processed + factorialWeight * firstWeight + factorialWeight * restWeight;
-        == distribution.processed + factorialWeight * (firstWeight + restWeight);
-        == distribution.processed + factorialWeight *
-             VectorWeightRange(deck.counts, index, cardsLeft, start, end);
+        frontier.Total();
+        == initial + weight * firstWeight + weight * restWeight;
+        == { WeightedSum(initial, weight, firstWeight, restWeight); }
+           initial + weight * (firstWeight + restWeight);
+        == initial + weight * VectorWeightRange(deck.counts, index, cardsLeft, start, end);
       }
     }
   }
@@ -1070,18 +1038,13 @@ module AggregationKernel {
       drawCount: nat,
       life: nat,
       cards: seq<CardBehavior>,
-      factorials: seq<nat>,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
       handCounts: seq<nat>,
       weight: nat,
-      distribution: AggregatedDistribution,
-      cache: DrawMemo)
-      returns (updated: AggregatedDistribution)
+      frontier: Frontier)
     requires |cards| == |deck.counts|
-    requires DeckSize(deck) - drawCount < |factorials|
-    requires FactorialTableIsExact(factorials)
     requires DeckSize(deck) < |binomials|
     requires BinomialTableIsExact(binomials, drawCount)
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
@@ -1092,24 +1055,19 @@ module AggregationKernel {
     requires DeckKernel.SumCounts(handCounts, 0) + cardsLeft == drawCount
     requires drawCount == OpeningDraw(deck, drawCount)
     requires weight > 0
-    requires IsNormalized(distribution)
-    requires |distribution.turnCounts| == DeckSize(deck) + 2
-    requires cache.cards == cards && cache.turnCount == |distribution.turnCounts|
-    requires cache.Valid()
-    modifies cache.table
-    ensures cache.Valid()
-    ensures IsNormalized(updated)
-    ensures |updated.turnCounts| == |distribution.turnCounts|
-    ensures updated.processed == distribution.processed + weight *
-      VectorWeight(deck.counts, index, cardsLeft) * Factorial(DeckSize(deck) - drawCount)
+    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
+    modifies frontier, frontier.table
+    ensures frontier.Complete()
+    ensures frontier.Total() == old(frontier.Total()) + weight *
+      VectorWeight(deck.counts, index, cardsLeft)
     decreases |deck.counts| - index, 2, 0
   {
-    var remainingDeckCount := DeckSize(deck) - drawCount;
     var maximum := if deck.counts[index] < cardsLeft then deck.counts[index] else cardsLeft;
     var choiceEnd := maximum + 1;
-    updated := AnalyzeHandTypeChoiceRange(
-      deck, drawCount, life, cards, factorials, binomials, index, cardsLeft, handCounts, weight,
-      0, choiceEnd, distribution, cache);
+    AnalyzeHandTypeChoiceRange(
+      deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
+      0, choiceEnd, frontier);
     if choiceEnd < deck.counts[index] + 1 {
       assert maximum == cardsLeft;
       assert cardsLeft < choiceEnd;
@@ -1118,8 +1076,8 @@ module AggregationKernel {
     }
     assert VectorWeight(deck.counts, index, cardsLeft) ==
       VectorWeightRange(deck.counts, index, cardsLeft, 0, choiceEnd);
-    assert updated.processed == distribution.processed + weight *
-      VectorWeight(deck.counts, index, cardsLeft) * Factorial(remainingDeckCount);
+    assert frontier.Total() == old(frontier.Total()) + weight *
+      VectorWeight(deck.counts, index, cardsLeft);
   }
 
   method AnalyzeAllPossibleDeals(
@@ -1139,10 +1097,11 @@ module AggregationKernel {
     var binomials := BuildBinomialTable(DeckSize(deck), drawCount);
     var initialHand := DeckKernel.ZeroCounts(|deck.counts|);
     AllZeroSum(initialHand, 0);
-    var empty := EmptyAggregatedDistribution(maximumTurn);
-    var cache := new DrawMemo(cards, |empty.turnCounts|);
-    distribution := AnalyzeHandTypes(
-      deck, drawCount, life, cards, factorials, binomials, 0, drawCount, initialHand, 1, empty, cache);
+    var first := new Frontier(1, remainingCount, |cards|);
+    AnalyzeHandTypes(deck, drawCount, life, cards, binomials, 0, drawCount, initialHand, 1, first);
+    assert first.Total() == VectorWeight(deck.counts, 0, drawCount);
+    first.CompleteIsValid();
+    distribution := ResolveFrontiers(first, cards, factorials, maximumTurn);
     VectorWeightIsChoose(deck.counts, 0, drawCount);
     assert drawCount <= DeckSize(deck);
     assert ChooseOrZero(DeckSize(deck), drawCount) == Binomial(DeckSize(deck), drawCount);

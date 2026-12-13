@@ -4,10 +4,12 @@ The Dafny kernels and proofs live in `src/`. The separate Rust CLI in `cli/`
 uses the Rust code generated from these Dafny sources; it does not use the
 separate solver in the repository's `rust/` directory.
 
-Each solve shares a mutable memo table across all opening hands. Dafny computes
-the exact outcome counts and owns the cache keys. The native Rust table in
-`src/draw_memo.rs` is trusted to implement the finite-map contract in
-`src/DrawMemo.dfy`.
+Each solve starts with a layer of opening-hand states and advances it one turn
+at a time. A state and its remaining card counts identify paths that can be
+merged by adding their exact weights. A win accounts for every order of the
+remaining physical cards, and surviving paths with no draws left count as
+exhausted. The native Rust table in `src/draw_memo.rs` implements the trusted
+finite-map contract in `src/DrawMemo.dfy`. Dafny computes the keys and weights.
 
 From the repository root:
 
