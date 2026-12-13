@@ -1,0 +1,15 @@
+[package]
+name = "dafny-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "dafny-cli"
+path = "src/main.rs"
+
+[lib]
+name = "dafny_generated"
+path = "../build/Aggregation-rust/src/Aggregation.rs"
+
+[dependencies]
+dafny_runtime = { path = "../build/Aggregation-rust/runtime" }
