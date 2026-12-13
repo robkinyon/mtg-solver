@@ -7,7 +7,7 @@ describe "basic" do
         dmg_per_bolt: 1,
       }
     }
-    xit "handles L/B" do
+    it "handles L/B" do
       run_test(
         deck: {
           MTG::Solver::Card.land => 1,
@@ -49,50 +49,50 @@ describe "basic" do
         },
       )
     end
-#    xit "handles 10L/15B" do
-#      run_test(
-#        deck: {
-#          MTG::Solver::Card.land => 10,
-#          MTG::Solver::Card.bolt => 15,
-#        },
-#        conditions: @conditions,
-#        expected: {
-#          4 => 1661946,
-#          5 => 650793,
-#          6 => 478005,
-#          7 => 288167,
-#          8 => 136345,
-#          9 => 45400,
-#          10 => 8090,
-#          11 => 13,
-#          12 => 1,
-#        },
-#        permutations: 2,
-#      )
-#    end
-#    xit "handles 12L/18B" do
-#      run_test(
-#        deck: {
-#          MTG::Solver::Card.land => 12,
-#          MTG::Solver::Card.bolt => 18,
-#        },
-#        conditions: @conditions,
-#        expected: {
-#         4 => 43417660,
-#         5 => 16414112,
-#         6 => 12145276,
-#         7 => 7716046,
-#         8 => 4154943,
-#         9 => 1843205,
-#         10 => 631995,
-#         11 => 150735,
-#         12 => 19126,
-#         13 => 111,
-#         14 => 15,
-#         15 => 1,
-#        },
-#        permutations: 2,
-#      )
-#    end
+    it "handles 10L/15B" do
+      run_test(
+        deck: {
+          MTG::Solver::Card.land => 10,
+          MTG::Solver::Card.bolt => 15,
+        },
+        conditions: @conditions,
+        expected: {
+          4 => 1661946,
+          5 => 650793,
+          6 => 478005,
+          7 => 288167,
+          8 => 136345,
+          9 => 45400,
+          10 => 8090,
+          11 => 13,
+          12 => 1,
+        },
+        permutations: 2,
+      )
+    end
+    it "handles 12L/18B" do
+      run_test(
+        deck: {
+          MTG::Solver::Card.land => 12,
+          MTG::Solver::Card.bolt => 18,
+        },
+        conditions: @conditions,
+        expected: {
+         4 => 43417660,
+         5 => 16414112,
+         6 => 12145276,
+         7 => 7716046,
+         8 => 4154943,
+         9 => 1843205,
+         10 => 631995,
+         11 => 150735,
+         12 => 19126,
+         13 => 111,
+         14 => 15,
+         15 => 1,
+        },
+        permutations: 2,
+      )
+    end
   end
 end

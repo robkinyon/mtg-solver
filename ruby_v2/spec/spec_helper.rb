@@ -30,17 +30,32 @@ def goldfish_algo
   end
 end
 
-def run_test(deck:, conditions:, expected:)
+def run_test(deck:, conditions:, expected:, permutations: nil)
   solver = MTG::Solver.new(
     decklist: deck,
     algo: goldfish_algo,
     **conditions,
   )
-  permutations = solver.factorial(solver.decksize)
   solver.solve
 
-  expect(solver.wins).to eq(expected)
+  wins = solver.wins
+  if permutations
+    duplicate_permutations = deck.values.reduce(1) do |product, count|
+      product * solver.factorial(count)
+    end
+    wins = wins.transform_values do |count|
+      count / duplicate_permutations
+    end
+    expected_permutations = solver.binomial_coefficient(
+      solver.decksize,
+      deck.values.first
+    )
+  else
+    expected_permutations = solver.factorial(solver.decksize)
+  end
+
+  expect(wins).to eq(expected)
   # expect(solver.calls).to eq(calls)
   # expect(solver.total).to eq(total)
-  expect(solver.wins.values.sum).to eq(permutations)
+  expect(wins.values.sum).to eq(expected_permutations)
 end
