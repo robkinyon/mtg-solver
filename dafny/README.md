@@ -4,6 +4,11 @@ The Dafny kernels and proofs live in `src/`. The separate Rust CLI in `cli/`
 uses the Rust code generated from these Dafny sources; it does not use the
 separate solver in the repository's `rust/` directory.
 
+Each solve shares a mutable memo table across all opening hands. Dafny computes
+the exact outcome counts and owns the cache keys. The native Rust table in
+`src/draw_memo.rs` is trusted to implement the finite-map contract in
+`src/DrawMemo.dfy`.
+
 From the repository root:
 
 * `./dafny/run.sh verify` verifies all Dafny sources.

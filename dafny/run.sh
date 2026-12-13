@@ -14,10 +14,11 @@ if [[ -z "$Z3_PATH" || ! -x "$Z3_PATH" ]]; then
   exit 1
 fi
 
-SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/CardCatalog.dfy src/OpeningTurn.dfy src/GameSimulation.dfy src/OutcomeDistribution.dfy src/Aggregation.dfy)
+SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/CardCatalog.dfy src/OpeningTurn.dfy src/GameSimulation.dfy src/OutcomeDistribution.dfy src/DrawMemo.dfy src/Aggregation.dfy)
+NATIVE_SOURCE=src/draw_memo.rs
 BUILD_DIR=build
 TRANSLATION_OPTIONS=(
-  rs src/Aggregation.dfy
+  rs src/Aggregation.dfy "$NATIVE_SOURCE"
   --solver-path "$Z3_PATH"
   --enforce-determinism
   --include-runtime
@@ -32,7 +33,7 @@ translation_key() {
 
   {
     printf '%s\0' "$dafny_version" "$z3_version" "${TRANSLATION_OPTIONS[@]}"
-    for source in "${SOURCES[@]}"; do
+    for source in "${SOURCES[@]}" "$NATIVE_SOURCE"; do
       printf '%s\0' "$source"
       sha256sum "$source"
     done
@@ -56,6 +57,7 @@ translate() {
 
   if [[ "$cached_key" == "$cache_key" &&
         -s "$BUILD_DIR/Aggregation-rust/src/Aggregation.rs" &&
+        -s "$BUILD_DIR/Aggregation-rust/src/draw_memo.rs" &&
         -s "$BUILD_DIR/Aggregation-rust/runtime/Cargo.toml" &&
         -s "$BUILD_DIR/Aggregation-rust/runtime/src/lib.rs" &&
         -s "$BUILD_DIR/Aggregation-rust/runtime/src/big_int.rs" &&
