@@ -1,7 +1,7 @@
-include "../src/Deck.dfy"
+include "../src/Decks.dfy"
 
-module ReferenceDeckEnumeration {
-  import opened DeckKernel
+module DeckEnumeration {
+  import opened Decks
 
   // Lift agreement on each prefix coordinate to agreement of prefix sums.
   lemma EqualPrefixSum(left: seq<nat>, right: seq<nat>, length: nat)
@@ -41,7 +41,7 @@ module ReferenceDeckEnumeration {
     assert candidate[index] <= SumCounts(candidate, index);
   }
 
-  datatype DrawSequence = DrawSequence(cards: seq<Card>)
+  datatype DrawSequence = DrawSequence(cards: seq<CardIndex>)
 
   // Express that no two entries represent the same hand composition.
   predicate UniqueHands(hands: seq<Hand>)
@@ -200,7 +200,7 @@ module ReferenceDeckEnumeration {
 
   // Materialize card-type draw orders from a supplied prefix for reference use. The production
   // solver merges weighted states instead.
-  method EnumerateDrawSequences(deck: Deck, prefix: seq<Card>)
+  method EnumerateDrawSequences(deck: Deck, prefix: seq<CardIndex>)
       returns (sequences: seq<DrawSequence>)
     decreases DeckSize(deck)
     ensures forall sequence <- sequences :: |sequence.cards| <= DeckSize(deck) + |prefix|

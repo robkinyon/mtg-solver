@@ -66,23 +66,23 @@ frontier can contain all three kinds of state.
 
 | Source | Responsibility |
 |---|---|
-| [Deck.dfy](src/Deck.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
-| [GoldfishTurn.dfy](src/GoldfishTurn.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
+| [Decks.dfy](src/Decks.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
+| [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
 | [CardCatalog.dfy](src/CardCatalog.dfy) | Built-in card implementations and their stable catalog order. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
-| [Outcome.dfy](src/Outcome.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
+| [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
 | [Combinatorics.dfy](src/Combinatorics.dfy) | Factorial and binomial specifications, proved exact lookup tables, and supporting lemmas. |
-| [OpeningWeights.dfy](src/OpeningWeights.dfy) and [OpeningFrontier.dfy](src/OpeningFrontier.dfy) | Opening-hand weight specifications and proofs, and weighted opening enumeration that seeds the initial frontier. |
+| [OpeningHandWeights.dfy](src/OpeningHandWeights.dfy) and [OpeningHandSeeding.dfy](src/OpeningHandSeeding.dfy) | Opening-hand weight specifications and proofs, and weighted opening enumeration that seeds the initial frontier. |
 | [DrawFrontier.dfy](src/DrawFrontier.dfy) | Draw keys, pending states, and verified advancement of a turn layer. |
-| [Probability.dfy](src/Probability.dfy) | Exact fractions with positive denominators and the probability of a given opening hand of the required size. |
-| [Aggregation.dfy](src/Aggregation.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
-| [FrontierWeights.dfy](src/FrontierWeights.dfy) and [frontier_weights.rs](src/frontier_weights.rs) | Native finite-map contract and the Rust hash map that backs frontier storage. |
-| [reference/](reference/) | Verification examples, explicit enumeration, opening probabilities, and scripted deals. |
+| [ExactFractions.dfy](src/ExactFractions.dfy) | Fraction arithmetic with positive denominators. |
+| [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
+| [NativeMap.dfy](src/NativeMap.dfy) and [native_map.rs](src/native_map.rs) | Generic mutable-map contract and its Rust hash map implementation. |
+| [reference/](reference/) | Verification examples, explicit enumeration, [opening hand probabilities](reference/OpeningHandProbabilities.dfy), and scripted deals. |
 | [cli/src/main.rs](cli/src/main.rs) and [run.sh](run.sh) | CLI input and output, verification, translation, and build orchestration. |
 
-`Aggregation.dfy` is the translation entry point. It includes the catalog to
+`DealAnalysis.dfy` is the translation entry point. It includes the catalog to
 make the catalog available to the generated Rust library. The simulation
-kernels operate on a catalog passed by the caller, so the turn engine does not
+modules operate on a catalog passed by the caller, so the turn engine does not
 depend on a specific set of cards. The standalone Rust solver in the
 repository's `rust/` directory is a separate implementation.
 
@@ -211,7 +211,7 @@ progress obligations. Opaque ghost predicates and helper lemmas expose specific
 proof facts where needed, which keeps the verifier from having to unfold the
 whole frontier model for every arithmetic obligation.
 
-The native Rust map is a trusted boundary. `FrontierWeights.dfy` declares a ghost
+The native Rust map is a trusted boundary. `NativeMap.dfy` declares a ghost
 map and specifies construction, lookup, and insertion. Dafny assumes these
 contracts for the external methods. Rust implements them using a
 `RefCell<HashMap<K, V>>` and generated structural equality and hashing for the
@@ -226,7 +226,7 @@ classification when the traversal changes.
 
 `./dafny/run.sh verify` checks the production and reference modules with Dafny
 and Z3. `./dafny/run.sh translate` generates Rust for the production aggregation
-entry point and places it under `dafny/build/Aggregation-rust/` alongside the
+entry point and places it under `dafny/build/DealAnalysis-rust/` alongside the
 native map source and the Dafny runtime.
 `./dafny/run.sh build` also builds the Rust CLI, using the translated library
 and runtime via the manifest's local paths. `./dafny/run.sh all` verifies,

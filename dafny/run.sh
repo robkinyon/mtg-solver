@@ -15,24 +15,24 @@ if [[ -z "$Z3_PATH" || ! -x "$Z3_PATH" ]]; then
 fi
 
 SOURCES=(
-  src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy
-  src/CardCatalog.dfy src/OpeningTurn.dfy src/Outcome.dfy src/FrontierWeights.dfy
-  src/DrawFrontier.dfy src/OpeningWeights.dfy src/OpeningFrontier.dfy src/Aggregation.dfy
+  src/Decks.dfy src/Combinatorics.dfy src/ExactFractions.dfy src/TurnEngine.dfy
+  src/CardCatalog.dfy src/OpeningTurn.dfy src/DealOutcomes.dfy src/NativeMap.dfy
+  src/DrawFrontier.dfy src/OpeningHandWeights.dfy src/OpeningHandSeeding.dfy src/DealAnalysis.dfy
 )
 REFERENCE_SOURCES=(
-  reference/DeckEnumeration.dfy reference/OpeningProbabilities.dfy
+  reference/DeckEnumeration.dfy reference/OpeningHandProbabilities.dfy
   reference/ScriptedDeals.dfy reference/VerificationExamples.dfy
 )
-NATIVE_SOURCE=src/frontier_weights.rs
+NATIVE_SOURCE=src/native_map.rs
 BUILD_DIR=build
 TRANSLATION_OPTIONS=(
-  rs src/Aggregation.dfy "$NATIVE_SOURCE"
+  rs src/DealAnalysis.dfy "$NATIVE_SOURCE"
   --solver-path "$Z3_PATH"
   --enforce-determinism
   --include-runtime
-  --output "$BUILD_DIR/Aggregation.rs"
+  --output "$BUILD_DIR/DealAnalysis.rs"
 )
-TRANSLATION_STAMP="$BUILD_DIR/.aggregation-rust-translation-key"
+TRANSLATION_STAMP="$BUILD_DIR/.deal-analysis-rust-translation-key"
 
 # Fingerprint source contents, translation options, and tool versions so stale generated Rust is
 # rebuilt.
@@ -68,12 +68,12 @@ translate() {
   fi
 
   if [[ "$cached_key" == "$cache_key" &&
-        -s "$BUILD_DIR/Aggregation-rust/src/Aggregation.rs" &&
-        -s "$BUILD_DIR/Aggregation-rust/src/${NATIVE_SOURCE##*/}" &&
-        -s "$BUILD_DIR/Aggregation-rust/runtime/Cargo.toml" &&
-        -s "$BUILD_DIR/Aggregation-rust/runtime/src/lib.rs" &&
-        -s "$BUILD_DIR/Aggregation-rust/runtime/src/big_int.rs" &&
-        -s "$BUILD_DIR/Aggregation-rust/runtime/src/system/mod.rs" ]]; then
+        -s "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs" &&
+        -s "$BUILD_DIR/DealAnalysis-rust/src/${NATIVE_SOURCE##*/}" &&
+        -s "$BUILD_DIR/DealAnalysis-rust/runtime/Cargo.toml" &&
+        -s "$BUILD_DIR/DealAnalysis-rust/runtime/src/lib.rs" &&
+        -s "$BUILD_DIR/DealAnalysis-rust/runtime/src/big_int.rs" &&
+        -s "$BUILD_DIR/DealAnalysis-rust/runtime/src/system/mod.rs" ]]; then
     echo "Dafny Rust translation is up to date"
     return
   fi

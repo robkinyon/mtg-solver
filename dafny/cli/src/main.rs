@@ -1,4 +1,4 @@
-use dafny_generated::{AggregationKernel, CardCatalog, DeckKernel};
+use dafny_generated::{DealAnalysis, CardCatalog, Decks};
 use dafny_runtime::{DafnyInt, Sequence};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -68,7 +68,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             .ok_or_else(|| "The deck size is too large.".to_owned())?;
     }
 
-    let deck = Rc::new(DeckKernel::Deck::Deck {
+    let deck = Rc::new(Decks::Deck::Deck {
         counts: Sequence::from_array_owned(
             counts.iter().copied().map(DafnyInt::from).collect(),
         ),
@@ -76,13 +76,13 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let opening_draw_count = 7.min(deck_size);
     let opening_draw = DafnyInt::from(opening_draw_count);
     let life = DafnyInt::from(20_usize);
-    let distribution = AggregationKernel::_default::AnalyzeAllPossibleDeals(
+    let distribution = DealAnalysis::_default::AnalyzeAllPossibleDeals(
         &deck,
         &opening_draw,
         &life,
         &cards,
     );
-    let probabilities = AggregationKernel::_default::NormalizeAggregatedDistribution(&distribution);
+    let probabilities = DealAnalysis::_default::NormalizeOutcomeCounts(&distribution);
 
     println!(
         "Deck: {deck_size} cards across {card_count} registered card types ({})",
@@ -109,13 +109,13 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 
 /// Print an exact bucket as a percentage, rounding to hundredths with integer arithmetic.
 fn print_bucket(
-    probabilities: &Rc<AggregationKernel::AggregatedProbabilities>,
+    probabilities: &Rc<DealAnalysis::OutcomeProbabilities>,
     bucket: usize,
     label: &str,
 ) {
     let bucket_index = DafnyInt::from(bucket);
     let probability =
-        AggregationKernel::_default::ProbabilityForBucket(probabilities, &bucket_index);
+        DealAnalysis::_default::ProbabilityForBucket(probabilities, &bucket_index);
     let hundredths = percentage_hundredths(probability.numerator(), probability.denominator());
     println!("{label}: {}.{:02}%", hundredths / 100, hundredths % 100);
 }

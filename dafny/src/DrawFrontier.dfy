@@ -1,14 +1,14 @@
-include "GoldfishTurn.dfy"
+include "TurnEngine.dfy"
 include "Combinatorics.dfy"
-include "FrontierWeights.dfy"
+include "NativeMap.dfy"
 
-module DrawFrontierKernel {
-  import opened DeckKernel
-  import opened CombinatoricsKernel
-  import opened GoldfishTurnKernel
-  import NativeFrontierWeights
+module DrawFrontier {
+  import opened Decks
+  import opened Combinatorics
+  import opened TurnEngine
+  import NativeMap
 
-  datatype DrawState = DrawState(state: State, remaining: seq<nat>)
+  datatype DrawState = DrawState(state: GameState, remaining: seq<nat>)
   datatype FrontierKeys = NoKeys | KeyNode(head: DrawState, tail: FrontierKeys)
 
   // View the pending linked list as a set so the proof can compare it with the table domain.
@@ -54,7 +54,7 @@ module DrawFrontierKernel {
     const turn: nat
     const remaining: nat
     const cardCount: nat
-    const table: NativeFrontierWeights.WeightStore<DrawState, nat>
+    const table: NativeMap.MutableMap<DrawState, nat>
     var keys: FrontierKeys
 
     // Create an empty layer at a fixed turn and remaining-card count, with a fresh table.
@@ -65,7 +65,7 @@ module DrawFrontierKernel {
       turn := atTurn;
       remaining := cardsRemaining;
       cardCount := width;
-      table := new NativeFrontierWeights.WeightStore<DrawState, nat>();
+      table := new NativeMap.MutableMap<DrawState, nat>();
       keys := NoKeys;
       reveal Valid();
       reveal Complete();
@@ -78,7 +78,7 @@ module DrawFrontierKernel {
     {
       key.state.turn == turn &&
       |key.state.hand| == cardCount && |key.state.permanents| == cardCount &&
-      |key.remaining| == cardCount && DeckKernel.SumCounts(key.remaining, 0) == remaining
+      |key.remaining| == cardCount && Decks.SumCounts(key.remaining, 0) == remaining
     }
 
     // Check that every pending key has a positive table weight. Drained keys may remain in the table.
@@ -170,15 +170,15 @@ module DrawFrontierKernel {
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires next.Complete() && next.cardCount == |cards|
     requires next.turn == key.state.turn + 1
-    requires next.remaining + 1 == DeckKernel.SumCounts(key.remaining, 0)
+    requires next.remaining + 1 == Decks.SumCounts(key.remaining, 0)
     modifies next, next.table
     ensures next.Complete()
-    ensures next.Total() == old(next.Total()) + weight * DeckKernel.SumCounts(key.remaining, 0)
+    ensures next.Total() == old(next.Total()) + weight * Decks.SumCounts(key.remaining, 0)
   {
     ghost var initial := next.Total();
     for i: nat := 0 to |key.remaining|
       invariant next.Complete()
-      invariant next.Total() == initial + weight * DeckKernel.SumPrefix(key.remaining, i)
+      invariant next.Total() == initial + weight * Decks.SumPrefix(key.remaining, i)
     {
       if key.remaining[i] > 0 {
         var afterDeck, drew := DrawCard(Deck(key.remaining), i);
@@ -188,11 +188,11 @@ module DrawFrontierKernel {
         var afterTurn := RunTurn(afterDraw, cards);
         next.Add(DrawState(afterTurn, afterDeck.counts), weight * key.remaining[i]);
       }
-      assert DeckKernel.SumPrefix(key.remaining, i + 1) ==
-        DeckKernel.SumPrefix(key.remaining, i) + key.remaining[i];
+      assert Decks.SumPrefix(key.remaining, i + 1) ==
+        Decks.SumPrefix(key.remaining, i) + key.remaining[i];
     }
-    DeckKernel.SumCountsDecompose(key.remaining, |key.remaining|);
-    assert DeckKernel.SumCounts(key.remaining, |key.remaining|) == 0;
+    Decks.SumCountsDecompose(key.remaining, |key.remaining|);
+    assert Decks.SumCounts(key.remaining, |key.remaining|) == 0;
   }
 
   // Show that one draw with n choices followed by any order of the remaining cards preserves the weight.

@@ -9,7 +9,7 @@ path = "src/main.rs"
 
 [lib]
 name = "dafny_generated"
-path = "../build/Aggregation-rust/src/Aggregation.rs"
+path = "../build/DealAnalysis-rust/src/DealAnalysis.rs"
 
 [dependencies]
-dafny_runtime = { path = "../build/Aggregation-rust/runtime" }
+dafny_runtime = { path = "../build/DealAnalysis-rust/runtime" }

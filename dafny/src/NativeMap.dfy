@@ -1,7 +1,7 @@
 // Trusted storage interface. Dafny owns the keys and computes every value.
 // The Rust adapter must implement these exact finite-map semantics.
-module {:extern "NativeFrontierWeights"} NativeFrontierWeights {
-  class {:extern} WeightStore<K(==), V> {
+module {:extern "NativeMap"} NativeMap {
+  class {:extern} MutableMap<K(==), V> {
     ghost var entries: map<K, V>
 
     // Allocate an empty native table and model its entries as the empty map.

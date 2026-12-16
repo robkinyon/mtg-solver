@@ -1,8 +1,8 @@
-include "GoldfishTurn.dfy"
+include "TurnEngine.dfy"
 
 module CardCatalog {
-  import opened GoldfishTurnKernel
-  import DeckKernel
+  import opened TurnEngine
+  import Decks
 
   class Mountain extends CardBehavior {
     // Construct the stateless Mountain behavior used by the catalog.
@@ -21,12 +21,12 @@ module CardCatalog {
     function damage(): nat { 0 }
 
     // Keep the state unchanged because recurring land mana is handled at turn start.
-    function activate(state: State, cards: seq<CardBehavior>): (next: State)
+    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
       ensures next == state
     { state }
 
     // Check that the Mountain slots are present and the hand contains a copy.
-    function canBePlayed(state: State): bool
+    function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
       cardIndex() < |state.permanents| &&
@@ -34,13 +34,13 @@ module CardCatalog {
     }
 
     // Select Mountain in the land phase. The resolver checks the land allowance separately.
-    function shouldBePlayed(state: State): bool
+    function shouldBePlayed(state: GameState): bool
     {
       state.phase == LandPhase
     }
 
     // Move a Mountain to the battlefield and produce one mana now. The engine uses the land play.
-    method play(state: State) returns (next: State)
+    method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
@@ -67,12 +67,12 @@ module CardCatalog {
     function damage(): nat { 3 }
 
     // Keep the state unchanged because Lightning Bolt has no permanent ability.
-    function activate(state: State, cards: seq<CardBehavior>): (next: State)
+    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
       ensures next == state
     { state }
 
     // Check vector bounds, the presence of a Bolt in hand, and sufficient mana.
-    function canBePlayed(state: State): bool
+    function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
       cardIndex() < |state.permanents| &&
@@ -80,13 +80,13 @@ module CardCatalog {
     }
 
     // Favor casting Lightning Bolt in the spell phase. canBePlayed checks affordability.
-    function shouldBePlayed(state: State): bool
+    function shouldBePlayed(state: GameState): bool
     {
       state.phase == SpellPhase
     }
 
     // Spend the mana, remove the Bolt from hand, and subtract its damage with life floored at zero.
-    method play(state: State) returns (next: State)
+    method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
       ensures next == RemoveFromHand(state, cardIndex()).(
@@ -117,12 +117,12 @@ module CardCatalog {
     function damage(): nat { 0 }
 
     // Keep the state unchanged because recurring artifact mana is handled at turn start.
-    function activate(state: State, cards: seq<CardBehavior>): (next: State)
+    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
       ensures next == state
     { state }
 
     // Check vector bounds and the presence of a Mox in hand. It costs no mana.
-    function canBePlayed(state: State): bool
+    function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
       cardIndex() < |state.permanents| &&
@@ -130,13 +130,13 @@ module CardCatalog {
     }
 
     // Select Mox Ruby during the spell phase.
-    function shouldBePlayed(state: State): bool
+    function shouldBePlayed(state: GameState): bool
     {
       state.phase == SpellPhase
     }
 
     // Move a Mox to the battlefield and produce one mana immediately without using a land play.
-    method play(state: State) returns (next: State)
+    method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
@@ -148,7 +148,7 @@ module CardCatalog {
 
   // Sum the casting cost and direct damage of pending nonfree cards selected by policy. The
   // estimate includes unaffordable spells for the Lotus decision.
-  function PendingSpells(state: State, cards: seq<CardBehavior>, index: nat): (nat, nat)
+  function PendingSpells(state: GameState, cards: seq<CardBehavior>, index: nat): (nat, nat)
     requires index <= |cards|
     decreases |cards| - index
   {
@@ -177,7 +177,7 @@ module CardCatalog {
     function damage(): nat { 0 }
 
     // Check vector bounds and the presence of a Lotus in hand. It costs no mana.
-    function canBePlayed(state: State): bool
+    function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
       cardIndex() < |state.permanents| &&
@@ -185,13 +185,13 @@ module CardCatalog {
     }
 
     // Select Black Lotus for casting in the spell phase, independently of the sacrifice decision.
-    function shouldBePlayed(state: State): bool
+    function shouldBePlayed(state: GameState): bool
     {
       state.phase == SpellPhase
     }
 
     // Move one Black Lotus to the battlefield without producing mana yet.
-    method play(state: State) returns (next: State)
+    method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex())
@@ -204,7 +204,7 @@ module CardCatalog {
 
     // Preserve a Lotus until pending spells need all three extra mana or can use the extra mana to
     // deliver lethal damage.
-    function shouldActivate(state: State, cards: seq<CardBehavior>): bool
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
     {
       if state.life == 0 || CountAt(state.permanents, cardIndex()) == 0 then false else
         var (cost, damage) := PendingSpells(state, cards, 0);
@@ -213,7 +213,7 @@ module CardCatalog {
     }
 
     // If policy calls for it, sacrifice one Black Lotus permanent and add three mana.
-    function activate(state: State, cards: seq<CardBehavior>): (next: State)
+    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
       ensures next.turn == state.turn && next.phase == state.phase
       ensures next.hand == state.hand && |next.permanents| == |state.permanents|
       ensures next != state ==> ActionCount(next) < ActionCount(state)
@@ -222,7 +222,7 @@ module CardCatalog {
       if !shouldActivate(state, cards) then state else
         assert cardIndex() < |state.permanents|;
         var remaining := state.permanents[cardIndex()] - 1;
-        DeckKernel.SumCountsUpdate(state.permanents, 0, cardIndex(), remaining);
+        Decks.SumCountsUpdate(state.permanents, 0, cardIndex(), remaining);
         state.(permanents := state.permanents[cardIndex() := remaining],
                mana := state.mana + sacrificeMana())
     }

@@ -1,4 +1,4 @@
-module CombinatoricsKernel {
+module Combinatorics {
   // Define the number of permutations of n distinct cards, including one empty permutation.
   function Factorial(n: nat): (value: nat)
     ensures value > 0

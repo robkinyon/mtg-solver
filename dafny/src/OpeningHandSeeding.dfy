@@ -1,21 +1,21 @@
 include "DrawFrontier.dfy"
-include "OpeningWeights.dfy"
+include "OpeningHandWeights.dfy"
 include "OpeningTurn.dfy"
 
-module OpeningFrontierKernel {
-  import opened DeckKernel
-  import opened CombinatoricsKernel
-  import opened GoldfishTurnKernel
-  import opened OpeningTurnKernel
-  import opened DrawFrontierKernel
-  import opened OpeningWeightsKernel
+module OpeningHandSeeding {
+  import opened Decks
+  import opened Combinatorics
+  import opened TurnEngine
+  import opened OpeningTurn
+  import opened DrawFrontier
+  import opened OpeningHandWeights
 
   // Lift pointwise conservation across the hand and remaining deck to conservation of their sizes.
   lemma SumCountsPointwiseAdd(left: seq<nat>, right: seq<nat>, total: seq<nat>, index: nat)
     requires |left| == |right| == |total|
     requires index <= |left|
     requires forall i | 0 <= i < |left| :: left[i] + right[i] == total[i]
-    ensures DeckKernel.SumCounts(left, index) + DeckKernel.SumCounts(right, index) == DeckKernel.SumCounts(total, index)
+    ensures Decks.SumCounts(left, index) + Decks.SumCounts(right, index) == Decks.SumCounts(total, index)
     decreases |left| - index
   {
     if index < |left| {
@@ -42,7 +42,7 @@ module OpeningFrontierKernel {
     index <= |deck.counts| &&
     (forall i | 0 <= i < index :: handCounts[i] <= deck.counts[i]) &&
     (forall i | index <= i < |deck.counts| :: handCounts[i] == 0) &&
-    DeckKernel.SumCounts(handCounts, 0) + cardsLeft == drawCount
+    Decks.SumCounts(handCounts, 0) + cardsLeft == drawCount
   }
 
   // Enumerate weighted opening counts by card type and seed turn one when all slots are filled.
@@ -75,7 +75,7 @@ module OpeningFrontierKernel {
         var remaining, afterOpeningTurn := RunOpeningTurn(deck, hand, cards, life);
         assert forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i];
         SumCountsPointwiseAdd(remaining.counts, hand.counts, deck.counts, 0);
-        assert DeckSize(remaining) + DeckKernel.SumCounts(hand.counts, 0) == DeckSize(deck);
+        assert DeckSize(remaining) + Decks.SumCounts(hand.counts, 0) == DeckSize(deck);
         assert DeckSize(remaining) == remainingDeckCount;
         frontier.Add(DrawState(afterOpeningTurn, remaining.counts), weight);
         assert VectorWeight(deck.counts, index, cardsLeft) == 1;
@@ -128,15 +128,15 @@ module OpeningFrontierKernel {
     decreases |deck.counts| - index, 0, 0
   {
     var nextHandCounts := handCounts[index := count];
-    DeckKernel.SumCountsUpdate(handCounts, 0, index, count);
+    Decks.SumCountsUpdate(handCounts, 0, index, count);
     assert handCounts[index] == 0;
-    assert DeckKernel.SumCounts(nextHandCounts, 0) + (cardsLeft - count) == drawCount;
+    assert Decks.SumCounts(nextHandCounts, 0) + (cardsLeft - count) == drawCount;
     assert forall i | 0 <= i < index :: nextHandCounts[i] <= deck.counts[i];
     assert nextHandCounts[index] <= deck.counts[index];
     assert forall i | index + 1 <= i < |deck.counts| :: nextHandCounts[i] == 0;
     BinomialPositive(deck.counts[index], count);
-    DeckKernel.SumCountsDecompose(deck.counts, index);
-    assert deck.counts[index] <= DeckKernel.SumCounts(deck.counts, index);
+    Decks.SumCountsDecompose(deck.counts, index);
+    assert deck.counts[index] <= Decks.SumCounts(deck.counts, index);
     var population := deck.counts[index];
     assert population <= DeckSize(deck);
     BinomialTableAt(binomials, drawCount, population, count);

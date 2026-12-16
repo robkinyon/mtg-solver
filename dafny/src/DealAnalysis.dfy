@@ -1,19 +1,19 @@
-include "Outcome.dfy"
-include "Probability.dfy"
+include "DealOutcomes.dfy"
+include "ExactFractions.dfy"
 include "CardCatalog.dfy"
-include "OpeningFrontier.dfy"
+include "OpeningHandSeeding.dfy"
 
-module AggregationKernel {
-  import opened DeckKernel
-  import opened CombinatoricsKernel
-  import opened GoldfishTurnKernel
-  import opened OutcomeKernel
-  import opened ProbabilityKernel
-  import opened DrawFrontierKernel
-  import opened OpeningWeightsKernel
-  import opened OpeningFrontierKernel
+module DealAnalysis {
+  import opened Decks
+  import opened Combinatorics
+  import opened TurnEngine
+  import opened DealOutcomes
+  import opened ExactFractions
+  import opened DrawFrontier
+  import opened OpeningHandWeights
+  import opened OpeningHandSeeding
 
-  datatype AggregatedDistribution = AggregatedDistribution(
+  datatype OutcomeCounts = OutcomeCounts(
     turnCounts: seq<nat>,
     exhausted: nat,
     processed: nat
@@ -21,31 +21,31 @@ module AggregationKernel {
 
   // Each bucket's probability is its numerator divided by denominator.
   // The final bucket is the exhausted outcome.
-  datatype AggregatedProbabilities = AggregatedProbabilities(
+  datatype OutcomeProbabilities = OutcomeProbabilities(
     turnNumerators: seq<nat>,
     exhaustedNumerator: nat,
     denominator: PositiveNat
   )
 
   // Allocate zeroed outcome buckets indexed from turn zero through maxTurn, inclusive.
-  method EmptyAggregatedDistribution(maxTurn: nat)
-      returns (distribution: AggregatedDistribution)
+  method EmptyOutcomeCounts(maxTurn: nat)
+      returns (distribution: OutcomeCounts)
     ensures |distribution.turnCounts| == maxTurn + 1
     ensures distribution.exhausted == 0
     ensures distribution.processed == 0
     ensures IsNormalized(distribution)
   {
-    distribution := AggregatedDistribution(DeckKernel.ZeroCounts(maxTurn + 1), 0, 0);
-    DeckKernel.AllZeroSum(distribution.turnCounts, 0);
-    DeckKernel.SumCountsDecompose(distribution.turnCounts, |distribution.turnCounts|);
+    distribution := OutcomeCounts(Decks.ZeroCounts(maxTurn + 1), 0, 0);
+    Decks.AllZeroSum(distribution.turnCounts, 0);
+    Decks.SumCountsDecompose(distribution.turnCounts, |distribution.turnCounts|);
   }
 
   // Add the deal weight to one outcome bucket and the processed total.
-  method AddWeightedAggregatedOutcome(
-      distribution: AggregatedDistribution,
+  method AddWeightedOutcome(
+      distribution: OutcomeCounts,
       outcome: Outcome,
       weight: nat
-    ) returns (updated: AggregatedDistribution)
+    ) returns (updated: OutcomeCounts)
     requires outcome.Win? ==> outcome.turn < |distribution.turnCounts|
     requires IsNormalized(distribution)
     ensures |updated.turnCounts| == |distribution.turnCounts|
@@ -69,14 +69,14 @@ module AggregationKernel {
         exhausted := exhausted + weight;
     }
 
-    updated := AggregatedDistribution(counts, exhausted, distribution.processed + weight);
+    updated := OutcomeCounts(counts, exhausted, distribution.processed + weight);
   }
 
   // Advance through turn layers until no unfinished state remains.
   // The completed mass plus the mass of all completions of pending prefixes stays constant.
   method ResolveFrontiers(first: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>,
                           maximumTurn: nat)
-      returns (distribution: AggregatedDistribution)
+      returns (distribution: OutcomeCounts)
     requires first.Valid() && first.cardCount == |cards|
     requires first.remaining < |factorials| && FactorialTableIsExact(factorials)
     requires first.turn + first.remaining <= maximumTurn
@@ -87,7 +87,7 @@ module AggregationKernel {
     ensures distribution.processed == old(first.Total()) * Factorial(first.remaining)
   {
     ghost var expected := first.Total() * Factorial(first.remaining);
-    distribution := EmptyAggregatedDistribution(maximumTurn);
+    distribution := EmptyOutcomeCounts(maximumTurn);
     var current := first;
     while !current.keys.NoKeys?
       decreases if current.keys.NoKeys? then 0 else current.remaining + 1
@@ -101,10 +101,10 @@ module AggregationKernel {
     {
       var next, wins, exhausted := AdvanceFrontier(current, cards, factorials);
       if wins > 0 {
-        distribution := AddWeightedAggregatedOutcome(distribution, Win(current.turn), wins);
+        distribution := AddWeightedOutcome(distribution, Win(current.turn), wins);
       }
       if exhausted > 0 {
-        distribution := AddWeightedAggregatedOutcome(distribution, Exhausted, exhausted);
+        distribution := AddWeightedOutcome(distribution, Exhausted, exhausted);
       }
       current := next;
     }
@@ -112,10 +112,10 @@ module AggregationKernel {
   }
 
   // Check that win and exhaustion counts account for every processed deal.
-  predicate IsNormalized(distribution: AggregatedDistribution)
+  predicate IsNormalized(distribution: OutcomeCounts)
   {
     distribution.exhausted +
-      DeckKernel.SumPrefix(distribution.turnCounts, |distribution.turnCounts|) ==
+      Decks.SumPrefix(distribution.turnCounts, |distribution.turnCounts|) ==
         distribution.processed
   }
 
@@ -123,8 +123,8 @@ module AggregationKernel {
   lemma PrefixAfterAdd(counts: seq<nat>, turn: nat, amount: nat, length: nat)
     requires turn < |counts|
     requires length <= |counts|
-    ensures DeckKernel.SumPrefix(counts[turn := counts[turn] + amount], length) ==
-      DeckKernel.SumPrefix(counts, length) + (if turn < length then amount else 0)
+    ensures Decks.SumPrefix(counts[turn := counts[turn] + amount], length) ==
+      Decks.SumPrefix(counts, length) + (if turn < length then amount else 0)
     decreases length
   {
     if length > 0 {
@@ -141,11 +141,11 @@ module AggregationKernel {
   }
 
   // Compute the bucket sum explicitly and prove it equals the declared processed count.
-  method BucketsSumToProcessed(distribution: AggregatedDistribution)
+  method BucketsSumToProcessed(distribution: OutcomeCounts)
       returns (buckets: nat)
     requires IsNormalized(distribution)
     ensures buckets == distribution.exhausted +
-      DeckKernel.SumPrefix(distribution.turnCounts, |distribution.turnCounts|)
+      Decks.SumPrefix(distribution.turnCounts, |distribution.turnCounts|)
     ensures buckets == distribution.processed
   {
     buckets := distribution.exhausted;
@@ -155,7 +155,7 @@ module AggregationKernel {
       decreases |distribution.turnCounts| - turn
       invariant turn <= |distribution.turnCounts|
       invariant buckets == distribution.exhausted +
-        DeckKernel.SumPrefix(distribution.turnCounts, turn)
+        Decks.SumPrefix(distribution.turnCounts, turn)
     {
       buckets := buckets + distribution.turnCounts[turn];
       turn := turn + 1;
@@ -163,19 +163,19 @@ module AggregationKernel {
   }
 
   // Expose the counts as exact probabilities with a shared positive denominator.
-  method NormalizeAggregatedDistribution(distribution: AggregatedDistribution)
-      returns (probabilities: AggregatedProbabilities)
+  method NormalizeOutcomeCounts(distribution: OutcomeCounts)
+      returns (probabilities: OutcomeProbabilities)
     requires IsNormalized(distribution)
     requires distribution.processed > 0
     ensures probabilities.turnNumerators == distribution.turnCounts
     ensures probabilities.exhaustedNumerator == distribution.exhausted
     ensures probabilities.denominator == distribution.processed
     ensures probabilities.exhaustedNumerator +
-      DeckKernel.SumPrefix(probabilities.turnNumerators, |probabilities.turnNumerators|) ==
+      Decks.SumPrefix(probabilities.turnNumerators, |probabilities.turnNumerators|) ==
         probabilities.denominator
   {
     var denominator := ToPositive(distribution.processed);
-    probabilities := AggregatedProbabilities(
+    probabilities := OutcomeProbabilities(
       distribution.turnCounts,
       distribution.exhausted,
       denominator
@@ -184,7 +184,7 @@ module AggregationKernel {
 
   // Read a win bucket by turn index, with the index after the last win bucket denoting exhaustion.
   method ProbabilityForBucket(
-      probabilities: AggregatedProbabilities,
+      probabilities: OutcomeProbabilities,
       bucket: nat
     ) returns (probability: Fraction)
     requires bucket <= |probabilities.turnNumerators|
@@ -204,7 +204,7 @@ module AggregationKernel {
   // Seed one shared turn-one layer, then resolve it into exact win and exhaustion counts.
   method AnalyzeAllPossibleDeals(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<CardBehavior>)
-      returns (distribution: AggregatedDistribution)
+      returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     ensures IsNormalized(distribution)
@@ -219,7 +219,7 @@ module AggregationKernel {
     var remainingCount := DeckSize(deck) - drawCount;
     var factorials := BuildFactorialTable(remainingCount);
     var binomials := BuildBinomialTable(DeckSize(deck), drawCount);
-    var initialHand := DeckKernel.ZeroCounts(|deck.counts|);
+    var initialHand := Decks.ZeroCounts(|deck.counts|);
     AllZeroSum(initialHand, 0);
     var first := new Frontier(1, remainingCount, |cards|);
     AnalyzeHandTypes(deck, drawCount, life, cards, binomials, 0, drawCount, initialHand, 1, first);

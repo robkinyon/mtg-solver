@@ -1,19 +1,16 @@
-module DeckKernel {
+module Decks {
   // Cards are stable numeric indexes into the shared card catalog. Deck and
   // hand vectors use that same order, and can therefore grow with the catalog.
-  type Card = nat
+  type CardIndex = nat
 
   datatype Deck = Deck(counts: seq<nat>)
   datatype Hand = Hand(counts: seq<nat>)
 
-  // Return the catalog index represented by the card identifier.
-  function CardIndex(card: Card): nat { card }
-
   // Read the in-range count for a card in a catalog-ordered vector.
-  function Count(counts: seq<nat>, card: Card): nat
-    requires CardIndex(card) < |counts|
+  function Count(counts: seq<nat>, card: CardIndex): nat
+    requires card < |counts|
   {
-    counts[CardIndex(card)]
+    counts[card]
   }
 
   // Sum the suffix beginning at index, with zero at the end of the vector.
@@ -124,18 +121,18 @@ module DeckKernel {
 
   // Remove one copy of the requested card when present; report a miss and leave the deck unchanged
   // otherwise.
-  method DrawCard(deck: Deck, card: Card)
+  method DrawCard(deck: Deck, card: CardIndex)
       returns (remaining: Deck, drew: bool)
-    requires CardIndex(card) < |deck.counts|
+    requires card < |deck.counts|
     ensures |remaining.counts| == |deck.counts|
     ensures !drew ==> remaining == deck
     ensures drew <==> Count(deck.counts, card) > 0
     ensures drew ==> Count(remaining.counts, card) + 1 == Count(deck.counts, card)
     ensures drew ==> DeckSize(remaining) + 1 == DeckSize(deck)
-    ensures drew ==> forall i | 0 <= i < |deck.counts| && i != CardIndex(card) ::
+    ensures drew ==> forall i | 0 <= i < |deck.counts| && i != card ::
       remaining.counts[i] == deck.counts[i]
   {
-    var index := CardIndex(card);
+    var index := card;
     if deck.counts[index] == 0 {
       remaining := deck;
       drew := false;

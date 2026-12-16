@@ -1,9 +1,9 @@
-include "Deck.dfy"
+include "Decks.dfy"
 include "Combinatorics.dfy"
 
-module OpeningWeightsKernel {
-  import opened DeckKernel
-  import opened CombinatoricsKernel
+module OpeningHandWeights {
+  import opened Decks
+  import opened Combinatorics
 
   // Extend the binomial coefficient to impossible draws by giving them zero weight.
   ghost function ChooseOrZero(n: nat, k: nat): nat
@@ -216,7 +216,7 @@ module OpeningWeightsKernel {
     requires index < |counts|
     requires start <= end <= counts[index] + 1
     ensures VectorWeightRange(counts, index, draw, start, end) ==
-      VandermondeWeightRange(counts[index], DeckKernel.SumCounts(counts, index + 1), draw, start, end)
+      VandermondeWeightRange(counts[index], Decks.SumCounts(counts, index + 1), draw, start, end)
     decreases |counts| - index, 1, end - start
   {
     if start < end {
@@ -231,11 +231,11 @@ module OpeningWeightsKernel {
   lemma VectorWeightIsChoose(counts: seq<nat>, index: nat, draw: nat)
     requires index <= |counts|
     ensures VectorWeight(counts, index, draw) ==
-      ChooseOrZero(DeckKernel.SumCounts(counts, index), draw)
+      ChooseOrZero(Decks.SumCounts(counts, index), draw)
     decreases |counts| - index, 2, 0
   {
     if index == |counts| {
-      assert DeckKernel.SumCounts(counts, index) == 0;
+      assert Decks.SumCounts(counts, index) == 0;
       if draw == 0 {
         assert ChooseOrZero(0, 0) == 1;
       } else {
@@ -243,9 +243,9 @@ module OpeningWeightsKernel {
       }
     } else {
       VectorWeightRangeMatchesVandermonde(counts, index, draw, 0, counts[index] + 1);
-      assert DeckKernel.SumCounts(counts, index) ==
-        counts[index] + DeckKernel.SumCounts(counts, index + 1);
-      VandermondeWeightTotal(counts[index], DeckKernel.SumCounts(counts, index + 1), draw);
+      assert Decks.SumCounts(counts, index) ==
+        counts[index] + Decks.SumCounts(counts, index + 1);
+      VandermondeWeightTotal(counts[index], Decks.SumCounts(counts, index + 1), draw);
     }
   }
 }

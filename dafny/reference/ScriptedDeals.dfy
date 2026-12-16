@@ -1,20 +1,20 @@
-include "../src/Aggregation.dfy"
+include "../src/DealAnalysis.dfy"
 
-module ReferenceScriptedDeals {
-  import opened AggregationKernel
-  import opened DeckKernel
-  import opened GoldfishTurnKernel
-  import opened OpeningTurnKernel
-  import opened OutcomeKernel
+module ScriptedDeals {
+  import opened DealAnalysis
+  import opened Decks
+  import opened TurnEngine
+  import opened OpeningTurn
+  import opened DealOutcomes
 
   // Scripted input can end early or ask for a card that cannot be drawn.
-  datatype ScriptResult = Completed(outcome: Outcome) | ScriptEnded | UnavailableDraw(card: Card)
+  datatype ScriptResult = Completed(outcome: Outcome) | ScriptEnded | UnavailableDraw(card: CardIndex)
 
   // Use the same opening turn and draw transitions as the weighted solver.
   // A completed deal stops at lethal or library exhaustion.
   method RunDrawSequence(
-      deck: Deck, openingHand: Hand, sequence: seq<Card>, cards: seq<CardBehavior>, life: nat)
-    returns (result: ScriptResult, remaining: Deck, finalState: State)
+      deck: Deck, openingHand: Hand, sequence: seq<CardIndex>, cards: seq<CardBehavior>, life: nat)
+    returns (result: ScriptResult, remaining: Deck, finalState: GameState)
     requires |openingHand.counts| == |deck.counts| == |cards|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires forall i | 0 <= i < |deck.counts| :: openingHand.counts[i] <= deck.counts[i]
@@ -54,9 +54,9 @@ module ReferenceScriptedDeals {
   // outcome even when it finishes with a win past the last allocated bucket. Partial and invalid
   // scripts, as well as out-of-range wins, leave the histogram unchanged.
   method AggregateFixedSequence(
-      distribution: AggregatedDistribution, deck: Deck, openingHand: Hand,
-      sequence: seq<Card>, cards: seq<CardBehavior>, life: nat)
-    returns (updated: AggregatedDistribution, result: ScriptResult)
+      distribution: OutcomeCounts, deck: Deck, openingHand: Hand,
+      sequence: seq<CardIndex>, cards: seq<CardBehavior>, life: nat)
+    returns (updated: OutcomeCounts, result: ScriptResult)
     requires |openingHand.counts| == |deck.counts| == |cards|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires forall i | 0 <= i < |deck.counts| :: openingHand.counts[i] <= deck.counts[i]
@@ -68,7 +68,7 @@ module ReferenceScriptedDeals {
     var scripted, _, _ := RunDrawSequence(deck, openingHand, sequence, cards, life);
     result := scripted;
     if result.Completed? && (!result.outcome.Win? || result.outcome.turn < |distribution.turnCounts|) {
-      updated := AddWeightedAggregatedOutcome(distribution, result.outcome, 1);
+      updated := AddWeightedOutcome(distribution, result.outcome, 1);
     } else {
       updated := distribution;
     }

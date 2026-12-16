@@ -1,14 +1,15 @@
-include "../src/Aggregation.dfy"
-include "OpeningProbabilities.dfy"
+include "../src/DealAnalysis.dfy"
+include "OpeningHandProbabilities.dfy"
 include "ScriptedDeals.dfy"
 
 module VerificationExamples {
-  import opened AggregationKernel
-  import opened CombinatoricsKernel
-  import opened DeckKernel
-  import opened OutcomeKernel
-  import opened ProbabilityKernel
-  import opened ReferenceDeckEnumeration
+  import opened DealAnalysis
+  import opened Combinatorics
+  import opened Decks
+  import opened DealOutcomes
+  import opened ExactFractions
+  import opened OpeningHandProbabilities
+  import opened DeckEnumeration
 
   // Check that an oversized request draws the whole two-card deck.
   method TwoCardDeckTest()
@@ -53,8 +54,8 @@ module VerificationExamples {
     var firstTypeHand := Hand([1, 0]);
     var secondTypeHand := Hand([0, 1]);
 
-    var firstTypeWeight := OpeningHandFraction(deck, firstTypeHand, 1);
-    var secondTypeWeight := OpeningHandFraction(deck, secondTypeHand, 1);
+    var firstTypeWeight := OpeningHandProbability(deck, firstTypeHand, 1);
+    var secondTypeWeight := OpeningHandProbability(deck, secondTypeHand, 1);
     var sum := Add(firstTypeWeight, secondTypeWeight);
 
     assert firstTypeWeight.numerator == 1;
@@ -81,11 +82,11 @@ module VerificationExamples {
   }
 
   // Verify a small histogram with one win and one exhaustion, including exact bucket probabilities.
-  method AggregationTest()
+  method OutcomeCountsTest()
   {
-    var distribution := EmptyAggregatedDistribution(3);
-    distribution := AddWeightedAggregatedOutcome(distribution, Win(2), 1);
-    distribution := AddWeightedAggregatedOutcome(distribution, Exhausted, 1);
+    var distribution := EmptyOutcomeCounts(3);
+    distribution := AddWeightedOutcome(distribution, Win(2), 1);
+    distribution := AddWeightedOutcome(distribution, Exhausted, 1);
 
     var buckets := BucketsSumToProcessed(distribution);
     assert distribution.turnCounts[2] == 1;
@@ -93,7 +94,7 @@ module VerificationExamples {
     assert distribution.processed == 2;
     assert buckets == 2;
 
-    var probabilities := NormalizeAggregatedDistribution(distribution);
+    var probabilities := NormalizeOutcomeCounts(distribution);
     assert probabilities.denominator == 2;
     assert probabilities.turnNumerators[2] == 1;
     assert probabilities.exhaustedNumerator == 1;
@@ -118,14 +119,14 @@ module VerificationExamples {
     assert mixedDrawOrderMultiplicity == 1;
     assert typeADrawOrderMultiplicity == 2;
 
-    var distribution := EmptyAggregatedDistribution(DeckSize(deck) + 1);
-    distribution := AddWeightedAggregatedOutcome(
+    var distribution := EmptyOutcomeCounts(DeckSize(deck) + 1);
+    distribution := AddWeightedOutcome(
       distribution, Exhausted, openingTypeAMultiplicity * mixedDrawOrderMultiplicity
     );
-    distribution := AddWeightedAggregatedOutcome(
+    distribution := AddWeightedOutcome(
       distribution, Exhausted, openingTypeAMultiplicity * mixedDrawOrderMultiplicity
     );
-    distribution := AddWeightedAggregatedOutcome(
+    distribution := AddWeightedOutcome(
       distribution, Exhausted, openingTypeBMultiplicity * typeADrawOrderMultiplicity
     );
 
@@ -151,17 +152,17 @@ module VerificationExamples {
 
 module CardVerificationExamples {
   import opened CardCatalog
-  import opened GoldfishTurnKernel
-  import DeckKernel
+  import opened TurnEngine
+  import Decks
 
   // Check that the generic resolver preserves the turn and phase and cannot increase hand size or
   // opponent life.
   method CatalogResolverContractProof()
   {
     var cards := BuiltInCardCatalog();
-    var initial := State(
-      DeckKernel.ZeroCounts(|cards|),
-      DeckKernel.ZeroCounts(|cards|),
+    var initial := GameState(
+      Decks.ZeroCounts(|cards|),
+      Decks.ZeroCounts(|cards|),
       0,
       20,
       0,
@@ -180,7 +181,7 @@ module CardVerificationExamples {
   method MoxRubyBehaviorProof()
   {
     var mox: MoxRuby := new MoxRuby();
-    var state := State([0, 0, 1], [0, 0, 0], 0, 20, 1, 0, SpellPhase);
+    var state := GameState([0, 0, 1], [0, 0, 0], 0, 20, 1, 0, SpellPhase);
 
     assert mox.cardType() == "Artifact";
     assert mox.castingCost() == 0;
@@ -209,9 +210,9 @@ module CardVerificationExamples {
   method CurrentPhaseResolverContractProof()
   {
     var cards := BuiltInCardCatalog();
-    var state := State(
-      DeckKernel.ZeroCounts(|cards|),
-      DeckKernel.ZeroCounts(|cards|),
+    var state := GameState(
+      Decks.ZeroCounts(|cards|),
+      Decks.ZeroCounts(|cards|),
       0,
       20,
       1,

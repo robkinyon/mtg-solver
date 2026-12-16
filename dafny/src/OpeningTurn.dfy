@@ -1,14 +1,14 @@
-include "Deck.dfy"
-include "GoldfishTurn.dfy"
+include "Decks.dfy"
+include "TurnEngine.dfy"
 
-module OpeningTurnKernel {
-  import opened DeckKernel
-  import opened GoldfishTurnKernel
+module OpeningTurn {
+  import opened Decks
+  import opened TurnEngine
 
   // Remove the opening hand from the deck, then resolve turn one without a normal draw. Start with
   // empty permanents and no mana.
   method RunOpeningTurn(deck: Deck, hand: Hand, cards: seq<CardBehavior>, life: nat)
-      returns (remaining: Deck, afterTurn: State)
+      returns (remaining: Deck, afterTurn: GameState)
     requires |hand.counts| == |deck.counts|
     requires |cards| == |deck.counts|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
@@ -22,7 +22,7 @@ module OpeningTurnKernel {
     ensures |afterTurn.permanents| == |hand.counts|
   {
     remaining := RemoveOpeningHand(deck, hand);
-    var initial := State(
+    var initial := GameState(
       hand.counts,
       ZeroCounts(|cards|),
       0,

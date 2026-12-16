@@ -1,14 +1,14 @@
-pub mod NativeFrontierWeights {
+pub mod NativeMap {
     use dafny_runtime::Object;
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::hash::Hash;
 
-    pub struct WeightStore<K, V> {
+    pub struct MutableMap<K, V> {
         entries: RefCell<HashMap<K, V>>,
     }
 
-    impl<K: Clone + Eq + Hash, V: Clone> WeightStore<K, V> {
+    impl<K: Clone + Eq + Hash, V: Clone> MutableMap<K, V> {
         /// Allocate one empty interior-mutable table using the object representation expected by
         /// generated Dafny code.
         pub fn _allocate_object() -> Object<Self> {
@@ -33,11 +33,11 @@ pub mod NativeFrontierWeights {
 
     #[cfg(test)]
     mod tests {
-        use super::WeightStore;
+        use super::MutableMap;
 
         #[test]
         fn distinguishes_missing_entries_from_stored_fallback_values() {
-            let store = WeightStore::_allocate_object();
+            let store = MutableMap::_allocate_object();
             let store = store.as_ref();
             assert_eq!(store.Get(&"state", &0), (false, 0));
             store.Put(&"state", &0);
@@ -46,8 +46,8 @@ pub mod NativeFrontierWeights {
 
         #[test]
         fn replaces_only_the_matching_key_and_keeps_instances_isolated() {
-            let first = WeightStore::_allocate_object();
-            let second = WeightStore::_allocate_object();
+            let first = MutableMap::_allocate_object();
+            let second = MutableMap::_allocate_object();
             first.as_ref().Put(&vec![1, 2], &10);
             first.as_ref().Put(&vec![2, 1], &20);
             first.as_ref().Put(&vec![1, 2], &30);
