@@ -1,0 +1,264 @@
+# Dafny solver design
+
+The Dafny solver computes the exact distribution of turns on which a given
+deck wins against a passive opponent. It analyzes a fixed deck under one
+deterministic play policy. It counts every physical deal compatible with the
+opening-hand and draw rules, then groups deals by outcome.
+
+## Inputs and outputs
+
+Run the solver from the repository root with named card counts.
+
+```sh
+./dafny/run.sh --mountain 12 --mox-ruby 8 --lightning-bolt 20
+```
+
+The CLI derives flag names and their positions from the built-in catalog.
+Counts can appear in any order and omitted cards default to zero. The CLI
+rejects unknown or repeated flags, missing or invalid counts, and a total that
+overflows a Rust `usize`. It requests an opening hand of up to seven cards and
+starts the opponent at 20 life. Dafny callers can supply a different requested
+opening size and initial life to `AnalyzeAllPossibleDeals`.
+
+The CLI prints the deck, opening size, number of complete deals, win
+probability for each possible turn, and the probability of exhaustion. Counts
+and probability numerators and denominators remain exact. The CLI rounds each
+percentage independently to the nearest hundredth of a percentage point,
+rounding ties up. Displayed percentages can therefore sum to slightly more or
+less than 100%.
+
+The simulator has two phases, a single mana pool, and no opponent actions.
+The result distribution describes one deck evaluated under the policy
+implemented in the card catalog and turn engine. The policy selects one play
+per decision.
+
+## Execution flow
+
+```mermaid
+flowchart TD
+    A["run.sh and Rust CLI"] --> B["Load catalog and parse card counts"]
+    B --> C["AnalyzeAllPossibleDeals"]
+    C --> D["Build binomial and factorial tables"]
+    D --> E["Enumerate and weight opening hand vectors"]
+    E --> F["Resolve turn 1 and seed the first frontier"]
+    F --> M{"Any unprocessed states in this frontier?"}
+    M -->|"Yes"| G{"Take the next weighted state and classify it"}
+    G -->|"Opponent life is zero"| H["Add prefix weight × remaining factorial to wins"]
+    G -->|"Alive, no draws left"| I["Add prefix weight to exhaustion"]
+    G -->|"Alive, draws available"| J["Branch over card types still in the deck"]
+    J --> K["Draw a card and resolve the next turn"]
+    K --> L["Multiply by remaining copies and merge into next frontier"]
+    H --> M
+    I --> M
+    L --> M
+    M -->|"No"| N{"Next frontier is empty?"}
+    N -->|"No"| Q["Advance to the next frontier"]
+    Q --> M
+    N -->|"Yes"| O["Normalize exact outcome counts"]
+    O --> P["Round and print percentages"]
+```
+
+Each traversal pass processes an entire frontier. The win and exhaustion
+branches in the diagram are mutually exclusive for a particular state, but a
+frontier can contain all three kinds of state.
+
+## Source map
+
+| Source | Responsibility |
+|---|---|
+| [Deck.dfy](src/Deck.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
+| [GoldfishTurn.dfy](src/GoldfishTurn.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
+| [CardCatalog.dfy](src/CardCatalog.dfy) | Built-in card implementations and their stable catalog order. |
+| [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
+| [Outcome.dfy](src/Outcome.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
+| [Combinatorics.dfy](src/Combinatorics.dfy) | Factorial and binomial specifications, proved exact lookup tables, and supporting lemmas. |
+| [OpeningWeights.dfy](src/OpeningWeights.dfy) and [OpeningFrontier.dfy](src/OpeningFrontier.dfy) | Opening-hand weight specifications and proofs, and weighted opening enumeration that seeds the initial frontier. |
+| [DrawFrontier.dfy](src/DrawFrontier.dfy) | Draw keys, pending states, and verified advancement of a turn layer. |
+| [Probability.dfy](src/Probability.dfy) | Exact fractions with positive denominators and the probability of a given opening hand of the required size. |
+| [Aggregation.dfy](src/Aggregation.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
+| [FrontierWeights.dfy](src/FrontierWeights.dfy) and [frontier_weights.rs](src/frontier_weights.rs) | Native finite-map contract and the Rust hash map that backs frontier storage. |
+| [reference/](reference/) | Verification examples, explicit enumeration, opening probabilities, and scripted deals. |
+| [cli/src/main.rs](cli/src/main.rs) and [run.sh](run.sh) | CLI input and output, verification, translation, and build orchestration. |
+
+`Aggregation.dfy` is the translation entry point. It includes the catalog to
+make the catalog available to the generated Rust library. The simulation
+kernels operate on a catalog passed by the caller, so the turn engine does not
+depend on a specific set of cards. The standalone Rust solver in the
+repository's `rust/` directory is a separate implementation.
+
+The [scripted reference API](reference/ScriptedDeals.dfy) accepts a selected
+opening hand and a sequence of card types. It uses the same opening and turn
+transitions as production. It distinguishes an unavailable draw or the end
+of a short script from a completed outcome, and returns the remaining deck
+and game state. A surviving deal counts as exhausted when its library is empty.
+
+## Model and turn engine
+
+A card ID is a natural number equal to its position in the catalog. A deck,
+hand, or collection of permanents uses a vector of counts in that same order.
+The aggregate API requires the deck vector and catalog to have equal lengths
+and requires each card's reported index to match its position. During a solve,
+the state carries hand and permanent vectors, current mana, remaining opponent
+life, the turn number, the number of lands played this turn, and the current
+phase. The remaining library is maintained separately from that state.
+
+For turn 1, `RunOpeningTurn` removes the opening hand, creates a state with no
+permanents and zero mana, and starts the normal phase transitions. No
+additional card is drawn on turn 1. On later turns, a draw removes one copy
+from the library and adds it to the player's hand before running the turn.
+
+At the start of a turn, `BeginTurn` increments the turn number, resets the
+land counter, and computes mana from recurring production by permanents.
+During the land phase a land is eligible only if no land has been played that
+turn. The resolver consumes that allowance for any successful land play.
+The spell phase admits the other card types. In either phase, the
+resolver scans the catalog in order and takes the first eligible play whose
+`canBePlayed` and `shouldBePlayed` functions both succeed. When the spell phase
+has no such play, it tries activations in catalog order. Each successful play
+or activation restarts the scan on the updated state.
+
+The phase resolver proves progress via
+`2 * sum(hand counts) + sum(permanent counts)`. Each successful action
+decreases this measure. For example, putting a permanent into play consumes a
+hand card, while sacrificing an artifact removes a permanent. Card hooks must
+preserve vector widths, turn, and phase, and plays and activations cannot
+increase the opponent's life.
+
+| Built-in card | Policy and effect |
+|---|---|
+| Mountain | Plays in the land phase and provides one mana immediately and one each subsequent turn. |
+| Lightning Bolt | Casts in the spell phase when at least one mana is available, spends one mana, and deals three damage, with life clamped at zero. |
+| Mox Ruby | Casts for zero mana in the spell phase and produces one mana immediately and one each subsequent turn. |
+| Black Lotus | Casts for zero mana and remains in play until sacrificed. It produces three mana upon sacrifice and has no recurring production. The resolver tries spells before activating it. Its heuristic sacrifices when all three mana can be spent on pending spells or the additional mana can pay for the pending spells and their damage is lethal. |
+
+## Exact deal counting
+
+Let `d[i]` be the number of physical copies at card index `i`, let
+`N = sum(d)`, and let `h = min(requested opening size, N)`. A complete deal
+consists of an unordered subset of `h` distinguishable physical cards and
+an ordered list of the remaining physical cards. This makes the common
+denominator `choose(N, h) * (N - h)!`. The empty deck still has one complete
+deal since `choose(0, 0) = 0! = 1`.
+
+The solver enumerates count vectors `a` such that each `a[i] <= d[i]` and
+`sum(a) = h`. The number of physical opening subsets represented by `a` is
+the product of `choose(d[i], a[i])` across the catalog. The sum of these
+weights is `choose(N, h)`, proved in Dafny using a vector generalization of
+Vandermonde's identity. Executable counting reads from exact precomputed
+tables. The recursive factorial and binomial definitions specify those
+tables.
+
+Each vector is simulated through turn 1 and added to a shared frontier.
+A frontier key contains the full game state **and** the remaining card count
+vector. The value is the number of physical deal prefixes reaching that key.
+Equal keys have the same continuations under the deterministic policy, so
+adding their weights preserves every continuation's multiplicity.
+
+The solver classifies each entry with prefix weight `w` and `r` cards still
+in the library.
+
+- If the opponent has zero life, add `w * r!` to the win count for this
+  turn. Every order of the undrawn cards yields the same already decided win.
+- Otherwise, if the library is empty, add `w` to exhaustion.
+- Otherwise, for each card type with `c > 0` copies still in the library,
+  simulate drawing that type and resolving the next turn. Add `w * c` to the
+  resulting key in the next frontier.
+
+The transition preserves completion mass because the copy counts sum to
+`r`, and `r * (r - 1)! = r!` for a nonempty library. The solver accumulates
+completed mass in the outcome buckets and moves unfinished mass to the next
+frontier. This weighting allows the solver to stop playing a won deal without
+losing the weight of its undrawn suffix.
+
+For example, with two Mountains, one Lightning Bolt, a one-card opening hand,
+and three opposing life, there are `choose(3, 1) * 2! = 6` deals. Opening one
+of the two Mountains has weight 2. Following that opening with Bolt wins on
+turn 2 and contributes two deals. Following it with the other Mountain
+delays Bolt until turn 3 and contributes two deals. Opening Bolt and then
+drawing a Mountain gives two more turn-2 wins. The final counts are 4, 2,
+and 0 for turn 2, turn 3, and exhaustion, respectively.
+
+The implementation stores a dense sequence of win counts indexed by turn and
+a separate exhaustion count. Turn numbering starts at 1. Probability lookup
+selects the exhaustion bucket by using the length of the win-count sequence
+as the bucket index. The CLI prints only turn buckets through
+`1 + (N - h)`, the latest possible played turn.
+
+## Frontier storage and verification
+
+A frontier stores the turn, number of remaining cards, vector width, unique
+pending keys, and their positive weights. `Add` updates the map and records a
+key on its first insertion. `Take` advances the linked list of pending keys,
+which avoids recursively dropping a large key chain in the Rust translation.
+Consumed keys can remain in the native map until the frontier is dropped.
+Only pending keys contribute to the frontier's ghost total. The traversal
+builds the next draw layer and advances to it after the current layer is
+consumed, leaving no per-state suffix histograms.
+
+The size of each draw layer depends on the number of distinct reachable
+states. Runtime work grows with the number of those states and the number of
+card types checked per transition, rather than directly with the number of
+physical deals. Deal weights and their products still grow in bit width with
+deck size. The binomial table stores rows through `N` and columns through
+`h`, and the factorial table stores the factorials through `N - h`.
+
+The Dafny proof checks the relationship between the pending keys and the
+stored weights, consistency of turn and remaining counts within a layer,
+the weight added by each draw branch, conservation of factorial-weighted
+completion mass, and agreement between the bucket sum and the total number
+of physical deals. Card and turn contracts verify state-shape, indexing, and
+progress obligations. Opaque ghost predicates and helper lemmas expose specific
+proof facts where needed, which keeps the verifier from having to unfold the
+whole frontier model for every arithmetic obligation.
+
+The native Rust map is a trusted boundary. `FrontierWeights.dfy` declares a ghost
+map and specifies construction, lookup, and insertion. Dafny assumes these
+contracts for the external methods. Rust implements them using a
+`RefCell<HashMap<K, V>>` and generated structural equality and hashing for the
+keys. Dafny implements card logic, computes weights, and selects paths to
+merge. The verifier reasons about the Dafny implementation under the map
+contracts. The executable also relies on the behavior of the native Rust
+adapter, compiler translation, and CLI presentation code. Exact per-bucket
+comparisons supplement the proof of total mass by checking outcome
+classification when the traversal changes.
+
+## Build and verification workflow
+
+`./dafny/run.sh verify` checks the production and reference modules with Dafny
+and Z3. `./dafny/run.sh translate` generates Rust for the production aggregation
+entry point and places it under `dafny/build/Aggregation-rust/` alongside the
+native map source and the Dafny runtime.
+`./dafny/run.sh build` also builds the Rust CLI, using the translated library
+and runtime via the manifest's local paths. `./dafny/run.sh all` verifies,
+translates, and builds. `Z3_SOLVER_PATH` can specify the Z3 executable when the
+script's fallback search under the Dafny VS Code extensions is unsuitable.
+
+The script fingerprints the Dafny and Z3 versions, translation options, and
+contents of the production Dafny and native Rust sources. It reuses a translation only
+when its fingerprint matches and its expected output files exist. Generated
+files belong under the ignored `dafny/build/` directory. Make edits in
+`src/` or `cli/` and regenerate as needed.
+
+## Extending the solver
+
+For a card whose effects fit the existing model, implement `CardBehavior` in
+[CardCatalog.dfy](src/CardCatalog.dfy) and append it to `BuiltInCardCatalog`.
+Use the new catalog position as its index and a unique `cliOption()` name.
+The CLI uses that name automatically. Implement the card's legality and
+policy predicates separately, as well as the play and draw transitions.
+Cards without an activation return their input state from `activate`.
+Check the action progress, state-shape, and numeric bounds in the trait
+contracts. Run verification and exercise the card in a small deck where the
+expected outcomes can be counted by hand.
+
+For a rule or effect that requires new state, update the shared state and
+turn contracts before introducing the new behavior. Any state that can change
+future play or draws must be represented in the frontier key or be fixed for
+the entire solve. Changes that allow multiple draws in a turn, put cards back
+into the library, or change the opening-hand model also require reviewing the
+layer invariant and exact weighting model. A policy that explores multiple
+legal choices per deal needs a different interpretation from the current
+deterministic distribution.
+
+See [Maintainability review](MAINTAINABILITY.md) for proposed cleanup,
+constraint review, and module organization.

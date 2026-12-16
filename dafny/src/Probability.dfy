@@ -9,20 +9,25 @@ module ProbabilityKernel {
 
   datatype Fraction = Fraction(numerator: nat, denominator: PositiveNat)
 
+  // Construct a positive denominator from a natural number known to be nonzero.
   function ToPositive(value: nat): PositiveNat
     requires value > 0
   {
     value
   }
 
+  // Count the physical choices that realize the hand coordinates from index onward.
   function HandWays(deck: Deck, hand: Hand, index: nat): nat
     requires |deck.counts| == |hand.counts|
     requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
     requires index <= |deck.counts|
+    decreases |deck.counts| - index
   {
-    DeckHandWeight(deck.counts, hand.counts, index)
+    if index == |deck.counts| then 1 else
+      Binomial(deck.counts[index], hand.counts[index]) * HandWays(deck, hand, index + 1)
   }
 
+  // Multiply two exact fractions, leaving numerator and denominator unreduced.
   method Multiply(left: Fraction, right: Fraction)
       returns (product: Fraction)
     ensures product.numerator == left.numerator * right.numerator
@@ -34,6 +39,7 @@ module ProbabilityKernel {
     );
   }
 
+  // Add two exact fractions over the product of their denominators without reducing.
   method Add(left: Fraction, right: Fraction)
       returns (sum: Fraction)
     ensures sum.numerator ==
@@ -46,40 +52,25 @@ module ProbabilityKernel {
     );
   }
 
+  // Weight a supplied composition against the total number of clamped opening subsets. The caller
+  // supplies a composition of the requested draw size.
   method OpeningHandFraction(deck: Deck, hand: Hand, requested: nat)
       returns (weight: Fraction)
     requires |hand.counts| == |deck.counts|
     requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
+    requires SumCounts(hand.counts, 0) == OpeningDraw(deck, requested)
     ensures weight.numerator == HandWays(deck, hand, 0)
     ensures weight.denominator == Binomial(DeckSize(deck), OpeningDraw(deck, requested))
   {
     var size := DeckSize(deck);
     var drawCount := OpeningDraw(deck, requested);
 
-    assert drawCount <= size;
     var denominatorValue := Binomial(size, drawCount);
     BinomialPositive(size, drawCount);
     weight := Fraction(HandWays(deck, hand, 0), ToPositive(denominatorValue));
   }
 
-  method OpeningHandWeights(deck: Deck, requested: nat)
-      returns (weights: seq<Fraction>)
-  {
-    var hands := StartingHands(deck, requested);
-    weights := [];
-
-    var index: nat := 0;
-    while index < |hands|
-      decreases |hands| - index
-      invariant index <= |hands|
-      invariant |weights| == index
-    {
-      var weight := OpeningHandFraction(deck, hands[index], requested);
-      weights := weights + [weight];
-      index := index + 1;
-    }
-  }
-
+  // Fold exact addition over a sequence of fractions, with zero over one as the identity.
   method SumFractions(fractions: seq<Fraction>)
       returns (sum: Fraction)
   {
@@ -95,35 +86,5 @@ module ProbabilityKernel {
     }
   }
 
-  method OpeningHandNormalizationTest()
-  {
-    var deck := Deck([1, 1]);
-    var firstTypeHand := Hand([1, 0]);
-    var secondTypeHand := Hand([0, 1]);
 
-    var firstTypeWeight := OpeningHandFraction(deck, firstTypeHand, 1);
-    var secondTypeWeight := OpeningHandFraction(deck, secondTypeHand, 1);
-    var sum := Add(firstTypeWeight, secondTypeWeight);
-
-    assert firstTypeWeight.numerator == 1;
-    assert firstTypeWeight.denominator == 2;
-    assert secondTypeWeight.numerator == 1;
-    assert secondTypeWeight.denominator == 2;
-    assert sum.numerator == 4;
-    assert sum.denominator == 4;
-  }
-
-  method FractionTest()
-  {
-    var half := Fraction(1, ToPositive(2));
-    var quarter := Fraction(1, ToPositive(4));
-
-    var sum := Add(half, quarter);
-    assert sum.numerator == 6;
-    assert sum.denominator == 8;
-
-    var product := Multiply(half, quarter);
-    assert product.numerator == 1;
-    assert product.denominator == 8;
-  }
 }

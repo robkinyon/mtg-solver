@@ -16,105 +16,78 @@ module GoldfishTurnKernel {
     phase: PlayPhase
   )
 
+  // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
   {
     if index < |counts| then counts[index] else 0
   }
 
+  // Count physical cards across the supplied hand or permanent vector.
   function SumCounts(counts: seq<nat>): nat
-    decreases |counts|
   {
-    if |counts| == 0 then 0 else counts[0] + SumCounts(counts[1..])
+    DeckKernel.SumCounts(counts, 0)
   }
 
-  lemma SumCountsZeroEntries(counts: seq<nat>)
-    requires SumCounts(counts) == 0
-    ensures forall i | 0 <= i < |counts| :: counts[i] == 0
-    decreases |counts|
+  // Consume one card from the hand without making any card-specific changes.
+  function RemoveFromHand(state: State, index: nat): (next: State)
+    requires index < |state.hand| && state.hand[index] > 0
+    ensures next == state.(hand := state.hand[index := state.hand[index] - 1])
+    ensures SumCounts(next.hand) + 1 == SumCounts(state.hand)
   {
-    if |counts| > 0 {
-      assert counts[0] == 0;
-      assert SumCounts(counts[1..]) == 0;
-      SumCountsZeroEntries(counts[1..]);
-      forall i | 0 <= i < |counts|
-        ensures counts[i] == 0
-      {
-        if i == 0 {
-          assert counts[i] == 0;
-        } else {
-          assert counts[i] == counts[1..][i - 1];
-          assert counts[i] == 0;
-        }
-      }
-    }
+    DeckKernel.SumCountsUpdate(state.hand, 0, index, state.hand[index] - 1);
+    state.(hand := state.hand[index := state.hand[index] - 1])
   }
 
-  lemma SumCountsAtZeroIndex(counts: seq<nat>, index: nat)
-    requires SumCounts(counts) == 0
-    requires index < |counts|
-    ensures counts[index] == 0
+  // Move one card from the hand to permanents, leaving its effects to the card policy.
+  function MoveToPermanents(state: State, index: nat): (next: State)
+    requires index < |state.hand| && state.hand[index] > 0
+    requires index < |state.permanents|
+    ensures next == state.(hand := state.hand[index := state.hand[index] - 1],
+                           permanents := state.permanents[index := state.permanents[index] + 1])
+    ensures SumCounts(next.hand) + 1 == SumCounts(state.hand)
+    ensures SumCounts(next.permanents) == SumCounts(state.permanents) + 1
   {
-    SumCountsZeroEntries(counts);
-    assert counts[index] == 0;
+    var after := RemoveFromHand(state, index);
+    DeckKernel.SumCountsUpdate(state.permanents, 0, index, state.permanents[index] + 1);
+    after.(permanents := state.permanents[index := state.permanents[index] + 1])
   }
 
-  lemma SumCountsAfterUpdate(counts: seq<nat>, index: nat, value: nat)
-    requires index < |counts|
-    ensures SumCounts(counts[index := value]) + counts[index] ==
-      SumCounts(counts) + value
-    decreases |counts|
-  {
-    if index == 0 {
-      assert counts[index := value] == [value] + counts[1..];
-      assert SumCounts(counts) == counts[0] + SumCounts(counts[1..]);
-      assert SumCounts(counts[index := value]) == value + SumCounts(counts[1..]);
-    } else {
-      SumCountsAfterUpdate(counts[1..], index - 1, value);
-      assert counts[index := value] == [counts[0]] + counts[1..][index - 1 := value];
-      assert SumCounts(counts) == counts[0] + SumCounts(counts[1..]);
-      assert SumCounts(counts[index := value]) ==
-        counts[0] + SumCounts(counts[1..][index - 1 := value]);
-    }
-  }
-
-  function ZeroCounts(length: nat): seq<nat>
-    decreases length
-    ensures |ZeroCounts(length)| == length
-  {
-    if length == 0 then [] else [0] + ZeroCounts(length - 1)
-  }
-
-  lemma ZeroCountsLength(length: nat)
-    ensures |ZeroCounts(length)| == length
-    decreases length
-  {
-    if length > 0 { ZeroCountsLength(length - 1); }
-  }
-
+  // Rank states for action-loop termination. A hand card counts twice so moving it to permanents
+  // strictly decreases the rank.
   function ActionCount(state: State): nat {
     2 * SumCounts(state.hand) + SumCounts(state.permanents)
   }
 
   trait {:termination false} CardBehavior {
+    // Return the classification used to choose the phase that may play this card.
     function cardType(): CardType
+    // Return the stable catalog position used by the deck, hand, and permanent vectors.
     function cardIndex(): nat
+    // Return the flag name without its leading double hyphen.
     function cliOption(): string
+    // Report the modeled mana cost of playing one copy.
     function castingCost(): nat
+    // Report the amount of mana produced each turn by one existing permanent of this type.
     function recurringMana(): nat
+    // Report modeled direct damage per cast for effects that estimate pending damage.
     function damage(): nat
 
+    // Return the state after an applicable ability, or the unchanged state to decline activation.
     function activate(state: State, cards: seq<CardBehavior>): (next: State)
       ensures next.turn == state.turn && next.phase == state.phase
       ensures next.hand == state.hand && |next.permanents| == |state.permanents|
       ensures next != state ==> ActionCount(next) < ActionCount(state)
       ensures next.life <= state.life
 
+    // Check the card’s prerequisites for play, including an available copy in hand.
     function canBePlayed(state: State): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
+    // Express the deterministic solver policy for selecting this card when it can be played.
     function shouldBePlayed(state: State): bool
 
+    // Apply the selected card’s state transition and decrease the size of the hand.
     method play(state: State) returns (next: State)
-      requires cardIndex() < |state.hand| && cardIndex() < |state.permanents|
+      requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
       ensures next.turn == state.turn
       ensures next.phase == state.phase
@@ -123,22 +96,28 @@ module GoldfishTurnKernel {
       ensures ActionCount(next) < ActionCount(state)
       ensures next.life <= state.life
 
+    // Place a drawn copy in hand without changing the other state fields. Behavior types may
+    // override this method under the same contract.
     method addToHand(state: State) returns (next: State)
       requires cardIndex() < |state.hand|
       ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures next.permanents == state.permanents
-      ensures next.mana == state.mana && next.life == state.life && next.turn == state.turn
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
-      ensures next.phase == state.phase
+      ensures |next.hand| == |state.hand|
+      ensures next == state.(hand := next.hand)
+    {
+      var index := cardIndex();
+      DeckKernel.SumCountsUpdate(state.hand, 0, index, state.hand[index] + 1);
+      next := state.(hand := state.hand[index := state.hand[index] + 1]);
+    }
   }
 
+  // Apply the shared phase rule and the one-land-per-turn limit.
   function InPlayPhase(card: CardBehavior, state: State): bool
   {
     (card.cardType() == "Land" && state.phase == LandPhase && state.landPlaysThisTurn < 1) ||
     (card.cardType() != "Land" && state.phase == SpellPhase)
   }
 
+  // Search the remaining catalog for a card that is legal in this phase and selected by policy.
   function HasPlayable(cards: seq<CardBehavior>, index: nat, state: State): bool
     requires index <= |cards|
     decreases |cards| - index
@@ -148,26 +127,23 @@ module GoldfishTurnKernel {
         cards[index].shouldBePlayed(state)) || HasPlayable(cards, index + 1, state)
   }
 
+  // Prove that no catalog entry can be played when every hand count is zero.
   lemma NoPlayableWithEmptyHand(cards: seq<CardBehavior>, index: nat, state: State)
     requires index <= |cards|
     requires SumCounts(state.hand) == 0
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
     ensures !HasPlayable(cards, index, state)
     decreases |cards| - index
   {
     if index < |cards| {
       var card := cards[index];
-      SumCountsAtZeroIndex(state.hand, card.cardIndex());
+      DeckKernel.ZeroSumEntries(state.hand, 0);
       assert CountAt(state.hand, card.cardIndex()) == 0;
-      if card.canBePlayed(state) {
-        assert CountAt(state.hand, card.cardIndex()) > 0;
-        assert false;
-      }
+      assert !card.canBePlayed(state);
       NoPlayableWithEmptyHand(cards, index + 1, state);
-      assert !HasPlayable(cards, index, state);
     }
   }
 
+  // Sum the per-copy recurring mana from permanents for the remaining catalog entries.
   function RecurringMana(state: State, cards: seq<CardBehavior>, index: nat): nat
     requires index <= |cards|
     decreases |cards| - index
@@ -177,6 +153,7 @@ module GoldfishTurnKernel {
         + RecurringMana(state, cards, index + 1)
   }
 
+  // Search the remaining catalog for an ability that would change the state.
   function HasActivation(cards: seq<CardBehavior>, index: nat, state: State): bool
     requires index <= |cards|
     decreases |cards| - index
@@ -185,6 +162,8 @@ module GoldfishTurnKernel {
       cards[index].activate(state, cards) != state || HasActivation(cards, index + 1, state)
   }
 
+  // Resolve the first eligible action in catalog order until no action remains. Prefer cards in
+  // hand to activated abilities, which are considered in the spell phase.
   method ResolveCardBehaviors(state: State, cards: seq<CardBehavior>)
       returns (next: State)
     requires |state.hand| == |state.permanents|
@@ -193,6 +172,7 @@ module GoldfishTurnKernel {
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
     ensures next.life <= state.life
+    ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
     ensures (!HasPlayable(cards, 0, state) &&
       (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
   {
@@ -204,6 +184,7 @@ module GoldfishTurnKernel {
       invariant |current.hand| == |state.hand| && |current.permanents| == |state.permanents|
       invariant SumCounts(current.hand) <= SumCounts(state.hand)
       invariant current.life <= state.life
+      invariant state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> current.landPlaysThisTurn <= 1
       invariant (!HasPlayable(cards, 0, state) &&
         (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> current == state
     {
@@ -218,14 +199,20 @@ module GoldfishTurnKernel {
         invariant |current.hand| == |state.hand| && |current.permanents| == |state.permanents|
         invariant SumCounts(current.hand) <= SumCounts(state.hand)
         invariant current.life <= state.life
+        invariant state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> current.landPlaysThisTurn <= 1
         invariant acted ==> ActionCount(current) < startCount
         invariant !acted ==> ActionCount(current) == startCount
         invariant acted || (if playFromHand then HasPlayable(cards, index, current)
                             else HasActivation(cards, index, current))
       {
         var card := cards[index];
+        // The engine owns the land allowance. Preserve it across nonland actions.
+        var landPlays := current.landPlaysThisTurn;
         if playFromHand {
           if InPlayPhase(card, current) && card.canBePlayed(current) && card.shouldBePlayed(current) {
+            if card.cardType() == "Land" {
+              landPlays := landPlays + 1;
+            }
             current := card.play(current);
             acted := true;
           }
@@ -236,6 +223,9 @@ module GoldfishTurnKernel {
             acted := true;
           }
         }
+        if acted && current.landPlaysThisTurn != landPlays {
+          current := current.(landPlaysThisTurn := landPlays);
+        }
         index := index + 1;
       }
       assert acted;
@@ -243,20 +233,20 @@ module GoldfishTurnKernel {
     next := current;
   }
 
+  // Dispatch a drawn catalog index to that card’s hand update.
   method AddDrawnCardToHand(state: State, cards: seq<CardBehavior>, cardIndex: nat)
       returns (next: State)
-    requires |state.hand| == |state.permanents|
-    requires |cards| <= |state.hand|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires cardIndex < |cards|
+    requires cards[cardIndex].cardIndex() < |state.hand|
     ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures next.turn == state.turn && next.phase == state.phase
   {
-    assert cards[cardIndex].cardIndex() < |state.hand|;
     next := cards[cardIndex].addToHand(state);
   }
 
+  // Advance the turn, refresh mana from existing permanents, reset the land allowance, and resolve
+  // the land phase before entering the spell phase.
   method BeginTurn(state: State, cards: seq<CardBehavior>) returns (next: State)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
@@ -269,23 +259,15 @@ module GoldfishTurnKernel {
   {
     var refreshed := State(state.hand, state.permanents, RecurringMana(state, cards, 0),
       state.life, state.turn + 1, 0, LandPhase);
-    ZeroCountsLength(|state.hand|);
     var afterCards := ResolveCardBehaviors(refreshed, cards);
     next := State(afterCards.hand, afterCards.permanents, afterCards.mana,
       afterCards.life, afterCards.turn, afterCards.landPlaysThisTurn, SpellPhase);
     if SumCounts(state.hand) == 0 {
-      SumCountsZeroEntries(state.hand);
-      assert SumCounts(afterCards.hand) <= SumCounts(refreshed.hand);
-      assert SumCounts(refreshed.hand) == 0;
-      assert SumCounts(afterCards.hand) == 0;
       NoPlayableWithEmptyHand(cards, 0, refreshed);
-      assert !HasPlayable(cards, 0, refreshed);
-      assert afterCards == refreshed;
-      assert SumCounts(next.permanents) == SumCounts(state.permanents);
-      assert next.mana == RecurringMana(state, cards, 0);
     }
   }
 
+  // Resolve the spell phase of a turn that has already begun.
   method ResolveCurrentPhase(state: State, cards: seq<CardBehavior>) returns (next: State)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
@@ -297,6 +279,7 @@ module GoldfishTurnKernel {
     next := ResolveCardBehaviors(state, cards);
   }
 
+  // Refresh the turn and resolve both phases after the caller has applied any draw.
   method RunTurn(state: State, cards: seq<CardBehavior>) returns (next: State)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|

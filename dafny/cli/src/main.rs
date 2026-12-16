@@ -3,6 +3,7 @@ use dafny_runtime::{DafnyInt, Sequence};
 use std::process::ExitCode;
 use std::rc::Rc;
 
+/// Read process arguments and convert CLI errors to diagnostics and a nonzero exit status.
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -13,6 +14,8 @@ fn main() -> ExitCode {
     }
 }
 
+/// Resolve flags against the Dafny card catalog, analyze the weighted deals, and present per-turn
+/// and exhaustion results.
 fn run(arguments: Vec<String>) -> Result<(), String> {
     let cards = CardCatalog::_default::BuiltInCardCatalog();
     let card_count = cards.cardinality_usize();
@@ -104,6 +107,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Print an exact bucket as a percentage, rounding to hundredths with integer arithmetic.
 fn print_bucket(
     probabilities: &Rc<AggregationKernel::AggregatedProbabilities>,
     bucket: usize,
@@ -112,11 +116,16 @@ fn print_bucket(
     let bucket_index = DafnyInt::from(bucket);
     let probability =
         AggregationKernel::_default::ProbabilityForBucket(probabilities, &bucket_index);
+    let hundredths = percentage_hundredths(probability.numerator(), probability.denominator());
+    println!("{label}: {}.{:02}%", hundredths / 100, hundredths % 100);
+}
+
+/// Round an exact probability to hundredths of a percent, with ties rounding up.
+fn percentage_hundredths(numerator: &DafnyInt, denominator: &DafnyInt) -> usize {
     let scale = DafnyInt::from(10_000_usize);
     let one = DafnyInt::from(1_usize);
     let two = DafnyInt::from(2_usize);
-    let denominator = probability.denominator().clone();
-    let scaled_numerator = probability.numerator().clone() * scale;
+    let scaled_numerator = numerator.clone() * scale;
     let quotient = scaled_numerator.clone() / denominator.clone();
     let remainder = scaled_numerator % denominator.clone();
     let rounding_threshold = (denominator.clone() + one.clone()) / two;
@@ -125,16 +134,17 @@ fn print_bucket(
     } else {
         quotient
     };
-    let hundredths: usize = rounded_hundredths.into();
-    println!("{label}: {}.{:02}%", hundredths / 100, hundredths % 100);
+    rounded_hundredths.into()
 }
 
+/// Parse a nonnegative card count that fits in the native size type.
 fn parse_count(value: &str, name: &str) -> Result<usize, String> {
     value
         .parse::<usize>()
         .map_err(|_| format!("{name} must be a non-negative integer, got '{value}'."))
 }
 
+/// List available card flags from the catalog and explain the default counts.
 fn print_usage(card_options: &[String]) {
     let arguments = card_options
         .iter()
@@ -143,4 +153,42 @@ fn print_usage(card_options: &[String]) {
         .join(" ");
     eprintln!("Usage: dafny-cli {arguments}");
     eprintln!("Omitted card counts default to 0.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_count, percentage_hundredths, DafnyInt};
+
+    #[test]
+    fn parses_counts_at_native_boundaries() {
+        assert_eq!(parse_count("0", "--mountain"), Ok(0));
+        assert_eq!(
+            parse_count(&usize::MAX.to_string(), "--mountain"),
+            Ok(usize::MAX)
+        );
+        assert!(parse_count(&format!("{}0", usize::MAX), "--mountain").is_err());
+    }
+
+    #[test]
+    fn rounds_exact_percentages_at_and_around_ties() {
+        for (numerator, denominator, expected) in [
+            (0_usize, 1_usize, 0),
+            (1, 1, 10_000),
+            (1, 3, 3_333),
+            (2, 3, 6_667),
+            (1, 32, 313),
+        ] {
+            assert_eq!(
+                percentage_hundredths(&DafnyInt::from(numerator), &DafnyInt::from(denominator)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn rounds_counts_larger_than_native_integers() {
+        let factor = DafnyInt::from(usize::MAX) * DafnyInt::from(usize::MAX);
+        let denominator = factor.clone() * DafnyInt::from(3_usize);
+        assert_eq!(percentage_hundredths(&factor, &denominator), 3_333);
+    }
 }

@@ -1,24 +1,22 @@
-include "Combinatorics.dfy"
-
 module DeckKernel {
-  import opened CombinatoricsKernel
-
   // Cards are stable numeric indexes into the shared card catalog. Deck and
   // hand vectors use that same order, and can therefore grow with the catalog.
   type Card = nat
 
   datatype Deck = Deck(counts: seq<nat>)
   datatype Hand = Hand(counts: seq<nat>)
-  datatype DrawSequence = DrawSequence(cards: seq<Card>)
 
+  // Return the catalog index represented by the card identifier.
   function CardIndex(card: Card): nat { card }
 
+  // Read the in-range count for a card in a catalog-ordered vector.
   function Count(counts: seq<nat>, card: Card): nat
     requires CardIndex(card) < |counts|
   {
     counts[CardIndex(card)]
   }
 
+  // Sum the suffix beginning at index, with zero at the end of the vector.
   function SumCounts(counts: seq<nat>, index: nat): nat
     requires index <= |counts|
     decreases |counts| - index
@@ -27,6 +25,7 @@ module DeckKernel {
     else counts[index] + SumCounts(counts, index + 1)
   }
 
+  // Sum the first length coordinates for enumeration prefix accounting.
   function SumPrefix(counts: seq<nat>, length: nat): nat
     requires length <= |counts|
     decreases length
@@ -34,6 +33,7 @@ module DeckKernel {
     if length == 0 then 0 else counts[length - 1] + SumPrefix(counts, length - 1)
   }
 
+  // Split the total into a chosen prefix and the remaining suffix.
   lemma SumCountsDecompose(counts: seq<nat>, length: nat)
     requires length <= |counts|
     ensures SumCounts(counts, 0) == SumPrefix(counts, length) + SumCounts(counts, length)
@@ -45,49 +45,7 @@ module DeckKernel {
     }
   }
 
-  lemma SumCountAtMostSuffix(counts: seq<nat>, index: nat)
-    requires index < |counts|
-    ensures counts[index] <= SumCounts(counts, index)
-  {
-  }
-
-  lemma EqualPrefixSum(left: seq<nat>, right: seq<nat>, length: nat)
-    requires |left| == |right|
-    requires length <= |left|
-    requires forall i | 0 <= i < length :: left[i] == right[i]
-    ensures SumPrefix(left, length) == SumPrefix(right, length)
-    decreases length
-  {
-    if length > 0 {
-      assert SumPrefix(left, length) == left[length - 1] + SumPrefix(left, length - 1);
-      assert SumPrefix(right, length) == right[length - 1] + SumPrefix(right, length - 1);
-      EqualPrefixSum(left, right, length - 1);
-    }
-  }
-
-  lemma CandidateCountLeLeft(hand: seq<nat>, candidate: seq<nat>, index: nat,
-      cardsLeft: nat, drawCount: nat)
-    requires |hand| == |candidate|
-    requires index < |hand|
-    requires SumCounts(hand, 0) + cardsLeft == drawCount
-    requires SumCounts(candidate, 0) == drawCount
-    requires forall i | index <= i < |hand| :: hand[i] == 0
-    requires forall i | 0 <= i < index :: candidate[i] == hand[i]
-    ensures candidate[index] <= cardsLeft
-  {
-    SumCountsDecompose(hand, index);
-    SumCountsDecompose(candidate, index);
-    EqualPrefixSum(hand, candidate, index);
-    assert SumPrefix(hand, index) == SumPrefix(candidate, index);
-    assert SumCounts(hand, 0) == SumPrefix(hand, index) + SumCounts(hand, index);
-    assert SumCounts(candidate, 0) == SumPrefix(candidate, index) + SumCounts(candidate, index);
-    AllZeroSum(hand, index);
-    assert SumCounts(hand, index) == 0;
-    assert SumCounts(candidate, index) == cardsLeft;
-    SumCountAtMostSuffix(candidate, index);
-    assert candidate[index] <= SumCounts(candidate, index);
-  }
-
+  // Relate the old and new suffix sums after replacing one coordinate within the suffix.
   lemma SumCountsUpdate(counts: seq<nat>, start: nat, target: nat, value: nat)
     requires start <= target < |counts|
     ensures SumCounts(counts[target := value], start) + counts[target] ==
@@ -110,6 +68,7 @@ module DeckKernel {
     }
   }
 
+  // Show that replacing a coordinate before the suffix leaves its sum unchanged.
   lemma SumCountsSuffixUnchanged(counts: seq<nat>, start: nat, target: nat, value: nat)
     requires target < start <= |counts|
     ensures SumCounts(counts[target := value], start) == SumCounts(counts, start)
@@ -121,6 +80,7 @@ module DeckKernel {
     }
   }
 
+  // Establish a zero suffix sum from the per-coordinate zero hypothesis.
   lemma AllZeroSum(counts: seq<nat>, index: nat)
     requires index <= |counts|
     requires forall i | index <= i < |counts| :: counts[i] == 0
@@ -132,8 +92,22 @@ module DeckKernel {
     }
   }
 
+  // Each coordinate in a zero-sum suffix is zero because the counts are nonnegative.
+  lemma ZeroSumEntries(counts: seq<nat>, index: nat)
+    requires index <= |counts|
+    requires SumCounts(counts, index) == 0
+    ensures forall i | index <= i < |counts| :: counts[i] == 0
+    decreases |counts| - index
+  {
+    if index < |counts| {
+      ZeroSumEntries(counts, index + 1);
+    }
+  }
+
+  // Count physical cards across all entries of the deck vector.
   function DeckSize(deck: Deck): nat { SumCounts(deck.counts, 0) }
 
+  // Build an all-zero vector with one slot per catalog position.
   function ZeroCounts(length: nat): seq<nat>
     decreases length
     ensures |ZeroCounts(length)| == length
@@ -142,40 +116,14 @@ module DeckKernel {
     if length == 0 then [] else [0] + ZeroCounts(length - 1)
   }
 
-  function DeckHandWeight(counts: seq<nat>, hand: seq<nat>, index: nat): nat
-    requires |counts| == |hand|
-    requires forall i | 0 <= i < |counts| :: hand[i] <= counts[i]
-    requires index <= |counts|
-    decreases |counts| - index
-  {
-    if index == |counts| then 1 else
-      Binomial(counts[index], hand[index]) * DeckHandWeight(counts, hand, index + 1)
-  }
-
+  // Clamp the requested opening draw to the available physical deck size.
   function OpeningDraw(deck: Deck, requested: nat): nat
   {
     if requested <= DeckSize(deck) then requested else DeckSize(deck)
   }
 
-  predicate UniqueHands(hands: seq<Hand>)
-  {
-    forall i, j | 0 <= i < j < |hands| :: hands[i].counts != hands[j].counts
-  }
-
-  predicate DisjointHands(left: seq<Hand>, right: seq<Hand>)
-  {
-    forall i | 0 <= i < |left| ::
-      forall j | 0 <= j < |right| :: left[i].counts != right[j].counts
-  }
-
-  lemma AppendUnique(left: seq<Hand>, right: seq<Hand>)
-    requires UniqueHands(left)
-    requires UniqueHands(right)
-    requires DisjointHands(left, right)
-    ensures UniqueHands(left + right)
-  {
-  }
-
+  // Remove one copy of the requested card when present; report a miss and leave the deck unchanged
+  // otherwise.
   method DrawCard(deck: Deck, card: Card)
       returns (remaining: Deck, drew: bool)
     requires CardIndex(card) < |deck.counts|
@@ -198,116 +146,7 @@ module DeckKernel {
     }
   }
 
-  method EnumerateStartingHands(
-      deck: Deck, cardIndex: nat, cardsLeft: nat, drawCount: nat, hand: seq<nat>
-    ) returns (hands: seq<Hand>)
-    requires |hand| == |deck.counts|
-    requires cardIndex <= |deck.counts|
-    requires SumCounts(hand, 0) + cardsLeft == drawCount
-    requires forall i | cardIndex <= i < |hand| :: hand[i] == 0
-    requires forall i | 0 <= i < |hand| :: hand[i] <= deck.counts[i]
-    decreases |deck.counts| - cardIndex
-    ensures UniqueHands(hands)
-    ensures forall result <- hands ::
-      |result.counts| == |deck.counts| &&
-      SumCounts(result.counts, 0) == drawCount &&
-      forall i | 0 <= i < |deck.counts| :: result.counts[i] <= deck.counts[i]
-    ensures forall result <- hands ::
-      |result.counts| == |deck.counts| &&
-      (forall i | 0 <= i < cardIndex :: result.counts[i] == hand[i])
-    ensures forall candidate: seq<nat> ::
-      |candidate| == |deck.counts| &&
-      SumCounts(candidate, 0) == drawCount &&
-      (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-      (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i])
-      ==> (exists result <- hands :: result.counts == candidate)
-  {
-    hands := [];
-    if cardIndex == |deck.counts| {
-      assert forall candidate: seq<nat> ::
-        |candidate| == |deck.counts| &&
-        SumCounts(candidate, 0) == drawCount &&
-        (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-        (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i])
-        ==> candidate == hand;
-      assert forall candidate: seq<nat> ::
-        |candidate| == |deck.counts| &&
-        SumCounts(candidate, 0) == drawCount &&
-        (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-        (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i])
-        ==> cardsLeft == 0;
-      if cardsLeft == 0 {
-        hands := [Hand(hand)];
-      } else {
-        hands := [];
-      }
-      return;
-    }
-
-    var count: nat := 0;
-    var maximum := if deck.counts[cardIndex] < cardsLeft
-      then deck.counts[cardIndex] else cardsLeft;
-    while count <= maximum
-      decreases maximum - count
-      invariant count <= maximum + 1
-      invariant UniqueHands(hands)
-      invariant forall result <- hands ::
-        |result.counts| == |deck.counts| &&
-        (forall i | 0 <= i < cardIndex :: result.counts[i] == hand[i])
-      invariant forall result <- hands ::
-        |result.counts| == |deck.counts| &&
-        SumCounts(result.counts, 0) == drawCount &&
-        forall i | 0 <= i < |deck.counts| :: result.counts[i] <= deck.counts[i]
-      invariant forall result <- hands :: result.counts[cardIndex] < count
-      invariant forall candidate: seq<nat> ::
-        |candidate| == |deck.counts| &&
-        SumCounts(candidate, 0) == drawCount &&
-        (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-        (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i]) &&
-        candidate[cardIndex] < count
-        ==> (exists result <- hands :: result.counts == candidate)
-    {
-      var nextHand := hand[cardIndex := count];
-      SumCountsUpdate(hand, 0, cardIndex, count);
-      assert SumCounts(nextHand, 0) + (cardsLeft - count) == drawCount;
-      assert forall i | 0 <= i < |nextHand| :: nextHand[i] <= deck.counts[i];
-      var tails := EnumerateStartingHands(
-        deck, cardIndex + 1, cardsLeft - count, drawCount, nextHand);
-      assert forall tail <- tails :: tail.counts[cardIndex] == nextHand[cardIndex];
-      assert forall tail <- tails ::
-        forall i | 0 <= i < cardIndex :: tail.counts[i] == hand[i];
-      assert DisjointHands(hands, tails);
-      assert forall candidate: seq<nat> ::
-        |candidate| == |deck.counts| &&
-        SumCounts(candidate, 0) == drawCount &&
-        (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-        (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i]) &&
-        candidate[cardIndex] == count
-        ==> (exists tail <- tails :: tail.counts == candidate);
-      AppendUnique(hands, tails);
-      hands := hands + tails;
-      count := count + 1;
-    }
-    assert count == maximum + 1;
-    forall candidate: seq<nat> | |candidate| == |deck.counts| &&
-        SumCounts(candidate, 0) == drawCount &&
-        (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-        (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i])
-      ensures candidate[cardIndex] < count
-    {
-      CandidateCountLeLeft(hand, candidate, cardIndex, cardsLeft, drawCount);
-      assert candidate[cardIndex] <= deck.counts[cardIndex];
-      assert candidate[cardIndex] <= maximum;
-      assert candidate[cardIndex] < count;
-    }
-    assert forall candidate: seq<nat> ::
-      |candidate| == |deck.counts| &&
-      SumCounts(candidate, 0) == drawCount &&
-      (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i]) &&
-      (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i])
-      ==> (exists result <- hands :: result.counts == candidate);
-  }
-
+  // Subtract an admissible opening hand coordinate by coordinate and retain catalog order.
   method RemoveOpeningHand(deck: Deck, hand: Hand)
       returns (remaining: Deck)
     requires |hand.counts| == |deck.counts|
@@ -330,81 +169,5 @@ module DeckKernel {
     remaining := Deck(result);
   }
 
-  method StartingHands(deck: Deck, requested: nat)
-      returns (hands: seq<Hand>)
-    ensures UniqueHands(hands)
-    ensures forall hand <- hands ::
-      |hand.counts| == |deck.counts| &&
-      SumCounts(hand.counts, 0) == OpeningDraw(deck, requested) &&
-      forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
-    ensures forall candidate: seq<nat> ::
-      |candidate| == |deck.counts| &&
-      SumCounts(candidate, 0) == OpeningDraw(deck, requested) &&
-      (forall i | 0 <= i < |deck.counts| :: candidate[i] <= deck.counts[i])
-      ==> (exists hand <- hands :: hand.counts == candidate)
-  {
-    var drawCount := OpeningDraw(deck, requested);
-    var zeroes := ZeroCounts(|deck.counts|);
-    AllZeroSum(zeroes, 0);
-    hands := EnumerateStartingHands(deck, 0, drawCount, drawCount, zeroes);
-  }
 
-  method TwoCardDeckTest()
-  {
-    var deck := Deck([1, 1]);
-    var hands := StartingHands(deck, 7);
-    assert OpeningDraw(deck, 7) == 2;
-    assert forall hand <- hands :: SumCounts(hand.counts, 0) == 2;
-  }
-
-  method TwoCategoryDeckTest()
-  {
-    var deck := Deck([2, 1]);
-    var hands := StartingHands(deck, 2);
-    assert UniqueHands(hands);
-  }
-
-  method OpeningHandRemovalTest()
-  {
-    var deck := Deck([2, 1]);
-    var remaining := RemoveOpeningHand(deck, Hand([1, 1]));
-    assert remaining.counts[0] == 1;
-    assert remaining.counts[1] == 0;
-  }
-
-  method EnumerateDrawSequences(deck: Deck, prefix: seq<Card>)
-      returns (sequences: seq<DrawSequence>)
-    requires |deck.counts| > 0
-    decreases DeckSize(deck)
-    ensures forall sequence <- sequences :: |sequence.cards| <= DeckSize(deck) + |prefix|
-  {
-    sequences := [];
-    if DeckSize(deck) == 0 {
-      sequences := [DrawSequence(prefix)];
-      return;
-    }
-    var index: nat := 0;
-    while index < |deck.counts|
-      decreases |deck.counts| - index
-      invariant index <= |deck.counts|
-      invariant forall sequence <- sequences ::
-        |sequence.cards| <= DeckSize(deck) + |prefix|
-    {
-      var remaining, drew := DrawCard(deck, index);
-      if drew {
-        var tails := EnumerateDrawSequences(remaining, prefix + [index]);
-        sequences := sequences + tails;
-      }
-      index := index + 1;
-    }
-  }
-
-  method CardConservationTest()
-  {
-    var deck := Deck([1, 1]);
-    var remaining, drew := DrawCard(deck, 0);
-    assert drew;
-    assert remaining.counts[0] + 1 == deck.counts[0];
-    assert remaining.counts[1] == deck.counts[1];
-  }
 }

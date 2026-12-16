@@ -2,189 +2,152 @@ include "GoldfishTurn.dfy"
 
 module CardCatalog {
   import opened GoldfishTurnKernel
+  import DeckKernel
 
   class Mountain extends CardBehavior {
+    // Construct the stateless Mountain behavior used by the catalog.
     constructor() {}
+    // Classify Mountain as a land for phase and land-limit checks.
     function cardType(): CardType { "Land" }
+    // Use the Mountain coordinate at the start of the catalog.
     function cardIndex(): nat { 0 }
+    // Name the flag that supplies Mountain copies.
     function cliOption(): string { "mountain" }
+    // Report zero mana cost for a land play.
     function castingCost(): nat { 0 }
+    // Supply one red mana each turn for each Mountain in play.
     function recurringMana(): nat { 1 }
+    // Report no direct damage from playing a Mountain.
     function damage(): nat { 0 }
 
+    // Keep the state unchanged because recurring land mana is handled at turn start.
     function activate(state: State, cards: seq<CardBehavior>): (next: State)
       ensures next == state
     { state }
 
+    // Check that the Mountain slots are present and the hand contains a copy.
     function canBePlayed(state: State): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
-      cardIndex() < |state.hand| && cardIndex() < |state.permanents| &&
+      cardIndex() < |state.permanents| &&
         CountAt(state.hand, cardIndex()) > 0
     }
 
+    // Select Mountain in the land phase. The resolver checks the land allowance separately.
     function shouldBePlayed(state: State): bool
     {
       state.phase == LandPhase
     }
 
+    // Move a Mountain to the battlefield and produce one mana now. The engine uses the land play.
     method play(state: State) returns (next: State)
-      requires cardIndex() < |state.hand| && cardIndex() < |state.permanents|
+      requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures ActionCount(next) < ActionCount(state)
-      ensures SumCounts(next.hand) + 1 == SumCounts(state.hand)
-      ensures SumCounts(next.permanents) == SumCounts(state.permanents) + 1
-      ensures next.mana == state.mana + 1
-      ensures next.life == state.life
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn + 1
+      ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
     {
-      next := State(
-        state.hand[cardIndex() := state.hand[cardIndex()] - 1],
-        state.permanents[cardIndex() := state.permanents[cardIndex()] + 1],
-        state.mana + 1, state.life, state.turn,
-        state.landPlaysThisTurn + 1, state.phase
-      );
+      next := MoveToPermanents(state, cardIndex()).(mana := state.mana + 1);
     }
 
-    method addToHand(state: State) returns (next: State)
-      requires cardIndex() < |state.hand|
-      ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures next.permanents == state.permanents
-      ensures next.mana == state.mana && next.life == state.life && next.turn == state.turn
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn && next.phase == state.phase
-    {
-      next := State(state.hand[cardIndex() := state.hand[cardIndex()] + 1],
-        state.permanents, state.mana, state.life, state.turn,
-        state.landPlaysThisTurn, state.phase);
-    }
   }
 
   class LightningBolt extends CardBehavior {
+    // Construct the stateless LightningBolt behavior used by the catalog.
     constructor() {}
+    // Classify Lightning Bolt as an instant handled in the spell phase.
     function cardType(): CardType { "Instant" }
+    // Use the Lightning Bolt coordinate in the catalog.
     function cardIndex(): nat { 1 }
+    // Name the flag that supplies Lightning Bolt copies.
     function cliOption(): string { "lightning-bolt" }
+    // Charge one red mana to cast Lightning Bolt.
     function castingCost(): nat { 1 }
+    // Report no recurring mana because Lightning Bolt does not become a permanent.
     function recurringMana(): nat { 0 }
+    // Report three damage per Lightning Bolt for spell and Lotus policy calculations.
     function damage(): nat { 3 }
 
+    // Keep the state unchanged because Lightning Bolt has no permanent ability.
     function activate(state: State, cards: seq<CardBehavior>): (next: State)
       ensures next == state
     { state }
 
+    // Check vector bounds, the presence of a Bolt in hand, and sufficient mana.
     function canBePlayed(state: State): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
-      cardIndex() < |state.hand| && cardIndex() < |state.permanents| &&
+      cardIndex() < |state.permanents| &&
         CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
     }
 
+    // Favor casting Lightning Bolt in the spell phase. canBePlayed checks affordability.
     function shouldBePlayed(state: State): bool
     {
       state.phase == SpellPhase
     }
 
+    // Spend the mana, remove the Bolt from hand, and subtract its damage with life floored at zero.
     method play(state: State) returns (next: State)
-      requires cardIndex() < |state.hand| && cardIndex() < |state.permanents|
+      requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures ActionCount(next) < ActionCount(state)
-      ensures SumCounts(next.hand) + 1 == SumCounts(state.hand)
-      ensures next.permanents == state.permanents
-      ensures next.mana + 1 == state.mana
-      ensures next.life == (if state.life <= damage() then 0 else state.life - damage())
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
+      ensures next == RemoveFromHand(state, cardIndex()).(
+        mana := state.mana - castingCost(),
+        life := if state.life <= damage() then 0 else state.life - damage())
     {
-      SumCountsAfterUpdate(state.hand, cardIndex(), state.hand[cardIndex()] - 1);
-      next := State(
-        state.hand[cardIndex() := state.hand[cardIndex()] - 1],
-        state.permanents, state.mana - castingCost(),
-        if state.life <= damage() then 0 else state.life - damage(),
-        state.turn, state.landPlaysThisTurn, state.phase
-      );
+      next := RemoveFromHand(state, cardIndex()).(
+        mana := state.mana - castingCost(),
+        life := if state.life <= damage() then 0 else state.life - damage());
     }
 
-    method addToHand(state: State) returns (next: State)
-      requires cardIndex() < |state.hand|
-      ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures next.permanents == state.permanents
-      ensures next.mana == state.mana && next.life == state.life && next.turn == state.turn
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn && next.phase == state.phase
-    {
-      next := State(state.hand[cardIndex() := state.hand[cardIndex()] + 1],
-        state.permanents, state.mana, state.life, state.turn,
-        state.landPlaysThisTurn, state.phase);
-    }
   }
 
   class MoxRuby extends CardBehavior {
+    // Construct the stateless MoxRuby behavior used by the catalog.
     constructor() {}
+    // Classify Mox Ruby as an artifact played in the spell phase.
     function cardType(): CardType { "Artifact" }
+    // Use the Mox Ruby coordinate in the catalog.
     function cardIndex(): nat { 2 }
+    // Name the flag that supplies Mox Ruby copies.
     function cliOption(): string { "mox-ruby" }
+    // Report zero mana cost for casting Mox Ruby.
     function castingCost(): nat { 0 }
+    // Supply one red mana each turn for each Mox Ruby in play.
     function recurringMana(): nat { 1 }
+    // Report no direct damage from casting Mox Ruby.
     function damage(): nat { 0 }
 
+    // Keep the state unchanged because recurring artifact mana is handled at turn start.
     function activate(state: State, cards: seq<CardBehavior>): (next: State)
       ensures next == state
     { state }
 
+    // Check vector bounds and the presence of a Mox in hand. It costs no mana.
     function canBePlayed(state: State): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
-      cardIndex() < |state.hand| && cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
+      cardIndex() < |state.permanents| &&
+        CountAt(state.hand, cardIndex()) > 0
     }
 
+    // Select Mox Ruby during the spell phase.
     function shouldBePlayed(state: State): bool
     {
       state.phase == SpellPhase
     }
 
+    // Move a Mox to the battlefield and produce one mana immediately without using a land play.
     method play(state: State) returns (next: State)
-      requires cardIndex() < |state.hand| && cardIndex() < |state.permanents|
+      requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures ActionCount(next) < ActionCount(state)
-      ensures SumCounts(next.hand) + 1 == SumCounts(state.hand)
-      ensures next.permanents == state.permanents[cardIndex() := state.permanents[cardIndex()] + 1]
-      ensures SumCounts(next.permanents) == SumCounts(state.permanents) + 1
-      ensures next.mana == state.mana + 1
-      ensures next.life == state.life
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
+      ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
     {
-      SumCountsAfterUpdate(state.hand, cardIndex(), state.hand[cardIndex()] - 1);
-      SumCountsAfterUpdate(state.permanents, cardIndex(), state.permanents[cardIndex()] + 1);
-      next := State(
-        state.hand[cardIndex() := state.hand[cardIndex()] - 1],
-        state.permanents[cardIndex() := state.permanents[cardIndex()] + 1],
-        state.mana + 1, state.life, state.turn,
-        state.landPlaysThisTurn, state.phase
-      );
+      next := MoveToPermanents(state, cardIndex()).(mana := state.mana + 1);
     }
 
-    method addToHand(state: State) returns (next: State)
-      requires cardIndex() < |state.hand|
-      ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures next.permanents == state.permanents
-      ensures next.mana == state.mana && next.life == state.life && next.turn == state.turn
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn && next.phase == state.phase
-    {
-      SumCountsAfterUpdate(state.hand, cardIndex(), state.hand[cardIndex()] + 1);
-      next := State(state.hand[cardIndex() := state.hand[cardIndex()] + 1],
-        state.permanents, state.mana, state.life, state.turn,
-        state.landPlaysThisTurn, state.phase);
-    }
   }
 
+  // Sum the casting cost and direct damage of pending nonfree cards selected by policy. The
+  // estimate includes unaffordable spells for the Lotus decision.
   function PendingSpells(state: State, cards: seq<CardBehavior>, index: nat): (nat, nat)
     requires index <= |cards|
     decreases |cards| - index
@@ -198,50 +161,49 @@ module CardCatalog {
   }
 
   class BlackLotus extends CardBehavior {
+    // Construct the stateless BlackLotus behavior used by the catalog.
     constructor() {}
+    // Classify Black Lotus as an artifact played in the spell phase.
     function cardType(): CardType { "Artifact" }
+    // Use the Black Lotus coordinate in the catalog.
     function cardIndex(): nat { 3 }
+    // Name the flag that supplies Black Lotus copies.
     function cliOption(): string { "black-lotus" }
+    // Report zero mana cost for casting Black Lotus.
     function castingCost(): nat { 0 }
+    // Report no recurring mana. A Lotus produces mana only when sacrificed.
     function recurringMana(): nat { 0 }
+    // Report no direct damage from casting Black Lotus.
     function damage(): nat { 0 }
 
+    // Check vector bounds and the presence of a Lotus in hand. It costs no mana.
     function canBePlayed(state: State): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
-      cardIndex() < |state.hand| && cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
+      cardIndex() < |state.permanents| &&
+        CountAt(state.hand, cardIndex()) > 0
     }
 
+    // Select Black Lotus for casting in the spell phase, independently of the sacrifice decision.
     function shouldBePlayed(state: State): bool
     {
       state.phase == SpellPhase
     }
 
+    // Move one Black Lotus to the battlefield without producing mana yet.
     method play(state: State) returns (next: State)
-      requires cardIndex() < |state.hand| && cardIndex() < |state.permanents|
+      requires cardIndex() < |state.permanents|
       requires canBePlayed(state) && shouldBePlayed(state)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures ActionCount(next) < ActionCount(state)
-      ensures SumCounts(next.hand) + 1 == SumCounts(state.hand)
-      ensures SumCounts(next.permanents) == SumCounts(state.permanents) + 1
-      ensures next.mana == state.mana
-      ensures next.life == state.life
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
+      ensures next == MoveToPermanents(state, cardIndex())
     {
-      SumCountsAfterUpdate(state.hand, cardIndex(), state.hand[cardIndex()] - 1);
-      SumCountsAfterUpdate(state.permanents, cardIndex(), state.permanents[cardIndex()] + 1);
-      next := State(
-        state.hand[cardIndex() := state.hand[cardIndex()] - 1],
-        state.permanents[cardIndex() := state.permanents[cardIndex()] + 1],
-        state.mana, state.life, state.turn,
-        state.landPlaysThisTurn, state.phase
-      );
+      next := MoveToPermanents(state, cardIndex());
     }
 
+    // Report the one-time mana produced by sacrificing one Black Lotus.
     function sacrificeMana(): nat { 3 }
 
+    // Preserve a Lotus until pending spells need all three extra mana or can use the extra mana to
+    // deliver lethal damage.
     function shouldActivate(state: State, cards: seq<CardBehavior>): bool
     {
       if state.life == 0 || CountAt(state.permanents, cardIndex()) == 0 then false else
@@ -250,6 +212,7 @@ module CardCatalog {
           (cost > state.mana && cost <= state.mana + sacrificeMana() && damage >= state.life)
     }
 
+    // If policy calls for it, sacrifice one Black Lotus permanent and add three mana.
     function activate(state: State, cards: seq<CardBehavior>): (next: State)
       ensures next.turn == state.turn && next.phase == state.phase
       ensures next.hand == state.hand && |next.permanents| == |state.permanents|
@@ -259,101 +222,29 @@ module CardCatalog {
       if !shouldActivate(state, cards) then state else
         assert cardIndex() < |state.permanents|;
         var remaining := state.permanents[cardIndex()] - 1;
-        SumCountsAfterUpdate(state.permanents, cardIndex(), remaining);
+        DeckKernel.SumCountsUpdate(state.permanents, 0, cardIndex(), remaining);
         state.(permanents := state.permanents[cardIndex() := remaining],
                mana := state.mana + sacrificeMana())
     }
 
-    method addToHand(state: State) returns (next: State)
-      requires cardIndex() < |state.hand|
-      ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures next.permanents == state.permanents
-      ensures next.mana == state.mana && next.life == state.life && next.turn == state.turn
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn && next.phase == state.phase
-    {
-      SumCountsAfterUpdate(state.hand, cardIndex(), state.hand[cardIndex()] + 1);
-      next := State(state.hand[cardIndex() := state.hand[cardIndex()] + 1],
-        state.permanents, state.mana, state.life, state.turn,
-        state.landPlaysThisTurn, state.phase);
-    }
   }
 
+  // Keep CLI names unambiguous and reserve --help for usage.
+  ghost predicate CatalogFlagsAreUsable(cards: seq<CardBehavior>)
+  {
+    (forall i | 0 <= i < |cards| :: cards[i].cliOption() != "" && cards[i].cliOption() != "help") &&
+    (forall i, j | 0 <= i < j < |cards| :: cards[i].cliOption() != cards[j].cliOption())
+  }
+
+  // Construct the card behaviors in the stable order shared by all count vectors and CLI flags.
   method BuiltInCardCatalog() returns (cards: seq<CardBehavior>)
     ensures forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    ensures CatalogFlagsAreUsable(cards)
   {
     var mountain: CardBehavior := new Mountain();
     var bolt: CardBehavior := new LightningBolt();
     var moxRuby: CardBehavior := new MoxRuby();
     var lotus: CardBehavior := new BlackLotus();
     cards := [mountain, bolt, moxRuby, lotus];
-  }
-
-  method CatalogResolverContractProof()
-  {
-    var cards := BuiltInCardCatalog();
-    var initial := State(
-      ZeroCounts(|cards|),
-      ZeroCounts(|cards|),
-      0,
-      20,
-      0,
-      0,
-      LandPhase
-    );
-    var resolved := ResolveCardBehaviors(initial, cards);
-
-    assert resolved.turn == initial.turn;
-    assert resolved.phase == initial.phase;
-    assert SumCounts(resolved.hand) <= SumCounts(initial.hand);
-    assert resolved.life <= initial.life;
-  }
-
-  method MoxRubyBehaviorProof()
-  {
-    var mox: MoxRuby := new MoxRuby();
-    var state := State([0, 0, 1], [0, 0, 0], 0, 20, 1, 0, SpellPhase);
-
-    assert mox.cardType() == "Artifact";
-    assert mox.castingCost() == 0;
-    assert mox.canBePlayed(state) && mox.shouldBePlayed(state);
-    var played := mox.play(state);
-    assert played.mana == 1;
-    assert SumCounts(played.permanents) == 1;
-
-    var mountain: CardBehavior := new Mountain();
-    var bolt: CardBehavior := new LightningBolt();
-    var moxCard: CardBehavior := mox;
-    var cards: seq<CardBehavior> := [mountain, bolt, moxCard];
-    assert played.permanents == [0, 0, 1];
-    assert RecurringMana(played, cards, 2) == 1;
-    assert RecurringMana(played, cards, 1) == 1;
-    assert RecurringMana(played, cards, 0) == 1;
-    var nextTurn := BeginTurn(played, cards);
-    assert nextTurn.mana == RecurringMana(played, cards, 0);
-    assert nextTurn.permanents == played.permanents;
-    assert SumCounts(nextTurn.permanents) == 1;
-    assert nextTurn.mana == 1;
-  }
-
-  method CurrentPhaseResolverContractProof()
-  {
-    var cards := BuiltInCardCatalog();
-    var state := State(
-      ZeroCounts(|cards|),
-      ZeroCounts(|cards|),
-      0,
-      20,
-      1,
-      0,
-      SpellPhase
-    );
-    var resolved := ResolveCurrentPhase(state, cards);
-
-    assert resolved.turn == state.turn;
-    assert resolved.phase == state.phase;
-    assert resolved.life <= state.life;
-    assert |resolved.hand| == |state.hand|;
-    assert |resolved.permanents| == |state.permanents|;
   }
 }

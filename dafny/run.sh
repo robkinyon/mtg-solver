@@ -14,8 +14,16 @@ if [[ -z "$Z3_PATH" || ! -x "$Z3_PATH" ]]; then
   exit 1
 fi
 
-SOURCES=(src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy src/CardCatalog.dfy src/OpeningTurn.dfy src/GameSimulation.dfy src/OutcomeDistribution.dfy src/DrawMemo.dfy src/Aggregation.dfy)
-NATIVE_SOURCE=src/draw_memo.rs
+SOURCES=(
+  src/Deck.dfy src/Combinatorics.dfy src/Probability.dfy src/GoldfishTurn.dfy
+  src/CardCatalog.dfy src/OpeningTurn.dfy src/Outcome.dfy src/FrontierWeights.dfy
+  src/DrawFrontier.dfy src/OpeningWeights.dfy src/OpeningFrontier.dfy src/Aggregation.dfy
+)
+REFERENCE_SOURCES=(
+  reference/DeckEnumeration.dfy reference/OpeningProbabilities.dfy
+  reference/ScriptedDeals.dfy reference/VerificationExamples.dfy
+)
+NATIVE_SOURCE=src/frontier_weights.rs
 BUILD_DIR=build
 TRANSLATION_OPTIONS=(
   rs src/Aggregation.dfy "$NATIVE_SOURCE"
@@ -26,6 +34,8 @@ TRANSLATION_OPTIONS=(
 )
 TRANSLATION_STAMP="$BUILD_DIR/.aggregation-rust-translation-key"
 
+# Fingerprint source contents, translation options, and tool versions so stale generated Rust is
+# rebuilt.
 translation_key() {
   local dafny_version z3_version
   dafny_version=$(dafny --version 2>&1)
@@ -40,11 +50,13 @@ translation_key() {
   } | sha256sum | cut -d' ' -f1
 }
 
+# Verify both the production modules and the separate reference tools.
 verify() {
   echo "Verifying Dafny sources"
-  dafny verify --solver-path "$Z3_PATH" "${SOURCES[@]}"
+  dafny verify --solver-path "$Z3_PATH" "$@" "${SOURCES[@]}" "${REFERENCE_SOURCES[@]}"
 }
 
+# Reuse a complete cached translation, or regenerate Rust and record its cache key after success.
 translate() {
   mkdir -p "$BUILD_DIR"
 
@@ -57,7 +69,7 @@ translate() {
 
   if [[ "$cached_key" == "$cache_key" &&
         -s "$BUILD_DIR/Aggregation-rust/src/Aggregation.rs" &&
-        -s "$BUILD_DIR/Aggregation-rust/src/draw_memo.rs" &&
+        -s "$BUILD_DIR/Aggregation-rust/src/${NATIVE_SOURCE##*/}" &&
         -s "$BUILD_DIR/Aggregation-rust/runtime/Cargo.toml" &&
         -s "$BUILD_DIR/Aggregation-rust/runtime/src/lib.rs" &&
         -s "$BUILD_DIR/Aggregation-rust/runtime/src/big_int.rs" &&
@@ -73,24 +85,27 @@ translate() {
   mv "$TRANSLATION_STAMP.tmp" "$TRANSLATION_STAMP"
 }
 
+# Translate when needed, then forward arguments to the Rust CLI.
 run() {
   translate
   CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
     cargo run --manifest-path cli/Cargo.toml -- "$@"
 }
 
+# Translate when needed, then compile the generated library and its CLI.
 build() {
   translate
   CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
     cargo build --manifest-path cli/Cargo.toml
 }
 
+# Remove generated Rust, the translation stamp, and the Cargo target directory together.
 clean() {
   rm -rf "$BUILD_DIR"
 }
 
 case "${1:-all}" in
-  verify) verify ;;
+  verify) shift; verify "$@" ;;
   build) build ;;
   run) shift; run "$@" ;;
   --*) run "$@" ;;

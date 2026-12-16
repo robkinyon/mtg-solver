@@ -5,12 +5,13 @@ module OpeningTurnKernel {
   import opened DeckKernel
   import opened GoldfishTurnKernel
 
+  // Remove the opening hand from the deck, then resolve turn one without a normal draw. Start with
+  // empty permanents and no mana.
   method RunOpeningTurn(deck: Deck, hand: Hand, cards: seq<CardBehavior>, life: nat)
       returns (remaining: Deck, afterTurn: State)
     requires |hand.counts| == |deck.counts|
     requires |cards| == |deck.counts|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |hand.counts|
     requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
     ensures |remaining.counts| == |deck.counts|
     ensures forall i | 0 <= i < |deck.counts| ::
@@ -23,7 +24,7 @@ module OpeningTurnKernel {
     remaining := RemoveOpeningHand(deck, hand);
     var initial := State(
       hand.counts,
-      GoldfishTurnKernel.ZeroCounts(|cards|),
+      ZeroCounts(|cards|),
       0,
       life,
       0,
@@ -31,8 +32,7 @@ module OpeningTurnKernel {
       SpellPhase
     );
 
-    var afterBeginning := BeginTurn(initial, cards);
-    afterTurn := ResolveCurrentPhase(afterBeginning, cards);
+    afterTurn := RunTurn(initial, cards);
   }
 
 }

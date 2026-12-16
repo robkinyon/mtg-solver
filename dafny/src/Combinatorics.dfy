@@ -1,10 +1,13 @@
 module CombinatoricsKernel {
-  function Factorial(n: nat): nat
+  // Define the number of permutations of n distinct cards, including one empty permutation.
+  function Factorial(n: nat): (value: nat)
+    ensures value > 0
     decreases n
   {
     if n == 0 then 1 else n * Factorial(n - 1)
   }
 
+  // Define the number of unordered k-card subsets of n physical cards using Pascal’s recurrence.
   function Binomial(n: nat, k: nat): nat
     requires k <= n
     decreases n
@@ -15,6 +18,8 @@ module CombinatoricsKernel {
       Binomial(n - 1, k - 1) + Binomial(n - 1, k)
   }
 
+  // Relate every stored entry to the factorial definition while hiding the quantifier from ordinary
+  // callers.
   opaque predicate FactorialTableIsExact(table: seq<nat>)
   {
     forall n | 0 <= n < |table| :: table[n] == Factorial(n)
@@ -36,6 +41,7 @@ module CombinatoricsKernel {
     reveal FactorialTableIsExact();
   }
 
+  // Expose the exact meaning of one in-range factorial table entry to the verifier.
   lemma FactorialTableAt(table: seq<nat>, n: nat)
     requires n < |table|
     requires FactorialTableIsExact(table)
@@ -44,12 +50,16 @@ module CombinatoricsKernel {
     reveal FactorialTableIsExact();
   }
 
+  // Describe the valid entries of a bounded Pascal row. Columns greater than n have no
+  // specification.
   predicate BinomialRowIsExact(row: seq<nat>, n: nat, maximumK: nat)
   {
     |row| == maximumK + 1 &&
     forall k | 0 <= k <= n && k <= maximumK :: row[k] == Binomial(n, k)
   }
 
+  // Relate all stored rows to their indices and shared column bound without automatically unfolding
+  // the quantifier.
   opaque predicate BinomialTableIsExact(table: seq<seq<nat>>, maximumK: nat)
   {
     forall n | 0 <= n < |table| :: BinomialRowIsExact(table[n], n, maximumK)
@@ -91,6 +101,7 @@ module CombinatoricsKernel {
     reveal BinomialTableIsExact();
   }
 
+  // Establish the width and exact value needed for one Pascal table lookup.
   lemma BinomialTableAt(table: seq<seq<nat>>, maximumK: nat, n: nat, k: nat)
     requires n < |table|
     requires k <= n && k <= maximumK
@@ -102,6 +113,7 @@ module CombinatoricsKernel {
     assert BinomialRowIsExact(table[n], n, maximumK);
   }
 
+  // Prove that choosing an admissible number of cards yields at least one subset.
   lemma BinomialPositive(n: nat, k: nat)
     requires k <= n
     ensures Binomial(n, k) > 0
@@ -113,23 +125,5 @@ module CombinatoricsKernel {
       BinomialPositive(n - 1, k - 1);
       BinomialPositive(n - 1, k);
     }
-  }
-
-  function TotalCombinationsTwoTypes(n: nat, a: nat): nat
-    requires a <= n
-  {
-    Binomial(n, a)
-  }
-
-  method FactorialTest()
-  {
-    assert Factorial(0) == 1;
-    assert Factorial(5) == 120;
-  }
-
-  method BinomialTest()
-  {
-    assert Binomial(5, 2) == 10;
-    assert Binomial(6, 3) == 20;
   }
 }
