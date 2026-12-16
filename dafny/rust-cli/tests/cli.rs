@@ -62,7 +62,8 @@ fn reports_wins_and_omitted_card_counts() {
     assert!(report.contains("--mountain: 0"));
     assert!(report.contains("--mox-ruby: 0"));
     assert!(report.contains("Complete deals processed: 720"));
-    assert!(report.lines().any(|line| line == "Turn 4: 100.00%"));
+    let turns: Vec<_> = report.lines().filter(|line| line.starts_with("Turn ")).collect();
+    assert_eq!(turns, ["Turn 4: 100.00%"]);
     assert!(report.lines().any(|line| line == "Exhausted: 0.00%"));
 }
 
@@ -75,11 +76,12 @@ fn reports_exhaustion_for_the_empty_deck() {
         .lines()
         .any(|line| line == "Complete deals processed: 1"));
     assert!(report.lines().any(|line| line == "Exhausted: 100.00%"));
+    assert!(!report.lines().any(|line| line.starts_with("Turn ")));
 }
 
 #[test]
 fn lookahead_finds_turn_three_creature_kills() {
-    for (lookahead, expected) in [("0", "0.00%"), ("1", "0.00%"), ("2", "58.33%")] {
+    for (lookahead, expected) in [("0", None), ("1", None), ("2", Some("Turn 3: 58.33%"))] {
         let output = cli(&[
             "--black-lotus",
             "2",
@@ -91,6 +93,6 @@ fn lookahead_finds_turn_three_creature_kills() {
         assert!(output.status.success());
         assert!(output.stderr.is_empty());
         let report = String::from_utf8(output.stdout).unwrap();
-        assert!(report.lines().any(|line| line == format!("Turn 3: {expected}")));
+        assert_eq!(report.lines().find(|line| line.starts_with("Turn 3:")), expected);
     }
 }

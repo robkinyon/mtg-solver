@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"CardCatalog"
+	"DealAnalysis"
 	"Lookahead"
 	"TurnEngine"
 	"dafny"
@@ -100,9 +101,6 @@ func TestReportsWinsAndDefaults(t *testing.T) {
 	const want = `Deck: 10 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 7, --mox-ruby: 0, --black-lotus: 3, --jackal-pup: 0)
 Opening draw: 7; opponent life: 20
 Complete deals processed: 720
-Turn 1: 0.00%
-Turn 2: 0.00%
-Turn 3: 0.00%
 Turn 4: 100.00%
 Exhausted: 0.00%
 `
@@ -119,7 +117,6 @@ func TestReportsEmptyDeck(t *testing.T) {
 	const want = `Deck: 0 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 0, --black-lotus: 0, --jackal-pup: 0)
 Opening draw: 0; opponent life: 20
 Complete deals processed: 1
-Turn 1: 0.00%
 Exhausted: 100.00%
 `
 	var stdout, stderr bytes.Buffer
@@ -131,14 +128,22 @@ Exhausted: 100.00%
 	}
 }
 
+func TestReportsNonzeroTurnThatRoundsToZero(t *testing.T) {
+	probabilities := DealAnalysis.Companion_OutcomeProbabilities_.Create_OutcomeProbabilities_(
+		dafny.SeqOf(dafny.Zero, dafny.One), dafny.IntOfInt(20_000), dafny.IntOfInt(20_001),
+	)
+	var stdout bytes.Buffer
+	printBucket(&stdout, probabilities, dafny.One, "Turn 1", false)
+	if got, want := stdout.String(), "Turn 1: 0.00% (1)\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
 // Three Moxes can fund an early attack. Across the 720 deals, the first possible lethal is turn four.
 func TestJackalPupCombat(t *testing.T) {
 	const want = `Deck: 10 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 3, --black-lotus: 0, --jackal-pup: 7)
 Opening draw: 7; opponent life: 20
 Complete deals processed: 720
-Turn 1: 0.00%
-Turn 2: 0.00%
-Turn 3: 0.00%
 Turn 4: 87.50%
 Exhausted: 12.50%
 `
@@ -159,15 +164,17 @@ func TestLookaheadHorizon(t *testing.T) {
 	}{
 		{nil, "Turn 3: 58.33%"},
 		{[]string{"--lookahead", "2"}, "Turn 3: 58.33%"},
-		{[]string{"--lookahead", "1"}, "Turn 3: 0.00%"},
-		{[]string{"--lookahead", "0"}, "Turn 3: 0.00%"},
+		{[]string{"--lookahead", "1"}, ""},
+		{[]string{"--lookahead", "0"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"--black-lotus", "2", "--jackal-pup", "7"}, tc.option...)
 		if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 			t.Fatalf("args %v: got exit %d, stderr %q", args, code, &stderr)
 		}
-		if !strings.Contains(stdout.String(), tc.win+"\n") {
+		if tc.win == "" && strings.Contains(stdout.String(), "Turn 3:") {
+			t.Errorf("args %v: unexpected turn three row in %s", args, &stdout)
+		} else if tc.win != "" && !strings.Contains(stdout.String(), tc.win+"\n") {
 			t.Errorf("args %v: want %q in %s", args, tc.win, &stdout)
 		}
 	}

@@ -107,12 +107,13 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     println!("Complete deals processed: {:?}", distribution.processed());
     let final_turn = deck_size - opening_draw_count + 1;
     for turn in 1..=final_turn {
-        print_bucket(&probabilities, turn, &format!("Turn {turn}"));
+        print_bucket(&probabilities, turn, &format!("Turn {turn}"), false);
     }
     print_bucket(
         &probabilities,
         probabilities.turnNumerators().cardinality_usize(),
         "Exhausted",
+        true,
     );
     Ok(())
 }
@@ -122,12 +123,22 @@ fn print_bucket(
     probabilities: &Rc<DealAnalysis::OutcomeProbabilities>,
     bucket: usize,
     label: &str,
+    show_zero: bool,
 ) {
     let bucket_index = DafnyInt::from(bucket);
     let probability =
         DealAnalysis::_default::ProbabilityForBucket(probabilities, &bucket_index);
-    let hundredths = percentage_hundredths(probability.numerator(), probability.denominator());
-    println!("{label}: {}.{:02}%", hundredths / 100, hundredths % 100);
+    let numerator = probability.numerator();
+    let is_zero = numerator == &DafnyInt::from(0_usize);
+    if !show_zero && is_zero {
+        return;
+    }
+    let hundredths = percentage_hundredths(numerator, probability.denominator());
+    if hundredths == 0 && !is_zero {
+        println!("{label}: 0.00% ({numerator:?})");
+    } else {
+        println!("{label}: {}.{:02}%", hundredths / 100, hundredths % 100);
+    }
 }
 
 /// Round an exact probability to hundredths of a percent, with ties rounding up.

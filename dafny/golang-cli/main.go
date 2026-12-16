@@ -104,16 +104,24 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "Complete deals processed: %s\n", distribution.Dtor_processed())
 	finalTurn := deckSize - openingDrawCount + 1
 	for turn := uint(1); turn <= finalTurn; turn++ {
-		printBucket(stdout, probabilities, dafny.IntOfUint(turn), fmt.Sprintf("Turn %d", turn))
+		printBucket(stdout, probabilities, dafny.IntOfUint(turn), fmt.Sprintf("Turn %d", turn), false)
 	}
-	printBucket(stdout, probabilities, dafny.IntOfUint32(probabilities.Dtor_turnNumerators().Cardinality()), "Exhausted")
+	printBucket(stdout, probabilities, dafny.IntOfUint32(probabilities.Dtor_turnNumerators().Cardinality()), "Exhausted", true)
 	return nil
 }
 
 // Format the exact bucket probability to two decimal places.
-func printBucket(stdout io.Writer, probabilities DealAnalysis.OutcomeProbabilities, bucket dafny.Int, label string) {
+func printBucket(stdout io.Writer, probabilities DealAnalysis.OutcomeProbabilities, bucket dafny.Int, label string, showZero bool) {
 	probability := DealAnalysis.Companion_Default___.ProbabilityForBucket(probabilities, bucket)
-	hundredths := percentageHundredths(probability.Dtor_numerator(), probability.Dtor_denominator())
+	numerator := probability.Dtor_numerator()
+	if !showZero && numerator.Sign() == 0 {
+		return
+	}
+	hundredths := percentageHundredths(numerator, probability.Dtor_denominator())
+	if hundredths == 0 && numerator.Sign() > 0 {
+		fmt.Fprintf(stdout, "%s: 0.00%% (%s)\n", label, numerator)
+		return
+	}
 	fmt.Fprintf(stdout, "%s: %d.%02d%%\n", label, hundredths/100, hundredths%100)
 }
 
