@@ -35,8 +35,8 @@ it cast lethal damage. Use `--jackal-pup COUNT` to include Jackal Pup, a 2/1
 creature that costs one mana and attacks each turn starting on the turn after
 it was cast. The CLI uses a 7-card opening hand
 (clamped to deck size) and 20 opposing life, then analyzes all possible opening
-hands and remaining draw orders. Results are exact empirical bucket
-probabilities, displayed as percentages rounded to two decimal places.
+hands and remaining draw orders. Percentages normally use two decimal places,
+with up to six for small nonzero values. Turns with zero winning deals are omitted.
 
 Use `--lookahead TURNS` to set how many future turns the solver forecasts. The
 default is 2. The forecast uses the known hand and battlefield and assumes no

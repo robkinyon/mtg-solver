@@ -117,24 +117,25 @@ func printBucket(stdout io.Writer, probabilities DealAnalysis.OutcomeProbabiliti
 	if !showZero && numerator.Sign() == 0 {
 		return
 	}
-	hundredths := percentageHundredths(numerator, probability.Dtor_denominator())
-	if hundredths == 0 && numerator.Sign() > 0 {
-		fmt.Fprintf(stdout, "%s: 0.00%% (%s)\n", label, numerator)
-		return
-	}
-	fmt.Fprintf(stdout, "%s: %d.%02d%%\n", label, hundredths/100, hundredths%100)
+	fmt.Fprintf(stdout, "%s: %s\n", label, formatPercentage(numerator, probability.Dtor_denominator()))
 }
 
-// Round to a hundredth of a percent with exact integers and round ties up.
-func percentageHundredths(numerator, denominator dafny.Int) uint {
-	scaled := numerator.Times(dafny.IntOfInt(10_000))
-	quotient := scaled.DivBy(denominator)
-	remainder := scaled.Modulo(denominator)
+// Round using exact integers and add precision for a nonzero ratio that displays as zero.
+func formatPercentage(numerator, denominator dafny.Int) string {
 	threshold := denominator.Plus(dafny.One).DivBy(dafny.IntOfInt(2))
-	if remainder.Cmp(threshold) >= 0 {
-		quotient = quotient.Plus(dafny.One)
+	base := uint(100)
+	for digits := 2; ; digits++ {
+		scaled := numerator.Times(dafny.IntOfUint(100 * base))
+		quotient := scaled.DivBy(denominator)
+		if scaled.Modulo(denominator).Cmp(threshold) >= 0 {
+			quotient = quotient.Plus(dafny.One)
+		}
+		units := quotient.Uint()
+		if units > 0 || numerator.Sign() == 0 || digits == 6 {
+			return fmt.Sprintf("%d.%0*d%%", units/base, digits, units%base)
+		}
+		base *= 10
 	}
-	return quotient.Uint()
 }
 
 // Parse a nonnegative decimal count that fits in the native unsigned integer type.

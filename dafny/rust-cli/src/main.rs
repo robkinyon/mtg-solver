@@ -133,29 +133,31 @@ fn print_bucket(
     if !show_zero && is_zero {
         return;
     }
-    let hundredths = percentage_hundredths(numerator, probability.denominator());
-    if hundredths == 0 && !is_zero {
-        println!("{label}: 0.00% ({numerator:?})");
-    } else {
-        println!("{label}: {}.{:02}%", hundredths / 100, hundredths % 100);
-    }
+    println!("{label}: {}", format_percentage(numerator, probability.denominator()));
 }
 
-/// Round an exact probability to hundredths of a percent, with ties rounding up.
-fn percentage_hundredths(numerator: &DafnyInt, denominator: &DafnyInt) -> usize {
-    let scale = DafnyInt::from(10_000_usize);
+/// Round using exact integers and add precision for a nonzero ratio that displays as zero.
+fn format_percentage(numerator: &DafnyInt, denominator: &DafnyInt) -> String {
     let one = DafnyInt::from(1_usize);
-    let two = DafnyInt::from(2_usize);
-    let scaled_numerator = numerator.clone() * scale;
-    let quotient = scaled_numerator.clone() / denominator.clone();
-    let remainder = scaled_numerator % denominator.clone();
-    let rounding_threshold = (denominator.clone() + one.clone()) / two;
-    let rounded_hundredths = if remainder >= rounding_threshold {
-        quotient + one
-    } else {
-        quotient
-    };
-    rounded_hundredths.into()
+    let threshold = (denominator.clone() + one.clone()) / DafnyInt::from(2_usize);
+    let mut base = 100_usize;
+    let mut digits = 2;
+    loop {
+        let scaled = numerator.clone() * DafnyInt::from(100 * base);
+        let quotient = scaled.clone() / denominator.clone();
+        let remainder = scaled % denominator.clone();
+        let rounded = if remainder >= threshold {
+            quotient + one.clone()
+        } else {
+            quotient
+        };
+        let units: usize = rounded.into();
+        if units > 0 || numerator == &DafnyInt::from(0_usize) || digits == 6 {
+            return format!("{}.{:0width$}%", units / base, units % base, width = digits);
+        }
+        base *= 10;
+        digits += 1;
+    }
 }
 
 /// Parse a nonnegative card count that fits in the native size type.
@@ -182,7 +184,7 @@ fn print_usage(card_options: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_count, percentage_hundredths, DafnyInt};
+    use super::{format_percentage, parse_count, DafnyInt};
 
     #[test]
     fn parses_counts_at_native_boundaries() {
@@ -195,16 +197,19 @@ mod tests {
     }
 
     #[test]
-    fn rounds_exact_percentages_at_and_around_ties() {
+    fn formats_percentages_at_and_around_ties() {
         for (numerator, denominator, expected) in [
-            (0_usize, 1_usize, 0),
-            (1, 1, 10_000),
-            (1, 3, 3_333),
-            (2, 3, 6_667),
-            (1, 32, 313),
+            (0_usize, 1_usize, "0.00%"),
+            (1, 1, "100.00%"),
+            (1, 3, "33.33%"),
+            (2, 3, "66.67%"),
+            (1, 32, "3.13%"),
+            (1, 20_001, "0.005%"),
+            (1, 200_000_000, "0.000001%"),
+            (1, 200_000_001, "0.000000%"),
         ] {
             assert_eq!(
-                percentage_hundredths(&DafnyInt::from(numerator), &DafnyInt::from(denominator)),
+                format_percentage(&DafnyInt::from(numerator), &DafnyInt::from(denominator)),
                 expected
             );
         }
@@ -214,6 +219,6 @@ mod tests {
     fn rounds_counts_larger_than_native_integers() {
         let factor = DafnyInt::from(usize::MAX) * DafnyInt::from(usize::MAX);
         let denominator = factor.clone() * DafnyInt::from(3_usize);
-        assert_eq!(percentage_hundredths(&factor, &denominator), 3_333);
+        assert_eq!(format_percentage(&factor, &denominator), "33.33%");
     }
 }

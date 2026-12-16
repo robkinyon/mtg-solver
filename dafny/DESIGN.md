@@ -25,9 +25,9 @@ The optional `--lookahead TURNS` flag selects the forecast horizon and defaults 
 The CLI prints the deck, opening size, number of complete deals, win
 probability for each possible turn, and the probability of exhaustion. Counts
 and probability numerators and denominators remain exact. The CLI rounds each
-percentage independently to the nearest hundredth of a percentage point,
-rounding ties up. Displayed percentages can therefore sum to slightly more or
-less than 100%.
+percentage independently, rounding ties up. It starts at two decimal places
+and uses up to six for small nonzero values. Turn rows with no winning deals
+are omitted. Displayed percentages can sum to slightly more or less than 100%.
 
 The simulator has two phases, a single mana pool, and no opponent actions.
 The result distribution describes one deck evaluated under the policy

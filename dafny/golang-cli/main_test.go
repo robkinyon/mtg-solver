@@ -35,26 +35,28 @@ func TestParseCount(t *testing.T) {
 	}
 }
 
-func TestPercentageHundredths(t *testing.T) {
+func TestFormatPercentage(t *testing.T) {
 	for _, test := range []struct {
 		numerator, denominator int
-		want                   uint
+		want                   string
 	}{
-		{0, 1, 0}, {1, 1, 10_000}, {1, 3, 3_333}, {2, 3, 6_667}, {1, 32, 313},
+		{0, 1, "0.00%"}, {1, 1, "100.00%"}, {1, 3, "33.33%"}, {2, 3, "66.67%"},
+		{1, 32, "3.13%"}, {1, 20_001, "0.005%"}, {1, 200_000_000, "0.000001%"},
+		{1, 200_000_001, "0.000000%"},
 	} {
-		got := percentageHundredths(dafny.IntOfInt(test.numerator), dafny.IntOfInt(test.denominator))
+		got := formatPercentage(dafny.IntOfInt(test.numerator), dafny.IntOfInt(test.denominator))
 		if got != test.want {
-			t.Errorf("percentageHundredths(%d, %d) = %d, want %d", test.numerator, test.denominator, got, test.want)
+			t.Errorf("formatPercentage(%d, %d) = %q, want %q", test.numerator, test.denominator, got, test.want)
 		}
 	}
 }
 
-func TestPercentageHundredthsBeyondNativeRange(t *testing.T) {
+func TestFormatPercentageBeyondNativeRange(t *testing.T) {
 	maximum := dafny.IntOfUint(^uint(0))
 	factor := maximum.Times(maximum)
 	denominator := factor.Times(dafny.IntOfInt(3))
-	if got := percentageHundredths(factor, denominator); got != 3_333 {
-		t.Errorf("percentageHundredths(%s, %s) = %d, want 3333", factor, denominator, got)
+	if got := formatPercentage(factor, denominator); got != "33.33%" {
+		t.Errorf("formatPercentage(%s, %s) = %q, want 33.33%%", factor, denominator, got)
 	}
 }
 
@@ -134,7 +136,7 @@ func TestReportsNonzeroTurnThatRoundsToZero(t *testing.T) {
 	)
 	var stdout bytes.Buffer
 	printBucket(&stdout, probabilities, dafny.One, "Turn 1", false)
-	if got, want := stdout.String(), "Turn 1: 0.00% (1)\n"; got != want {
+	if got, want := stdout.String(), "Turn 1: 0.005%\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 }
