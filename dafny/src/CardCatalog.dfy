@@ -24,7 +24,9 @@ module CardCatalog {
     function power(): nat { 0 }
 
     // Keep the state unchanged because recurring land mana is handled at turn start.
-    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+
+    function activate(state: GameState): (next: GameState)
       ensures next == state
     { state }
 
@@ -45,7 +47,7 @@ module CardCatalog {
     // Move a Mountain to the battlefield and produce one mana now. The engine uses the land play.
     method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
-      requires canBePlayed(state) && shouldBePlayed(state)
+      requires canBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
     {
       next := MoveToPermanents(state, cardIndex()).(mana := state.mana + 1);
@@ -72,7 +74,9 @@ module CardCatalog {
     function power(): nat { 0 }
 
     // Keep the state unchanged because Lightning Bolt has no permanent ability.
-    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+
+    function activate(state: GameState): (next: GameState)
       ensures next == state
     { state }
 
@@ -93,7 +97,7 @@ module CardCatalog {
     // Spend the mana, remove the Bolt from hand, and subtract its damage with life floored at zero.
     method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
-      requires canBePlayed(state) && shouldBePlayed(state)
+      requires canBePlayed(state)
       ensures next == RemoveFromHand(state, cardIndex()).(
         mana := state.mana - castingCost(),
         life := Utilities.Max(0, state.life - damage()) as nat)
@@ -124,7 +128,9 @@ module CardCatalog {
     function power(): nat { 0 }
 
     // Keep the state unchanged because recurring artifact mana is handled at turn start.
-    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+
+    function activate(state: GameState): (next: GameState)
       ensures next == state
     { state }
 
@@ -145,7 +151,7 @@ module CardCatalog {
     // Move a Mox to the battlefield and produce one mana immediately without using a land play.
     method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
-      requires canBePlayed(state) && shouldBePlayed(state)
+      requires canBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
     {
       next := MoveToPermanents(state, cardIndex()).(mana := state.mana + 1);
@@ -202,7 +208,7 @@ module CardCatalog {
     // Move one Black Lotus to the battlefield without producing mana yet.
     method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
-      requires canBePlayed(state) && shouldBePlayed(state)
+      requires canBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex())
     {
       next := MoveToPermanents(state, cardIndex());
@@ -221,14 +227,15 @@ module CardCatalog {
           (cost > state.mana && cost <= state.mana + sacrificeMana() && damage >= state.life)
     }
 
-    // If policy calls for it, sacrifice one Black Lotus permanent and add three mana.
-    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+    // Sacrifice one available Black Lotus permanent and add three mana.
+    function activate(state: GameState): (next: GameState)
       ensures next.turn == state.turn && next.phase == state.phase
+      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
       ensures next.hand == state.hand && |next.permanents| == |state.permanents|
       ensures next != state ==> ActionCount(next) < ActionCount(state)
       ensures next.life <= state.life
     {
-      if !shouldActivate(state, cards) then state else
+      if state.life == 0 || CountAt(state.permanents, cardIndex()) == 0 then state else
         assert cardIndex() < |state.permanents|;
         var remaining := state.permanents[cardIndex()] - 1;
         Decks.SumCountsUpdate(state.permanents, 0, cardIndex(), remaining);
@@ -259,7 +266,9 @@ module CardCatalog {
     function toughness(): nat { 1 }
 
     // Jackal Pup has no activated ability in the simulator.
-    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+
+    function activate(state: GameState): (next: GameState)
       ensures next == state
     { state }
 
@@ -280,7 +289,7 @@ module CardCatalog {
     // Move Jackal Pup to the battlefield. Combat sees it starting on the following turn.
     method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
-      requires canBePlayed(state) && shouldBePlayed(state)
+      requires canBePlayed(state)
       ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost())
     {
       next := MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost());
@@ -290,7 +299,7 @@ module CardCatalog {
   // Keep CLI names unambiguous and reserve --help for usage.
   ghost predicate CatalogFlagsAreUsable(cards: seq<CardBehavior>)
   {
-    (forall i | 0 <= i < |cards| :: cards[i].cliOption() != "" && cards[i].cliOption() != "help") &&
+    (forall i | 0 <= i < |cards| :: cards[i].cliOption() != "" && cards[i].cliOption() != "help" && cards[i].cliOption() != "lookahead") &&
     (forall i, j | 0 <= i < j < |cards| :: cards[i].cliOption() != cards[j].cliOption())
   }
 

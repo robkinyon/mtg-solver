@@ -75,9 +75,13 @@ module TurnEngine {
     // Report the attack damage of one ready permanent. Nonattackers have zero power.
     function power(): nat
 
-    // Return the state after an applicable ability, or the unchanged state to decline activation.
-    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+    // Express the default policy for using an available ability.
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+
+    // Apply an available ability, or preserve the state if it is unavailable.
+    function activate(state: GameState): (next: GameState)
       ensures next.turn == state.turn && next.phase == state.phase
+      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
       ensures next.hand == state.hand && |next.permanents| == |state.permanents|
       ensures next != state ==> ActionCount(next) < ActionCount(state)
       ensures next.life <= state.life
@@ -91,7 +95,7 @@ module TurnEngine {
     // Apply the selected card’s state transition and decrease the size of the hand.
     method play(state: GameState) returns (next: GameState)
       requires cardIndex() < |state.permanents|
-      requires canBePlayed(state) && shouldBePlayed(state)
+      requires canBePlayed(state)
       ensures next.turn == state.turn
       ensures next.phase == state.phase
       ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
@@ -121,7 +125,7 @@ module TurnEngine {
   }
 
   // Search the remaining catalog for a card that is legal in this phase and selected by policy.
-  function HasPlayable(cards: seq<CardBehavior>, index: nat, state: GameState): bool
+  ghost function HasPlayable(cards: seq<CardBehavior>, index: nat, state: GameState): bool
     requires index <= |cards|
     decreases |cards| - index
   {
@@ -167,17 +171,71 @@ module TurnEngine {
   }
 
   // Search the remaining catalog for an ability that would change the state.
-  function HasActivation(cards: seq<CardBehavior>, index: nat, state: GameState): bool
+  ghost function HasActivation(cards: seq<CardBehavior>, index: nat, state: GameState): bool
     requires index <= |cards|
     decreases |cards| - index
   {
     if index == |cards| then false else
-      cards[index].activate(state, cards) != state || HasActivation(cards, index + 1, state)
+      (cards[index].shouldActivate(state, cards) && cards[index].activate(state) != state) ||
+      HasActivation(cards, index + 1, state)
   }
 
-  // Resolve the first eligible action in catalog order until no action remains. Prefer cards in
-  // hand to activated abilities, which are considered in the spell phase.
-  method ResolveCardBehaviors(state: GameState, cards: seq<CardBehavior>)
+  // Play a legal card and account for its use of the shared land allowance.
+  method PlayCard(card: CardBehavior, state: GameState) returns (next: GameState)
+    requires card.cardIndex() < |state.permanents|
+    requires InPlayPhase(card, state) && card.canBePlayed(state)
+    ensures next.turn == state.turn && next.phase == state.phase
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+    ensures SumCounts(next.hand) < SumCounts(state.hand)
+    ensures ActionCount(next) < ActionCount(state)
+    ensures next.life <= state.life
+    ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if card.cardType() == "Land" then 1 else 0)
+  {
+    next := card.play(state);
+    next := next.(landPlaysThisTurn := state.landPlaysThisTurn + (if card.cardType() == "Land" then 1 else 0));
+  }
+
+  // Take one default action in catalog order, prioritizing plays over activations.
+  method {:isolate_assertions} NextPolicyAction(state: GameState, cards: seq<CardBehavior>)
+      returns (next: GameState)
+    requires |state.hand| == |state.permanents|
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
+    ensures next.turn == state.turn && next.phase == state.phase
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+    ensures SumCounts(next.hand) <= SumCounts(state.hand)
+    ensures next.life <= state.life
+    ensures next != state ==> ActionCount(next) < ActionCount(state)
+    ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
+    ensures next == state <==> (!HasPlayable(cards, 0, state) &&
+      (state.phase != SpellPhase || !HasActivation(cards, 0, state)))
+  {
+    for i: nat := 0 to |cards|
+      invariant HasPlayable(cards, 0, state) == HasPlayable(cards, i, state)
+    {
+      var card := cards[i];
+      if InPlayPhase(card, state) && card.canBePlayed(state) && card.shouldBePlayed(state) {
+        next := PlayCard(card, state);
+        return;
+      }
+    }
+    if state.phase == SpellPhase {
+      for i: nat := 0 to |cards|
+        invariant HasActivation(cards, 0, state) == HasActivation(cards, i, state)
+      {
+        var card := cards[i];
+        if card.shouldActivate(state, cards) {
+          var acted := card.activate(state);
+          if acted != state {
+            return acted;
+          }
+        }
+      }
+    }
+    return state;
+  }
+
+  // Resolve each default action until the phase reaches a state with no action.
+  method {:isolate_assertions} ResolveCardBehaviors(state: GameState, cards: seq<CardBehavior>)
       returns (next: GameState)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
@@ -189,61 +247,23 @@ module TurnEngine {
     ensures (!HasPlayable(cards, 0, state) &&
       (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
   {
-    var current := state;
-    while HasPlayable(cards, 0, current) ||
-      (current.phase == SpellPhase && HasActivation(cards, 0, current))
-      decreases ActionCount(current)
-      invariant current.turn == state.turn && current.phase == state.phase
-      invariant |current.hand| == |state.hand| && |current.permanents| == |state.permanents|
-      invariant SumCounts(current.hand) <= SumCounts(state.hand)
-      invariant current.life <= state.life
-      invariant state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> current.landPlaysThisTurn <= 1
+    next := state;
+    while true
+      decreases ActionCount(next)
+      invariant next.turn == state.turn && next.phase == state.phase
+      invariant |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+      invariant SumCounts(next.hand) <= SumCounts(state.hand)
+      invariant next.life <= state.life
+      invariant state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
       invariant (!HasPlayable(cards, 0, state) &&
-        (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> current == state
+        (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
     {
-      var startCount := ActionCount(current);
-      var playFromHand := HasPlayable(cards, 0, current);
-      var index: nat := 0;
-      var acted := false;
-      while index < |cards| && !acted
-        decreases |cards| - index
-        invariant index <= |cards|
-        invariant current.turn == state.turn && current.phase == state.phase
-        invariant |current.hand| == |state.hand| && |current.permanents| == |state.permanents|
-        invariant SumCounts(current.hand) <= SumCounts(state.hand)
-        invariant current.life <= state.life
-        invariant state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> current.landPlaysThisTurn <= 1
-        invariant acted ==> ActionCount(current) < startCount
-        invariant !acted ==> ActionCount(current) == startCount
-        invariant acted || (if playFromHand then HasPlayable(cards, index, current)
-                            else HasActivation(cards, index, current))
-      {
-        var card := cards[index];
-        // The engine owns the land allowance. Preserve it across nonland actions.
-        var landPlays := current.landPlaysThisTurn;
-        if playFromHand {
-          if InPlayPhase(card, current) && card.canBePlayed(current) && card.shouldBePlayed(current) {
-            if card.cardType() == "Land" {
-              landPlays := landPlays + 1;
-            }
-            current := card.play(current);
-            acted := true;
-          }
-        } else {
-          var activated := card.activate(current, cards);
-          if activated != current {
-            current := activated;
-            acted := true;
-          }
-        }
-        if acted && current.landPlaysThisTurn != landPlays {
-          current := current.(landPlaysThisTurn := landPlays);
-        }
-        index := index + 1;
+      var action := NextPolicyAction(next, cards);
+      if action == next {
+        break;
       }
-      assert acted;
+      next := action;
     }
-    next := current;
   }
 
   // Dispatch a drawn catalog index to that card’s hand update.
@@ -256,6 +276,23 @@ module TurnEngine {
     ensures next.turn == state.turn && next.phase == state.phase
   {
     next := cards[cardIndex].addToHand(state);
+  }
+
+  // Refresh resources from the prior turn and reset the shared land allowance.
+  function StartTurn(state: GameState, cards: seq<CardBehavior>): GameState
+  {
+    state.(mana := RecurringMana(state, cards, 0), turn := state.turn + 1,
+      landPlaysThisTurn := 0, phase := LandPhase)
+  }
+
+  // Apply combat from creatures already in play before this turn.
+  function FinishLandPhase(before: GameState, afterLand: GameState, cards: seq<CardBehavior>): (next: GameState)
+    ensures next.turn == afterLand.turn && next.phase == SpellPhase
+    ensures next.life <= afterLand.life
+    ensures next.hand == afterLand.hand && next.permanents == afterLand.permanents
+  {
+    afterLand.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, 0)) as nat,
+      phase := SpellPhase)
   }
 
   // Refresh mana, resolve the land phase, and attack with the permanents from the previous turn
@@ -273,12 +310,9 @@ module TurnEngine {
     ensures SumCounts(state.hand) == 0 ==>
       next.life == Utilities.Max(0, state.life - CombatDamage(state, cards, 0))
   {
-    var refreshed := GameState(state.hand, state.permanents, RecurringMana(state, cards, 0),
-      state.life, state.turn + 1, 0, LandPhase);
+    var refreshed := StartTurn(state, cards);
     var afterCards := ResolveCardBehaviors(refreshed, cards);
-    next := afterCards.(
-      life := Utilities.Max(0, afterCards.life - CombatDamage(state, cards, 0)) as nat,
-      phase := SpellPhase);
+    next := FinishLandPhase(state, afterCards, cards);
     if SumCounts(state.hand) == 0 {
       NoPlayableWithEmptyHand(cards, 0, refreshed);
     }

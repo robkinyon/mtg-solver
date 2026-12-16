@@ -1,4 +1,4 @@
-use dafny_generated::{DealAnalysis, CardCatalog, Decks};
+use dafny_generated::{DealAnalysis, CardCatalog, Decks, Lookahead};
 use dafny_runtime::{DafnyInt, Sequence};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -38,26 +38,32 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 
     let mut counts = vec![0_usize; card_count];
     let mut specified = vec![false; card_count];
+    let mut lookahead = None;
     let mut index = 0;
     while index < arguments.len() {
         let option = &arguments[index];
-        let card_index = card_options
-            .iter()
-            .position(|candidate| candidate == option)
-            .ok_or_else(|| {
+        let card_index = card_options.iter().position(|candidate| candidate == option);
+        let already_specified = match card_index {
+            Some(card_index) => specified[card_index],
+            None if option == "--lookahead" => lookahead.is_some(),
+            None => {
                 print_usage(&card_options);
-                format!("Unknown option '{option}'.")
-            })?;
-        if specified[card_index] {
+                return Err(format!("Unknown option '{option}'."));
+            }
+        };
+        if already_specified {
             return Err(format!("Option '{option}' was specified more than once."));
         }
-        let value_index = index + 1;
-        if value_index == arguments.len() {
-            return Err(format!("Option '{option}' requires a count."));
+        let value = arguments
+            .get(index + 1)
+            .ok_or_else(|| format!("Option '{option}' requires a count."))?;
+        let count = parse_count(value, option)?;
+        if let Some(card_index) = card_index {
+            counts[card_index] = count;
+            specified[card_index] = true;
+        } else {
+            lookahead = Some(count);
         }
-        let count = parse_count(&arguments[value_index], option)?;
-        counts[card_index] = count;
-        specified[card_index] = true;
         index += 2;
     }
 
@@ -76,11 +82,15 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let opening_draw_count = 7.min(deck_size);
     let opening_draw = DafnyInt::from(opening_draw_count);
     let life = DafnyInt::from(20_usize);
+    let lookahead = lookahead
+        .map(DafnyInt::from)
+        .unwrap_or_else(Lookahead::_default::DefaultHorizon);
     let distribution = DealAnalysis::_default::AnalyzeAllPossibleDeals(
         &deck,
         &opening_draw,
         &life,
         &cards,
+        &lookahead,
     );
     let probabilities = DealAnalysis::_default::NormalizeOutcomeCounts(&distribution);
 
@@ -151,8 +161,12 @@ fn print_usage(card_options: &[String]) {
         .map(|option| format!("[{option} COUNT]"))
         .collect::<Vec<_>>()
         .join(" ");
-    eprintln!("Usage: dafny-cli {arguments}");
+    eprintln!("Usage: dafny-cli [--lookahead TURNS] {arguments}");
     eprintln!("Omitted card counts default to 0.");
+    eprintln!(
+        "Lookahead defaults to {:?} future turns. Use 0 for the default card policy without forecasts.",
+        Lookahead::_default::DefaultHorizon()
+    );
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ fn accepts_both_help_flags() {
             "--mox-ruby",
             "--black-lotus",
             "--jackal-pup",
+            "--lookahead",
         ] {
             assert!(help.contains(option), "missing {option} in {help}");
         }
@@ -74,4 +75,22 @@ fn reports_exhaustion_for_the_empty_deck() {
         .lines()
         .any(|line| line == "Complete deals processed: 1"));
     assert!(report.lines().any(|line| line == "Exhausted: 100.00%"));
+}
+
+#[test]
+fn lookahead_finds_turn_three_creature_kills() {
+    for (lookahead, expected) in [("0", "0.00%"), ("1", "0.00%"), ("2", "58.33%")] {
+        let output = cli(&[
+            "--black-lotus",
+            "2",
+            "--lookahead",
+            lookahead,
+            "--jackal-pup",
+            "7",
+        ]);
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert!(report.lines().any(|line| line == format!("Turn 3: {expected}")));
+    }
 }

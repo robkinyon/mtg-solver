@@ -1,13 +1,15 @@
 include "Decks.dfy"
-include "TurnEngine.dfy"
+include "Lookahead.dfy"
 
 module OpeningTurn {
   import opened Decks
   import opened TurnEngine
+  import opened Lookahead
+  import Utilities = TargetUtilities
 
   // Remove the opening hand from the deck, then resolve turn one without a normal draw. Start with
   // empty permanents and no mana.
-  method RunOpeningTurn(deck: Deck, hand: Hand, cards: seq<CardBehavior>, life: nat)
+  method RunOpeningTurn(deck: Deck, hand: Hand, cards: seq<CardBehavior>, life: nat, lookahead: nat)
       returns (remaining: Deck, afterTurn: GameState)
     requires |hand.counts| == |deck.counts|
     requires |cards| == |deck.counts|
@@ -32,7 +34,7 @@ module OpeningTurn {
       SpellPhase
     );
 
-    afterTurn := RunTurn(initial, cards);
+    afterTurn := RunPlannedTurn(initial, cards, Utilities.Min(lookahead, DeckSize(remaining)) as nat);
   }
 
 }

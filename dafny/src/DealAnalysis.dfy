@@ -12,6 +12,7 @@ module DealAnalysis {
   import opened DrawFrontier
   import opened OpeningHandWeights
   import opened OpeningHandSeeding
+  import Lookahead
 
   datatype OutcomeCounts = OutcomeCounts(
     turnCounts: seq<nat>,
@@ -75,7 +76,7 @@ module DealAnalysis {
   // Advance through turn layers until no unfinished state remains.
   // The completed mass plus the mass of all completions of pending prefixes stays constant.
   method {:isolate_assertions} ResolveFrontiers(first: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>,
-                          maximumTurn: nat)
+                          maximumTurn: nat, lookahead: nat)
       returns (distribution: OutcomeCounts)
     requires first.Valid() && first.cardCount == |cards|
     requires first.remaining < |factorials| && FactorialTableIsExact(factorials)
@@ -99,7 +100,7 @@ module DealAnalysis {
       invariant distribution.processed + current.Total() * Factorial(current.remaining) ==
         expected
     {
-      var next, wins, exhausted := AdvanceFrontier(current, cards, factorials);
+      var next, wins, exhausted := AdvanceFrontier(current, cards, factorials, lookahead);
       if wins > 0 {
         distribution := AddWeightedOutcome(distribution, Win(current.turn), wins);
       }
@@ -192,7 +193,7 @@ module DealAnalysis {
   // Analyze all physical opening subsets and all orders of the remaining cards.
   // Seed one shared turn-one layer, then resolve it into exact win and exhaustion counts.
   method {:isolate_assertions} AnalyzeAllPossibleDeals(
-      deck: Deck, requestedOpening: nat, life: nat, cards: seq<CardBehavior>)
+      deck: Deck, requestedOpening: nat, life: nat, cards: seq<CardBehavior>, lookahead: nat := Lookahead.DefaultHorizon)
       returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
@@ -211,11 +212,11 @@ module DealAnalysis {
     var initialHand := Decks.ZeroCounts(|deck.counts|);
     AllZeroSum(initialHand, 0);
     var first := new Frontier(1, remainingCount, |cards|);
-    AnalyzeHandTypes(deck, drawCount, life, cards, binomials, 0, drawCount, initialHand, 1, first);
+    AnalyzeHandTypes(deck, drawCount, life, cards, binomials, 0, drawCount, initialHand, 1, first, lookahead);
     assert first.Total() == VectorWeight(deck.counts, 0, drawCount);
     first.CompleteIsValid();
     ghost var openingWeight := first.Total();
-    distribution := ResolveFrontiers(first, cards, factorials, maximumTurn);
+    distribution := ResolveFrontiers(first, cards, factorials, maximumTurn, lookahead);
     calc {
       distribution.processed;
     == openingWeight * Factorial(remainingCount);

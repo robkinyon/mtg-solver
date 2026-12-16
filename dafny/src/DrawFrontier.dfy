@@ -1,4 +1,4 @@
-include "TurnEngine.dfy"
+include "Lookahead.dfy"
 include "Combinatorics.dfy"
 include "NativeMap.dfy"
 
@@ -6,6 +6,8 @@ module DrawFrontier {
   import opened Decks
   import opened Combinatorics
   import opened TurnEngine
+  import opened Lookahead
+  import Utilities = TargetUtilities
   import NativeMap
 
   datatype DrawState = DrawState(state: GameState, remaining: seq<nat>)
@@ -163,7 +165,7 @@ module DrawFrontier {
 
   // Take one branch per available card type and run the following turn.
   // Multiply the prefix weight by the number of remaining physical copies before merging.
-  method {:isolate_assertions} ExpandDraws(key: DrawState, weight: nat, cards: seq<CardBehavior>, next: Frontier)
+  method {:isolate_assertions} ExpandDraws(key: DrawState, weight: nat, cards: seq<CardBehavior>, next: Frontier, lookahead: nat)
     requires weight > 0
     requires |key.remaining| == |cards|
     requires |key.state.hand| == |cards| && |key.state.permanents| == |cards|
@@ -186,7 +188,7 @@ module DrawFrontier {
         assert drew;
         var afterDraw := cards[i].addToHand(key.state);
         assert afterDraw.turn == key.state.turn;
-        var afterTurn := RunTurn(afterDraw, cards);
+        var afterTurn := RunPlannedTurn(afterDraw, cards, Utilities.Min(lookahead, next.remaining) as nat);
         var nextKey := DrawState(afterTurn, afterDeck.counts);
         var amount := weight * key.remaining[i];
         assert next.ValidKey(nextKey);
@@ -216,7 +218,7 @@ module DrawFrontier {
 
   // Drain the current layer into finalized outcome weights and a new layer of continuing states.
   // A terminal win counts all orders of its unused cards, even though play has already ended.
-  method {:isolate_assertions} AdvanceFrontier(current: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>)
+  method {:isolate_assertions} AdvanceFrontier(current: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>, lookahead: nat)
       returns (next: Frontier, wins: nat, exhausted: nat)
     requires current.Valid() && current.cardCount == |cards|
     requires current.remaining < |factorials| && FactorialTableIsExact(factorials)
@@ -255,7 +257,7 @@ module DrawFrontier {
       } else if n == 0 {
         exhausted := exhausted + weight;
       } else {
-        ExpandDraws(key, weight, cards, next);
+        ExpandDraws(key, weight, cards, next, lookahead);
         assert next.Total() == future + weight * n;
         calc {
           next.Total() * Factorial(nextRemaining);

@@ -57,7 +57,8 @@ module OpeningHandSeeding {
       cardsLeft: nat,
       handCounts: seq<nat>,
       weight: nat,
-      frontier: Frontier)
+      frontier: Frontier,
+      lookahead: nat)
     requires OpeningContext(deck, drawCount, cards, binomials)
     requires PartialHand(deck, drawCount, index, cardsLeft, handCounts)
     requires weight > 0
@@ -73,7 +74,7 @@ module OpeningHandSeeding {
     if index == |deck.counts| {
       if cardsLeft == 0 {
         var hand := Hand(handCounts);
-        var remaining, afterOpeningTurn := RunOpeningTurn(deck, hand, cards, life);
+        var remaining, afterOpeningTurn := RunOpeningTurn(deck, hand, cards, life, lookahead);
         assert forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i];
         SumCountsPointwiseAdd(remaining.counts, hand.counts, deck.counts, 0);
         assert DeckSize(remaining) + Decks.SumCounts(hand.counts, 0) == DeckSize(deck);
@@ -88,7 +89,7 @@ module OpeningHandSeeding {
       var choiceEnd := maximum + 1;
       AnalyzeHandTypeChoiceRange(
         deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
-        0, choiceEnd, frontier);
+        0, choiceEnd, frontier, lookahead);
       if choiceEnd < deck.counts[index] + 1 {
         assert maximum == cardsLeft;
         VectorWeightRangeCompletePrefix(
@@ -111,7 +112,8 @@ module OpeningHandSeeding {
       handCounts: seq<nat>,
       count: nat,
       weight: nat,
-      frontier: Frontier)
+      frontier: Frontier,
+      lookahead: nat)
     requires OpeningContext(deck, drawCount, cards, binomials)
     requires index < |deck.counts|
     requires count <= deck.counts[index]
@@ -144,7 +146,7 @@ module OpeningHandSeeding {
     var nextWeight := weight * binomials[population][count];
     AnalyzeHandTypes(
       deck, drawCount, life, cards, binomials, index + 1, cardsLeft - count,
-      nextHandCounts, nextWeight, frontier);
+      nextHandCounts, nextWeight, frontier, lookahead);
   }
 
   // Visit a half-open range of counts for one card type and sum the weights added to the frontier.
@@ -160,7 +162,8 @@ module OpeningHandSeeding {
       weight: nat,
       start: nat,
       end: nat,
-      frontier: Frontier)
+      frontier: Frontier,
+      lookahead: nat)
     requires OpeningContext(deck, drawCount, cards, binomials)
     requires index < |deck.counts|
     requires end <= deck.counts[index] + 1
@@ -181,7 +184,7 @@ module OpeningHandSeeding {
       ghost var initial := frontier.Total();
       AnalyzeOneHandTypeChoice(
         deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, start,
-        weight, frontier);
+        weight, frontier, lookahead);
       ghost var handWeight := Binomial(deck.counts[index], start);
       ghost var laterWeight := VectorWeight(deck.counts, index + 1, cardsLeft - start);
       ghost var firstWeight := handWeight * laterWeight;
@@ -192,7 +195,7 @@ module OpeningHandSeeding {
       if start + 1 < end {
         AnalyzeHandTypeChoiceRange(
           deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
-          start + 1, end, frontier);
+          start + 1, end, frontier, lookahead);
       } else {
         assert restWeight == 0;
       }

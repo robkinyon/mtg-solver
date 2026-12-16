@@ -9,6 +9,7 @@ import (
 
 	"CardCatalog"
 	"DealAnalysis"
+	"Lookahead"
 	"TurnEngine"
 	"dafny"
 )
@@ -46,14 +47,16 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 
 	counts := make([]uint, cardCount)
 	specified := make([]bool, cardCount)
+	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	for index := 0; index < len(arguments); index += 2 {
 		option := arguments[index]
 		cardIndex, known := cardIndices[option]
-		if !known {
+		isLookahead := option == "--lookahead"
+		if !known && !isLookahead {
 			printUsage(stderr, cardOptions)
 			return fmt.Errorf("Unknown option '%s'.", option)
 		}
-		if specified[cardIndex] {
+		if (isLookahead && lookaheadSpecified) || (known && specified[cardIndex]) {
 			return fmt.Errorf("Option '%s' was specified more than once.", option)
 		}
 		if index+1 == len(arguments) {
@@ -63,8 +66,11 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		counts[cardIndex] = count
-		specified[cardIndex] = true
+		if isLookahead {
+			lookahead, lookaheadSpecified = dafny.IntOfUint(count), true
+		} else {
+			counts[cardIndex], specified[cardIndex] = count, true
+		}
 	}
 
 	var deckSize uint
@@ -90,7 +96,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	// Go translation erases the one-field Deck wrapper to its sequence of counts.
 	deck := dafny.SeqOf(deckCounts...)
 	openingDraw := dafny.IntOfUint(openingDrawCount)
-	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDeals(deck, openingDraw, dafny.IntOfInt(20), cards)
+	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDeals(deck, openingDraw, dafny.IntOfInt(20), cards, lookahead)
 	probabilities := DealAnalysis.Companion_Default___.NormalizeOutcomeCounts(distribution)
 
 	fmt.Fprintf(stdout, "Deck: %d cards across %d registered card types (%s)\n", deckSize, cardCount, strings.Join(deckSummary, ", "))
@@ -138,6 +144,8 @@ func printUsage(stderr io.Writer, cardOptions []string) {
 	for index, option := range cardOptions {
 		arguments[index] = fmt.Sprintf("[%s COUNT]", option)
 	}
-	fmt.Fprintf(stderr, "Usage: dafny-cli %s\n", strings.Join(arguments, " "))
+	fmt.Fprintf(stderr, "Usage: dafny-cli [--lookahead TURNS] %s\n", strings.Join(arguments, " "))
 	fmt.Fprintln(stderr, "Omitted card counts default to 0.")
+	fmt.Fprintf(stderr, "Lookahead defaults to %s future turns. Use 0 for the default card policy without forecasts.\n",
+		Lookahead.Companion_Default___.DefaultHorizon())
 }

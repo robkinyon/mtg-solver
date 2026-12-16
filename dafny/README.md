@@ -38,6 +38,12 @@ it was cast. The CLI uses a 7-card opening hand
 hands and remaining draw orders. Results are exact empirical bucket
 probabilities, displayed as percentages rounded to two decimal places.
 
+Use `--lookahead TURNS` to set how many future turns the solver forecasts. The
+default is 2. The forecast uses the known hand and battlefield and assumes no
+future draws. It can change a play, activation, or decision to pass when the
+change moves lethal damage to an earlier turn. Use `--lookahead 0` to run the
+default card policy without forecasts.
+
 Both targets require Dafny and Z3. The Go target uses `go` and `goimports`
 on `PATH`. CI uses Go 1.26 and installs `goimports` with
 `go install golang.org/x/tools/cmd/goimports@v0.42.0`. The Rust target uses

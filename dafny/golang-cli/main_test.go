@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"CardCatalog"
+	"Lookahead"
+	"TurnEngine"
 	"dafny"
 )
 
@@ -61,7 +64,7 @@ func TestHelpFlags(t *testing.T) {
 			if code := runCLI([]string{flag}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 				t.Fatalf("got exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
 			}
-			for _, option := range []string{"--mountain", "--lightning-bolt", "--mox-ruby", "--black-lotus", "--jackal-pup", "Omitted card counts default to 0."} {
+			for _, option := range []string{"--mountain", "--lightning-bolt", "--mox-ruby", "--black-lotus", "--jackal-pup", "--lookahead", "Omitted card counts default to 0."} {
 				if !strings.Contains(stderr.String(), option) {
 					t.Errorf("help is missing %q in %q", option, &stderr)
 				}
@@ -76,6 +79,9 @@ func TestInvalidArguments(t *testing.T) {
 		args       []string
 		diagnostic string
 	}{
+		{[]string{"--lookahead"}, "requires a count"},
+		{[]string{"--lookahead", "-1"}, "must be a non-negative integer"},
+		{[]string{"--lookahead", "0", "--lookahead", "2"}, "was specified more than once"},
 		{[]string{"--unknown"}, "Unknown option '--unknown'."},
 		{[]string{"--mountain", "1", "--mountain", "2"}, "was specified more than once"},
 		{[]string{"--mountain"}, "requires a count"},
@@ -142,5 +148,49 @@ Exhausted: 12.50%
 	}
 	if got := stdout.String(); got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+// A seven-card opening with both Lotuses and five Pups can win on the third turn.
+func TestLookaheadHorizon(t *testing.T) {
+	for _, tc := range []struct {
+		option []string
+		win    string
+	}{
+		{nil, "Turn 3: 58.33%"},
+		{[]string{"--lookahead", "2"}, "Turn 3: 58.33%"},
+		{[]string{"--lookahead", "1"}, "Turn 3: 0.00%"},
+		{[]string{"--lookahead", "0"}, "Turn 3: 0.00%"},
+	} {
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--black-lotus", "2", "--jackal-pup", "7"}, tc.option...)
+		if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("args %v: got exit %d, stderr %q", args, code, &stderr)
+		}
+		if !strings.Contains(stdout.String(), tc.win+"\n") {
+			t.Errorf("args %v: want %q in %s", args, tc.win, &stdout)
+		}
+	}
+}
+
+// A ready Mountain can pay for either spell. Casting the Pup first lets it attack before Bolt.
+func TestLookaheadReordersSpells(t *testing.T) {
+	cards := CardCatalog.Companion_Default___.BuiltInCardCatalog()
+	state := TurnEngine.Companion_GameState_.Create_GameState_(
+		dafny.SeqOf(dafny.Zero, dafny.One, dafny.Zero, dafny.Zero, dafny.One),
+		dafny.SeqOf(dafny.One, dafny.Zero, dafny.Zero, dafny.Zero, dafny.Zero),
+		dafny.Zero, dafny.IntOfInt(4), dafny.Zero, dafny.Zero,
+		TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(),
+	)
+	planned := Lookahead.Companion_Default___.RunPlannedTurn(state, cards, dafny.One)
+	next := TurnEngine.Companion_Default___.RunTurn(planned, cards)
+	if next.Dtor_life().Sign() != 0 {
+		t.Errorf("lookahead should win on turn two, got life %s", next.Dtor_life())
+	}
+
+	defaultTurn := TurnEngine.Companion_Default___.RunTurn(state, cards)
+	defaultNext := TurnEngine.Companion_Default___.RunTurn(defaultTurn, cards)
+	if defaultNext.Dtor_life().Sign() == 0 {
+		t.Error("default spell order should miss the turn-two kill")
 	}
 }

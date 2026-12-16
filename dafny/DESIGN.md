@@ -20,6 +20,7 @@ overflows a native unsigned integer. The Go CLI also checks that the outcome
 buckets fit the generated runtime's sequence length. Both CLIs request an
 opening hand of up to seven cards and start the opponent at 20 life. Dafny callers can supply a different requested
 opening size and initial life to `AnalyzeAllPossibleDeals`.
+The optional `--lookahead TURNS` flag selects the forecast horizon and defaults to two future turns.
 
 The CLI prints the deck, opening size, number of complete deals, win
 probability for each possible turn, and the probability of exhaustion. Counts
@@ -69,6 +70,7 @@ frontier can contain all three kinds of state.
 |---|---|
 | [Decks.dfy](src/Decks.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
 | [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
+| [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by the earliest forecasted kill. |
 | [CardCatalog.dfy](src/CardCatalog.dfy) | Built-in card implementations and their stable catalog order. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
@@ -119,6 +121,16 @@ resolver scans the catalog in order and takes the first eligible play whose
 `canBePlayed` and `shouldBePlayed` functions both succeed. When the spell phase
 has no such play, it tries activations in catalog order. Each successful play
 or activation restarts the scan on the updated state.
+
+With lookahead enabled, the solver follows the default trajectory through each
+phase and forecasts the result of a different legal play, activation, or pass
+at each decision. Each forecast tries one deviation, then follows the default
+policy for the rest of the forecast. It runs from the known hand and
+battlefield through combat and subsequent turns without drawing cards. The
+number of remaining draw steps caps the horizon. The planner selects a
+candidate only if it finds earlier lethal damage, and ties keep the existing
+choice. The exact deal traversal still branches over every possible actual
+draw. A zero horizon uses the default policy directly.
 
 The phase resolver proves progress via
 `2 * sum(hand counts) + sum(permanent counts)`. Each successful action
