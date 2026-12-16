@@ -3,6 +3,7 @@ include "TurnEngine.dfy"
 module CardCatalog {
   import opened TurnEngine
   import Decks
+  import Utilities = TargetUtilities
 
   class Mountain extends CardBehavior {
     // Construct the stateless Mountain behavior used by the catalog.
@@ -91,11 +92,11 @@ module CardCatalog {
       requires canBePlayed(state) && shouldBePlayed(state)
       ensures next == RemoveFromHand(state, cardIndex()).(
         mana := state.mana - castingCost(),
-        life := if state.life <= damage() then 0 else state.life - damage())
+        life := Utilities.Max(0, state.life - damage()) as nat)
     {
       next := RemoveFromHand(state, cardIndex()).(
         mana := state.mana - castingCost(),
-        life := if state.life <= damage() then 0 else state.life - damage());
+        life := Utilities.Max(0, state.life - damage()) as nat);
     }
 
   }

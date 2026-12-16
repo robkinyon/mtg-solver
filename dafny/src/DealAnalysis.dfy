@@ -74,7 +74,7 @@ module DealAnalysis {
 
   // Advance through turn layers until no unfinished state remains.
   // The completed mass plus the mass of all completions of pending prefixes stays constant.
-  method ResolveFrontiers(first: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>,
+  method {:isolate_assertions} ResolveFrontiers(first: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>,
                           maximumTurn: nat)
       returns (distribution: OutcomeCounts)
     requires first.Valid() && first.cardCount == |cards|
@@ -191,7 +191,7 @@ module DealAnalysis {
 
   // Analyze all physical opening subsets and all orders of the remaining cards.
   // Seed one shared turn-one layer, then resolve it into exact win and exhaustion counts.
-  method AnalyzeAllPossibleDeals(
+  method {:isolate_assertions} AnalyzeAllPossibleDeals(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<CardBehavior>)
       returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
@@ -214,13 +214,15 @@ module DealAnalysis {
     AnalyzeHandTypes(deck, drawCount, life, cards, binomials, 0, drawCount, initialHand, 1, first);
     assert first.Total() == VectorWeight(deck.counts, 0, drawCount);
     first.CompleteIsValid();
+    ghost var openingWeight := first.Total();
     distribution := ResolveFrontiers(first, cards, factorials, maximumTurn);
-    VectorWeightIsChoose(deck.counts, 0, drawCount);
-    assert drawCount <= DeckSize(deck);
-    assert ChooseOrZero(DeckSize(deck), drawCount) == Binomial(DeckSize(deck), drawCount);
-    assert remainingCount == DeckSize(deck) - drawCount;
-    assert distribution.processed == Factorial(remainingCount) *
-      Binomial(DeckSize(deck), drawCount);
+    calc {
+      distribution.processed;
+    == openingWeight * Factorial(remainingCount);
+    == { VectorWeightIsChoose(deck.counts, 0, drawCount); }
+      ChooseOrZero(DeckSize(deck), drawCount) * Factorial(remainingCount);
+    == Binomial(DeckSize(deck), drawCount) * Factorial(remainingCount);
+    }
     BinomialPositive(DeckSize(deck), drawCount);
   }
 

@@ -14,28 +14,75 @@ if [[ -z "$Z3_PATH" || ! -x "$Z3_PATH" ]]; then
   exit 1
 fi
 
-SOURCES=(
-  src/Decks.dfy src/Combinatorics.dfy src/ExactFractions.dfy src/TurnEngine.dfy
-  src/CardCatalog.dfy src/OpeningTurn.dfy src/DealOutcomes.dfy src/NativeMap.dfy
-  src/DrawFrontier.dfy src/OpeningHandWeights.dfy src/OpeningHandSeeding.dfy src/DealAnalysis.dfy
-)
-REFERENCE_SOURCES=(
-  reference/DeckEnumeration.dfy reference/OpeningHandProbabilities.dfy
-  reference/ScriptedDeals.dfy reference/VerificationExamples.dfy
-)
-NATIVE_SOURCE=src/native_map.rs
 BUILD_DIR=build
+
+# Target options precede the command or cards.
+target=go
+case "${1:-}" in
+  --target)
+    if [[ $# -lt 2 ]]; then
+      echo "--target requires rust or go." >&2
+      exit 2
+    fi
+    target=$2
+    shift 2
+    ;;
+  --target=*) target=${1#--target=}; shift ;;
+esac
+
+case "$target" in
+  rust|rs)
+    target=rust
+    native_sources=(src/native_map.rs)
+    translation_inputs=(rs targets/rust/dfyconfig.toml "${native_sources[@]}")
+    translation_output="$BUILD_DIR/DealAnalysis.rs"
+    generated_files=(
+      "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs"
+      "$BUILD_DIR/DealAnalysis-rust/src/native_map.rs"
+      "$BUILD_DIR/DealAnalysis-rust/runtime/Cargo.toml"
+      "$BUILD_DIR/DealAnalysis-rust/runtime/src/lib.rs"
+      "$BUILD_DIR/DealAnalysis-rust/runtime/src/big_int.rs"
+      "$BUILD_DIR/DealAnalysis-rust/runtime/src/system/mod.rs"
+    )
+    ;;
+  go|golang)
+    target=go
+    native_sources=(
+      src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
+      src/go/DrawFrontier/draw_state_hash.go src/go/DrawFrontier/draw_state_hash_test.go
+    )
+    translation_inputs=(go targets/go/dfyconfig.toml)
+    translation_output="$BUILD_DIR/DealAnalysis.go"
+    go_workspace="$ROOT_DIR/$BUILD_DIR/DealAnalysis-go"
+    go_cache=${GOCACHE:-"$ROOT_DIR/$BUILD_DIR/go-cache"}
+    generated_files=(
+      "$go_workspace/src/DealAnalysis/DealAnalysis.go"
+      "$go_workspace/src/dafny/dafny.go"
+      "$go_workspace/src/Std_Collections_Seq/Std_Collections_Seq.go"
+      "$go_workspace/src/Std_Math/Std_Math.go"
+    )
+    for source in "${native_sources[@]}"; do
+      generated_files+=("$go_workspace/src/${source#src/go/}")
+    done
+    ;;
+  *)
+    printf 'Unknown target %s. Choose rust or go.\n' "$target" >&2
+    exit 2
+    ;;
+esac
+
+project_dir="targets/$target"
+project_file="$project_dir/dfyconfig.toml"
 TRANSLATION_OPTIONS=(
-  rs src/DealAnalysis.dfy "$NATIVE_SOURCE"
+  "${translation_inputs[@]}"
   --solver-path "$Z3_PATH"
   --enforce-determinism
   --include-runtime
-  --output "$BUILD_DIR/DealAnalysis.rs"
+  --output "$translation_output"
 )
-TRANSLATION_STAMP="$BUILD_DIR/.deal-analysis-rust-translation-key"
+TRANSLATION_STAMP="$BUILD_DIR/.deal-analysis-$target-translation-key"
 
-# Fingerprint source contents, translation options, and tool versions so stale generated Rust is
-# rebuilt.
+# Fingerprint source contents, translation options, and tool versions to detect stale output.
 translation_key() {
   local dafny_version z3_version
   dafny_version=$(dafny --version 2>&1)
@@ -43,20 +90,28 @@ translation_key() {
 
   {
     printf '%s\0' "$dafny_version" "$z3_version" "${TRANSLATION_OPTIONS[@]}"
-    for source in "${SOURCES[@]}" "$NATIVE_SOURCE"; do
+    for source in "$project_file" src/*.dfy "$project_dir"/*.dfy "${native_sources[@]}"; do
       printf '%s\0' "$source"
       sha256sum "$source"
     done
   } | sha256sum | cut -d' ' -f1
 }
 
-# Verify production and reference sources, including the standard sequence proofs used by reference.
+# Verify the selected production sources and the reference proofs, which use standard-library lemmas.
 verify() {
-  echo "Verifying Dafny sources"
-  dafny verify --solver-path "$Z3_PATH" --standard-libraries "$@" "${SOURCES[@]}" "${REFERENCE_SOURCES[@]}"
+  echo "Verifying Dafny sources for $target"
+  dafny verify --solver-path "$Z3_PATH" --standard-libraries "$@" "$project_file" src/*.dfy reference/*.dfy
 }
 
-# Reuse a complete cached translation, or regenerate Rust and record its cache key after success.
+# Check each required translator output before reusing its fingerprint.
+outputs_exist() {
+  local output
+  for output in "${generated_files[@]}"; do
+    [[ -s "$output" ]] || return 1
+  done
+}
+
+# Reuse a complete translation for this target or regenerate and stage its native adapter.
 translate() {
   mkdir -p "$BUILD_DIR"
 
@@ -67,39 +122,75 @@ translate() {
     IFS= read -r cached_key < "$TRANSLATION_STAMP" || true
   fi
 
-  if [[ "$cached_key" == "$cache_key" &&
-        -s "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs" &&
-        -s "$BUILD_DIR/DealAnalysis-rust/src/${NATIVE_SOURCE##*/}" &&
-        -s "$BUILD_DIR/DealAnalysis-rust/runtime/Cargo.toml" &&
-        -s "$BUILD_DIR/DealAnalysis-rust/runtime/src/lib.rs" &&
-        -s "$BUILD_DIR/DealAnalysis-rust/runtime/src/big_int.rs" &&
-        -s "$BUILD_DIR/DealAnalysis-rust/runtime/src/system/mod.rs" ]]; then
-    echo "Dafny Rust translation is up to date"
+  if [[ "$cached_key" == "$cache_key" ]] && outputs_exist; then
+    echo "Dafny $target translation is up to date"
     return
   fi
 
-  echo "Translating Dafny sources to Rust"
+  echo "Translating Dafny sources to $target"
   rm -f "$TRANSLATION_STAMP"
-  dafny translate "${TRANSLATION_OPTIONS[@]}"
+  if [[ "$target" == go ]]; then
+    if ! command -v go >/dev/null || ! command -v goimports >/dev/null; then
+      echo "The Go target requires go and goimports on PATH." >&2
+      return 1
+    fi
+    GO111MODULE=off GOPATH="$go_workspace" GOCACHE="$go_cache" \
+      dafny translate "${TRANSLATION_OPTIONS[@]}"
+    local source
+    for source in "${native_sources[@]}"; do
+      cp "$source" "$go_workspace/src/${source#src/go/}"
+    done
+  else
+    dafny translate "${TRANSLATION_OPTIONS[@]}"
+  fi
+  if ! outputs_exist; then
+    echo "Dafny $target translation did not produce the expected files." >&2
+    return 1
+  fi
   printf '%s\n' "$cache_key" > "$TRANSLATION_STAMP.tmp"
   mv "$TRANSLATION_STAMP.tmp" "$TRANSLATION_STAMP"
 }
 
-# Translate when needed, then forward arguments to the Rust CLI.
-run() {
-  translate
-  CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
-    cargo run --manifest-path cli/Cargo.toml -- "$@"
+# Run Go tools against the package layout emitted by the Dafny translator.
+go_in_workspace() {
+  GO111MODULE=off GOPATH="$go_workspace" GOCACHE="$go_cache" go "$@"
 }
 
-# Translate when needed, then compile the generated library and its CLI.
+# Forward the deck arguments to the selected CLI and preserve its exit status.
+run() {
+  if [[ "$target" == go ]]; then
+    build
+    exec "$BUILD_DIR/dafny-cli-go" "$@"
+  else
+    translate
+    CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
+      cargo run --manifest-path rust-cli/Cargo.toml -- "$@"
+  fi
+}
+
+# Translate when needed, then compile the selected CLI and its generated library.
 build() {
   translate
-  CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
-    cargo build --manifest-path cli/Cargo.toml
+  if [[ "$target" == go ]]; then
+    go_in_workspace build -o "$BUILD_DIR/dafny-cli-go" ./golang-cli
+  else
+    CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
+      cargo build --manifest-path rust-cli/Cargo.toml
+  fi
 }
 
-# Remove generated Rust, the translation stamp, and the Cargo target directory together.
+# Exercise the selected handwritten CLI and native map against the generated solver.
+test_target() {
+  translate
+  if [[ "$target" == go ]]; then
+    go_in_workspace test NativeMap DrawFrontier ./golang-cli
+  else
+    CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
+      cargo test --locked --manifest-path rust-cli/Cargo.toml
+  fi
+}
+
+# Remove both targets' generated code and build outputs.
 clean() {
   rm -rf "$BUILD_DIR"
 }
@@ -107,13 +198,14 @@ clean() {
 case "${1:-all}" in
   verify) shift; verify "$@" ;;
   build) build ;;
+  test) test_target ;;
   run) shift; run "$@" ;;
   --*) run "$@" ;;
   translate) translate ;;
   clean) clean ;;
   all) verify && build ;;
   *)
-    echo "Usage: $0 [verify|build|run|translate|clean|all] [card options]" >&2
+    echo "Usage: $0 [--target rust|go] [verify|build|test|run|translate|clean|all] [card options]" >&2
     echo "Run $0 --help to list card options." >&2
     exit 2
     ;;

@@ -180,16 +180,26 @@ module DrawFrontier {
       invariant next.Complete()
       invariant next.Total() == initial + weight * Decks.SumPrefix(key.remaining, i)
     {
+      ghost var previous := next.Total();
       if key.remaining[i] > 0 {
         var afterDeck, drew := DrawCard(Deck(key.remaining), i);
         assert drew;
         var afterDraw := cards[i].addToHand(key.state);
         assert afterDraw.turn == key.state.turn;
         var afterTurn := RunTurn(afterDraw, cards);
-        next.Add(DrawState(afterTurn, afterDeck.counts), weight * key.remaining[i]);
+        var nextKey := DrawState(afterTurn, afterDeck.counts);
+        var amount := weight * key.remaining[i];
+        assert next.ValidKey(nextKey);
+        assert amount > 0;
+        next.Add(nextKey, amount);
       }
-      assert Decks.SumPrefix(key.remaining, i + 1) ==
-        Decks.SumPrefix(key.remaining, i) + key.remaining[i];
+      calc {
+        next.Total();
+      == previous + weight * key.remaining[i];
+      == initial + weight * Decks.SumPrefix(key.remaining, i) + weight * key.remaining[i];
+      == initial + weight * (Decks.SumPrefix(key.remaining, i) + key.remaining[i]);
+      == initial + weight * Decks.SumPrefix(key.remaining, i + 1);
+      }
     }
     Decks.SumCountsDecompose(key.remaining, |key.remaining|);
     assert Decks.SumCounts(key.remaining, |key.remaining|) == 0;

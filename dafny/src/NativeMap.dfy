@@ -1,5 +1,5 @@
 // Trusted storage interface. Dafny owns the keys and computes every value.
-// The Rust adapter must implement these exact finite-map semantics.
+// The target-language adapters must implement these exact finite-map semantics.
 module {:extern "NativeMap"} NativeMap {
   class {:extern} MutableMap<K(==), V> {
     ghost var entries: map<K, V>

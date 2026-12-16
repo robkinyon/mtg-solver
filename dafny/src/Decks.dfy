@@ -1,4 +1,6 @@
 module Decks {
+  import Utilities = TargetUtilities
+
   // Cards are stable numeric indexes into the shared card catalog. Deck and
   // hand vectors use that same order, and can therefore grow with the catalog.
   type CardIndex = nat
@@ -13,21 +15,26 @@ module Decks {
     counts[card]
   }
 
-  // Sum the suffix beginning at index, with zero at the end of the vector.
-  function SumCounts(counts: seq<nat>, index: nat): nat
+  // Sum the suffix beginning at index.
+  opaque function SumCounts(counts: seq<nat>, index: nat): (sum: nat)
     requires index <= |counts|
+    ensures index == |counts| ==> sum == 0
+    ensures index < |counts| ==> sum == counts[index] + SumCounts(counts, index + 1)
     decreases |counts| - index
   {
-    if index == |counts| then 0
-    else counts[index] + SumCounts(counts, index + 1)
+    reveal SumCounts();
+    Utilities.SumCounts(counts, index)
   }
 
   // Sum the first length coordinates for enumeration prefix accounting.
-  function SumPrefix(counts: seq<nat>, length: nat): nat
+  opaque function SumPrefix(counts: seq<nat>, length: nat): (sum: nat)
     requires length <= |counts|
+    ensures length == 0 ==> sum == 0
+    ensures length > 0 ==> sum == SumPrefix(counts, length - 1) + counts[length - 1]
     decreases length
   {
-    if length == 0 then 0 else counts[length - 1] + SumPrefix(counts, length - 1)
+    reveal SumPrefix();
+    Utilities.SumPrefix(counts, length)
   }
 
   // Split the total into a chosen prefix and the remaining suffix.
@@ -60,20 +67,11 @@ module Decks {
       assert SumCounts(counts, start) == counts[start] + SumCounts(counts, start + 1);
       assert SumCounts(counts[target := value], start) ==
         value + SumCounts(counts[target := value], start + 1);
-      SumCountsSuffixUnchanged(counts, start + 1, target, value);
-      assert SumCounts(counts[target := value], start + 1) == SumCounts(counts, start + 1);
-    }
-  }
-
-  // Show that replacing a coordinate before the suffix leaves its sum unchanged.
-  lemma SumCountsSuffixUnchanged(counts: seq<nat>, start: nat, target: nat, value: nat)
-    requires target < start <= |counts|
-    ensures SumCounts(counts[target := value], start) == SumCounts(counts, start)
-    decreases |counts| - start
-  {
-    if start < |counts| {
-      assert counts[start] == counts[target := value][start];
-      SumCountsSuffixUnchanged(counts, start + 1, target, value);
+      assert counts[target := value][start + 1..] == counts[start + 1..];
+      assert SumCounts(counts[target := value], start + 1) == SumCounts(counts, start + 1) by {
+        Utilities.EqualSuffixSum(counts[target := value], counts, start + 1);
+        reveal SumCounts();
+      }
     }
   }
 
@@ -115,7 +113,7 @@ module Decks {
   // Clamp the requested opening draw to the available physical deck size.
   function OpeningDraw(deck: Deck, requested: nat): nat
   {
-    if requested <= DeckSize(deck) then requested else DeckSize(deck)
+    Utilities.Min(requested, DeckSize(deck)) as nat
   }
 
   // Remove one copy of the requested card when present; report a miss and leave the deck unchanged

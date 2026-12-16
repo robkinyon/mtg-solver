@@ -1,0 +1,126 @@
+package main
+
+import (
+	"bytes"
+	"strconv"
+	"strings"
+	"testing"
+
+	"dafny"
+)
+
+func TestParseCount(t *testing.T) {
+	maximum := ^uint(0)
+	for _, test := range []struct {
+		value string
+		count uint
+	}{
+		{"0", 0},
+		{"+2", 2},
+		{strconv.FormatUint(uint64(maximum), 10), maximum},
+	} {
+		got, err := parseCount(test.value, "--mountain")
+		if err != nil || got != test.count {
+			t.Errorf("parseCount(%q) = (%d, %v), want (%d, nil)", test.value, got, err, test.count)
+		}
+	}
+	for _, value := range []string{"-1", " 2", "++2", "1_000", strconv.FormatUint(uint64(maximum), 10) + "0"} {
+		if _, err := parseCount(value, "--mountain"); err == nil {
+			t.Errorf("parseCount(%q) accepted an invalid count", value)
+		}
+	}
+}
+
+func TestPercentageHundredths(t *testing.T) {
+	for _, test := range []struct {
+		numerator, denominator int
+		want                   uint
+	}{
+		{0, 1, 0}, {1, 1, 10_000}, {1, 3, 3_333}, {2, 3, 6_667}, {1, 32, 313},
+	} {
+		got := percentageHundredths(dafny.IntOfInt(test.numerator), dafny.IntOfInt(test.denominator))
+		if got != test.want {
+			t.Errorf("percentageHundredths(%d, %d) = %d, want %d", test.numerator, test.denominator, got, test.want)
+		}
+	}
+}
+
+func TestPercentageHundredthsBeyondNativeRange(t *testing.T) {
+	maximum := dafny.IntOfUint(^uint(0))
+	factor := maximum.Times(maximum)
+	denominator := factor.Times(dafny.IntOfInt(3))
+	if got := percentageHundredths(factor, denominator); got != 3_333 {
+		t.Errorf("percentageHundredths(%s, %s) = %d, want 3333", factor, denominator, got)
+	}
+}
+
+func TestHelpFlags(t *testing.T) {
+	for _, flag := range []string{"--help", "-h"} {
+		t.Run(flag, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := runCLI([]string{flag}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
+				t.Fatalf("got exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+			}
+			for _, option := range []string{"--mountain", "--lightning-bolt", "--mox-ruby", "--black-lotus", "Omitted card counts default to 0."} {
+				if !strings.Contains(stderr.String(), option) {
+					t.Errorf("help is missing %q in %q", option, &stderr)
+				}
+			}
+		})
+	}
+}
+
+func TestInvalidArguments(t *testing.T) {
+	maximum := strconv.FormatUint(uint64(^uint(0)), 10)
+	for _, test := range []struct {
+		args       []string
+		diagnostic string
+	}{
+		{[]string{"--unknown"}, "Unknown option '--unknown'."},
+		{[]string{"--mountain", "1", "--mountain", "2"}, "was specified more than once"},
+		{[]string{"--mountain"}, "requires a count"},
+		{[]string{"--mountain", "-1"}, "must be a non-negative integer"},
+		{[]string{"--mountain", maximum, "--mox-ruby", "1"}, "The deck size is too large."},
+		{[]string{"--mountain", "4294967294"}, "The deck size is too large."},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runCLI(test.args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), test.diagnostic) {
+			t.Errorf("args %q: got exit %d, stdout %q, stderr %q, want exit 2 and stderr containing %q", test.args, code, &stdout, &stderr, test.diagnostic)
+		}
+	}
+}
+
+func TestReportsWinsAndDefaults(t *testing.T) {
+	const want = `Deck: 10 cards across 4 registered card types (--mountain: 0, --lightning-bolt: 7, --mox-ruby: 0, --black-lotus: 3)
+Opening draw: 7; opponent life: 20
+Complete deals processed: 720
+Turn 1: 0.00%
+Turn 2: 0.00%
+Turn 3: 0.00%
+Turn 4: 100.00%
+Exhausted: 0.00%
+`
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"--black-lotus", "3", "--lightning-bolt", "7"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("got exit %d, stderr %q", code, &stderr)
+	}
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+func TestReportsEmptyDeck(t *testing.T) {
+	const want = `Deck: 0 cards across 4 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 0, --black-lotus: 0)
+Opening draw: 0; opponent life: 20
+Complete deals processed: 1
+Turn 1: 0.00%
+Exhausted: 100.00%
+`
+	var stdout, stderr bytes.Buffer
+	if code := runCLI(nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("got exit %d, stderr %q", code, &stderr)
+	}
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}

@@ -1,0 +1,143 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"CardCatalog"
+	"DealAnalysis"
+	"TurnEngine"
+	"dafny"
+)
+
+// Read process arguments and return a nonzero exit status for invalid input.
+func main() {
+	os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// Run the command with explicit streams and report argument errors on stderr.
+func runCLI(arguments []string, stdout, stderr io.Writer) int {
+	if err := run(arguments, stdout, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	return 0
+}
+
+// Resolve card flags, call the generated Dafny solver, and report each outcome bucket.
+func run(arguments []string, stdout, stderr io.Writer) error {
+	cards := CardCatalog.Companion_Default___.BuiltInCardCatalog()
+	cardCount := cards.Cardinality()
+	cardOptions := make([]string, cardCount)
+	cardIndices := make(map[string]uint32, cardCount)
+	for index := uint32(0); index < cardCount; index++ {
+		card := cards.Select(index).(TurnEngine.CardBehavior)
+		option := "--" + card.CliOption().VerbatimString(false)
+		cardOptions[index] = option
+		cardIndices[option] = index
+	}
+	if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
+		printUsage(stderr, cardOptions)
+		return nil
+	}
+
+	counts := make([]uint, cardCount)
+	specified := make([]bool, cardCount)
+	for index := 0; index < len(arguments); index += 2 {
+		option := arguments[index]
+		cardIndex, known := cardIndices[option]
+		if !known {
+			printUsage(stderr, cardOptions)
+			return fmt.Errorf("Unknown option '%s'.", option)
+		}
+		if specified[cardIndex] {
+			return fmt.Errorf("Option '%s' was specified more than once.", option)
+		}
+		if index+1 == len(arguments) {
+			return fmt.Errorf("Option '%s' requires a count.", option)
+		}
+		count, err := parseCount(arguments[index+1], option)
+		if err != nil {
+			return err
+		}
+		counts[cardIndex] = count
+		specified[cardIndex] = true
+	}
+
+	var deckSize uint
+	deckCounts := make([]interface{}, cardCount)
+	deckSummary := make([]string, cardCount)
+	for index, count := range counts {
+		if count > ^uint(0)-deckSize {
+			return fmt.Errorf("The deck size is too large.")
+		}
+		deckSize += count
+		deckCounts[index] = dafny.IntOfUint(count)
+		deckSummary[index] = fmt.Sprintf("%s: %d", cardOptions[index], count)
+	}
+	// The solver allocates deckSize + 2 turn buckets, and Go Dafny sequences use uint32 lengths.
+	if deckSize > uint(^uint32(0))-2 {
+		return fmt.Errorf("The deck size is too large.")
+	}
+
+	openingDrawCount := uint(7)
+	if deckSize < openingDrawCount {
+		openingDrawCount = deckSize
+	}
+	// Go translation erases the one-field Deck wrapper to its sequence of counts.
+	deck := dafny.SeqOf(deckCounts...)
+	openingDraw := dafny.IntOfUint(openingDrawCount)
+	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDeals(deck, openingDraw, dafny.IntOfInt(20), cards)
+	probabilities := DealAnalysis.Companion_Default___.NormalizeOutcomeCounts(distribution)
+
+	fmt.Fprintf(stdout, "Deck: %d cards across %d registered card types (%s)\n", deckSize, cardCount, strings.Join(deckSummary, ", "))
+	fmt.Fprintf(stdout, "Opening draw: %s; opponent life: 20\n", openingDraw)
+	fmt.Fprintf(stdout, "Complete deals processed: %s\n", distribution.Dtor_processed())
+	finalTurn := deckSize - openingDrawCount + 1
+	for turn := uint(1); turn <= finalTurn; turn++ {
+		printBucket(stdout, probabilities, dafny.IntOfUint(turn), fmt.Sprintf("Turn %d", turn))
+	}
+	printBucket(stdout, probabilities, dafny.IntOfUint32(probabilities.Dtor_turnNumerators().Cardinality()), "Exhausted")
+	return nil
+}
+
+// Format the exact bucket probability to two decimal places.
+func printBucket(stdout io.Writer, probabilities DealAnalysis.OutcomeProbabilities, bucket dafny.Int, label string) {
+	probability := DealAnalysis.Companion_Default___.ProbabilityForBucket(probabilities, bucket)
+	hundredths := percentageHundredths(probability.Dtor_numerator(), probability.Dtor_denominator())
+	fmt.Fprintf(stdout, "%s: %d.%02d%%\n", label, hundredths/100, hundredths%100)
+}
+
+// Round to a hundredth of a percent with exact integers and round ties up.
+func percentageHundredths(numerator, denominator dafny.Int) uint {
+	scaled := numerator.Times(dafny.IntOfInt(10_000))
+	quotient := scaled.DivBy(denominator)
+	remainder := scaled.Modulo(denominator)
+	threshold := denominator.Plus(dafny.One).DivBy(dafny.IntOfInt(2))
+	if remainder.Cmp(threshold) >= 0 {
+		quotient = quotient.Plus(dafny.One)
+	}
+	return quotient.Uint()
+}
+
+// Parse a nonnegative decimal count that fits in the native unsigned integer type.
+func parseCount(value, option string) (uint, error) {
+	count, err := strconv.ParseUint(strings.TrimPrefix(value, "+"), 10, strconv.IntSize)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a non-negative integer, got '%s'.", option, value)
+	}
+	return uint(count), nil
+}
+
+// List options from the card catalog and explain how to omit a card.
+func printUsage(stderr io.Writer, cardOptions []string) {
+	arguments := make([]string, len(cardOptions))
+	for index, option := range cardOptions {
+		arguments[index] = fmt.Sprintf("[%s COUNT]", option)
+	}
+	fmt.Fprintf(stderr, "Usage: dafny-cli %s\n", strings.Join(arguments, " "))
+	fmt.Fprintln(stderr, "Omitted card counts default to 0.")
+}

@@ -1,4 +1,6 @@
 module Combinatorics {
+  import Utilities = TargetUtilities
+
   // Define the number of permutations of n distinct cards, including one empty permutation.
   function Factorial(n: nat): (value: nat)
     ensures value > 0
@@ -80,7 +82,7 @@ module Combinatorics {
       if n > 0 {
         assert BinomialRowIsExact(previous, n - 1, maximumK);
       }
-      var limit := if n <= maximumK then n else maximumK;
+      var limit := Utilities.Min(n, maximumK) as nat;
       for k: nat := 0 to limit + 1
         modifies values
         invariant forall j | 0 <= j < k :: values[j] == Binomial(n, j)

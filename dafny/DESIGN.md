@@ -16,8 +16,9 @@ Run the solver from the repository root with named card counts.
 The CLI derives flag names and their positions from the built-in catalog.
 Counts can appear in any order and omitted cards default to zero. The CLI
 rejects unknown or repeated flags, missing or invalid counts, and a total that
-overflows a Rust `usize`. It requests an opening hand of up to seven cards and
-starts the opponent at 20 life. Dafny callers can supply a different requested
+overflows a native unsigned integer. The Go CLI also checks that the outcome
+buckets fit the generated runtime's sequence length. Both CLIs request an
+opening hand of up to seven cards and start the opponent at 20 life. Dafny callers can supply a different requested
 opening size and initial life to `AnalyzeAllPossibleDeals`.
 
 The CLI prints the deck, opening size, number of complete deals, win
@@ -36,7 +37,7 @@ per decision.
 
 ```mermaid
 flowchart TD
-    A["run.sh and Rust CLI"] --> B["Load catalog and parse card counts"]
+    A["run.sh selects the Rust or Go CLI"] --> B["Load catalog and parse card counts"]
     B --> C["AnalyzeAllPossibleDeals"]
     C --> D["Build binomial and factorial tables"]
     D --> E["Enumerate and weight opening hand vectors"]
@@ -76,12 +77,12 @@ frontier can contain all three kinds of state.
 | [DrawFrontier.dfy](src/DrawFrontier.dfy) | Draw keys, pending states, and verified advancement of a turn layer. |
 | [ExactFractions.dfy](src/ExactFractions.dfy) | Fraction arithmetic with positive denominators. |
 | [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
-| [NativeMap.dfy](src/NativeMap.dfy) and [native_map.rs](src/native_map.rs) | Generic mutable-map contract and its Rust hash map implementation. |
+| [NativeMap.dfy](src/NativeMap.dfy), [native_map.rs](src/native_map.rs), and [Go native map](src/go/NativeMap/) | Generic mutable-map contract and its Rust and Go implementations. |
 | [reference/](reference/) | Verification examples, explicit enumeration, [opening hand probabilities](reference/OpeningHandProbabilities.dfy), and scripted deals. |
-| [cli/src/main.rs](cli/src/main.rs) and [run.sh](run.sh) | CLI input and output, verification, translation, and build orchestration. |
+| [rust-cli/src/main.rs](rust-cli/src/main.rs), [golang-cli/main.go](golang-cli/main.go), and [run.sh](run.sh) | CLI input and output, verification, target selection, translation, and build orchestration. |
 
 `DealAnalysis.dfy` is the translation entry point. It includes the catalog to
-make the catalog available to the generated Rust library. The simulation
+make the catalog available to the generated libraries. The simulation
 modules operate on a catalog passed by the caller, so the turn engine does not
 depend on a specific set of cards. The standalone Rust solver in the
 repository's `rust/` directory is a separate implementation.
@@ -211,33 +212,36 @@ progress obligations. Opaque ghost predicates and helper lemmas expose specific
 proof facts where needed, which keeps the verifier from having to unfold the
 whole frontier model for every arithmetic obligation.
 
-The native Rust map is a trusted boundary. `NativeMap.dfy` declares a ghost
+The native map is a trusted boundary. `NativeMap.dfy` declares a ghost
 map and specifies construction, lookup, and insertion. Dafny assumes these
 contracts for the external methods. Rust implements them using a
 `RefCell<HashMap<K, V>>` and generated structural equality and hashing for the
-keys. Dafny implements card logic, computes weights, and selects paths to
-merge. The verifier reasons about the Dafny implementation under the map
-contracts. The executable also relies on the behavior of the native Rust
+keys. Go uses structural hashes for draw states and checks collisions with the
+Dafny runtime's key equality. Dafny implements card logic, computes weights,
+and selects paths to merge. The verifier reasons about the implementation under the map
+contracts. The executable also relies on the behavior of the native
 adapter, compiler translation, and CLI presentation code. Exact per-bucket
 comparisons supplement the proof of total mass by checking outcome
 classification when the traversal changes.
 
 ## Build and verification workflow
 
-`./dafny/run.sh verify` checks the production and reference modules with Dafny
-and Z3. `./dafny/run.sh translate` generates Rust for the production aggregation
-entry point and places it under `dafny/build/DealAnalysis-rust/` alongside the
-native map source and the Dafny runtime.
-`./dafny/run.sh build` also builds the Rust CLI, using the translated library
-and runtime via the manifest's local paths. `./dafny/run.sh all` verifies,
-translates, and builds. `Z3_SOLVER_PATH` can specify the Z3 executable when the
-script's fallback search under the Dafny VS Code extensions is unsuitable.
+`./dafny/run.sh verify` checks the shared production and reference modules with
+Dafny and Z3. The default `translate`, `build`, and `test` commands use Go.
+Each target selects a project file under `targets/` and checks the corresponding
+implementation of `UtilityContracts`. Go uses `Std.Collections.Seq` for count
+and fraction folds and `Std.Math` for bounds. Dafny generates the Go packages
+under `dafny/build/DealAnalysis-go/`, where the script stages the native adapters
+and sets up the local `GOPATH`. Rust uses portable Dafny utilities and Cargo
+builds the CLI against the output under `dafny/build/DealAnalysis-rust/`.
+Use `./dafny/run.sh --target rust all` to verify and build Rust.
+`Z3_SOLVER_PATH` sets the solver path for both targets.
 
-The script fingerprints the Dafny and Z3 versions, translation options, and
-contents of the production Dafny and native Rust sources. It reuses a translation only
+The script fingerprints the Dafny and Z3 versions, translation options, selected project file,
+production Dafny sources, and native adapters. It reuses a translation only
 when its fingerprint matches and its expected output files exist. Generated
 files belong under the ignored `dafny/build/` directory. Make edits in
-`src/` or `cli/` and regenerate as needed.
+`src/`, `targets/`, `rust-cli/`, or `golang-cli/` and regenerate as needed.
 
 ## Extending the solver
 

@@ -16,9 +16,9 @@ Keep conditions that express real assumptions. Deck and catalog widths define wh
 | --- | --- |
 | Separate opening weights and proofs, opening-hand enumeration, and frontier advancement | The public aggregation module can concentrate on the full analysis and its results. Each traversal module owns the facts it needs for its part of the proof. |
 | Share count and state mutations | Cards reuse the same hand and permanent operations. The default draw hook handles the common case and card-specific effects stay with the card. |
-| Put examples and explicit enumeration under `reference/` | Verification still covers these modules. The Rust CLI translates only the production entry point and its dependencies. A script that ends with cards remaining or requests an unavailable draw has its own result, separate from a complete deal. |
+| Put examples and explicit enumeration under `reference/` | Verification still covers these modules. Both CLI targets translate only the production entry point and its dependencies. A script that ends with cards remaining or requests an unavailable draw has its own result, separate from a complete deal. |
 | Make the catalog and resolver enforce shared rules | Catalog flags are unique, nonempty, and distinct from help. The resolver owns the land allowance for all cards, so a new land cannot omit the counter update. |
-| Give the native map a generic interface and tighten result contracts | The frontier uses the map to store exact path weights. The solver contract gives the histogram width and positive processed count the Rust CLI relies on. Reference opening probabilities require the hand size to match the clamped draw size. |
+| Give the native map a generic interface and tighten result contracts | The frontier uses the map to store exact path weights. The solver contract gives the histogram width and positive processed count the CLIs rely on. Reference opening probabilities require the hand size to match the clamped draw size. |
 
 ## Future changes to evaluate
 

@@ -3,6 +3,7 @@ include "OpeningHandWeights.dfy"
 include "OpeningTurn.dfy"
 
 module OpeningHandSeeding {
+  import Utilities = TargetUtilities
   import opened Decks
   import opened Combinatorics
   import opened TurnEngine
@@ -83,7 +84,7 @@ module OpeningHandSeeding {
         assert VectorWeight(deck.counts, index, cardsLeft) == 0;
       }
     } else {
-      var maximum := if deck.counts[index] < cardsLeft then deck.counts[index] else cardsLeft;
+      var maximum := Utilities.Min(deck.counts[index], cardsLeft) as nat;
       var choiceEnd := maximum + 1;
       AnalyzeHandTypeChoiceRange(
         deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
@@ -99,7 +100,7 @@ module OpeningHandSeeding {
   }
 
   // Fix one count, multiply by its physical subset count, and recurse into the next card type.
-  method AnalyzeOneHandTypeChoice(
+  method {:isolate_assertions} AnalyzeOneHandTypeChoice(
       deck: Deck,
       drawCount: nat,
       life: nat,

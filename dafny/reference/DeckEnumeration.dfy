@@ -2,21 +2,8 @@ include "../src/Decks.dfy"
 
 module DeckEnumeration {
   import opened Decks
+  import Utilities = TargetUtilities
   import Seq = Std.Collections.Seq
-
-  // Lift agreement on each prefix coordinate to agreement of prefix sums.
-  lemma EqualPrefixSum(left: seq<nat>, right: seq<nat>, length: nat)
-    requires length <= |left| && length <= |right|
-    requires forall i | 0 <= i < length :: left[i] == right[i]
-    ensures SumPrefix(left, length) == SumPrefix(right, length)
-    decreases length
-  {
-    if length > 0 {
-      assert SumPrefix(left, length) == left[length - 1] + SumPrefix(left, length - 1);
-      assert SumPrefix(right, length) == right[length - 1] + SumPrefix(right, length - 1);
-      EqualPrefixSum(left, right, length - 1);
-    }
-  }
 
   // Show that a candidate matching the chosen prefix cannot spend more than the remaining draw
   // budget at the next coordinate.
@@ -32,8 +19,11 @@ module DeckEnumeration {
   {
     SumCountsDecompose(hand, index);
     SumCountsDecompose(candidate, index);
-    EqualPrefixSum(hand, candidate, index);
-    assert SumPrefix(hand, index) == SumPrefix(candidate, index);
+    assert hand[..index] == candidate[..index];
+    assert SumPrefix(hand, index) == SumPrefix(candidate, index) by {
+      Utilities.EqualPrefixSum(hand, candidate, index);
+      reveal SumPrefix();
+    }
     assert SumCounts(hand, 0) == SumPrefix(hand, index) + SumCounts(hand, index);
     assert SumCounts(candidate, 0) == SumPrefix(candidate, index) + SumCounts(candidate, index);
     AllZeroSum(hand, index);
@@ -99,8 +89,7 @@ module DeckEnumeration {
     }
 
     var count: nat := 0;
-    var maximum := if deck.counts[cardIndex] < cardsLeft
-      then deck.counts[cardIndex] else cardsLeft;
+    var maximum := Utilities.Min(deck.counts[cardIndex], cardsLeft) as nat;
     while count <= maximum
       decreases maximum - count
       invariant count <= maximum + 1

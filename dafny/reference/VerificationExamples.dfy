@@ -48,12 +48,16 @@ module VerificationExamples {
   }
 
   // Check that the two possible one-card openers sum to one as an unreduced fraction.
-  method OpeningHandNormalizationTest()
+  method {:isolate_assertions} OpeningHandNormalizationTest()
   {
     var deck := Deck([1, 1]);
     var firstTypeHand := Hand([1, 0]);
     var secondTypeHand := Hand([0, 1]);
 
+    assert DeckSize(deck) == 2;
+    assert OpeningDraw(deck, 1) == 1;
+    assert SumCounts(firstTypeHand.counts, 0) == 1;
+    assert SumCounts(secondTypeHand.counts, 0) == 1;
     var firstTypeWeight := OpeningHandProbability(deck, firstTypeHand, 1);
     var secondTypeWeight := OpeningHandProbability(deck, secondTypeHand, 1);
     var sum := Add(firstTypeWeight, secondTypeWeight);
