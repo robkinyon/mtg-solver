@@ -19,6 +19,7 @@ fn accepts_both_help_flags() {
             "--lightning-bolt",
             "--mox-ruby",
             "--black-lotus",
+            "--jackal-pup",
         ] {
             assert!(help.contains(option), "missing {option} in {help}");
         }

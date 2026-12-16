@@ -2,6 +2,7 @@ include "Decks.dfy"
 
 module TurnEngine {
   import Decks
+  import Utilities = TargetUtilities
 
   datatype PlayPhase = LandPhase | SpellPhase
   type CardType = string
@@ -71,6 +72,8 @@ module TurnEngine {
     function recurringMana(): nat
     // Report modeled direct damage per cast for effects that estimate pending damage.
     function damage(): nat
+    // Report the attack damage of one ready permanent. Nonattackers have zero power.
+    function power(): nat
 
     // Return the state after an applicable ability, or the unchanged state to decline activation.
     function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
@@ -151,6 +154,16 @@ module TurnEngine {
     if index == |cards| then 0 else
       CountAt(state.permanents, cards[index].cardIndex()) * cards[index].recurringMana()
         + RecurringMana(state, cards, index + 1)
+  }
+
+  // Sum attack damage from permanents that were already in play when the turn began.
+  function CombatDamage(state: GameState, cards: seq<CardBehavior>, index: nat): nat
+    requires index <= |cards|
+    decreases |cards| - index
+  {
+    if index == |cards| then 0 else
+      CountAt(state.permanents, cards[index].cardIndex()) * cards[index].power()
+        + CombatDamage(state, cards, index + 1)
   }
 
   // Search the remaining catalog for an ability that would change the state.
@@ -245,23 +258,27 @@ module TurnEngine {
     next := cards[cardIndex].addToHand(state);
   }
 
-  // Advance the turn, refresh mana from existing permanents, reset the land allowance, and resolve
-  // the land phase before entering the spell phase.
-  method BeginTurn(state: GameState, cards: seq<CardBehavior>) returns (next: GameState)
+  // Refresh mana, resolve the land phase, and attack with the permanents from the previous turn
+  // before entering the spell phase.
+  method {:isolate_assertions} BeginTurn(state: GameState, cards: seq<CardBehavior>) returns (next: GameState)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
     ensures next.turn == state.turn + 1
     ensures next.life <= state.life
     ensures next.phase == SpellPhase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+    ensures SumCounts(next.hand) <= SumCounts(state.hand)
     ensures SumCounts(state.hand) == 0 ==> next.mana == RecurringMana(state, cards, 0)
     ensures SumCounts(state.hand) == 0 ==> next.permanents == state.permanents
+    ensures SumCounts(state.hand) == 0 ==>
+      next.life == Utilities.Max(0, state.life - CombatDamage(state, cards, 0))
   {
     var refreshed := GameState(state.hand, state.permanents, RecurringMana(state, cards, 0),
       state.life, state.turn + 1, 0, LandPhase);
     var afterCards := ResolveCardBehaviors(refreshed, cards);
-    next := GameState(afterCards.hand, afterCards.permanents, afterCards.mana,
-      afterCards.life, afterCards.turn, afterCards.landPlaysThisTurn, SpellPhase);
+    next := afterCards.(
+      life := Utilities.Max(0, afterCards.life - CombatDamage(state, cards, 0)) as nat,
+      phase := SpellPhase);
     if SumCounts(state.hand) == 0 {
       NoPlayableWithEmptyHand(cards, 0, refreshed);
     }
@@ -288,6 +305,9 @@ module TurnEngine {
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
   {
     var afterBeginning := BeginTurn(state, cards);
-    next := ResolveCurrentPhase(afterBeginning, cards);
+    next := afterBeginning;
+    if afterBeginning.life > 0 {
+      next := ResolveCurrentPhase(afterBeginning, cards);
+    }
   }
 }

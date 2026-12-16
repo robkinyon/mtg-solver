@@ -61,7 +61,7 @@ func TestHelpFlags(t *testing.T) {
 			if code := runCLI([]string{flag}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 				t.Fatalf("got exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
 			}
-			for _, option := range []string{"--mountain", "--lightning-bolt", "--mox-ruby", "--black-lotus", "Omitted card counts default to 0."} {
+			for _, option := range []string{"--mountain", "--lightning-bolt", "--mox-ruby", "--black-lotus", "--jackal-pup", "Omitted card counts default to 0."} {
 				if !strings.Contains(stderr.String(), option) {
 					t.Errorf("help is missing %q in %q", option, &stderr)
 				}
@@ -91,7 +91,7 @@ func TestInvalidArguments(t *testing.T) {
 }
 
 func TestReportsWinsAndDefaults(t *testing.T) {
-	const want = `Deck: 10 cards across 4 registered card types (--mountain: 0, --lightning-bolt: 7, --mox-ruby: 0, --black-lotus: 3)
+	const want = `Deck: 10 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 7, --mox-ruby: 0, --black-lotus: 3, --jackal-pup: 0)
 Opening draw: 7; opponent life: 20
 Complete deals processed: 720
 Turn 1: 0.00%
@@ -110,7 +110,7 @@ Exhausted: 0.00%
 }
 
 func TestReportsEmptyDeck(t *testing.T) {
-	const want = `Deck: 0 cards across 4 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 0, --black-lotus: 0)
+	const want = `Deck: 0 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 0, --black-lotus: 0, --jackal-pup: 0)
 Opening draw: 0; opponent life: 20
 Complete deals processed: 1
 Turn 1: 0.00%
@@ -118,6 +118,26 @@ Exhausted: 100.00%
 `
 	var stdout, stderr bytes.Buffer
 	if code := runCLI(nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("got exit %d, stderr %q", code, &stderr)
+	}
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+// Three Moxes can fund an early attack. Across the 720 deals, the first possible lethal is turn four.
+func TestJackalPupCombat(t *testing.T) {
+	const want = `Deck: 10 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 3, --black-lotus: 0, --jackal-pup: 7)
+Opening draw: 7; opponent life: 20
+Complete deals processed: 720
+Turn 1: 0.00%
+Turn 2: 0.00%
+Turn 3: 0.00%
+Turn 4: 87.50%
+Exhausted: 12.50%
+`
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"--mox-ruby", "3", "--jackal-pup", "7"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {

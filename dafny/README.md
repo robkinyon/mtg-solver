@@ -31,7 +31,9 @@ Card counts are named options. Any registered card that is omitted defaults to
 zero; options may appear in any order. Use `--black-lotus COUNT` to include
 Black Lotus. The solver casts it for zero mana and sacrifices it for three red
 mana when it can spend all three on spells in hand or when the extra mana lets
-it cast lethal damage. The CLI uses a 7-card opening hand
+it cast lethal damage. Use `--jackal-pup COUNT` to include Jackal Pup, a 2/1
+creature that costs one mana and attacks each turn starting on the turn after
+it was cast. The CLI uses a 7-card opening hand
 (clamped to deck size) and 20 opposing life, then analyzes all possible opening
 hands and remaining draw orders. Results are exact empirical bucket
 probabilities, displayed as percentages rounded to two decimal places.

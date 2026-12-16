@@ -209,6 +209,30 @@ module CardVerificationExamples {
     assert nextTurn.mana == 1;
   }
 
+  // Check that two Pups deal no casting damage and attack on each subsequent turn.
+  method {:isolate_assertions} JackalPupCombatProof()
+  {
+    var pup: JackalPup := new JackalPup();
+    var cards: seq<CardBehavior> := [pup];
+    var state := GameState([0, 0, 0, 0, 2], [0, 0, 0, 0, 0], 2, 7, 1, 0, SpellPhase);
+
+    assert pup.cardType() == "Creature";
+    assert pup.castingCost() == 1 && pup.power() == 2 && pup.toughness() == 1;
+    var first := pup.play(state);
+    var played := pup.play(first);
+    assert played.life == 7 && played.mana == 0;
+    assert played.hand == [0, 0, 0, 0, 0];
+    Decks.AllZeroSum(played.hand, 0);
+    assert CombatDamage(played, cards, 0) == 4;
+
+    var secondTurn := BeginTurn(played, cards);
+    assert secondTurn.turn == 2 && secondTurn.life == 3;
+    assert SumCounts(secondTurn.hand) <= SumCounts(played.hand);
+    assert CombatDamage(secondTurn, cards, 0) == 4;
+    var thirdTurn := BeginTurn(secondTurn, cards);
+    assert thirdTurn.turn == 3 && thirdTurn.life == 0;
+  }
+
   // Check the spell resolver’s turn, phase, life, and vector width guarantees with the built-in
   // catalog.
   method CurrentPhaseResolverContractProof()

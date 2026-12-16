@@ -112,7 +112,9 @@ At the start of a turn, `BeginTurn` increments the turn number, resets the
 land counter, and computes mana from recurring production by permanents.
 During the land phase a land is eligible only if no land has been played that
 turn. The resolver consumes that allowance for any successful land play.
-The spell phase admits the other card types. In either phase, the
+After the land phase, creatures that were in play at the start of the turn
+attack for their total power. The simulator has no blockers. The spell phase
+follows combat and admits the other card types. In either phase, the
 resolver scans the catalog in order and takes the first eligible play whose
 `canBePlayed` and `shouldBePlayed` functions both succeed. When the spell phase
 has no such play, it tries activations in catalog order. Each successful play
@@ -131,6 +133,7 @@ increase the opponent's life.
 | Lightning Bolt | Casts in the spell phase when at least one mana is available, spends one mana, and deals three damage, with life clamped at zero. |
 | Mox Ruby | Casts for zero mana in the spell phase and produces one mana immediately and one each subsequent turn. |
 | Black Lotus | Casts for zero mana and remains in play until sacrificed. It produces three mana upon sacrifice and has no recurring production. The resolver tries spells before activating it. Its heuristic sacrifices when all three mana can be spent on pending spells or the additional mana can pay for the pending spells and their damage is lethal. |
+| Jackal Pup | Casts for one mana as a 2/1 creature. It remains in play and attacks for two damage each turn starting on the turn after it was cast. |
 
 ## Exact deal counting
 

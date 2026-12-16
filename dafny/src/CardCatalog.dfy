@@ -20,6 +20,8 @@ module CardCatalog {
     function recurringMana(): nat { 1 }
     // Report no direct damage from playing a Mountain.
     function damage(): nat { 0 }
+    // This card does not attack.
+    function power(): nat { 0 }
 
     // Keep the state unchanged because recurring land mana is handled at turn start.
     function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
@@ -66,6 +68,8 @@ module CardCatalog {
     function recurringMana(): nat { 0 }
     // Report three damage per Lightning Bolt for spell and Lotus policy calculations.
     function damage(): nat { 3 }
+    // This card does not attack.
+    function power(): nat { 0 }
 
     // Keep the state unchanged because Lightning Bolt has no permanent ability.
     function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
@@ -116,6 +120,8 @@ module CardCatalog {
     function recurringMana(): nat { 1 }
     // Report no direct damage from casting Mox Ruby.
     function damage(): nat { 0 }
+    // This card does not attack.
+    function power(): nat { 0 }
 
     // Keep the state unchanged because recurring artifact mana is handled at turn start.
     function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
@@ -176,6 +182,8 @@ module CardCatalog {
     function recurringMana(): nat { 0 }
     // Report no direct damage from casting Black Lotus.
     function damage(): nat { 0 }
+    // This card does not attack.
+    function power(): nat { 0 }
 
     // Check vector bounds and the presence of a Lotus in hand. It costs no mana.
     function canBePlayed(state: GameState): bool
@@ -230,6 +238,55 @@ module CardCatalog {
 
   }
 
+  class JackalPup extends CardBehavior {
+    // Construct the stateless Jackal Pup behavior used by the catalog.
+    constructor() {}
+    // Classify Jackal Pup as a creature played in the spell phase.
+    function cardType(): CardType { "Creature" }
+    // Use the Jackal Pup coordinate in the catalog.
+    function cardIndex(): nat { 4 }
+    // Name the flag that supplies Jackal Pup copies.
+    function cliOption(): string { "jackal-pup" }
+    // Spend one mana to cast Jackal Pup.
+    function castingCost(): nat { 1 }
+    // Jackal Pup produces no mana.
+    function recurringMana(): nat { 0 }
+    // Casting Jackal Pup deals no immediate damage.
+    function damage(): nat { 0 }
+    // Report the damage dealt by one attacking Jackal Pup.
+    function power(): nat { 2 }
+    // Report the creature's toughness.
+    function toughness(): nat { 1 }
+
+    // Jackal Pup has no activated ability in the simulator.
+    function activate(state: GameState, cards: seq<CardBehavior>): (next: GameState)
+      ensures next == state
+    { state }
+
+    // Require an available copy and enough mana to cast it.
+    function canBePlayed(state: GameState): bool
+      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
+    {
+      cardIndex() < |state.permanents| &&
+        CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
+    }
+
+    // Cast an affordable Jackal Pup during the spell phase.
+    function shouldBePlayed(state: GameState): bool
+    {
+      state.phase == SpellPhase
+    }
+
+    // Move Jackal Pup to the battlefield. Combat sees it starting on the following turn.
+    method play(state: GameState) returns (next: GameState)
+      requires cardIndex() < |state.permanents|
+      requires canBePlayed(state) && shouldBePlayed(state)
+      ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost())
+    {
+      next := MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost());
+    }
+  }
+
   // Keep CLI names unambiguous and reserve --help for usage.
   ghost predicate CatalogFlagsAreUsable(cards: seq<CardBehavior>)
   {
@@ -246,6 +303,7 @@ module CardCatalog {
     var bolt: CardBehavior := new LightningBolt();
     var moxRuby: CardBehavior := new MoxRuby();
     var lotus: CardBehavior := new BlackLotus();
-    cards := [mountain, bolt, moxRuby, lotus];
+    var jackalPup: CardBehavior := new JackalPup();
+    cards := [mountain, bolt, moxRuby, lotus, jackalPup];
   }
 }
