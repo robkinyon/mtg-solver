@@ -21,8 +21,7 @@ module OpeningHandProbabilities {
 
   // Weight a supplied composition against the total number of clamped opening subsets. The caller
   // supplies a composition of the requested draw size.
-  method OpeningHandProbability(deck: Deck, hand: Hand, requested: nat)
-      returns (weight: Fraction)
+  function OpeningHandProbability(deck: Deck, hand: Hand, requested: nat): (weight: Fraction)
     requires |hand.counts| == |deck.counts|
     requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
     requires SumCounts(hand.counts, 0) == OpeningDraw(deck, requested)
@@ -34,7 +33,7 @@ module OpeningHandProbabilities {
 
     var denominatorValue := Binomial(size, drawCount);
     BinomialPositive(size, drawCount);
-    weight := Fraction(CountHandCombinations(deck, hand, 0), ToPositive(denominatorValue));
+    Fraction(CountHandCombinations(deck, hand, 0), ToPositive(denominatorValue))
   }
 
   // Enumerate clamped opening compositions and return their exact weights in matching order.
@@ -42,17 +41,7 @@ module OpeningHandProbabilities {
       returns (weights: seq<Fraction>)
   {
     var hands := StartingHands(deck, requested);
-    weights := [];
-
-    var index: nat := 0;
-    while index < |hands|
-      decreases |hands| - index
-      invariant index <= |hands|
-      invariant |weights| == index
-    {
-      var weight := OpeningHandProbability(deck, hands[index], requested);
-      weights := weights + [weight];
-      index := index + 1;
-    }
+    weights := seq(|hands|, i requires 0 <= i < |hands| =>
+      OpeningHandProbability(deck, hands[i], requested));
   }
 }

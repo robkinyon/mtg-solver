@@ -148,18 +148,7 @@ module DealAnalysis {
       Decks.SumPrefix(distribution.turnCounts, |distribution.turnCounts|)
     ensures buckets == distribution.processed
   {
-    buckets := distribution.exhausted;
-    var turn: nat := 0;
-
-    while turn < |distribution.turnCounts|
-      decreases |distribution.turnCounts| - turn
-      invariant turn <= |distribution.turnCounts|
-      invariant buckets == distribution.exhausted +
-        Decks.SumPrefix(distribution.turnCounts, turn)
-    {
-      buckets := buckets + distribution.turnCounts[turn];
-      turn := turn + 1;
-    }
+    buckets := distribution.exhausted + Decks.SumPrefix(distribution.turnCounts, |distribution.turnCounts|);
   }
 
   // Expose the counts as exact probabilities with a shared positive denominator.

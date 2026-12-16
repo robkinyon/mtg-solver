@@ -106,11 +106,10 @@ module Decks {
 
   // Build an all-zero vector with one slot per catalog position.
   function ZeroCounts(length: nat): seq<nat>
-    decreases length
     ensures |ZeroCounts(length)| == length
     ensures forall i | 0 <= i < length :: ZeroCounts(length)[i] == 0
   {
-    if length == 0 then [] else [0] + ZeroCounts(length - 1)
+    seq(length, _ => 0)
   }
 
   // Clamp the requested opening draw to the available physical deck size.
@@ -152,18 +151,8 @@ module Decks {
     ensures forall i | 0 <= i < |deck.counts| ::
       remaining.counts[i] + hand.counts[i] == deck.counts[i]
   {
-    var result: seq<nat> := [];
-    var i: nat := 0;
-    while i < |deck.counts|
-      decreases |deck.counts| - i
-      invariant i <= |deck.counts|
-      invariant |result| == i
-      invariant forall j | 0 <= j < i :: result[j] + hand.counts[j] == deck.counts[j]
-    {
-      result := result + [deck.counts[i] - hand.counts[i]];
-      i := i + 1;
-    }
-    remaining := Deck(result);
+    remaining := Deck(seq(|deck.counts|, i requires 0 <= i < |deck.counts| =>
+      deck.counts[i] - hand.counts[i]));
   }
 
 

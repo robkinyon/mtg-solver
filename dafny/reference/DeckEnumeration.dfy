@@ -2,6 +2,7 @@ include "../src/Decks.dfy"
 
 module DeckEnumeration {
   import opened Decks
+  import Seq = Std.Collections.Seq
 
   // Lift agreement on each prefix coordinate to agreement of prefix sums.
   lemma EqualPrefixSum(left: seq<nat>, right: seq<nat>, length: nat)
@@ -44,25 +45,9 @@ module DeckEnumeration {
   datatype DrawSequence = DrawSequence(cards: seq<CardIndex>)
 
   // Express that no two entries represent the same hand composition.
-  predicate UniqueHands(hands: seq<Hand>)
+  ghost predicate UniqueHands(hands: seq<Hand>)
   {
-    forall i, j | 0 <= i < j < |hands| :: hands[i].counts != hands[j].counts
-  }
-
-  // Express that two enumeration branches have no composition in common.
-  predicate DisjointHands(left: seq<Hand>, right: seq<Hand>)
-  {
-    forall i | 0 <= i < |left| ::
-      forall j | 0 <= j < |right| :: left[i].counts != right[j].counts
-  }
-
-  // Preserve uniqueness when concatenating disjoint lists of unique compositions.
-  lemma AppendUnique(left: seq<Hand>, right: seq<Hand>)
-    requires UniqueHands(left)
-    requires UniqueHands(right)
-    requires DisjointHands(left, right)
-    ensures UniqueHands(left + right)
-  {
+    Seq.HasNoDuplicates(hands)
   }
 
   // Complete a partial hand by choosing one count per remaining card type. Prove uniqueness,
@@ -145,7 +130,14 @@ module DeckEnumeration {
       assert forall tail <- tails :: tail.counts[cardIndex] == nextHand[cardIndex];
       assert forall tail <- tails ::
         forall i | 0 <= i < cardIndex :: tail.counts[i] == hand[i];
-      assert DisjointHands(hands, tails);
+      assert multiset(hands) !! multiset(tails) by {
+        if !(multiset(hands) !! multiset(tails)) {
+          var common :| common in multiset(hands) && common in multiset(tails);
+          assert common in hands && common in tails;
+          assert common.counts[cardIndex] < count;
+          assert common.counts[cardIndex] == count;
+        }
+      }
       assert forall candidate: seq<nat> ::
         |candidate| == |deck.counts| &&
         SumCounts(candidate, 0) == drawCount &&
@@ -153,7 +145,7 @@ module DeckEnumeration {
         (forall i | 0 <= i < cardIndex :: candidate[i] == hand[i]) &&
         candidate[cardIndex] == count
         ==> (exists tail <- tails :: tail.counts == candidate);
-      AppendUnique(hands, tails);
+      Seq.LemmaNoDuplicatesInConcat(hands, tails);
       hands := hands + tails;
       count := count + 1;
     }

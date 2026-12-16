@@ -50,10 +50,10 @@ translation_key() {
   } | sha256sum | cut -d' ' -f1
 }
 
-# Verify both the production modules and the separate reference tools.
+# Verify production and reference sources, including the standard sequence proofs used by reference.
 verify() {
   echo "Verifying Dafny sources"
-  dafny verify --solver-path "$Z3_PATH" "$@" "${SOURCES[@]}" "${REFERENCE_SOURCES[@]}"
+  dafny verify --solver-path "$Z3_PATH" --standard-libraries "$@" "${SOURCES[@]}" "${REFERENCE_SOURCES[@]}"
 }
 
 # Reuse a complete cached translation, or regenerate Rust and record its cache key after success.
