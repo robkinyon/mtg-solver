@@ -40,3 +40,31 @@ func (m *MutableMap) Put(key, value any) {
 	bucket := bucketFor(key)
 	m.buckets[bucket] = m.buckets[bucket].UpdateUnsafe(key, value)
 }
+
+// HashSeed starts a key hash before any components are added.
+const HashSeed uint64 = 14695981039346656037
+
+var maxHashInt = dafny.IntOfUint64(^uint64(0))
+
+// HashNaturals adds a sequence of Dafny natural numbers to a key hash.
+func HashNaturals(hash uint64, counts dafny.Sequence) uint64 {
+	count := counts.Cardinality()
+	hash = HashWord(hash, uint64(count))
+	for i := uint32(0); i < count; i++ {
+		hash = HashWord(hash, HashNatural(counts.Select(i).(dafny.Int)))
+	}
+	return hash
+}
+
+// Dafny naturals can exceed 64 bits. Map those values to a shared hash component.
+func HashNatural(value dafny.Int) uint64 {
+	if value.Cmp(maxHashInt) > 0 {
+		return 0
+	}
+	return value.Uint64()
+}
+
+// HashWord adds one integer component to the hash.
+func HashWord(hash, value uint64) uint64 {
+	return (hash ^ value) * 1099511628211
+}

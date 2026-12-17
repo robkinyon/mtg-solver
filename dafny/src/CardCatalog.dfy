@@ -22,6 +22,8 @@ module CardCatalog {
     function damage(): nat { 0 }
     // This card does not attack.
     function power(): nat { 0 }
+    // This card is not a creature.
+    function toughness(): nat { 0 }
 
     // Keep the state unchanged because recurring land mana is handled at turn start.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
@@ -72,6 +74,8 @@ module CardCatalog {
     function damage(): nat { 3 }
     // This card does not attack.
     function power(): nat { 0 }
+    // This card is not a creature.
+    function toughness(): nat { 0 }
 
     // Keep the state unchanged because Lightning Bolt has no permanent ability.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
@@ -126,6 +130,8 @@ module CardCatalog {
     function damage(): nat { 0 }
     // This card does not attack.
     function power(): nat { 0 }
+    // This card is not a creature.
+    function toughness(): nat { 0 }
 
     // Keep the state unchanged because recurring artifact mana is handled at turn start.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
@@ -190,6 +196,8 @@ module CardCatalog {
     function damage(): nat { 0 }
     // This card does not attack.
     function power(): nat { 0 }
+    // This card is not a creature.
+    function toughness(): nat { 0 }
 
     // Check vector bounds and the presence of a Lotus in hand. It costs no mana.
     function canBePlayed(state: GameState): bool

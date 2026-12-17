@@ -1,5 +1,8 @@
-use dafny_generated::{DealAnalysis, CardCatalog, Decks, Lookahead};
-use dafny_runtime::{DafnyInt, Sequence};
+mod match_progress;
+
+use dafny_generated::{DealAnalysis, CardCatalog, Decks, Lookahead, MatchAnalysis};
+use dafny_runtime::{DafnyInt, Object, Sequence};
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -19,35 +22,49 @@ fn main() -> ExitCode {
 fn run(arguments: Vec<String>) -> Result<(), String> {
     let cards = CardCatalog::_default::BuiltInCardCatalog();
     let card_count = cards.cardinality_usize();
+    let match_mode = arguments.first().is_some_and(|argument| argument == "match");
+    let arguments = if match_mode { &arguments[1..] } else { &arguments[..] };
     let card_options = (0..card_count)
         .map(|index| {
             let card = cards.get_usize(index);
-            let option_name = card
-                .as_ref()
+            card.as_ref()
                 .cliOption()
                 .iter()
                 .map(|character| character.0)
-                .collect::<String>();
-            format!("--{option_name}")
+                .collect::<String>()
         })
         .collect::<Vec<_>>();
+    let prefixes: &[&str] = if match_mode { &["--a-", "--b-"] } else { &["--"] };
+    let card_options = prefixes
+        .iter()
+        .flat_map(|prefix| card_options.iter().map(move |name| format!("{prefix}{name}")))
+        .collect::<Vec<_>>();
     if arguments.len() == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
-        print_usage(&card_options);
+        print_usage(&card_options, match_mode);
         return Ok(());
     }
 
-    let mut counts = vec![0_usize; card_count];
-    let mut specified = vec![false; card_count];
+    let mut counts = vec![0_usize; card_options.len()];
+    let mut specified = vec![false; card_options.len()];
     let mut lookahead = None;
+    let mut progress_requested = false;
     let mut index = 0;
     while index < arguments.len() {
         let option = &arguments[index];
+        if match_mode && option == "--progress" {
+            if progress_requested {
+                return Err(format!("Option '{option}' was specified more than once."));
+            }
+            progress_requested = true;
+            index += 1;
+            continue;
+        }
         let card_index = card_options.iter().position(|candidate| candidate == option);
         let already_specified = match card_index {
             Some(card_index) => specified[card_index],
             None if option == "--lookahead" => lookahead.is_some(),
             None => {
-                print_usage(&card_options);
+                print_usage(&card_options, match_mode);
                 return Err(format!("Unknown option '{option}'."));
             }
         };
@@ -74,17 +91,37 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             .ok_or_else(|| "The deck size is too large.".to_owned())?;
     }
 
-    let deck = Rc::new(Decks::Deck::Deck {
-        counts: Sequence::from_array_owned(
-            counts.iter().copied().map(DafnyInt::from).collect(),
-        ),
-    });
-    let opening_draw_count = 7.min(deck_size);
-    let opening_draw = DafnyInt::from(opening_draw_count);
     let life = DafnyInt::from(20_usize);
     let lookahead = lookahead
         .map(DafnyInt::from)
         .unwrap_or_else(Lookahead::_default::DefaultHorizon);
+    if match_mode {
+        let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
+            let (reporter, worker) = match_progress::start();
+            (reporter, Some(worker))
+        } else {
+            (Object::null(), None)
+        };
+        let result = MatchAnalysis::_default::AnalyzeDeckMatchWithProgress(
+            &deck_counts(&counts[..card_count]),
+            &deck_counts(&counts[card_count..]),
+            &DafnyInt::from(7_usize),
+            &life,
+            &cards,
+            &lookahead,
+            &reporter,
+        );
+        drop(reporter);
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+        print_match(&result);
+        return Ok(());
+    }
+
+    let deck = deck_counts(&counts);
+    let opening_draw_count = 7.min(deck_size);
+    let opening_draw = DafnyInt::from(opening_draw_count);
     let distribution = DealAnalysis::_default::AnalyzeAllPossibleDeals(
         &deck,
         &opening_draw,
@@ -116,6 +153,37 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         true,
     );
     Ok(())
+}
+
+/// Convert CLI card counts to the shared Dafny deck format.
+fn deck_counts(counts: &[usize]) -> Rc<Decks::Deck> {
+    Rc::new(Decks::Deck::Deck {
+        counts: Sequence::from_array_owned(counts.iter().copied().map(DafnyInt::from).collect()),
+    })
+}
+
+/// Report each seating and the equally weighted average using exact win counts.
+fn print_match(result: &MatchAnalysis::Matchup) {
+    let a_starts = result.aStarts();
+    let b_starts = result.bStarts();
+    let total = a_starts.a().clone() + a_starts.b().clone();
+    println!("Complete deal pairs per seating: {total:?}");
+    println!(
+        "A on the play: A {}, B {}",
+        format_percentage(a_starts.a(), &total),
+        format_percentage(a_starts.b(), &total),
+    );
+    println!(
+        "B on the play: A {}, B {}",
+        format_percentage(b_starts.a(), &total),
+        format_percentage(b_starts.b(), &total),
+    );
+    let both = total.clone() + total;
+    println!(
+        "Average: A {}, B {}",
+        format_percentage(&(a_starts.a().clone() + b_starts.a().clone()), &both),
+        format_percentage(&(a_starts.b().clone() + b_starts.b().clone()), &both),
+    );
 }
 
 /// Print an exact bucket as a percentage, rounding to hundredths with integer arithmetic.
@@ -168,13 +236,17 @@ fn parse_count(value: &str, name: &str) -> Result<usize, String> {
 }
 
 /// List available card flags from the catalog and explain the default counts.
-fn print_usage(card_options: &[String]) {
+fn print_usage(card_options: &[String], match_mode: bool) {
     let arguments = card_options
         .iter()
         .map(|option| format!("[{option} COUNT]"))
         .collect::<Vec<_>>()
         .join(" ");
-    eprintln!("Usage: dafny-cli [--lookahead TURNS] {arguments}");
+    let command = if match_mode { "dafny-cli match [--progress]" } else { "dafny-cli" };
+    eprintln!("Usage: {command} [--lookahead TURNS] {arguments}");
+    if !match_mode {
+        eprintln!("Use dafny-cli match --help for two-deck options.");
+    }
     eprintln!("Omitted card counts default to 0.");
     eprintln!(
         "Lookahead defaults to {:?} future turns. Use 0 for the default card policy without forecasts.",

@@ -13,6 +13,14 @@ module Lookahead {
     |result.hand| == |start.hand| && |result.permanents| == |start.permanents|
   }
 
+  // A first decision either passes or takes one legal-width, terminating action.
+  ghost predicate IsPhaseMove(start: GameState, move: PhaseMove, width: nat)
+  {
+    PhaseResult(start, move.next) &&
+    (if move.action.Pass? then move.next == start
+      else move.action.index < width && ActionCount(move.next) < ActionCount(start))
+  }
+
   // Rank a completed phase by the first lethal turn in a default-policy rollout without draws.
   // A rank of horizon + 1 means the forecast found no lethal attack or spell.
   method LethalRank(beforeTurn: GameState, phaseEnd: GameState,
@@ -58,39 +66,59 @@ module Lookahead {
   // Follow the normal phase trajectory and test a different legal play, activation, or pass at
   // each decision. Keep the default result when a forecast cannot bring lethal forward.
   method {:isolate_assertions} PlanPhase(beforeTurn: GameState, state: GameState,
-      cards: seq<CardBehavior>, horizon: nat) returns (best: GameState)
+      cards: seq<CardBehavior>, horizon: nat) returns (best: GameState, first: PhaseMove)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
     ensures PhaseResult(state, best)
+    ensures IsPhaseMove(state, first, |cards|)
   {
     var alternative := state;
+    var firstNormal := PhaseMove(state, Pass);
+    var firstAlternative := firstNormal;
     var bestRank := horizon + 1;
     var current := state;
     while true
       decreases ActionCount(current)
       invariant PhaseResult(state, current) && PhaseResult(state, alternative)
+      invariant IsPhaseMove(state, firstNormal, |cards|) && IsPhaseMove(state, firstAlternative, |cards|)
     {
-      var normal := NextPolicyAction(current, cards);
+      var normal, action := NextPolicyAction(current, cards);
+      if current == state {
+        firstNormal := PhaseMove(normal, action);
+      }
       if current.life > 0 && bestRank > 0 {
         if normal != current {
+          var priorRank := bestRank;
           alternative, bestRank := CompareResult(beforeTurn, current, alternative, bestRank, cards, horizon);
+          if bestRank < priorRank {
+            firstAlternative := if current == state then PhaseMove(state, Pass) else firstNormal;
+          }
         }
         for i: nat := 0 to |cards|
           invariant PhaseResult(state, alternative)
+          invariant IsPhaseMove(state, firstAlternative, |cards|)
         {
           var card := cards[i];
           if bestRank > 0 && InPlayPhase(card, current) && card.canBePlayed(current) {
             var played := PlayCard(card, current);
             if played != normal {
               var candidate := ResolveCardBehaviors(played, cards);
+              var priorRank := bestRank;
               alternative, bestRank := CompareResult(beforeTurn, candidate, alternative, bestRank, cards, horizon);
+              if bestRank < priorRank {
+                firstAlternative := if current == state then PhaseMove(played, Cast(i)) else firstNormal;
+              }
             }
           }
           if bestRank > 0 && current.phase == SpellPhase {
             var activated := card.activate(current);
             if activated != current && activated != normal {
               var candidate := ResolveCardBehaviors(activated, cards);
+              var priorRank := bestRank;
               alternative, bestRank := CompareResult(beforeTurn, candidate, alternative, bestRank, cards, horizon);
+              if bestRank < priorRank {
+                firstAlternative := if current == state then PhaseMove(activated, UseAbility(i)) else firstNormal;
+              }
             }
           }
         }
@@ -100,11 +128,11 @@ module Lookahead {
       }
       current := normal;
     }
-    best := current;
+    best, first := current, firstNormal;
     if bestRank <= horizon {
       var defaultRank := LethalRank(beforeTurn, current, cards, horizon);
       if bestRank < defaultRank {
-        best := alternative;
+        best, first := alternative, firstAlternative;
       }
     }
   }
@@ -122,10 +150,11 @@ module Lookahead {
       next := RunTurn(state, cards);
       return;
     }
-    var land := PlanPhase(state, StartTurn(state, cards), cards, horizon);
+    var land, _ := PlanPhase(state, StartTurn(state, cards), cards, horizon);
     next := FinishLandPhase(state, land, cards);
     if next.life > 0 {
-      next := PlanPhase(state, next, cards, horizon);
+      var resolved, _ := PlanPhase(state, next, cards, horizon);
+      next := resolved;
     }
   }
 }

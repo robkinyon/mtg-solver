@@ -5,6 +5,8 @@ module TurnEngine {
   import Utilities = TargetUtilities
 
   datatype PlayPhase = LandPhase | SpellPhase
+  datatype PolicyAction = Pass | Cast(index: nat) | UseAbility(index: nat)
+  datatype PhaseMove = PhaseMove(next: GameState, action: PolicyAction)
   type CardType = string
 
   datatype GameState = GameState(
@@ -74,6 +76,8 @@ module TurnEngine {
     function damage(): nat
     // Report the attack damage of one ready permanent. Nonattackers have zero power.
     function power(): nat
+    // Report a creature’s toughness, or zero for other permanents.
+    function toughness(): nat
 
     // Express the default policy for using an available ability.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
@@ -197,13 +201,15 @@ module TurnEngine {
 
   // Take one default action in catalog order, prioritizing plays over activations.
   method {:isolate_assertions} NextPolicyAction(state: GameState, cards: seq<CardBehavior>)
-      returns (next: GameState)
+      returns (next: GameState, action: PolicyAction)
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
     ensures next.turn == state.turn && next.phase == state.phase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
     ensures next.life <= state.life
+    ensures action.Pass? <==> next == state
+    ensures !action.Pass? ==> action.index < |cards|
     ensures next != state ==> ActionCount(next) < ActionCount(state)
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
     ensures next == state <==> (!HasPlayable(cards, 0, state) &&
@@ -215,6 +221,7 @@ module TurnEngine {
       var card := cards[i];
       if InPlayPhase(card, state) && card.canBePlayed(state) && card.shouldBePlayed(state) {
         next := PlayCard(card, state);
+        action := Cast(i);
         return;
       }
     }
@@ -226,12 +233,12 @@ module TurnEngine {
         if card.shouldActivate(state, cards) {
           var acted := card.activate(state);
           if acted != state {
-            return acted;
+            return acted, UseAbility(i);
           }
         }
       }
     }
-    return state;
+    return state, Pass;
   }
 
   // Resolve each default action until the phase reaches a state with no action.
@@ -258,7 +265,7 @@ module TurnEngine {
       invariant (!HasPlayable(cards, 0, state) &&
         (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
     {
-      var action := NextPolicyAction(next, cards);
+      var action, _ := NextPolicyAction(next, cards);
       if action == next {
         break;
       }

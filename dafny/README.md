@@ -25,7 +25,8 @@ From the repository root:
 * `./dafny/run.sh --target go build` builds `dafny/build/dafny-cli-go`.
   Use `./dafny/run.sh test` for the Go tests.
 * `./dafny/run.sh --target rust all` verifies Dafny and builds the Rust CLI.
-  Use `./dafny/run.sh --target rust test` for the Rust tests.
+  Rust runs and builds use Cargo's optimized release profile. Use
+  `./dafny/run.sh --target rust test` for the Rust tests.
 
 Card counts are named options. Any registered card that is omitted defaults to
 zero; options may appear in any order. Use `--black-lotus COUNT` to include
@@ -43,6 +44,25 @@ default is 2. The forecast uses the known hand and battlefield and assumes no
 future draws. It can change a play, activation, or decision to pass when the
 change moves lethal damage to an earlier turn. Use `--lookahead 0` to run the
 default card policy without forecasts.
+
+Use `match` to race two decks and report each deck's win percentage with each
+starting player and the equally weighted average. Prefix the card flags
+with `--a-` or `--b-`. The solver counts every pair of independently shuffled
+decks. Untapped creatures can block, and defenders can cast damaging instants
+before combat or in reply to an opposing spell. A player loses on an attempted
+draw from an empty library.
+
+```sh
+./dafny/run.sh match --a-mountain 8 --a-lightning-bolt 7 --b-mox-ruby 5 --b-jackal-pup 9
+```
+
+Match progress appears on terminal stderr every five seconds. Add
+`--progress` to show it when stderr is redirected. The ETA uses the exact
+weighted deals accounted for across both seatings, including progress
+within an opening pair. It can shift as the solver encounters branches
+that represent different numbers of physical deals per unit of work.
+The [match performance plan](MATCH_PERFORMANCE.md) describes the proposed
+forward solver and its benchmarks.
 
 Both targets require Dafny and Z3. The Go target uses `go` and `goimports`
 on `PATH`. CI uses Go 1.26 and installs `goimports` with

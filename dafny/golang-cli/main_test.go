@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"CardCatalog"
 	"DealAnalysis"
@@ -76,12 +77,58 @@ func TestHelpFlags(t *testing.T) {
 	}
 }
 
+func TestMatchReportsBothSeatingsAndAverage(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	args := []string{"match", "--a-mountain", "8", "--b-mountain", "8"}
+	if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+		t.Fatalf("got exit %d, stderr %q", code, &stderr)
+	}
+	const want = `Complete deal pairs per seating: 64
+A on the play: A 100.00%, B 0.00%
+B on the play: A 0.00%, B 100.00%
+Average: A 50.00%, B 50.00%
+`
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+func TestMatchProgressGoesToStderr(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"match", "--progress", "--a-mountain", "8", "--b-mountain", "8"},
+		&stdout, &stderr); code != 0 {
+		t.Fatalf("got exit %d, stderr %q", code, &stderr)
+	}
+	for _, needle := range []string{"A on the play, 0/1 opening pairs", "ETA unknown", "B on the play, 1/1 opening pairs, 100.00% of weighted deals", "ETA ~0s"} {
+		if !strings.Contains(stderr.String(), needle) {
+			t.Errorf("stderr lacks %q: %q", needle, &stderr)
+		}
+	}
+	if strings.Contains(stdout.String(), "ETA") || !strings.Contains(stdout.String(), "Average: A 50.00%, B 50.00%") {
+		t.Errorf("unexpected stdout: %q", &stdout)
+	}
+}
+
+func TestMatchEtaIncludesBothSeatings(t *testing.T) {
+	var stderr bytes.Buffer
+	update := matchProgressUpdate{
+		aStarts: true, completed: dafny.One, pairs: dafny.IntOfInt(4),
+		deals: dafny.Two, totalDeals: dafny.IntOfInt(20),
+	}
+	printMatchProgress(&stderr, &update, 10*time.Second)
+	if !strings.Contains(stderr.String(), "ETA ~90s") {
+		t.Errorf("after two of twenty weighted deals: got %q, want ETA ~90s", &stderr)
+	}
+}
+
 func TestInvalidArguments(t *testing.T) {
 	maximum := strconv.FormatUint(uint64(^uint(0)), 10)
 	for _, test := range []struct {
 		args       []string
 		diagnostic string
 	}{
+		{[]string{"match", "--mountain", "1"}, "Unknown option '--mountain'."},
+		{[]string{"match", "--a-mountain", "1", "--a-mountain", "2"}, "was specified more than once"},
 		{[]string{"--lookahead"}, "requires a count"},
 		{[]string{"--lookahead", "-1"}, "must be a non-negative integer"},
 		{[]string{"--lookahead", "0", "--lookahead", "2"}, "was specified more than once"},

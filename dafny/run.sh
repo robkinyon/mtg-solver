@@ -50,6 +50,7 @@ case "$target" in
     native_sources=(
       src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
       src/go/DrawFrontier/draw_state_hash.go src/go/DrawFrontier/draw_state_hash_test.go
+      src/go/MatchPlay/match_state_hash.go
     )
     translation_inputs=(go targets/go/dfyconfig.toml)
     translation_output="$BUILD_DIR/DealAnalysis.go"
@@ -164,7 +165,7 @@ run() {
   else
     translate
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
-      cargo run --manifest-path rust-cli/Cargo.toml -- "$@"
+      cargo run --release --manifest-path rust-cli/Cargo.toml -- "$@"
   fi
 }
 
@@ -175,7 +176,7 @@ build() {
     go_in_workspace build -o "$BUILD_DIR/dafny-cli-go" ./golang-cli
   else
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
-      cargo build --manifest-path rust-cli/Cargo.toml
+      cargo build --release --manifest-path rust-cli/Cargo.toml
   fi
 }
 
@@ -200,12 +201,12 @@ case "${1:-all}" in
   build) build ;;
   test) test_target ;;
   run) shift; run "$@" ;;
-  --*) run "$@" ;;
+  match|--*) run "$@" ;;
   translate) translate ;;
   clean) clean ;;
   all) verify && build ;;
   *)
-    echo "Usage: $0 [--target rust|go] [verify|build|test|run|translate|clean|all] [card options]" >&2
+    echo "Usage: $0 [--target rust|go] [verify|build|test|run|match|translate|clean|all] [card options]" >&2
     echo "Run $0 --help to list card options." >&2
     exit 2
     ;;

@@ -71,6 +71,9 @@ frontier can contain all three kinds of state.
 | [Decks.dfy](src/Decks.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
 | [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
 | [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by the earliest forecasted kill. |
+| [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
+| [MatchOpenings.dfy](src/MatchOpenings.dfy) | Enumerate each deck's weighted opening compositions. |
+| [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Count both players' wins for both starting-player assignments. |
 | [CardCatalog.dfy](src/CardCatalog.dfy) | Built-in card implementations and their stable catalog order. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
@@ -115,7 +118,7 @@ land counter, and computes mana from recurring production by permanents.
 During the land phase a land is eligible only if no land has been played that
 turn. The resolver consumes that allowance for any successful land play.
 After the land phase, creatures that were in play at the start of the turn
-attack for their total power. The simulator has no blockers. The spell phase
+attack for their total power in single-deck analysis. The spell phase
 follows combat and admits the other card types. In either phase, the
 resolver scans the catalog in order and takes the first eligible play whose
 `canBePlayed` and `shouldBePlayed` functions both succeed. When the spell phase
@@ -146,6 +149,30 @@ increase the opponent's life.
 | Mox Ruby | Casts for zero mana in the spell phase and produces one mana immediately and one each subsequent turn. |
 | Black Lotus | Casts for zero mana and remains in play until sacrificed. It produces three mana upon sacrifice and has no recurring production. The resolver tries spells before activating it. Its heuristic sacrifices when all three mana can be spent on pending spells or the additional mana can pay for the pending spells and their damage is lethal. |
 | Jackal Pup | Casts for one mana as a 2/1 creature. It remains in play and attacks for two damage each turn starting on the turn after it was cast. |
+
+## Two-deck race
+
+The two-deck race uses the same card effects with a separate hand, battlefield,
+life total, and library for each seat. The first player skips the draw. Later,
+an attempt to draw from an empty library loses, and drawing the last card
+still allows the player to finish the turn. The compiled `AnalyzeMatch` entry
+point takes the two starting states and the first player. It weights each draw
+by its remaining copy count and proves that the win buckets sum to the
+product of the factorials of the two remaining library sizes.
+`AnalyzeDeckMatch` enumerates all opening compositions for each deck, weights
+each pair by the product of its opening multiplicities, and counts both seating
+assignments. Both assignments have the same total number of physical deals.
+Within one analysis, a memo table shares suffix results across opening pairs
+and seatings whenever the full match state is identical. Ready creatures
+attack and untapped defenders block in catalog order, one blocker per attacker.
+Combat damage is simultaneous. Only unblocked attackers damage the opponent.
+Attacking survivors stay tapped until their next turn.
+Damaging instants target an opposing creature they can kill, preferring the
+highest power, unless they can deal lethal damage to the opposing player.
+The defender can cast one damaging instant before combat and reply with one
+before each opposing cast resolves, using an unused mana source or a mana
+ability. A lethal reply ends the match before combat damage or the original
+spell. Temporary mana expires when the phase ends.
 
 ## Exact deal counting
 
