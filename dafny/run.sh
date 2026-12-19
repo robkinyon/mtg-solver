@@ -78,6 +78,7 @@ TRANSLATION_OPTIONS=(
   "${translation_inputs[@]}"
   --solver-path "$Z3_PATH"
   --enforce-determinism
+  --isolate-assertions
   --include-runtime
   --output "$translation_output"
 )
@@ -130,19 +131,25 @@ translate() {
 
   echo "Translating Dafny sources to $target"
   rm -f "$TRANSLATION_STAMP"
+  local verification_options=()
+  # An all run has already verified every source. Only reuse that proof if
+  # the inputs still have the verified fingerprint.
+  if [[ "${1:-}" == "$cache_key" ]]; then
+    verification_options+=(--no-verify)
+  fi
   if [[ "$target" == go ]]; then
     if ! command -v go >/dev/null || ! command -v goimports >/dev/null; then
       echo "The Go target requires go and goimports on PATH." >&2
       return 1
     fi
     GO111MODULE=off GOPATH="$go_workspace" GOCACHE="$go_cache" \
-      dafny translate "${TRANSLATION_OPTIONS[@]}"
+      dafny translate "${TRANSLATION_OPTIONS[@]}" "${verification_options[@]}"
     local source
     for source in "${native_sources[@]}"; do
       cp "$source" "$go_workspace/src/${source#src/go/}"
     done
   else
-    dafny translate "${TRANSLATION_OPTIONS[@]}"
+    dafny translate "${TRANSLATION_OPTIONS[@]}" "${verification_options[@]}"
   fi
   if ! outputs_exist; then
     echo "Dafny $target translation did not produce the expected files." >&2
@@ -171,13 +178,20 @@ run() {
 
 # Translate when needed, then compile the selected CLI and its generated library.
 build() {
-  translate
+  translate "${1:-}"
   if [[ "$target" == go ]]; then
     go_in_workspace build -o "$BUILD_DIR/dafny-cli-go" ./golang-cli
   else
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
       cargo build --release --manifest-path rust-cli/Cargo.toml
   fi
+}
+
+# Verify the full project once, then translate the same verified inputs.
+verify_and_build() {
+  local verified_key
+  verified_key=$(translation_key)
+  verify && build "$verified_key"
 }
 
 # Exercise the selected handwritten CLI and native map against the generated solver.
@@ -204,7 +218,7 @@ case "${1:-all}" in
   match|--*) run "$@" ;;
   translate) translate ;;
   clean) clean ;;
-  all) verify && build ;;
+  all) verify_and_build ;;
   *)
     echo "Usage: $0 [--target rust|go] [verify|build|test|run|match|translate|clean|all] [card options]" >&2
     echo "Run $0 --help to list card options." >&2

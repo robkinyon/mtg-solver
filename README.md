@@ -41,3 +41,8 @@ Make sure `export GEM_HOME=~/.gem` is set, otherwise stuff won't work.
 
 I'm using this to learn Rust and (hopefully) it will be performant enough on my
 S20+.
+
+## Python
+
+The [Python implementation](python/README.md) is a standalone exact
+Mountain/Jackal Pup match solver using weighted turn layers.

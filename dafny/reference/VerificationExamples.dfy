@@ -187,7 +187,7 @@ module CardVerificationExamples {
     var mox: MoxRuby := new MoxRuby();
     var state := GameState([0, 0, 1], [0, 0, 0], 0, 20, 1, 0, SpellPhase);
 
-    assert mox.cardType() == "Artifact";
+    assert mox.cardType() == Artifact;
     assert mox.castingCost() == 0;
     assert mox.canBePlayed(state) && mox.shouldBePlayed(state);
     var played := mox.play(state);
@@ -216,7 +216,7 @@ module CardVerificationExamples {
     var cards: seq<CardBehavior> := [pup];
     var state := GameState([0, 0, 0, 0, 2], [0, 0, 0, 0, 0], 2, 7, 1, 0, SpellPhase);
 
-    assert pup.cardType() == "Creature";
+    assert pup.cardType() == Creature;
     assert pup.castingCost() == 1 && pup.power() == 2 && pup.toughness() == 1;
     var first := pup.play(state);
     var played := pup.play(first);

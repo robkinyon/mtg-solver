@@ -49,9 +49,9 @@ fn match_progress_goes_to_stderr() {
     let output = cli(&["match", "--progress", "--a-mountain", "8", "--b-mountain", "8"]);
     assert!(output.status.success());
     let progress = String::from_utf8(output.stderr).unwrap();
-    assert!(progress.contains("A on the play, 0/1 opening pairs"));
+    assert!(progress.contains("A on the play, turn 1, 0/1 states"));
     assert!(progress.contains("ETA unknown"));
-    assert!(progress.contains("B on the play, 1/1 opening pairs, 100.00% of weighted deals"));
+    assert!(progress.contains("1/1 states, 100.00% of weighted deals"));
     assert!(progress.contains("ETA ~0s"));
     let report = String::from_utf8(output.stdout).unwrap();
     assert!(report.contains("Average: A 50.00%, B 50.00%"));

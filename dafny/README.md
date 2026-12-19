@@ -28,6 +28,9 @@ From the repository root:
   Rust runs and builds use Cargo's optimized release profile. Use
   `./dafny/run.sh --target rust test` for the Rust tests.
 
+CI also runs the same [end-to-end deck fixtures](tests/README.md) against both
+compiled CLIs. That document includes local test and performance benchmark commands.
+
 Card counts are named options. Any registered card that is omitted defaults to
 zero; options may appear in any order. Use `--black-lotus COUNT` to include
 Black Lotus. The solver casts it for zero mana and sacrifices it for three red
@@ -56,13 +59,17 @@ draw from an empty library.
 ./dafny/run.sh match --a-mountain 8 --a-lightning-bolt 7 --b-mox-ruby 5 --b-jackal-pup 9
 ```
 
-Match progress appears on terminal stderr every five seconds. Add
-`--progress` to show it when stderr is redirected. The ETA uses the exact
-weighted deals accounted for across both seatings, including progress
-within an opening pair. It can shift as the solver encounters branches
-that represent different numbers of physical deals per unit of work.
-The [match performance plan](MATCH_PERFORMANCE.md) describes the proposed
-forward solver and its benchmarks.
+Match analysis merges equivalent weighted states after each turn and discards
+the completed layer. Progress appears on terminal stderr every five seconds
+and at layer boundaries. Add `--progress` to show it when stderr is redirected.
+The reported weighted-deal coverage is exact before display rounding. The
+layer ETA uses states processed per unit of time, since the sizes of future
+layers are unknown.
+
+For small matches, `--check-reference` also evaluates the depth-first solver
+and checks both seatings' exact win counts. The
+[match performance plan](MATCH_PERFORMANCE.md) records the algorithm and
+benchmark configurations.
 
 Both targets require Dafny and Z3. The Go target uses `go` and `goimports`
 on `PATH`. CI uses Go 1.26 and installs `goimports` with

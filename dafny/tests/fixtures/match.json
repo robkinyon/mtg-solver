@@ -1,0 +1,142 @@
+[
+  {
+    "name": "pups_4_8_vs_5_7",
+    "args": ["match", "--a-mountain", "4", "--a-jackal-pup", "8", "--b-mountain", "5", "--b-jackal-pup", "7", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ]
+  },
+  {
+    "name": "pups_4_8_vs_5_7_lookahead",
+    "args": ["match", "--a-mountain", "4", "--a-jackal-pup", "8", "--b-mountain", "5", "--b-jackal-pup", "7", "--lookahead", "2"],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ]
+  },
+  {
+    "name": "pups_3_11_vs_6_8",
+    "args": ["match", "--a-mountain", "3", "--a-jackal-pup", "11", "--b-mountain", "6", "--b-jackal-pup", "8", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 299195895398400",
+      "A on the play: A 96.02%, B 3.98%",
+      "B on the play: A 6.47%, B 93.53%",
+      "Average: A 51.25%, B 48.75%"
+    ]
+  },
+  {
+    "name": "pups_4_12_vs_5_11",
+    "args": ["match", "--a-mountain", "4", "--a-jackal-pup", "12", "--b-mountain", "5", "--b-jackal-pup", "11", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 17233683574947840000",
+      "A on the play: A 96.31%, B 3.69%",
+      "B on the play: A 3.02%, B 96.98%",
+      "Average: A 49.67%, B 50.33%"
+    ]
+  },
+  {
+    "name": "pups_0_8_vs_12_0",
+    "args": ["match", "--a-mountain", "0", "--a-jackal-pup", "8", "--b-mountain", "12", "--b-jackal-pup", "0", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 760320",
+      "A on the play: A 0.00%, B 100.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 0.00%, B 100.00%"
+    ]
+  },
+  {
+    "name": "pups_0_0_vs_3_7",
+    "args": ["match", "--a-mountain", "0", "--a-jackal-pup", "0", "--b-mountain", "3", "--b-jackal-pup", "7", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 720",
+      "A on the play: A 0.00%, B 100.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 0.00%, B 100.00%"
+    ]
+  },
+  {
+    "name": "pups_2_17_vs_6_9",
+    "args": ["match", "--a-mountain", "2", "--a-jackal-pup", "17", "--b-mountain", "6", "--b-jackal-pup", "9", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 6262289769046671360000",
+      "A on the play: A 64.39%, B 35.61%",
+      "B on the play: A 56.22%, B 43.78%",
+      "Average: A 60.31%, B 39.69%"
+    ]
+  },
+  {
+    "name": "pups_2_18_vs_4_16",
+    "args": ["match", "--a-mountain", "2", "--a-jackal-pup", "18", "--b-mountain", "4", "--b-jackal-pup", "16", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 233017297390319022637056000000",
+      "A on the play: A 40.33%, B 59.67%",
+      "B on the play: A 20.19%, B 79.81%",
+      "Average: A 30.26%, B 69.74%"
+    ]
+  },
+  {
+    "name": "both_decks_empty",
+    "args": ["match", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 1",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ]
+  },
+  {
+    "name": "land_exhaustion",
+    "args": ["match", "--a-mountain", "8", "--b-mountain", "8"],
+    "expected": [
+      "Complete deal pairs per seating: 64",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ]
+  },
+  {
+    "name": "bolt_vs_pup",
+    "args": ["match", "--a-mountain", "8", "--a-lightning-bolt", "7", "--b-mox-ruby", "5", "--b-jackal-pup", "9"],
+    "expected": [
+      "Complete deal pairs per seating: 4487938430976000",
+      "A on the play: A 10.41%, B 89.59%",
+      "B on the play: A 41.81%, B 58.19%",
+      "Average: A 26.11%, B 73.89%"
+    ]
+  },
+  {
+    "name": "lotus_pup_vs_bolt_small",
+    "args": ["match", "--a-black-lotus", "3", "--a-jackal-pup", "9", "--b-black-lotus", "3", "--b-lightning-bolt", "9"],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 97.28%, B 2.72%",
+      "B on the play: A 87.08%, B 12.92%",
+      "Average: A 92.18%, B 7.82%"
+    ]
+  },
+  {
+    "name": "lotus_pup_vs_bolt_no_lookahead",
+    "args": ["match", "--a-black-lotus", "3", "--a-jackal-pup", "9", "--b-black-lotus", "3", "--b-lightning-bolt", "9", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 97.28%, B 2.72%",
+      "B on the play: A 82.17%, B 17.83%",
+      "Average: A 89.73%, B 10.27%"
+    ]
+  },
+  {
+    "name": "all_cards",
+    "args": ["match", "--a-mountain", "3", "--a-mox-ruby", "2", "--a-lightning-bolt", "4", "--a-black-lotus", "1", "--a-jackal-pup", "2", "--b-mountain", "3", "--b-mox-ruby", "1", "--b-lightning-bolt", "3", "--b-black-lotus", "2", "--b-jackal-pup", "3", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 97.02%, B 2.98%",
+      "B on the play: A 0.21%, B 99.79%",
+      "Average: A 48.62%, B 51.38%"
+    ]
+  }
+]

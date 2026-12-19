@@ -11,9 +11,10 @@ import (
 )
 
 type matchProgressUpdate struct {
-	aStarts, boundary bool
-	completed, pairs  dafny.Int
-	deals, totalDeals dafny.Int
+	aStarts, boundary       bool
+	turn, completed, states dafny.Int
+	layerStarted            time.Time
+	deals, totalDeals       dafny.Int
 }
 
 type matchProgress struct {
@@ -30,15 +31,18 @@ func (p *matchProgress) Start(totalDeals dafny.Int) {
 
 func (p *matchProgress) Credit(deals dafny.Int) {
 	p.current.deals = p.current.deals.Plus(deals)
-	p.publish(false)
 }
 
-func (p *matchProgress) Report(aStarts bool, completed, pairs dafny.Int) {
-	p.current.aStarts, p.current.completed, p.current.pairs = aStarts, completed, pairs
-	p.publish(completed.Sign() == 0 || completed.Cmp(pairs) == 0)
+func (p *matchProgress) Report(aStarts bool, turn, completed, states dafny.Int) {
+	if completed.Sign() == 0 {
+		p.current.layerStarted = time.Now()
+	}
+	p.current.aStarts, p.current.turn = aStarts, turn
+	p.current.completed, p.current.states = completed, states
+	p.publish(completed.Sign() == 0 || completed.Cmp(states) == 0)
 }
 
-// Snapshot the exact count at most once a second between seat boundaries.
+// Snapshot the exact count at most once a second between layer boundaries.
 func (p *matchProgress) publish(boundary bool) {
 	now := time.Now()
 	if boundary || !now.Before(p.nextPublish) {
@@ -59,7 +63,7 @@ func terminalOutput(stderr io.Writer) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-// Report seat boundaries immediately and send a heartbeat during a long opening pair.
+// Report layer boundaries and send a heartbeat during long layers.
 func startMatchProgress(stderr io.Writer, enabled bool) (MatchAnalysis.MatchProgress, func()) {
 	if !enabled {
 		return nil, func() {}
@@ -80,10 +84,10 @@ func startMatchProgress(stderr io.Writer, enabled bool) (MatchAnalysis.MatchProg
 				}
 				current = &update
 				if update.boundary {
-					printMatchProgress(stderr, current, time.Since(start))
+					printMatchProgress(stderr, current, start, time.Now())
 				}
 			case <-ticker.C:
-				printMatchProgress(stderr, current, time.Since(start))
+				printMatchProgress(stderr, current, start, time.Now())
 			}
 		}
 	}()
@@ -93,8 +97,9 @@ func startMatchProgress(stderr io.Writer, enabled bool) (MatchAnalysis.MatchProg
 	}
 }
 
-// Estimate the remaining time from the exact deal weight accounted for across both seatings.
-func printMatchProgress(stderr io.Writer, update *matchProgressUpdate, elapsed time.Duration) {
+// Estimate layer completion time from the number of states processed.
+func printMatchProgress(stderr io.Writer, update *matchProgressUpdate, start, now time.Time) {
+	elapsed := now.Sub(start)
 	if update == nil {
 		fmt.Fprintf(stderr, "Match progress: preparing opening hands, elapsed %.0fs, ETA unknown\n", elapsed.Seconds())
 		return
@@ -104,17 +109,13 @@ func printMatchProgress(stderr io.Writer, update *matchProgressUpdate, elapsed t
 		side = "B"
 	}
 	eta := "unknown"
-	if update.deals.Sign() > 0 {
-		remaining := update.totalDeals.Minus(update.deals)
-		divisor := update.deals.Times(dafny.IntOfInt(1000))
-		seconds := remaining.Times(dafny.IntOfInt64(elapsed.Milliseconds())).
+	if update.completed.Sign() > 0 {
+		remaining := update.states.Minus(update.completed)
+		divisor := update.completed.Times(dafny.IntOfInt(1000))
+		seconds := remaining.Times(dafny.IntOfInt64(now.Sub(update.layerStarted).Milliseconds())).
 			Plus(divisor.DivBy(dafny.IntOfInt(2))).DivBy(divisor)
-		if seconds.Cmp(dafny.IntOfInt(365*24*3600)) > 0 {
-			eta = "over 365 days at current pace"
-		} else {
-			eta = fmt.Sprintf("~%ss", seconds)
-		}
+		eta = fmt.Sprintf("~%ss", seconds)
 	}
-	fmt.Fprintf(stderr, "Match progress: %s on the play, %s/%s opening pairs, %s of weighted deals, elapsed %.0fs, ETA %s\n",
-		side, update.completed, update.pairs, formatPercentage(update.deals, update.totalDeals), elapsed.Seconds(), eta)
+	fmt.Fprintf(stderr, "Match progress: %s on the play, turn %s, %s/%s states, %s of weighted deals, elapsed %.0fs, layer ETA %s\n",
+		side, update.turn, update.completed, update.states, formatPercentage(update.deals, update.totalDeals), elapsed.Seconds(), eta)
 }

@@ -29,7 +29,7 @@ module MatchCombat {
     {
       var attacker := cards[i];
       var attackers := Utilities.Min(ready[i], attacking[i]) as nat;
-      if attacker.toughness() > 0 && attacker.power() > 0 && attackers > 0 {
+      if attackers > 0 && attacker.toughness() > 0 && attacker.power() > 0 {
         var unblocked: nat := attackers;
         var killed: nat := 0;
         for j: nat := 0 to |cards|
@@ -38,7 +38,7 @@ module MatchCombat {
           invariant killed + unblocked <= attackers
         {
           var blocker := cards[j];
-          if blocker.toughness() > 0 && available[j] > 0 && unblocked > 0 {
+          if unblocked > 0 && available[j] > 0 && blocker.toughness() > 0 {
             var paired: nat := Utilities.Min(unblocked, available[j]) as nat;
             unblocked := unblocked - paired;
             available := available[j := available[j] - paired];

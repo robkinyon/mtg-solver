@@ -57,14 +57,18 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	counts := make([]uint, len(cardOptions))
 	specified := make([]bool, len(cardOptions))
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
-	progressRequested := false
+	progressRequested, checkReference := false, false
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
-		if matchMode && option == "--progress" {
-			if progressRequested {
+		if matchMode && (option == "--progress" || option == "--check-reference") {
+			if (option == "--progress" && progressRequested) || (option == "--check-reference" && checkReference) {
 				return fmt.Errorf("Option '%s' was specified more than once.", option)
 			}
-			progressRequested = true
+			if option == "--progress" {
+				progressRequested = true
+			} else {
+				checkReference = true
+			}
 			index++
 			continue
 		}
@@ -105,12 +109,21 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	}
 
 	if matchMode {
+		a, b := deckCounts(counts[:cardCount]), deckCounts(counts[cardCount:])
 		reporter, stop := startMatchProgress(stderr, progressRequested || terminalOutput(stderr))
 		result := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
-			deckCounts(counts[:cardCount]), deckCounts(counts[cardCount:]),
+			a, b,
 			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, lookahead, reporter,
 		)
 		stop()
+		if checkReference {
+			reference := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchReference(
+				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, lookahead,
+			)
+			if !result.Equals(reference) {
+				return fmt.Errorf("Exact match counts differ: forward %v, reference %v", result, reference)
+			}
+		}
 		printMatch(stdout, result)
 		return nil
 	}
@@ -208,7 +221,7 @@ func printUsage(stderr io.Writer, cardOptions []string, matchMode bool) {
 	}
 	command := "dafny-cli"
 	if matchMode {
-		command += " match [--progress]"
+		command += " match [--progress] [--check-reference]"
 	}
 	fmt.Fprintf(stderr, "Usage: %s [--lookahead TURNS] %s\n", command, strings.Join(arguments, " "))
 	if !matchMode {

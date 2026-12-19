@@ -7,7 +7,8 @@ module TurnEngine {
   datatype PlayPhase = LandPhase | SpellPhase
   datatype PolicyAction = Pass | Cast(index: nat) | UseAbility(index: nat)
   datatype PhaseMove = PhaseMove(next: GameState, action: PolicyAction)
-  type CardType = string
+  datatype CardType = Land | Instant | Artifact | Creature
+  datatype MatchCardMode = Unrestricted | InactiveWhenAbsent | ManaLand | VanillaCreature
 
   datatype GameState = GameState(
     hand: seq<nat>,
@@ -79,8 +80,19 @@ module TurnEngine {
     // Report a creature’s toughness, or zero for other permanents.
     function toughness(): nat
 
+    // Opt into the compact deterministic match transition only for these ordinary permanents.
+    // Cards with other effects use the general turn engine. Absent-only cards cannot activate
+    // when no copy is on the battlefield.
+    function matchCardMode(): MatchCardMode
+      ensures matchCardMode() == ManaLand ==> (cardType() == Land && castingCost() == 0 &&
+        recurringMana() > 0 && power() == 0 && toughness() == 0 && damage() == 0)
+      ensures matchCardMode() == VanillaCreature ==> (cardType() == Creature && castingCost() > 0 &&
+        recurringMana() == 0 && power() > 0 && toughness() > 0 && damage() == 0)
+
     // Express the default policy for using an available ability.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+      ensures matchCardMode() == ManaLand || matchCardMode() == VanillaCreature ==> !shouldActivate(state, cards)
+      ensures matchCardMode() == InactiveWhenAbsent && CountAt(state.permanents, cardIndex()) == 0 ==> !shouldActivate(state, cards)
 
     // Apply an available ability, or preserve the state if it is unavailable.
     function activate(state: GameState): (next: GameState)
@@ -93,8 +105,14 @@ module TurnEngine {
     // Check the card’s prerequisites for play, including an available copy in hand.
     function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
+      ensures matchCardMode() == ManaLand ==> (canBePlayed(state) ==
+        (cardIndex() < |state.permanents| && CountAt(state.hand, cardIndex()) > 0))
+      ensures matchCardMode() == VanillaCreature ==> (canBePlayed(state) ==
+        (cardIndex() < |state.permanents| && CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()))
     // Express the deterministic solver policy for selecting this card when it can be played.
     function shouldBePlayed(state: GameState): bool
+      ensures matchCardMode() == ManaLand ==> shouldBePlayed(state) == (state.phase == LandPhase)
+      ensures matchCardMode() == VanillaCreature ==> shouldBePlayed(state) == (state.phase == SpellPhase)
 
     // Apply the selected card’s state transition and decrease the size of the hand.
     method play(state: GameState) returns (next: GameState)
@@ -106,6 +124,10 @@ module TurnEngine {
       ensures SumCounts(next.hand) < SumCounts(state.hand)
       ensures ActionCount(next) < ActionCount(state)
       ensures next.life <= state.life
+      ensures matchCardMode() == ManaLand ==> (next ==
+        MoveToPermanents(state, cardIndex()).(mana := state.mana + recurringMana()))
+      ensures matchCardMode() == VanillaCreature ==> (next ==
+        MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost()))
 
     // Place a drawn copy in hand without changing the other state fields. Behavior types may
     // override this method under the same contract.
@@ -114,6 +136,8 @@ module TurnEngine {
       ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
       ensures |next.hand| == |state.hand|
       ensures next == state.(hand := next.hand)
+      ensures matchCardMode() == ManaLand || matchCardMode() == VanillaCreature ==>
+        next == state.(hand := state.hand[cardIndex() := state.hand[cardIndex()] + 1])
     {
       var index := cardIndex();
       Decks.SumCountsUpdate(state.hand, 0, index, state.hand[index] + 1);
@@ -124,8 +148,8 @@ module TurnEngine {
   // Apply the shared phase rule and the one-land-per-turn limit.
   function InPlayPhase(card: CardBehavior, state: GameState): bool
   {
-    (card.cardType() == "Land" && state.phase == LandPhase && state.landPlaysThisTurn < 1) ||
-    (card.cardType() != "Land" && state.phase == SpellPhase)
+    (card.cardType() == Land && state.phase == LandPhase && state.landPlaysThisTurn < 1) ||
+    (card.cardType() != Land && state.phase == SpellPhase)
   }
 
   // Search the remaining catalog for a card that is legal in this phase and selected by policy.
@@ -160,7 +184,8 @@ module TurnEngine {
     decreases |cards| - index
   {
     if index == |cards| then 0 else
-      CountAt(state.permanents, cards[index].cardIndex()) * cards[index].recurringMana()
+      var count := CountAt(state.permanents, cards[index].cardIndex());
+      (if count == 0 then 0 else count * cards[index].recurringMana())
         + RecurringMana(state, cards, index + 1)
   }
 
@@ -170,7 +195,8 @@ module TurnEngine {
     decreases |cards| - index
   {
     if index == |cards| then 0 else
-      CountAt(state.permanents, cards[index].cardIndex()) * cards[index].power()
+      var count := CountAt(state.permanents, cards[index].cardIndex());
+      (if count == 0 then 0 else count * cards[index].power())
         + CombatDamage(state, cards, index + 1)
   }
 
@@ -193,10 +219,10 @@ module TurnEngine {
     ensures SumCounts(next.hand) < SumCounts(state.hand)
     ensures ActionCount(next) < ActionCount(state)
     ensures next.life <= state.life
-    ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if card.cardType() == "Land" then 1 else 0)
+    ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if card.cardType() == Land then 1 else 0)
   {
     next := card.play(state);
-    next := next.(landPlaysThisTurn := state.landPlaysThisTurn + (if card.cardType() == "Land" then 1 else 0));
+    next := next.(landPlaysThisTurn := state.landPlaysThisTurn + (if card.cardType() == Land then 1 else 0));
   }
 
   // Take one default action in catalog order, prioritizing plays over activations.
@@ -219,7 +245,7 @@ module TurnEngine {
       invariant HasPlayable(cards, 0, state) == HasPlayable(cards, i, state)
     {
       var card := cards[i];
-      if InPlayPhase(card, state) && card.canBePlayed(state) && card.shouldBePlayed(state) {
+      if card.canBePlayed(state) && InPlayPhase(card, state) && card.shouldBePlayed(state) {
         next := PlayCard(card, state);
         action := Cast(i);
         return;
@@ -254,6 +280,11 @@ module TurnEngine {
     ensures (!HasPlayable(cards, 0, state) &&
       (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
   {
+    if state.phase == LandPhase {
+      var resolved, _ := NextPolicyAction(state, cards);
+      next := resolved;
+      return;
+    }
     next := state;
     while true
       decreases ActionCount(next)
@@ -265,11 +296,11 @@ module TurnEngine {
       invariant (!HasPlayable(cards, 0, state) &&
         (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
     {
-      var action, _ := NextPolicyAction(next, cards);
-      if action == next {
+      var after, action := NextPolicyAction(next, cards);
+      if action.Pass? {
         break;
       }
-      next := action;
+      next := after;
     }
   }
 

@@ -9,7 +9,11 @@ module CardCatalog {
     // Construct the stateless Mountain behavior used by the catalog.
     constructor() {}
     // Classify Mountain as a land for phase and land-limit checks.
-    function cardType(): CardType { "Land" }
+    function cardType(): CardType { Land }
+    // Declare the ordinary match behavior supported by this card.
+    function matchCardMode(): MatchCardMode
+      ensures matchCardMode() == ManaLand
+    { ManaLand }
     // Use the Mountain coordinate at the start of the catalog.
     function cardIndex(): nat { 0 }
     // Name the flag that supplies Mountain copies.
@@ -26,7 +30,9 @@ module CardCatalog {
     function toughness(): nat { 0 }
 
     // Keep the state unchanged because recurring land mana is handled at turn start.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+      ensures !shouldActivate(state, cards)
+    { false }
 
     function activate(state: GameState): (next: GameState)
       ensures next == state
@@ -35,6 +41,7 @@ module CardCatalog {
     // Check that the Mountain slots are present and the hand contains a copy.
     function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
+      ensures canBePlayed(state) == (cardIndex() < |state.permanents| && CountAt(state.hand, cardIndex()) > 0)
     {
       cardIndex() < |state.permanents| &&
         CountAt(state.hand, cardIndex()) > 0
@@ -42,6 +49,7 @@ module CardCatalog {
 
     // Select Mountain in the land phase. The resolver checks the land allowance separately.
     function shouldBePlayed(state: GameState): bool
+      ensures shouldBePlayed(state) == (state.phase == LandPhase)
     {
       state.phase == LandPhase
     }
@@ -61,7 +69,11 @@ module CardCatalog {
     // Construct the stateless LightningBolt behavior used by the catalog.
     constructor() {}
     // Classify Lightning Bolt as an instant handled in the spell phase.
-    function cardType(): CardType { "Instant" }
+    function cardType(): CardType { Instant }
+    // Declare the ordinary match behavior supported by this card.
+    function matchCardMode(): MatchCardMode
+      ensures matchCardMode() == InactiveWhenAbsent
+    { InactiveWhenAbsent }
     // Use the Lightning Bolt coordinate in the catalog.
     function cardIndex(): nat { 1 }
     // Name the flag that supplies Lightning Bolt copies.
@@ -78,7 +90,9 @@ module CardCatalog {
     function toughness(): nat { 0 }
 
     // Keep the state unchanged because Lightning Bolt has no permanent ability.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+      ensures !shouldActivate(state, cards)
+    { false }
 
     function activate(state: GameState): (next: GameState)
       ensures next == state
@@ -117,7 +131,11 @@ module CardCatalog {
     // Construct the stateless MoxRuby behavior used by the catalog.
     constructor() {}
     // Classify Mox Ruby as an artifact played in the spell phase.
-    function cardType(): CardType { "Artifact" }
+    function cardType(): CardType { Artifact }
+    // Declare the ordinary match behavior supported by this card.
+    function matchCardMode(): MatchCardMode
+      ensures matchCardMode() == InactiveWhenAbsent
+    { InactiveWhenAbsent }
     // Use the Mox Ruby coordinate in the catalog.
     function cardIndex(): nat { 2 }
     // Name the flag that supplies Mox Ruby copies.
@@ -134,7 +152,9 @@ module CardCatalog {
     function toughness(): nat { 0 }
 
     // Keep the state unchanged because recurring artifact mana is handled at turn start.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+      ensures !shouldActivate(state, cards)
+    { false }
 
     function activate(state: GameState): (next: GameState)
       ensures next == state
@@ -183,7 +203,11 @@ module CardCatalog {
     // Construct the stateless BlackLotus behavior used by the catalog.
     constructor() {}
     // Classify Black Lotus as an artifact played in the spell phase.
-    function cardType(): CardType { "Artifact" }
+    function cardType(): CardType { Artifact }
+    // Declare the ordinary match behavior supported by this card.
+    function matchCardMode(): MatchCardMode
+      ensures matchCardMode() == InactiveWhenAbsent
+    { InactiveWhenAbsent }
     // Use the Black Lotus coordinate in the catalog.
     function cardIndex(): nat { 3 }
     // Name the flag that supplies Black Lotus copies.
@@ -228,6 +252,7 @@ module CardCatalog {
     // Preserve a Lotus until pending spells need all three extra mana or can use the extra mana to
     // deliver lethal damage.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+      ensures CountAt(state.permanents, cardIndex()) == 0 ==> !shouldActivate(state, cards)
     {
       if state.life == 0 || CountAt(state.permanents, cardIndex()) == 0 then false else
         var (cost, damage) := PendingSpells(state, cards, 0);
@@ -257,7 +282,11 @@ module CardCatalog {
     // Construct the stateless Jackal Pup behavior used by the catalog.
     constructor() {}
     // Classify Jackal Pup as a creature played in the spell phase.
-    function cardType(): CardType { "Creature" }
+    function cardType(): CardType { Creature }
+    // Declare the ordinary match behavior supported by this card.
+    function matchCardMode(): MatchCardMode
+      ensures matchCardMode() == VanillaCreature
+    { VanillaCreature }
     // Use the Jackal Pup coordinate in the catalog.
     function cardIndex(): nat { 4 }
     // Name the flag that supplies Jackal Pup copies.
@@ -274,7 +303,9 @@ module CardCatalog {
     function toughness(): nat { 1 }
 
     // Jackal Pup has no activated ability in the simulator.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool { false }
+    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+      ensures !shouldActivate(state, cards)
+    { false }
 
     function activate(state: GameState): (next: GameState)
       ensures next == state
@@ -283,6 +314,7 @@ module CardCatalog {
     // Require an available copy and enough mana to cast it.
     function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
+      ensures canBePlayed(state) == (cardIndex() < |state.permanents| && CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost())
     {
       cardIndex() < |state.permanents| &&
         CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
@@ -290,6 +322,7 @@ module CardCatalog {
 
     // Cast an affordable Jackal Pup during the spell phase.
     function shouldBePlayed(state: GameState): bool
+      ensures shouldBePlayed(state) == (state.phase == SpellPhase)
     {
       state.phase == SpellPhase
     }

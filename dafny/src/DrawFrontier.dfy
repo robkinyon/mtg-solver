@@ -11,36 +11,36 @@ module DrawFrontier {
   import NativeMap
 
   datatype DrawState = DrawState(state: GameState, remaining: seq<nat>)
-  datatype FrontierKeys = NoKeys | KeyNode(head: DrawState, tail: FrontierKeys)
+  datatype FrontierKeys<K> = NoKeys | KeyNode(head: K, tail: FrontierKeys<K>)
 
   // View the pending linked list as a set so the proof can compare it with the table domain.
-  ghost function KeysOf(keys: FrontierKeys): set<DrawState>
+  ghost function KeysOf<K>(keys: FrontierKeys<K>): set<K>
   {
     if keys.NoKeys? then {} else {keys.head} + KeysOf(keys.tail)
   }
 
   // Require each pending state to occur once, so draining the list processes each weight once.
-  ghost predicate DistinctKeys(keys: FrontierKeys)
+  ghost predicate DistinctKeys<K>(keys: FrontierKeys<K>)
   {
     keys.NoKeys? || (keys.head !in KeysOf(keys.tail) && DistinctKeys(keys.tail))
   }
 
   // Treat an absent state as weight zero in the specification of an insertion.
-  ghost function StoredWeight(weights: map<DrawState, nat>, key: DrawState): nat
+  ghost function StoredWeight<K>(weights: map<K, nat>, key: K): nat
   {
     if key in weights then weights[key] else 0
   }
 
   // Sum just the pending keys. Their weights can outlive the keys in the table as a layer drains.
-  ghost function PendingWeight(keys: FrontierKeys, weights: map<DrawState, nat>): nat
+  ghost function PendingWeight<K>(keys: FrontierKeys<K>, weights: map<K, nat>): nat
   {
     if keys.NoKeys? then 0 else
       StoredWeight(weights, keys.head) + PendingWeight(keys.tail, weights)
   }
 
   // Show that updating one table slot changes the pending sum once if its key is present.
-  lemma IncreasePendingWeight(keys: FrontierKeys, weights: map<DrawState, nat>,
-                              key: DrawState, amount: nat)
+  lemma IncreasePendingWeight<K>(keys: FrontierKeys<K>, weights: map<K, nat>,
+                              key: K, amount: nat)
     requires DistinctKeys(keys)
     ensures PendingWeight(keys, weights[key := StoredWeight(weights, key) + amount]) ==
       PendingWeight(keys, weights) + (if key in KeysOf(keys) then amount else 0)
@@ -57,7 +57,7 @@ module DrawFrontier {
     const remaining: nat
     const cardCount: nat
     const table: NativeMap.MutableMap<DrawState, nat>
-    var keys: FrontierKeys
+    var keys: FrontierKeys<DrawState>
 
     // Create an empty layer at a fixed turn and remaining-card count, with a fresh table.
     constructor(atTurn: nat, cardsRemaining: nat, width: nat)

@@ -29,6 +29,14 @@ module MatchSpells {
     }
   }
 
+  // A nonlethal damaging instant can target a creature rather than its owner.
+  function CanTargetCreature(move: PhaseMove, cards: seq<CardBehavior>): bool
+    requires !move.action.Pass? ==> move.action.index < |cards|
+  {
+    move.action.Cast? && move.next.life > 0 &&
+      cards[move.action.index].cardType() == Instant && cards[move.action.index].damage() > 0
+  }
+
   // Redirect the already-paid instant from the player to a creature when it can remove one.
   // Immediate lethal damage on the player takes precedence.
   method {:isolate_assertions} ApplySpellTarget(before: GameState, move: PhaseMove,
@@ -40,14 +48,11 @@ module MatchSpells {
     ensures |defense.permanents| == |defense.tapped| == |cards|
   {
     after, defense := move.next, board;
-    if move.action.Cast? && after.life > 0 {
-      var card := cards[move.action.index];
-      if card.cardType() == "Instant" && card.damage() > 0 {
-        var target := TargetCreature(board, cards, card.damage());
-        if target < |cards| {
-          defense := RemoveTarget(board, target);
-          after := after.(life := before.life);
-        }
+    if CanTargetCreature(move, cards) {
+      var target := TargetCreature(board, cards, cards[move.action.index].damage());
+      if target < |cards| {
+        defense := RemoveTarget(board, target);
+        after := after.(life := before.life);
       }
     }
   }
@@ -93,6 +98,13 @@ module MatchSpells {
     }
   }
 
+  // A reply is possible only when the defending hand contains a damaging instant.
+  function HasReply(hand: seq<nat>, cards: seq<CardBehavior>): bool
+    requires |hand| == |cards|
+  {
+    exists i: nat | i < |cards| :: hand[i] > 0 && cards[i].cardType() == Instant && cards[i].damage() > 0
+  }
+
   // Before the active spell resolves, the other player can cast one damaging instant.
   // The reply aims for a lethal player hit or removes the strongest creature it can kill.
   method {:isolate_assertions} Reply(side: SpellSide, threat: Defense, cards: seq<CardBehavior>)
@@ -104,12 +116,14 @@ module MatchSpells {
     ensures PhaseResult(side.game, after.game)
     ensures |after.tapped| == |cards|
     ensures target <= |cards|
+    ensures !HasReply(side.game.hand, cards) ==> after == side && target == |cards|
   {
     after, target := side, |cards|;
     if side.game.life > 0 {
       for i: nat := 0 to |cards| {
         var card := cards[i];
-        if card.cardType() == "Instant" && card.damage() > 0 && side.game.hand[i] > 0 {
+        if side.game.hand[i] > 0 && card.cardType() == Instant && card.damage() > 0 {
+          assert HasReply(side.game.hand, cards);
           var victim := |cards|;
           if card.damage() < side.game.life {
             victim := TargetCreature(threat, cards, card.damage());
@@ -142,10 +156,12 @@ module MatchSpells {
     ensures |after.tapped| == |defense.tapped| == |cards|
   {
     after, defense := start, defender;
+    var mayReply := HasReply(defender.game.hand, cards);
     while after.game.life > 0 && defense.game.life > 0
       decreases ActionCount(after.game)
       invariant PhaseResult(start.game, after.game) && PhaseResult(defender.game, defense.game)
       invariant |after.tapped| == |defense.tapped| == |cards|
+      invariant mayReply == HasReply(defense.game.hand, cards)
     {
       var move: PhaseMove;
       if horizon == 0 {
@@ -160,21 +176,28 @@ module MatchSpells {
       }
 
       var hit := |cards|;
-      if move.action.Cast? {
+      if move.action.Cast? && mayReply {
         var reply, victim := Reply(defense, Defense(after.game.permanents, after.tapped), cards);
         defense, hit := reply, victim;
+        mayReply := HasReply(defense.game.hand, cards);
         if defense.game.life == 0 {
           break;
         }
       }
 
-      var played, opposing := ApplySpellTarget(after.game, move,
-        Defense(defense.game.permanents, defense.tapped), cards);
-      var own := RemoveTarget(Defense(played.permanents, after.tapped), hit);
-      after := AfterMove(after, PhaseMove(played, move.action)).(
-        game := played.(permanents := own.permanents), tapped := own.tapped);
-      defense := defense.(game := defense.game.(permanents := opposing.permanents),
-        tapped := opposing.tapped);
+      var played := move.next;
+      if CanTargetCreature(move, cards) {
+        var opposing;
+        played, opposing := ApplySpellTarget(after.game, move,
+          Defense(defense.game.permanents, defense.tapped), cards);
+        defense := defense.(game := defense.game.(permanents := opposing.permanents),
+          tapped := opposing.tapped);
+      }
+      after := AfterMove(after, PhaseMove(played, move.action));
+      if hit < |cards| {
+        var own := RemoveTarget(Defense(played.permanents, after.tapped), hit);
+        after := after.(game := played.(permanents := own.permanents), tapped := own.tapped);
+      }
     }
   }
 }

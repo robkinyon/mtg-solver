@@ -10,7 +10,9 @@ struct Update {
     a_starts: bool,
     boundary: bool,
     completed: String,
-    pairs: String,
+    turn: String,
+    states: String,
+    layer_started: Instant,
     deals: String,
     total_deals: String,
 }
@@ -19,7 +21,8 @@ struct Update {
 struct Counts {
     a_starts: bool,
     completed: DafnyInt,
-    pairs: DafnyInt,
+    turn: DafnyInt,
+    states: DafnyInt,
     deals: DafnyInt,
     total_deals: DafnyInt,
 }
@@ -28,6 +31,7 @@ struct Reporter {
     sender: Sender<Update>,
     counts: RefCell<Counts>,
     next_publish: Cell<Instant>,
+    layer_started: Cell<Instant>,
 }
 
 UpcastDefObject!(Reporter, DynAny, dyn MatchProgress);
@@ -42,23 +46,26 @@ impl MatchProgress for Reporter {
     fn Credit(&self, deals: &DafnyInt) {
         let mut counts = self.counts.borrow_mut();
         counts.deals = counts.deals.clone() + deals.clone();
-        self.publish(&counts, false);
     }
 
-    fn Report(&self, a_starts: bool, completed: &DafnyInt, pairs: &DafnyInt) {
+    fn Report(&self, a_starts: bool, turn: &DafnyInt, completed: &DafnyInt, states: &DafnyInt) {
         let mut counts = self.counts.borrow_mut();
+        if *completed == DafnyInt::default() {
+            self.layer_started.set(Instant::now());
+        }
         counts.a_starts = a_starts;
+        counts.turn = turn.clone();
         counts.completed = completed.clone();
-        counts.pairs = pairs.clone();
+        counts.states = states.clone();
         self.publish(
             &counts,
-            *completed == DafnyInt::default() || completed == pairs,
+            *completed == DafnyInt::default() || completed == states,
         );
     }
 }
 
 impl Reporter {
-    /// Snapshot the exact count at most once a second between seat boundaries.
+    /// Snapshot the exact count at most once a second between layer boundaries.
     fn publish(&self, counts: &Counts, boundary: bool) {
         let now = Instant::now();
         if boundary || now >= self.next_publish.get() {
@@ -67,7 +74,9 @@ impl Reporter {
                 a_starts: counts.a_starts,
                 boundary,
                 completed: format!("{:?}", counts.completed),
-                pairs: format!("{:?}", counts.pairs),
+                turn: format!("{:?}", counts.turn),
+                states: format!("{:?}", counts.states),
+                layer_started: self.layer_started.get(),
                 deals: format!("{:?}", counts.deals),
                 total_deals: format!("{:?}", counts.total_deals),
             });
@@ -75,7 +84,7 @@ impl Reporter {
     }
 }
 
-/// Report seat boundaries immediately and send a heartbeat during a long opening pair.
+/// Report layer boundaries and send a heartbeat during long layers.
 pub fn start() -> (Object<dyn MatchProgress>, JoinHandle<()>) {
     let (sender, receiver) = mpsc::channel::<Update>();
     let worker = thread::spawn(move || {
@@ -104,6 +113,7 @@ pub fn start() -> (Object<dyn MatchProgress>, JoinHandle<()>) {
         sender,
         counts: RefCell::new(Counts::default()),
         next_publish: Cell::new(Instant::now()),
+        layer_started: Cell::new(Instant::now()),
     });
     (reporter.as_ref().upcast(), worker)
 }
@@ -119,21 +129,20 @@ fn print_progress(update: Option<&Update>, elapsed: Duration) {
     let deals = DafnyInt::from(update.deals.as_bytes());
     let total = DafnyInt::from(update.total_deals.as_bytes());
     let side = if update.a_starts { "A" } else { "B" };
-    let eta = if deals > DafnyInt::default() {
-        let divisor = deals.clone() * DafnyInt::from(1000_usize);
-        let seconds = ((total.clone() - deals.clone()) * DafnyInt::from(elapsed.as_millis())
+    let completed = DafnyInt::from(update.completed.as_bytes());
+    let states = DafnyInt::from(update.states.as_bytes());
+    let eta = if completed > DafnyInt::default() {
+        let divisor = completed.clone() * DafnyInt::from(1000_usize);
+        let seconds = ((states - completed)
+            * DafnyInt::from(update.layer_started.elapsed().as_millis())
             + divisor.clone() / DafnyInt::from(2_usize))
             / divisor;
-        if seconds > DafnyInt::from(365 * 24 * 3600_usize) {
-            "over 365 days at current pace".to_owned()
-        } else {
-            format!("~{seconds:?}s")
-        }
+        format!("~{seconds:?}s")
     } else {
         "unknown".to_owned()
     };
     eprintln!(
-        "Match progress: {side} on the play, {}/{} opening pairs, {} of weighted deals, elapsed {elapsed_seconds:.0}s, ETA {eta}",
-        update.completed, update.pairs, format_percentage(&deals, &total),
+        "Match progress: {side} on the play, turn {}, {}/{} states, {} of weighted deals, elapsed {elapsed_seconds:.0}s, layer ETA {eta}",
+        update.turn, update.completed, update.states, format_percentage(&deals, &total),
     );
 }

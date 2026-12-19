@@ -46,6 +46,12 @@ jobs:
           ./dafny/run.sh --target rust all
           ./dafny/run.sh --target rust test
 
+      - name: Run Rust end-to-end deck regressions
+        run: python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --check-reference --timeout 120
+
+      - name: Run Rust match performance regression
+        run: python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli dafny/tests/performance.json --progress --timeout 120
+
       - uses: actions/setup-go@v7
         with:
           go-version: '1.26.x'
@@ -60,6 +66,12 @@ jobs:
         run: |
           ./dafny/run.sh all
           ./dafny/run.sh test
+
+      - name: Run Go end-to-end deck regressions
+        run: python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --check-reference --timeout 120
+
+      - name: Run Go match performance regression
+        run: python3 dafny/tests/e2e.py dafny/build/dafny-cli-go dafny/tests/performance.json --progress --timeout 120
 
       - name: Report proof dependencies
         run: ./dafny/run.sh verify --analyze-proofs --allow-warnings --log-format text

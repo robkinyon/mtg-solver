@@ -99,7 +99,7 @@ func TestMatchProgressGoesToStderr(t *testing.T) {
 		&stdout, &stderr); code != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
-	for _, needle := range []string{"A on the play, 0/1 opening pairs", "ETA unknown", "B on the play, 1/1 opening pairs, 100.00% of weighted deals", "ETA ~0s"} {
+	for _, needle := range []string{"A on the play, turn 1, 0/1 states", "layer ETA unknown", "1/1 states, 100.00% of weighted deals", "layer ETA ~0s"} {
 		if !strings.Contains(stderr.String(), needle) {
 			t.Errorf("stderr lacks %q: %q", needle, &stderr)
 		}
@@ -109,15 +109,16 @@ func TestMatchProgressGoesToStderr(t *testing.T) {
 	}
 }
 
-func TestMatchEtaIncludesBothSeatings(t *testing.T) {
+func TestMatchLayerEta(t *testing.T) {
 	var stderr bytes.Buffer
+	now := time.Now()
 	update := matchProgressUpdate{
-		aStarts: true, completed: dafny.One, pairs: dafny.IntOfInt(4),
-		deals: dafny.Two, totalDeals: dafny.IntOfInt(20),
+		aStarts: true, turn: dafny.One, completed: dafny.One, states: dafny.IntOfInt(4),
+		deals: dafny.Two, totalDeals: dafny.IntOfInt(20), layerStarted: now.Add(-10 * time.Second),
 	}
-	printMatchProgress(&stderr, &update, 10*time.Second)
-	if !strings.Contains(stderr.String(), "ETA ~90s") {
-		t.Errorf("after two of twenty weighted deals: got %q, want ETA ~90s", &stderr)
+	printMatchProgress(&stderr, &update, now.Add(-10*time.Second), now)
+	if !strings.Contains(stderr.String(), "layer ETA ~30s") {
+		t.Errorf("after one of four states: got %q, want layer ETA ~30s", &stderr)
 	}
 }
 

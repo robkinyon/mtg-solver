@@ -229,14 +229,14 @@ func TestMatchCountsAllPhysicalOpeningPairs(t *testing.T) {
 		t.Errorf("got %v, want (32, 112) with A first and (112, 32) with B first", result)
 	}
 	if progress.total.Int() != 288 || progress.aDone.Int() != 144 || progress.done.Int() != 288 || !progress.earlyCredit {
-		t.Errorf("progress = total %s, A finished %s, both finished %s, credit before first pair %v",
+		t.Errorf("progress = total %s, A finished %s, both finished %s, credit before layer completed %v",
 			progress.total, progress.aDone, progress.done, progress.earlyCredit)
 	}
 }
 
 type countedMatchProgress struct {
 	total, done, aDone dafny.Int
-	hasCompletedPair   bool
+	completed, states  dafny.Int
 	earlyCredit        bool
 }
 
@@ -248,12 +248,12 @@ func (p *countedMatchProgress) Start(total dafny.Int) {
 
 func (p *countedMatchProgress) Credit(deals dafny.Int) {
 	p.done = p.done.Plus(deals)
-	p.earlyCredit = p.earlyCredit || (!p.hasCompletedPair && deals.Sign() > 0)
+	p.earlyCredit = p.earlyCredit || (p.completed.Cmp(p.states) < 0 && deals.Sign() > 0)
 }
 
-func (p *countedMatchProgress) Report(aStarts bool, completed, pairs dafny.Int) {
-	p.hasCompletedPair = p.hasCompletedPair || completed.Sign() > 0
-	if aStarts && completed.Cmp(pairs) == 0 {
+func (p *countedMatchProgress) Report(aStarts bool, turn, completed, states dafny.Int) {
+	p.completed, p.states = completed, states
+	if aStarts && completed.Cmp(states) == 0 {
 		p.aDone = p.done
 	}
 }

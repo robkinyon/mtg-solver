@@ -48,14 +48,19 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut specified = vec![false; card_options.len()];
     let mut lookahead = None;
     let mut progress_requested = false;
+    let mut check_reference = false;
     let mut index = 0;
     while index < arguments.len() {
         let option = &arguments[index];
-        if match_mode && option == "--progress" {
-            if progress_requested {
+        if match_mode && (option == "--progress" || option == "--check-reference") {
+            if (option == "--progress" && progress_requested) || (option == "--check-reference" && check_reference) {
                 return Err(format!("Option '{option}' was specified more than once."));
             }
-            progress_requested = true;
+            if option == "--progress" {
+                progress_requested = true;
+            } else {
+                check_reference = true;
+            }
             index += 1;
             continue;
         }
@@ -102,9 +107,11 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         } else {
             (Object::null(), None)
         };
+        let a = deck_counts(&counts[..card_count]);
+        let b = deck_counts(&counts[card_count..]);
         let result = MatchAnalysis::_default::AnalyzeDeckMatchWithProgress(
-            &deck_counts(&counts[..card_count]),
-            &deck_counts(&counts[card_count..]),
+            &a,
+            &b,
             &DafnyInt::from(7_usize),
             &life,
             &cards,
@@ -114,6 +121,14 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         drop(reporter);
         if let Some(worker) = worker {
             let _ = worker.join();
+        }
+        if check_reference {
+            let reference = MatchAnalysis::_default::AnalyzeDeckMatchReference(
+                &a, &b, &DafnyInt::from(7_usize), &life, &cards, &lookahead,
+            );
+            if result != reference {
+                return Err("Exact match counts differ between forward and reference solvers.".to_owned());
+            }
         }
         print_match(&result);
         return Ok(());
@@ -242,7 +257,7 @@ fn print_usage(card_options: &[String], match_mode: bool) {
         .map(|option| format!("[{option} COUNT]"))
         .collect::<Vec<_>>()
         .join(" ");
-    let command = if match_mode { "dafny-cli match [--progress]" } else { "dafny-cli" };
+    let command = if match_mode { "dafny-cli match [--progress] [--check-reference]" } else { "dafny-cli" };
     eprintln!("Usage: {command} [--lookahead TURNS] {arguments}");
     if !match_mode {
         eprintln!("Use dafny-cli match --help for two-deck options.");

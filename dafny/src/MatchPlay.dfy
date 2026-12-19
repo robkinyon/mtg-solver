@@ -15,6 +15,44 @@ module MatchPlay {
   datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool)
   datatype MatchStep = Continues(state: MatchState) | Won(winner: Side)
 
+  // Ordinary matches store only the two relevant card coordinates. The layer
+  // supplies each library's total size, so its creature count is implicit.
+  // Bounded ordinary matches use native arithmetic for their state coordinates.
+  // Exact deal weights remain arbitrary precision.
+  newtype {:nativeType "ulong"} OrdinaryCount = n: nat | n <= 18446744073709551615
+  // Two values within the 32-bit bound can be multiplied in a 64-bit count.
+  const OrdinaryLimit: nat := 4294967295
+  datatype OrdinaryPosition = OrdinaryPosition(libraryLands: OrdinaryCount, handLands: OrdinaryCount,
+    handCreatures: OrdinaryCount, lands: OrdinaryCount, creatures: OrdinaryCount, life: OrdinaryCount)
+  datatype OrdinaryMatchKey = OrdinaryMatchKey(position: OrdinaryPosition,
+    defender: OrdinaryPosition, tappedDefender: OrdinaryCount)
+  datatype LayerKey = FullKey(full: MatchKey) | OrdinaryKey(ordinary: OrdinaryMatchKey)
+
+  // The active player refreshes tapped creatures and mana before taking any action.
+  datatype ActivePosition = ActivePosition(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat)
+  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player)
+
+  function Position(player: Player): ActivePosition
+  {
+    ActivePosition(player.hand, player.permanents, player.library, player.life, player.turn)
+  }
+
+  // The side and skipped draw belong to the layer, not to each key.
+  function MatchKeyOf(state: MatchState): MatchKey
+  {
+    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)))
+  }
+
+  // Reconstruct all fields observed by the next turn. Old active mana and taps are refreshed.
+  function RestoreMatchKey(key: MatchKey, active: Side, skipDraw: bool, untapped: seq<nat>): MatchState
+    ensures MatchKeyOf(RestoreMatchKey(key, active, skipDraw, untapped)) == key
+  {
+    var position := key.position;
+    var player := Player(position.hand, position.permanents, position.library, position.life, position.turn, untapped, 0);
+    if active == A then MatchState(player, key.defender, active, skipDraw)
+    else MatchState(key.defender, player, active, skipDraw)
+  }
+
   // Return the opponent of the supplied side.
   function Opponent(side: Side): Side { if side == A then B else A }
 
@@ -64,7 +102,7 @@ module MatchPlay {
       DeckSize(Seat(step.state, state.active).library) + (if state.skipDraw then 0 else 1) ==
         DeckSize(Seat(state, state.active).library)
   {
-    var active := Seat(state, state.active);
+    var active := Position(Seat(state, state.active));
     var defending := Seat(state, Opponent(state.active));
     var turn := GameState(active.hand, active.permanents, 0, defending.life, active.turn, 0, SpellPhase);
     var library := active.library;
@@ -93,7 +131,7 @@ module MatchPlay {
       active.life, defending.turn, 0, SpellPhase);
     var defender := SpellSide(reply, defending.tapped, defending.readyMana);
     var battlefield := land.permanents;
-    if CombatDamage(turn, cards, 0) > 0 {
+    if CombatDamage(turn, cards, 0) > 0 && HasReply(defender.game.hand, cards) {
       var threat := Defense(land.permanents, ZeroCounts(|cards|));
       var response, target := Reply(defender, threat, cards);
       defender := response;

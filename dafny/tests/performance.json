@@ -1,0 +1,12 @@
+[
+  {
+    "name": "pup_40_card_performance",
+    "args": ["match", "--a-mountain", "12", "--a-jackal-pup", "28", "--b-mountain", "14", "--b-jackal-pup", "26", "--lookahead", "0"],
+    "expected": [
+      "Complete deal pairs per seating: 26207709334746519479433176035159031258912884165039362167429833622279946240000000000000000",
+      "A on the play: A 70.71%, B 29.29%",
+      "B on the play: A 77.57%, B 22.43%",
+      "Average: A 74.14%, B 25.86%"
+    ]
+  }
+]

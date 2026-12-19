@@ -73,7 +73,9 @@ frontier can contain all three kinds of state.
 | [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by the earliest forecasted kill. |
 | [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
 | [MatchOpenings.dfy](src/MatchOpenings.dfy) | Enumerate each deck's weighted opening compositions. |
-| [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Count both players' wins for both starting-player assignments. |
+| [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Advance weighted turn layers, count both players' wins, and retain the depth-first reference solver. |
+| [MatchFrontier.dfy](src/MatchFrontier.dfy) | Merge exact state keys and their prefix weights within a turn layer. |
+| [SimpleMatch.dfy](src/SimpleMatch.dfy) | Select and execute bounded scalar transitions for ordinary land and vanilla creature matches. |
 | [CardCatalog.dfy](src/CardCatalog.dfy) | Built-in card implementations and their stable catalog order. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
@@ -162,8 +164,31 @@ product of the factorials of the two remaining library sizes.
 `AnalyzeDeckMatch` enumerates all opening compositions for each deck, weights
 each pair by the product of its opening multiplicities, and counts both seating
 assignments. Both assignments have the same total number of physical deals.
-Within one analysis, a memo table shares suffix results across opening pairs
-and seatings whenever the full match state is identical. Ready creatures
+For each seating, the forward counter seeds one layer with all weighted opening
+pairs. It expands every distinct state once per layer, weighting each draw
+by the remaining copies and summing weights for equivalent successors. A
+terminal branch contributes its prefix weight multiplied by the two remaining
+library factorials. At each layer boundary, finalized win mass plus pending
+prefix mass multiplied by the layer's suffix factorials equals the initial
+seating mass. The completed layer is discarded.
+
+General keys retain all fields observable by the next turn. The active seat,
+skipped draw, and remaining library sizes belong to the layer, and the active
+player's previous taps and mana refresh before play. For a zero-lookahead
+match containing one ordinary mana land and one vanilla creature type, card
+behavior contracts permit a scalar key and bulk transition. Library creature
+counts follow from the remaining library sizes and land counts. Each player's
+hand and battlefield contain only those two types, and only the defending
+player's tapped creature count affects the next combat. The scalar transition
+uses native 64-bit counts within proved boundaries, while prefix and suffix
+weights remain exact arbitrary-precision naturals. Other configurations use
+the general transition.
+
+The depth-first reference remains available through `AnalyzeMatch` and
+`AnalyzeDeckMatchReference`. The CLI's `--check-reference` option compares
+all four exact win counts against the forward counter.
+
+Ready creatures
 attack and untapped defenders block in catalog order, one blocker per attacker.
 Combat damage is simultaneous. Only unblocked attackers damage the opponent.
 Attacking survivors stay tapped until their next turn.
