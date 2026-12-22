@@ -1,0 +1,4 @@
+4 Forest
+3 Swamp
+4 Kalonian Tusker
+3 Walking Corpse

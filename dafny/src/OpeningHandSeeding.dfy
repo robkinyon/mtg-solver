@@ -10,6 +10,8 @@ module OpeningHandSeeding {
   import opened OpeningTurn
   import opened DrawFrontier
   import opened OpeningHandWeights
+  import opened DealOutcomes
+  import WeightedMapProofs
 
   // Lift pointwise conservation across the hand and remaining deck to conservation of their sizes.
   lemma SumCountsPointwiseAdd(left: seq<nat>, right: seq<nat>, total: seq<nat>, index: nat)
@@ -46,6 +48,37 @@ module OpeningHandSeeding {
     Decks.SumCounts(handCounts, 0) + cardsLeft == drawCount
   }
 
+  // Reference opening contribution, summing physical subset multiplicities and
+  // exact suffix outcomes without merging states.
+  function OpeningValue(deck: Deck, draw: nat, life: nat, cards: seq<CardBehavior>,
+      index: nat, left: nat, hand: seq<nat>, lookahead: nat, outcome: Outcome): nat
+    requires |deck.counts| == |cards| && PartialHand(deck,draw,index,left,hand)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    decreases |deck.counts|-index, 1, 0
+  {
+    if index == |deck.counts| then
+      if left == 0 then
+        var remaining := RemoveOpeningHand(deck,Hand(hand));
+        var state := OpeningState(deck,Hand(hand),cards,life,lookahead);
+        SuffixCount(DrawState(state,remaining.counts),cards,lookahead,outcome)
+      else 0
+    else OpeningRange(deck,draw,life,cards,index,left,hand,0,Utilities.Min(deck.counts[index],left) as nat + 1,lookahead,outcome)
+  }
+
+  function OpeningRange(deck: Deck, draw: nat, life: nat, cards: seq<CardBehavior>, index: nat,
+      left: nat, hand: seq<nat>, start: nat, end: nat, lookahead: nat, outcome: Outcome): nat
+    requires |deck.counts| == |cards| && PartialHand(deck,draw,index,left,hand)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires index < |cards| && start <= end <= deck.counts[index]+1 && end <= left+1
+    decreases |deck.counts|-index, 0, end-start
+  {
+    if start == end then 0 else
+      Decks.SumCountsUpdate(hand,0,index,start);
+      var selected := hand[index := start];
+      Binomial(deck.counts[index],start)*OpeningValue(deck,draw,life,cards,index+1,left-start,selected,lookahead,outcome) +
+      OpeningRange(deck,draw,life,cards,index,left,hand,start+1,end,lookahead,outcome)
+  }
+
   // Enumerate weighted opening counts by card type and seed turn one when all slots are filled.
   method AnalyzeHandTypes(
       deck: Deck,
@@ -62,12 +95,14 @@ module OpeningHandSeeding {
     requires OpeningContext(deck, drawCount, cards, binomials)
     requires PartialHand(deck, drawCount, index, cardsLeft, handCounts)
     requires weight > 0
-    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.Valid() && frontier.cardCount == |cards|
     requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
-    modifies frontier, frontier.table
-    ensures frontier.Complete()
+    modifies frontier.table
+    ensures frontier.Valid()
     ensures frontier.Total() == old(frontier.Total()) + weight *
       VectorWeight(deck.counts, index, cardsLeft)
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningValue(deck,drawCount,life,cards,index,cardsLeft,handCounts,lookahead,outcome))
     decreases |deck.counts| - index, 2, 0
   {
     var remainingDeckCount := DeckSize(deck) - drawCount;
@@ -79,7 +114,16 @@ module OpeningHandSeeding {
         SumCountsPointwiseAdd(remaining.counts, hand.counts, deck.counts, 0);
         assert DeckSize(remaining) + Decks.SumCounts(hand.counts, 0) == DeckSize(deck);
         assert DeckSize(remaining) == remainingDeckCount;
-        frontier.Add(DrawState(afterOpeningTurn, remaining.counts), weight);
+        var key := DrawState(afterOpeningTurn,remaining.counts);
+        frontier.Add(key,weight);
+        forall outcome: Outcome
+          ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
+            WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningValue(deck,drawCount,life,cards,index,cardsLeft,handCounts,lookahead,outcome)
+        {
+          var measure := OutcomeMeasure(cards,lookahead,outcome);
+          WeightedMapProofs.Add(old(frontier.table.entries),key,weight,measure);
+          assert measure(key) == SuffixCount(key,cards,lookahead,outcome);
+        }
         assert VectorWeight(deck.counts, index, cardsLeft) == 1;
       } else {
         assert VectorWeight(deck.counts, index, cardsLeft) == 0;
@@ -120,14 +164,16 @@ module OpeningHandSeeding {
     requires count <= cardsLeft
     requires PartialHand(deck, drawCount, index, cardsLeft, handCounts)
     requires weight > 0
-    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.Valid() && frontier.cardCount == |cards|
     requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
-    modifies frontier, frontier.table
-    ensures frontier.Complete()
+    modifies frontier.table
+    ensures frontier.Valid()
     ensures frontier.Total() == old(frontier.Total()) +
       weight *
         Binomial(deck.counts[index], count) *
         VectorWeight(deck.counts, index + 1, cardsLeft - count)
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,count,count+1,lookahead,outcome))
     decreases |deck.counts| - index, 0, 0
   {
     var nextHandCounts := handCounts[index := count];
@@ -147,6 +193,12 @@ module OpeningHandSeeding {
     AnalyzeHandTypes(
       deck, drawCount, life, cards, binomials, index + 1, cardsLeft - count,
       nextHandCounts, nextWeight, frontier, lookahead);
+    forall outcome: Outcome
+      ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
+        WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,count,count+1,lookahead,outcome)
+    {
+      AssociateWeights(weight,Binomial(deck.counts[index],count),OpeningValue(deck,drawCount,life,cards,index+1,cardsLeft-count,nextHandCounts,lookahead,outcome));
+    }
   }
 
   // Visit a half-open range of counts for one card type and sum the weights added to the frontier.
@@ -171,13 +223,15 @@ module OpeningHandSeeding {
     requires start <= end
     requires PartialHand(deck, drawCount, index, cardsLeft, handCounts)
     requires weight > 0
-    requires frontier.Complete() && frontier.cardCount == |cards|
+    requires frontier.Valid() && frontier.cardCount == |cards|
     requires frontier.turn == 1 && frontier.remaining == DeckSize(deck) - drawCount
-    modifies frontier, frontier.table
-    ensures frontier.Complete()
+    modifies frontier.table
+    ensures frontier.Valid()
     ensures frontier.Total() == old(frontier.Total()) +
       weight *
         VectorWeightRange(deck.counts, index, cardsLeft, start, end)
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,end,lookahead,outcome))
     decreases |deck.counts| - index, 1, end - start
   {
     if start < end {
@@ -191,6 +245,7 @@ module OpeningHandSeeding {
       ghost var restWeight := VectorWeightRange(deck.counts, index, cardsLeft, start + 1, end);
       AssociateWeights(weight, handWeight, laterWeight);
       ghost var afterChoice := frontier.Total();
+      ghost var afterEntries := frontier.table.entries;
       assert afterChoice == initial + weight * firstWeight;
       if start + 1 < end {
         AnalyzeHandTypeChoiceRange(
@@ -200,6 +255,24 @@ module OpeningHandSeeding {
         assert restWeight == 0;
       }
       assert frontier.Total() == afterChoice + weight * restWeight;
+      forall outcome: Outcome
+        ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
+          WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,end,lookahead,outcome)
+      {
+        var first := OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,start+1,lookahead,outcome);
+        var rest := OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start+1,end,lookahead,outcome);
+        var selected := handCounts[index := start];
+        Decks.SumCountsUpdate(handCounts,0,index,start);
+        assert handCounts[index] == 0;
+        assert PartialHand(deck,drawCount,index+1,cardsLeft-start,selected);
+        assert OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start+1,start+1,lookahead,outcome) == 0;
+        assert first == Binomial(deck.counts[index],start)*OpeningValue(deck,drawCount,life,cards,index+1,cardsLeft-start,selected,lookahead,outcome);
+        assert OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,end,lookahead,outcome) == first+rest;
+        var measure := OutcomeMeasure(cards,lookahead,outcome);
+        assert WeightedMapProofs.Value(afterEntries,measure) == WeightedMapProofs.Value(old(frontier.table.entries),measure)+weight*first;
+        assert WeightedMapProofs.Value(frontier.table.entries,measure) == WeightedMapProofs.Value(afterEntries,measure)+weight*rest;
+        WeightedSum(WeightedMapProofs.Value(old(frontier.table.entries),measure),weight,first,rest);
+      }
       VectorWeightRangeFirstSplit(deck.counts, index, cardsLeft, start, end);
       assert VectorWeightRange(deck.counts, index, cardsLeft, start, end) == firstWeight + restWeight;
       calc {

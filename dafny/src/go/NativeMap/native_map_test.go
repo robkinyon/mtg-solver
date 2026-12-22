@@ -49,3 +49,35 @@ func TestSeparatesUnequalKeysWithTheSameHash(t *testing.T) {
 	checkEntry(t, m, second, 0, true, 20)
 	checkEntry(t, m, collidingKey("missing"), 0, false, 0)
 }
+
+func TestWeightMapMergesCollisionsAndConsumesOnce(t *testing.T) {
+	m := New_WeightMap_()
+	first, second := collidingKey("first"), collidingKey("second")
+	large := dafny.IntOfString("184467440737095516160")
+	m.AddWeight(first, large)
+	m.AddWeight(second, dafny.Two)
+	m.AddWeight(first, dafny.One)
+	if m.Empty() || m.Size().Int() != 2 {
+		t.Fatal("expected two distinct pending keys")
+	}
+	key, weight := m.TakeWeight()
+	if key != second || weight.Cmp(dafny.Two) != 0 {
+		t.Fatalf("unexpected second entry %v, %v", key, weight)
+	}
+	m.AddWeight(first, dafny.Two)
+	third := collidingKey("third")
+	m.AddWeight(third, dafny.One)
+	key, weight = m.TakeWeight()
+	if key != third || weight.Cmp(dafny.One) != 0 {
+		t.Fatal("insertion after a partial drain must rebuild the index")
+	}
+	key, weight = m.TakeWeight()
+	if key != first || weight.Cmp(large.Plus(dafny.IntOfInt(3))) != 0 || !m.Empty() {
+		t.Fatalf("unexpected merged first entry %v, %v", key, weight)
+	}
+	m.AddWeight(second, dafny.One)
+	key, weight = m.TakeWeight()
+	if key != second || weight.Cmp(dafny.One) != 0 || !m.Empty() {
+		t.Fatal("consumed keys must be insertable again")
+	}
+}

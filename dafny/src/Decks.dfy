@@ -103,17 +103,30 @@ module Decks {
   function DeckSize(deck: Deck): nat { SumCounts(deck.counts, 0) }
 
   // Build an all-zero vector with one slot per catalog position.
-  function ZeroCounts(length: nat): seq<nat>
-    ensures |ZeroCounts(length)| == length
-    ensures forall i | 0 <= i < length :: ZeroCounts(length)[i] == 0
+  function ZeroCounts(length: nat): (counts: seq<nat>)
+    ensures |counts| == length
+    ensures forall i | 0 <= i < length :: counts[i] == 0
+    ensures SumCounts(counts,0) == 0
   {
-    seq(length, _ => 0)
+    var counts := seq(length, _ => 0);
+    AllZeroSum(counts,0);
+    counts
   }
 
   // Clamp the requested opening draw to the available physical deck size.
   function OpeningDraw(deck: Deck, requested: nat): nat
   {
     Utilities.Min(requested, DeckSize(deck)) as nat
+  }
+
+  // Consume a known available card, preserving every other coordinate.
+  function RemoveAvailableCard(deck: Deck, card: CardIndex): (remaining: Deck)
+    requires card < |deck.counts| && deck.counts[card] > 0
+    ensures |remaining.counts| == |deck.counts| && DeckSize(remaining)+1 == DeckSize(deck)
+    ensures remaining.counts == deck.counts[card := deck.counts[card]-1]
+  {
+    SumCountsUpdate(deck.counts,0,card,deck.counts[card]-1);
+    Deck(deck.counts[card := deck.counts[card]-1])
   }
 
   // Remove one copy of the requested card when present; report a miss and leave the deck unchanged
@@ -124,6 +137,7 @@ module Decks {
     ensures |remaining.counts| == |deck.counts|
     ensures !drew ==> remaining == deck
     ensures drew <==> Count(deck.counts, card) > 0
+    ensures drew ==> remaining.counts == deck.counts[card := deck.counts[card]-1]
     ensures drew ==> Count(remaining.counts, card) + 1 == Count(deck.counts, card)
     ensures drew ==> DeckSize(remaining) + 1 == DeckSize(deck)
     ensures drew ==> forall i | 0 <= i < |deck.counts| && i != card ::
@@ -134,23 +148,21 @@ module Decks {
       remaining := deck;
       drew := false;
     } else {
-      SumCountsUpdate(deck.counts, 0, index, deck.counts[index] - 1);
-      remaining := Deck(deck.counts[index := deck.counts[index] - 1]);
+      remaining := RemoveAvailableCard(deck,index);
       drew := true;
     }
   }
 
   // Subtract an admissible opening hand coordinate by coordinate and retain catalog order.
-  method RemoveOpeningHand(deck: Deck, hand: Hand)
-      returns (remaining: Deck)
+  function RemoveOpeningHand(deck: Deck, hand: Hand): (remaining: Deck)
     requires |hand.counts| == |deck.counts|
     requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
     ensures |remaining.counts| == |deck.counts|
     ensures forall i | 0 <= i < |deck.counts| ::
       remaining.counts[i] + hand.counts[i] == deck.counts[i]
   {
-    remaining := Deck(seq(|deck.counts|, i requires 0 <= i < |deck.counts| =>
-      deck.counts[i] - hand.counts[i]));
+    Deck(seq(|deck.counts|, i requires 0 <= i < |deck.counts| =>
+      deck.counts[i] - hand.counts[i]))
   }
 
 

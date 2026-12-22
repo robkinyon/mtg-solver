@@ -42,6 +42,37 @@ Make sure `export GEM_HOME=~/.gem` is set, otherwise stuff won't work.
 I'm using this to learn Rust and (hopefully) it will be performant enough on my
 S20+.
 
+## Dafny
+
+The [Dafny implementation](dafny/README.md) verifies the exact deal-counting
+algorithm and compiles it to either Go or Rust. It supports single-deck
+goldfishing and interactive two-deck match analysis. Go is the default target.
+
+### One-time installation
+
+For a new Linux host, follow the [one-time installation instructions](dafny/README.md#one-time-installation).
+They cover Dafny, Z3, Go, Rust, and the test dependencies for every `run.sh` mode.
+
+### Usage
+
+```sh
+./dafny/run.sh decks/mountain-12-bolt-28.txt
+./dafny/run.sh decks/red-aggro-40.txt
+./dafny/run.sh match decks/mountain-12-pup-28.txt decks/mountain-14-pup-26.txt
+./dafny/run.sh --target rust match decks/mountain-8-bolt-7.txt decks/mox-5-pup-9.txt
+```
+
+The [decks directory](decks/) contains analyzed decks and test fixtures.
+
+Use the [heuristic deck search](dafny/README.md#heuristic-deck-search) to
+select promising fixed-size decks from a supplied card pool and improve them
+using bounded rounds of exact matchups.
+
+See the [matchup play style](dafny/PLAY_STYLE.md) for the decision policy and
+interaction rules, and the [design document](dafny/DESIGN.md) for the solver's
+architecture. See [historical backtesting](dafny/BACKTESTING.md) and
+[configuring play strategies](dafny/STRATEGIES.md) for the data-driven workflows.
+
 ## Python
 
 The [Python implementation](python/README.md) is a standalone exact

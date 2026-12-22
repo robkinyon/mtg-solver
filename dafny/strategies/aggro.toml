@@ -1,0 +1,12 @@
+# Existing aggressive policy. Every option is independent of game legality.
+lookahead = 2
+prefer_creatures = true
+prefer_affordable_lands = true
+reserve_mana_creatures = true
+conserve_sacrifice_mana = true
+attack = true
+block = true
+pump_combat = true
+prefer_strongest_target = true
+redirect_damage = true
+defensive_replies = true

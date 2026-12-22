@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+INVOCATION_DIR=$PWD
 cd "$ROOT_DIR"
 
 Z3_PATH=${Z3_SOLVER_PATH:-}
@@ -33,12 +34,13 @@ esac
 case "$target" in
   rust|rs)
     target=rust
-    native_sources=(src/native_map.rs)
-    translation_inputs=(rs targets/rust/dfyconfig.toml "${native_sources[@]}")
+    native_sources=(src/native_map.rs src/parallel_turns.rs)
+    translation_inputs=(rs --rust-sync targets/rust/dfyconfig.toml "${native_sources[@]}")
     translation_output="$BUILD_DIR/DealAnalysis.rs"
     generated_files=(
       "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs"
       "$BUILD_DIR/DealAnalysis-rust/src/native_map.rs"
+      "$BUILD_DIR/DealAnalysis-rust/src/parallel_turns.rs"
       "$BUILD_DIR/DealAnalysis-rust/runtime/Cargo.toml"
       "$BUILD_DIR/DealAnalysis-rust/runtime/src/lib.rs"
       "$BUILD_DIR/DealAnalysis-rust/runtime/src/big_int.rs"
@@ -51,6 +53,8 @@ case "$target" in
       src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
       src/go/DrawFrontier/draw_state_hash.go src/go/DrawFrontier/draw_state_hash_test.go
       src/go/MatchPlay/match_state_hash.go
+      src/go/CardCatalog/catalog_key_hash.go
+      src/go/ParallelTurns/parallel_turns.go
     )
     translation_inputs=(go targets/go/dfyconfig.toml)
     translation_output="$BUILD_DIR/DealAnalysis.go"
@@ -131,11 +135,14 @@ translate() {
 
   echo "Translating Dafny sources to $target"
   rm -f "$TRANSLATION_STAMP"
-  local verification_options=()
-  # An all run has already verified every source. Only reuse that proof if
-  # the inputs still have the verified fingerprint.
-  if [[ "${1:-}" == "$cache_key" ]]; then
-    verification_options+=(--no-verify)
+  # Verify the full source set before translating changed inputs. Reuse the
+  # proof from an all run when its fingerprint still matches.
+  if [[ "${1:-}" != "$cache_key" ]]; then
+    verify
+    if [[ "$(translation_key)" != "$cache_key" ]]; then
+      echo "Dafny inputs changed during verification; rerun the command." >&2
+      return 1
+    fi
   fi
   if [[ "$target" == go ]]; then
     if ! command -v go >/dev/null || ! command -v goimports >/dev/null; then
@@ -143,13 +150,13 @@ translate() {
       return 1
     fi
     GO111MODULE=off GOPATH="$go_workspace" GOCACHE="$go_cache" \
-      dafny translate "${TRANSLATION_OPTIONS[@]}" "${verification_options[@]}"
+      dafny translate "${TRANSLATION_OPTIONS[@]}" --no-verify
     local source
     for source in "${native_sources[@]}"; do
       cp "$source" "$go_workspace/src/${source#src/go/}"
     done
   else
-    dafny translate "${TRANSLATION_OPTIONS[@]}" "${verification_options[@]}"
+    dafny translate "${TRANSLATION_OPTIONS[@]}" --no-verify
   fi
   if ! outputs_exist; then
     echo "Dafny $target translation did not produce the expected files." >&2
@@ -166,14 +173,27 @@ go_in_workspace() {
 
 # Forward the deck arguments to the selected CLI and preserve its exit status.
 run() {
+  build
+  cd "$INVOCATION_DIR"
+  local cli
   if [[ "$target" == go ]]; then
-    build
-    exec "$BUILD_DIR/dafny-cli-go" "$@"
+    cli="$ROOT_DIR/$BUILD_DIR/dafny-cli-go"
   else
-    translate
-    CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
-      cargo run --release --manifest-path rust-cli/Cargo.toml -- "$@"
+    cli="$ROOT_DIR/$BUILD_DIR/cli-target/release/dafny-cli"
   fi
+  if [[ "${1:-}" == --help || "${1:-}" == -h ||
+        ( "${1:-}" == match && ( "${2:-}" == --help || "${2:-}" == -h ) ) ]]; then
+    printf 'run.sh resource options: --num-cpus COUNT --max-ram SIZE (GiB by default, e.g. 8G).\n' >&2
+  fi
+  local argument
+  for argument in "$@"; do
+    case "$argument" in
+      --num-cpus|--num-cpus=*|--max-ram|--max-ram=*)
+        exec python3 "$ROOT_DIR/resource_limits.py" "$cli" "$@"
+        ;;
+    esac
+  done
+  exec "$cli" "$@"
 }
 
 # Translate when needed, then compile the selected CLI and its generated library.
@@ -215,13 +235,8 @@ case "${1:-all}" in
   build) build ;;
   test) test_target ;;
   run) shift; run "$@" ;;
-  match|--*) run "$@" ;;
   translate) translate ;;
   clean) clean ;;
   all) verify_and_build ;;
-  *)
-    echo "Usage: $0 [--target rust|go] [verify|build|test|run|match|translate|clean|all] [card options]" >&2
-    echo "Run $0 --help to list card options." >&2
-    exit 2
-    ;;
+  *) run "$@" ;;
 esac

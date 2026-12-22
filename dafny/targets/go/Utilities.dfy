@@ -36,6 +36,4 @@ module TargetUtilities refines UtilityContracts {
   function Min ... { Math.Min(a, b) }
 
   function Max ... { Math.Max(a, b) }
-
-  function FoldLeft ... { Seq.FoldLeft(step, init, values) }
 }

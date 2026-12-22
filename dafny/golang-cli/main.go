@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"DealAnalysis"
 	"Lookahead"
 	"MatchAnalysis"
-	"TurnEngine"
 	"dafny"
 )
 
@@ -29,56 +29,98 @@ func runCLI(arguments []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// Resolve card flags, call the generated Dafny solver, and report each outcome bucket.
+// Read decklists, call the generated Dafny solver, and report each outcome bucket.
 func run(arguments []string, stdout, stderr io.Writer) error {
-	cards := CardCatalog.Companion_Default___.BuiltInCardCatalog()
-	cardCount := cards.Cardinality()
-	matchMode := len(arguments) > 0 && arguments[0] == "match"
-	prefixes := []string{"--"}
-	if matchMode {
-		arguments = arguments[1:]
-		prefixes = []string{"--a-", "--b-"}
+	definitions, err := loadDefinitions()
+	if err != nil {
+		return err
 	}
-	cardOptions := make([]string, 0, len(prefixes)*int(cardCount))
-	cardIndices := make(map[string]int)
-	for _, prefix := range prefixes {
-		for index := uint32(0); index < cardCount; index++ {
-			card := cards.Select(index).(TurnEngine.CardBehavior)
-			option := prefix + card.CliOption().VerbatimString(false)
-			cardIndices[option] = len(cardOptions)
-			cardOptions = append(cardOptions, option)
+	cardCount := definitions.Cardinality()
+	cardNames := make([]string, cardCount)
+	for index := uint32(0); index < cardCount; index++ {
+		cardNames[index] = definitions.Select(index).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false)
+	}
+	if len(arguments) > 0 && arguments[0] == "decklist" {
+		if len(arguments) != 2 {
+			return fmt.Errorf("Usage: dafny-cli decklist DECK.txt")
 		}
-	}
-	if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
-		printUsage(stderr, cardOptions, matchMode)
+		if arguments[1] == "--help" || arguments[1] == "-h" {
+			fmt.Fprintln(stderr, "Usage: dafny-cli decklist DECK.txt")
+			return nil
+		}
+		counts, err := readDeckFile(arguments[1], cardNames)
+		if err != nil {
+			return err
+		}
+		for index, count := range counts {
+			if count > 0 {
+				if _, err := fmt.Fprintf(stdout, "%d %s\n", count, cardNames[index]); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	}
-
-	counts := make([]uint, len(cardOptions))
-	specified := make([]bool, len(cardOptions))
+	experimentMethod := ""
+	var experimentValue int
+	var experimentSeed int64
+	if len(arguments) > 0 && arguments[0] == "experiment-match" {
+		experimentMethod, experimentValue, experimentSeed, err = parseExperiment(arguments)
+		if err != nil {
+			return err
+		}
+		arguments = append([]string{"match"}, arguments[4:]...)
+	}
+	matchMode := len(arguments) > 0 && arguments[0] == "match"
+	seats := 1
+	if matchMode {
+		arguments = arguments[1:]
+		seats = 2
+	}
+	if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
+		printUsage(stderr, matchMode)
+		return nil
+	}
+	counts := make([]uint, seats*int(cardCount))
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
-	progressRequested, checkReference := false, false
+	progressRequested, checkReference, jsonOutput := false, false, false
+	var deckFiles []string
+	strategyPath := ""
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
-		if matchMode && (option == "--progress" || option == "--check-reference") {
-			if (option == "--progress" && progressRequested) || (option == "--check-reference" && checkReference) {
+		if !strings.HasPrefix(option, "-") {
+			deckFiles = append(deckFiles, option)
+			index++
+			continue
+		}
+		if option == "--progress" || option == "--check-reference" || option == "--json" {
+			if (option == "--progress" && progressRequested) || (option == "--check-reference" && checkReference) || (option == "--json" && jsonOutput) {
 				return fmt.Errorf("Option '%s' was specified more than once.", option)
 			}
-			if option == "--progress" {
+			switch option {
+			case "--progress":
 				progressRequested = true
-			} else {
+			case "--check-reference":
 				checkReference = true
+			case "--json":
+				jsonOutput = true
 			}
 			index++
 			continue
 		}
-		cardIndex, known := cardIndices[option]
-		isLookahead := option == "--lookahead"
-		if !known && !isLookahead {
-			printUsage(stderr, cardOptions, matchMode)
+		if option == "--strategy" {
+			if strategyPath != "" || index+1 == len(arguments) || arguments[index+1] == "" {
+				return fmt.Errorf("--strategy requires one file")
+			}
+			strategyPath = arguments[index+1]
+			index += 2
+			continue
+		}
+		if option != "--lookahead" {
+			printUsage(stderr, matchMode)
 			return fmt.Errorf("Unknown option '%s'.", option)
 		}
-		if (isLookahead && lookaheadSpecified) || (known && specified[cardIndex]) {
+		if lookaheadSpecified {
 			return fmt.Errorf("Option '%s' was specified more than once.", option)
 		}
 		if index+1 == len(arguments) {
@@ -88,12 +130,18 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if isLookahead {
-			lookahead, lookaheadSpecified = dafny.IntOfUint(count), true
-		} else {
-			counts[cardIndex], specified[cardIndex] = count, true
-		}
+		lookahead, lookaheadSpecified = dafny.IntOfUint(count), true
 		index += 2
+	}
+	if len(deckFiles) != seats {
+		return fmt.Errorf("Expected %d deck file(s), got %d.", seats, len(deckFiles))
+	}
+	for seat, path := range deckFiles {
+		loaded, err := readDeckFile(path, cardNames)
+		if err != nil {
+			return err
+		}
+		copy(counts[seat*len(cardNames):], loaded)
 	}
 
 	var deckSize uint
@@ -108,9 +156,32 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("The deck size is too large.")
 	}
 
+	// Only the cards present in at least one deck need coordinates in the game state.
+	var activeDefinitions []interface{}
+	activeCounts := make([][]uint, seats)
+	for i := 0; i < int(cardCount); i++ {
+		if counts[i] == 0 && (!matchMode || counts[int(cardCount)+i] == 0) {
+			continue
+		}
+		activeDefinitions = append(activeDefinitions, definitions.Select(uint32(i)))
+		for seat := 0; seat < seats; seat++ {
+			activeCounts[seat] = append(activeCounts[seat], counts[seat*int(cardCount)+i])
+		}
+	}
+	policy, err := loadStrategy(strategyPath)
+	if err != nil {
+		return err
+	}
+	if !lookaheadSpecified {
+		lookahead = policy.Dtor_lookahead()
+	}
+	cards := CardCatalog.Companion_Default___.BuildCatalogWithStrategy(dafny.SeqOf(activeDefinitions...), policy)
+	if experimentMethod != "" {
+		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, lookahead, experimentMethod, experimentValue, experimentSeed)
+	}
+	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
-		a, b := deckCounts(counts[:cardCount]), deckCounts(counts[cardCount:])
-		reporter, stop := startMatchProgress(stderr, progressRequested || terminalOutput(stderr))
+		a, b := deckCounts(activeCounts[0]), deckCounts(activeCounts[1])
 		result := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
 			a, b,
 			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, lookahead, reporter,
@@ -124,26 +195,45 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 				return fmt.Errorf("Exact match counts differ: forward %v, reference %v", result, reference)
 			}
 		}
+		if jsonOutput {
+			return printMatchJSON(stdout, result)
+		}
 		printMatch(stdout, result)
 		return nil
 	}
 
-	deckSummary := make([]string, cardCount)
+	deckSummary := make([]string, 0, len(activeDefinitions))
 	for index, count := range counts {
-		deckSummary[index] = fmt.Sprintf("%s: %d", cardOptions[index], count)
+		if count > 0 {
+			deckSummary = append(deckSummary, fmt.Sprintf("%s: %d", cardNames[index], count))
+		}
 	}
 	openingDrawCount := uint(7)
 	if deckSize < openingDrawCount {
 		openingDrawCount = deckSize
 	}
-	deck := deckCounts(counts)
+	deck := deckCounts(activeCounts[0])
 	openingDraw := dafny.IntOfUint(openingDrawCount)
-	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDeals(deck, openingDraw, dafny.IntOfInt(20), cards, lookahead)
+	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(deck, openingDraw, dafny.IntOfInt(20), cards, lookahead, reporter)
+	stop()
+	if checkReference {
+		reference := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference(deck, openingDraw, dafny.IntOfInt(20), cards, lookahead)
+		if !distribution.Equals(reference) {
+			return fmt.Errorf("Exact goldfish counts differ between forward and reference solvers")
+		}
+	}
+	if jsonOutput {
+		turns := make([]string, distribution.Dtor_turnCounts().Cardinality())
+		for i := range turns {
+			turns[i] = distribution.Dtor_turnCounts().Select(uint32(i)).(dafny.Int).String()
+		}
+		return json.NewEncoder(stdout).Encode(map[string]interface{}{"deals": distribution.Dtor_processed().String(), "turns": turns, "exhausted": distribution.Dtor_exhausted().String()})
+	}
 	probabilities := DealAnalysis.Companion_Default___.NormalizeOutcomeCounts(distribution)
 
-	fmt.Fprintf(stdout, "Deck: %d cards across %d registered card types (%s)\n", deckSize, cardCount, strings.Join(deckSummary, ", "))
+	fmt.Fprintf(stdout, "Deck: %d cards across %d card types (%s)\n", deckSize, len(activeDefinitions), strings.Join(deckSummary, ", "))
 	fmt.Fprintf(stdout, "Opening draw: %s; opponent life: 20\n", openingDraw)
-	fmt.Fprintf(stdout, "Complete deals processed: %s\n", distribution.Dtor_processed())
+	fmt.Fprintf(stdout, "Complete deals processed: %s\n", formatDealCount(distribution.Dtor_processed()))
 	finalTurn := deckSize - openingDrawCount + 1
 	for turn := uint(1); turn <= finalTurn; turn++ {
 		printBucket(stdout, probabilities, dafny.IntOfUint(turn), fmt.Sprintf("Turn %d", turn), false)
@@ -176,6 +266,16 @@ func printMatch(stdout io.Writer, result MatchAnalysis.Matchup) {
 		formatPercentage(aStarts.Dtor_b().Plus(bStarts.Dtor_b()), both))
 }
 
+// Export exact counts as decimal strings so machine consumers retain integer precision.
+func printMatchJSON(stdout io.Writer, result MatchAnalysis.Matchup) error {
+	a, b := result.Dtor_aStarts(), result.Dtor_bStarts()
+	return json.NewEncoder(stdout).Encode(map[string]interface{}{
+		"deals_per_seating": a.Dtor_a().Plus(a.Dtor_b()).String(),
+		"a_on_play":         map[string]string{"a_wins": a.Dtor_a().String(), "b_wins": a.Dtor_b().String()},
+		"b_on_play":         map[string]string{"a_wins": b.Dtor_a().String(), "b_wins": b.Dtor_b().String()},
+	})
+}
+
 // Format the exact bucket probability to two decimal places.
 func printBucket(stdout io.Writer, probabilities DealAnalysis.OutcomeProbabilities, bucket dafny.Int, label string, showZero bool) {
 	probability := DealAnalysis.Companion_Default___.ProbabilityForBucket(probabilities, bucket)
@@ -184,6 +284,14 @@ func printBucket(stdout io.Writer, probabilities DealAnalysis.OutcomeProbabiliti
 		return
 	}
 	fmt.Fprintf(stdout, "%s: %s\n", label, formatPercentage(numerator, probability.Dtor_denominator()))
+}
+
+// Display the first three significant decimal digits without losing precision in a float conversion.
+func formatDealCount(count dafny.Int) string {
+	digits := count.String()
+	exponent := len(digits) - 1
+	digits += "00"
+	return fmt.Sprintf("%s.%se+%d", digits[:1], digits[1:3], exponent)
 }
 
 // Round using exact integers and add precision for a nonzero ratio that displays as zero.
@@ -213,21 +321,15 @@ func parseCount(value, option string) (uint, error) {
 	return uint(count), nil
 }
 
-// List options from the card catalog and explain how to omit a card.
-func printUsage(stderr io.Writer, cardOptions []string, matchMode bool) {
-	arguments := make([]string, len(cardOptions))
-	for index, option := range cardOptions {
-		arguments[index] = fmt.Sprintf("[%s COUNT]", option)
-	}
-	command := "dafny-cli"
+// Describe the required decklists and analysis options.
+func printUsage(stderr io.Writer, matchMode bool) {
 	if matchMode {
-		command += " match [--progress] [--check-reference]"
-	}
-	fmt.Fprintf(stderr, "Usage: %s [--lookahead TURNS] %s\n", command, strings.Join(arguments, " "))
-	if !matchMode {
+		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK_A.txt DECK_B.txt")
+	} else {
+		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK.txt")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")
+		fmt.Fprintln(stderr, "Use dafny-cli decklist DECK.txt to validate and normalize a decklist.")
 	}
-	fmt.Fprintln(stderr, "Omitted card counts default to 0.")
 	fmt.Fprintf(stderr, "Lookahead defaults to %s future turns. Use 0 for the default card policy without forecasts.\n",
 		Lookahead.Companion_Default___.DefaultHorizon())
 }

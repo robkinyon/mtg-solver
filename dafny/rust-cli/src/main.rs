@@ -1,10 +1,12 @@
-mod match_progress;
+mod card_catalog;
+mod deck_file;
+mod progress;
 
-use dafny_generated::{DealAnalysis, CardCatalog, Decks, Lookahead, MatchAnalysis};
+use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis};
+use dafny_runtime::Rc;
 use dafny_runtime::{DafnyInt, Object, Sequence};
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
-use std::rc::Rc;
 
 /// Read process arguments and convert CLI errors to diagnostics and a nonzero exit status.
 fn main() -> ExitCode {
@@ -17,76 +19,116 @@ fn main() -> ExitCode {
     }
 }
 
-/// Resolve flags against the Dafny card catalog, analyze the weighted deals, and present per-turn
+/// Read decklists using the Dafny card catalog, analyze the weighted deals, and present per-turn
 /// and exhaustion results.
 fn run(arguments: Vec<String>) -> Result<(), String> {
-    let cards = CardCatalog::_default::BuiltInCardCatalog();
-    let card_count = cards.cardinality_usize();
-    let match_mode = arguments.first().is_some_and(|argument| argument == "match");
-    let arguments = if match_mode { &arguments[1..] } else { &arguments[..] };
-    let card_options = (0..card_count)
-        .map(|index| {
-            let card = cards.get_usize(index);
-            card.as_ref()
-                .cliOption()
-                .iter()
-                .map(|character| character.0)
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>();
-    let prefixes: &[&str] = if match_mode { &["--a-", "--b-"] } else { &["--"] };
-    let card_options = prefixes
+    let definitions = card_catalog::load_definitions()?;
+    let card_count = definitions.cardinality_usize();
+    let card_names = definitions
         .iter()
-        .flat_map(|prefix| card_options.iter().map(move |name| format!("{prefix}{name}")))
+        .map(|card| card_catalog::text(card.name()))
         .collect::<Vec<_>>();
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "decklist")
+    {
+        if arguments.len() != 2 {
+            return Err("Usage: dafny-cli decklist DECK.txt".to_owned());
+        }
+        if arguments[1] == "--help" || arguments[1] == "-h" {
+            eprintln!("Usage: dafny-cli decklist DECK.txt");
+            return Ok(());
+        }
+        let counts = deck_file::read_deck_file(&arguments[1], &card_names)?;
+        for (name, count) in card_names.iter().zip(counts) {
+            if count > 0 {
+                println!("{count} {name}");
+            }
+        }
+        return Ok(());
+    }
+    let match_mode = arguments
+        .first()
+        .is_some_and(|argument| argument == "match");
+    let arguments = if match_mode {
+        &arguments[1..]
+    } else {
+        &arguments[..]
+    };
+    let seats = if match_mode { 2 } else { 1 };
     if arguments.len() == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
-        print_usage(&card_options, match_mode);
+        print_usage(match_mode);
         return Ok(());
     }
 
-    let mut counts = vec![0_usize; card_options.len()];
-    let mut specified = vec![false; card_options.len()];
+    let mut counts = vec![0_usize; seats * card_count];
     let mut lookahead = None;
+    let mut strategy_path = None;
     let mut progress_requested = false;
     let mut check_reference = false;
+    let mut json_output = false;
+    let mut deck_files = Vec::new();
     let mut index = 0;
     while index < arguments.len() {
         let option = &arguments[index];
-        if match_mode && (option == "--progress" || option == "--check-reference") {
-            if (option == "--progress" && progress_requested) || (option == "--check-reference" && check_reference) {
+        if !option.starts_with('-') {
+            deck_files.push(option.as_str());
+            index += 1;
+            continue;
+        }
+        if option == "--progress" || option == "--check-reference" || option == "--json" {
+            if (option == "--progress" && progress_requested)
+                || (option == "--check-reference" && check_reference)
+                || (option == "--json" && json_output)
+            {
                 return Err(format!("Option '{option}' was specified more than once."));
             }
-            if option == "--progress" {
-                progress_requested = true;
-            } else {
-                check_reference = true;
+            match option.as_str() {
+                "--progress" => progress_requested = true,
+                "--check-reference" => check_reference = true,
+                _ => json_output = true,
             }
             index += 1;
             continue;
         }
-        let card_index = card_options.iter().position(|candidate| candidate == option);
-        let already_specified = match card_index {
-            Some(card_index) => specified[card_index],
-            None if option == "--lookahead" => lookahead.is_some(),
-            None => {
-                print_usage(&card_options, match_mode);
-                return Err(format!("Unknown option '{option}'."));
+        if option == "--strategy" {
+            if strategy_path.is_some() {
+                return Err("--strategy was specified more than once".to_owned());
             }
-        };
-        if already_specified {
+            strategy_path = Some(
+                arguments
+                    .get(index + 1)
+                    .filter(|path| !path.is_empty())
+                    .ok_or("--strategy requires a file")?
+                    .as_str(),
+            );
+            index += 2;
+            continue;
+        }
+        if option != "--lookahead" {
+            print_usage(match_mode);
+            return Err(format!("Unknown option '{option}'."));
+        }
+        if lookahead.is_some() {
             return Err(format!("Option '{option}' was specified more than once."));
         }
         let value = arguments
             .get(index + 1)
             .ok_or_else(|| format!("Option '{option}' requires a count."))?;
-        let count = parse_count(value, option)?;
-        if let Some(card_index) = card_index {
-            counts[card_index] = count;
-            specified[card_index] = true;
-        } else {
-            lookahead = Some(count);
-        }
+        lookahead = Some(parse_count(value, option)?);
         index += 2;
+    }
+
+    if deck_files.len() != seats {
+        return Err(format!(
+            "Expected {seats} deck file(s), got {}.",
+            deck_files.len()
+        ));
+    }
+    for (seat, path) in deck_files.into_iter().enumerate() {
+        let loaded = deck_file::read_deck_file(path, &card_names)?;
+        let start = seat * card_count;
+        counts[start..start + card_count].copy_from_slice(&loaded);
     }
 
     let mut deck_size = 0_usize;
@@ -96,19 +138,36 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             .ok_or_else(|| "The deck size is too large.".to_owned())?;
     }
 
+    // Only the cards present in at least one deck need coordinates in the game state.
+    let mut active_definitions = Vec::new();
+    let mut active_counts = vec![Vec::new(); seats];
+    for i in 0..card_count {
+        if counts[i] == 0 && (!match_mode || counts[card_count + i] == 0) {
+            continue;
+        }
+        active_definitions.push(definitions.get_usize(i));
+        for (seat, active) in active_counts.iter_mut().enumerate() {
+            active.push(counts[seat * card_count + i]);
+        }
+    }
+    let policy = card_catalog::load_strategy(strategy_path)?;
+    let cards = CardCatalog::_default::BuildCatalogWithStrategy(
+        &Sequence::from_array_owned(active_definitions),
+        &policy,
+    );
     let life = DafnyInt::from(20_usize);
     let lookahead = lookahead
         .map(DafnyInt::from)
-        .unwrap_or_else(Lookahead::_default::DefaultHorizon);
+        .unwrap_or_else(|| policy.lookahead().clone());
+    let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
+        let (reporter, worker) = progress::start(match_mode);
+        (reporter, Some(worker))
+    } else {
+        (Object::null(), None)
+    };
     if match_mode {
-        let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
-            let (reporter, worker) = match_progress::start();
-            (reporter, Some(worker))
-        } else {
-            (Object::null(), None)
-        };
-        let a = deck_counts(&counts[..card_count]);
-        let b = deck_counts(&counts[card_count..]);
+        let a = deck_counts(&active_counts[0]);
+        let b = deck_counts(&active_counts[1]);
         let result = MatchAnalysis::_default::AnalyzeDeckMatchWithProgress(
             &a,
             &b,
@@ -124,39 +183,88 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         }
         if check_reference {
             let reference = MatchAnalysis::_default::AnalyzeDeckMatchReference(
-                &a, &b, &DafnyInt::from(7_usize), &life, &cards, &lookahead,
+                &a,
+                &b,
+                &DafnyInt::from(7_usize),
+                &life,
+                &cards,
+                &lookahead,
             );
             if result != reference {
-                return Err("Exact match counts differ between forward and reference solvers.".to_owned());
+                return Err(
+                    "Exact match counts differ between forward and reference solvers.".to_owned(),
+                );
             }
         }
-        print_match(&result);
+        if json_output {
+            print_match_json(&result);
+        } else {
+            print_match(&result);
+        }
         return Ok(());
     }
 
-    let deck = deck_counts(&counts);
+    let deck = deck_counts(&active_counts[0]);
     let opening_draw_count = 7.min(deck_size);
     let opening_draw = DafnyInt::from(opening_draw_count);
-    let distribution = DealAnalysis::_default::AnalyzeAllPossibleDeals(
+    let distribution = DealAnalysis::_default::AnalyzeAllPossibleDealsWithProgress(
         &deck,
         &opening_draw,
         &life,
         &cards,
         &lookahead,
+        &reporter,
     );
+    drop(reporter);
+    if let Some(worker) = worker {
+        let _ = worker.join();
+    }
+    if check_reference {
+        let reference = DealAnalysis::_default::AnalyzeAllPossibleDealsReference(
+            &deck,
+            &opening_draw,
+            &life,
+            &cards,
+            &lookahead,
+        );
+        if distribution != reference {
+            return Err(
+                "Exact goldfish counts differ between forward and reference solvers.".to_owned(),
+            );
+        }
+    }
+    if json_output {
+        let turns = distribution
+            .turnCounts()
+            .iter()
+            .map(|value| format!("\"{value:?}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        println!(
+            "{{\"deals\":\"{:?}\",\"turns\":[{turns}],\"exhausted\":\"{:?}\"}}",
+            distribution.processed(),
+            distribution.exhausted()
+        );
+        return Ok(());
+    }
     let probabilities = DealAnalysis::_default::NormalizeOutcomeCounts(&distribution);
 
     println!(
-        "Deck: {deck_size} cards across {card_count} registered card types ({})",
-        card_options
+        "Deck: {deck_size} cards across {} card types ({})",
+        cards.cardinality_usize(),
+        card_names
             .iter()
             .zip(counts.iter())
+            .filter(|(_, count)| **count > 0)
             .map(|(option, count)| format!("{option}: {count}"))
             .collect::<Vec<_>>()
             .join(", ")
     );
     println!("Opening draw: {:?}; opponent life: 20", opening_draw);
-    println!("Complete deals processed: {:?}", distribution.processed());
+    println!(
+        "Complete deals processed: {}",
+        format_deal_count(distribution.processed())
+    );
     let final_turn = deck_size - opening_draw_count + 1;
     for turn in 1..=final_turn {
         print_bucket(&probabilities, turn, &format!("Turn {turn}"), false);
@@ -201,6 +309,17 @@ fn print_match(result: &MatchAnalysis::Matchup) {
     );
 }
 
+/// Export exact counts as decimal strings for consumers that need integer precision.
+fn print_match_json(result: &MatchAnalysis::Matchup) {
+    let a = result.aStarts();
+    let b = result.bStarts();
+    let total = a.a().clone() + a.b().clone();
+    println!(
+        "{{\"deals_per_seating\":\"{total:?}\",\"a_on_play\":{{\"a_wins\":\"{:?}\",\"b_wins\":\"{:?}\"}},\"b_on_play\":{{\"a_wins\":\"{:?}\",\"b_wins\":\"{:?}\"}}}}",
+        a.a(), a.b(), b.a(), b.b()
+    );
+}
+
 /// Print an exact bucket as a percentage, rounding to hundredths with integer arithmetic.
 fn print_bucket(
     probabilities: &Rc<DealAnalysis::OutcomeProbabilities>,
@@ -209,14 +328,24 @@ fn print_bucket(
     show_zero: bool,
 ) {
     let bucket_index = DafnyInt::from(bucket);
-    let probability =
-        DealAnalysis::_default::ProbabilityForBucket(probabilities, &bucket_index);
+    let probability = DealAnalysis::_default::ProbabilityForBucket(probabilities, &bucket_index);
     let numerator = probability.numerator();
     let is_zero = numerator == &DafnyInt::from(0_usize);
     if !show_zero && is_zero {
         return;
     }
-    println!("{label}: {}", format_percentage(numerator, probability.denominator()));
+    println!(
+        "{label}: {}",
+        format_percentage(numerator, probability.denominator())
+    );
+}
+
+/// Display the first three significant decimal digits without a floating-point conversion.
+fn format_deal_count(count: &DafnyInt) -> String {
+    let mut digits = format!("{count:?}");
+    let exponent = digits.len() - 1;
+    digits.push_str("00");
+    format!("{}.{}e+{exponent}", &digits[..1], &digits[1..3])
 }
 
 /// Round using exact integers and add precision for a nonzero ratio that displays as zero.
@@ -250,19 +379,15 @@ fn parse_count(value: &str, name: &str) -> Result<usize, String> {
         .map_err(|_| format!("{name} must be a non-negative integer, got '{value}'."))
 }
 
-/// List available card flags from the catalog and explain the default counts.
-fn print_usage(card_options: &[String], match_mode: bool) {
-    let arguments = card_options
-        .iter()
-        .map(|option| format!("[{option} COUNT]"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let command = if match_mode { "dafny-cli match [--progress] [--check-reference]" } else { "dafny-cli" };
-    eprintln!("Usage: {command} [--lookahead TURNS] {arguments}");
-    if !match_mode {
+/// Describe the required decklists and analysis options.
+fn print_usage(match_mode: bool) {
+    if match_mode {
+        eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK_A.txt DECK_B.txt");
+    } else {
+        eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK.txt");
         eprintln!("Use dafny-cli match --help for two-deck options.");
+        eprintln!("Use dafny-cli decklist DECK.txt to validate and normalize a decklist.");
     }
-    eprintln!("Omitted card counts default to 0.");
     eprintln!(
         "Lookahead defaults to {:?} future turns. Use 0 for the default card policy without forecasts.",
         Lookahead::_default::DefaultHorizon()
@@ -275,12 +400,12 @@ mod tests {
 
     #[test]
     fn parses_counts_at_native_boundaries() {
-        assert_eq!(parse_count("0", "--mountain"), Ok(0));
+        assert_eq!(parse_count("0", "--lookahead"), Ok(0));
         assert_eq!(
-            parse_count(&usize::MAX.to_string(), "--mountain"),
+            parse_count(&usize::MAX.to_string(), "--lookahead"),
             Ok(usize::MAX)
         );
-        assert!(parse_count(&format!("{}0", usize::MAX), "--mountain").is_err());
+        assert!(parse_count(&format!("{}0", usize::MAX), "--lookahead").is_err());
     }
 
     #[test]

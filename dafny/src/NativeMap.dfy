@@ -20,4 +20,35 @@ module {:extern "NativeMap"} NativeMap {
       modifies this
       ensures entries == old(entries)[key := value]
   }
+  // Store positive exact weights, merge equal keys, and remove one entry at a time.
+  // The total is a ghost model of the sum of the pending weights.
+  class {:extern} WeightMap<K(==)> {
+    ghost var entries: map<K, nat>
+    ghost var total: nat
+
+    constructor {:extern} {:axiom}()
+      ensures entries == map[] && total == 0
+
+    function {:extern} {:axiom} Empty(): (empty: bool)
+      reads this
+      ensures empty <==> entries == map[]
+      ensures empty ==> total == 0
+
+    function {:extern} {:axiom} Size(): (size: nat)
+      reads this
+      ensures size == |entries|
+
+    method {:extern} {:axiom} AddWeight(key: K, amount: nat)
+      requires amount > 0
+      modifies this
+      ensures entries == old(entries)[key := (if key in old(entries) then old(entries)[key] else 0) + amount]
+      ensures total == old(total) + amount
+
+    method {:extern} {:axiom} TakeWeight() returns (key: K, weight: nat)
+      requires |entries| > 0
+      modifies this
+      ensures key in old(entries) && weight == old(entries)[key]
+      ensures entries == old(entries) - {key}
+      ensures old(total) == total + weight
+  }
 }

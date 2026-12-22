@@ -34,6 +34,4 @@ abstract module UtilityContracts {
   function Max(a: int, b: int): (result: int)
     ensures result == (if a >= b then a else b)
 
-  // Accumulate a sequence in order, starting at init.
-  function FoldLeft<A, T>(step: (A, T) -> A, init: A, values: seq<T>): A
 }

@@ -1,6 +1,4 @@
 module ExactFractions {
-  import Utilities = TargetUtilities
-
   type PositiveNat = x: nat | x > 0 witness 1
 
   datatype Fraction = Fraction(numerator: nat, denominator: PositiveNat)
@@ -36,9 +34,4 @@ module ExactFractions {
     )
   }
 
-  // Fold exact addition over a sequence of fractions, with zero over one as the identity.
-  function SumFractions(fractions: seq<Fraction>): Fraction
-  {
-    Utilities.FoldLeft(Add, Fraction(0, ToPositive(1)), fractions)
-  }
 }

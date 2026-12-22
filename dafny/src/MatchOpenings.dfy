@@ -31,11 +31,44 @@ module MatchOpenings {
     }
   }
 
+  // Independent specification of all opening compositions, in catalog order.
+  ghost function ReferenceOpenings(deck: Deck,draw: nat,life: nat,index: nat,left: nat,hand: seq<nat>,weight: nat): seq<WeightedPlayer>
+    requires PartialHand(deck,draw,index,left,hand)
+    ensures forall opener <- ReferenceOpenings(deck,draw,life,index,left,hand,weight) :: PlayerWidth(opener.player,|deck.counts|)
+    decreases |deck.counts|-index, 1, 0
+  {
+    if index == |deck.counts| then
+      if left == 0 then [WeightedPlayer(OpenPlayer(deck,Hand(hand),life),weight)] else []
+    else ReferenceOpeningRange(deck,draw,life,index,left,hand,weight,Utilities.Min(deck.counts[index],left) as nat+1)
+  }
+
+  ghost function ReferenceOpeningRange(deck: Deck,draw: nat,life: nat,index: nat,left: nat,hand: seq<nat>,weight: nat,end: nat): seq<WeightedPlayer>
+    requires PartialHand(deck,draw,index,left,hand) && index < |deck.counts|
+    requires end <= deck.counts[index]+1 && end <= left+1
+    ensures forall opener <- ReferenceOpeningRange(deck,draw,life,index,left,hand,weight,end) :: PlayerWidth(opener.player,|deck.counts|)
+    decreases |deck.counts|-index, 0, end
+  {
+    if end == 0 then [] else
+      var count := end-1;
+      SumCountsUpdate(hand,0,index,count);
+      ReferenceOpeningRange(deck,draw,life,index,left,hand,weight,count)+
+      ReferenceOpenings(deck,draw,life,index+1,left-count,hand[index := count],weight*Binomial(deck.counts[index],count))
+  }
+
+  ghost function ReferencePlayers(deck: Deck,requested: nat,life: nat): (openers: seq<WeightedPlayer>)
+    ensures forall opener <- openers :: PlayerWidth(opener.player,|deck.counts|)
+  {
+    var draw := OpeningDraw(deck,requested);
+    ReferenceOpenings(deck,draw,life,0,draw,ZeroCounts(|deck.counts|),1)
+  }
+
   // Produce one seat per opening composition, with its number of physical opening subsets.
   method OpeningPlayers(deck: Deck, requested: nat, life: nat) returns (openers: seq<WeightedPlayer>)
+    ensures openers == ReferencePlayers(deck,requested,life)
     ensures OpeningMass(openers) == Binomial(DeckSize(deck), OpeningDraw(deck, requested))
     ensures forall opener <- openers :: (PlayerWidth(opener.player, |deck.counts|) &&
-      DeckSize(opener.player.library) + OpeningDraw(deck, requested) == DeckSize(deck))
+      DeckSize(opener.player.library) + OpeningDraw(deck, requested) == DeckSize(deck) &&
+      opener.player.tapped == ZeroCounts(|deck.counts|) && opener.player.readySources == [])
   {
     var draw := OpeningDraw(deck, requested);
     var binomials := BuildBinomialTable(DeckSize(deck), draw);
@@ -51,9 +84,11 @@ module MatchOpenings {
       returns (openers: seq<WeightedPlayer>)
     requires draw <= DeckSize(deck) < |binomials| && BinomialTableIsExact(binomials, draw)
     requires PartialHand(deck, draw, index, left, hand)
+    ensures openers == ReferenceOpenings(deck,draw,life,index,left,hand,weight)
     ensures OpeningMass(openers) == weight * VectorWeight(deck.counts, index, left)
     ensures forall opener <- openers :: (PlayerWidth(opener.player, |deck.counts|) &&
-      DeckSize(opener.player.library) + draw == DeckSize(deck))
+      DeckSize(opener.player.library) + draw == DeckSize(deck) &&
+      opener.player.tapped == ZeroCounts(|deck.counts|) && opener.player.readySources == [])
     decreases |deck.counts| - index
   {
     openers := [];
@@ -72,9 +107,11 @@ module MatchOpenings {
     assert population <= DeckSize(deck);
     var limit := Utilities.Min(population, left) as nat;
     for count: nat := 0 to limit + 1
+      invariant openers == ReferenceOpeningRange(deck,draw,life,index,left,hand,weight,count)
       invariant OpeningMass(openers) == weight * VectorWeightRange(deck.counts, index, left, 0, count)
       invariant forall opener <- openers :: (PlayerWidth(opener.player, |deck.counts|) &&
-        DeckSize(opener.player.library) + draw == DeckSize(deck))
+        DeckSize(opener.player.library) + draw == DeckSize(deck) &&
+      opener.player.tapped == ZeroCounts(|deck.counts|) && opener.player.readySources == [])
     {
       var nextHand := hand[index := count];
       SumCountsUpdate(hand, 0, index, count);

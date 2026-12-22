@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,9 +12,163 @@ import (
 	"CardCatalog"
 	"DealAnalysis"
 	"Lookahead"
+	"Mana"
+	"ParallelTurns"
+	"Progress"
 	"TurnEngine"
 	"dafny"
 )
+
+func redMana(amount dafny.Int) Mana.ManaPool {
+	return Mana.Companion_Default___.ManaOf(Mana.Companion_Color_.Create_Red_(), amount)
+}
+
+func cardPosition(t *testing.T, cards dafny.Sequence, name string) int {
+	t.Helper()
+	for i := uint32(0); i < cards.Cardinality(); i++ {
+		if cards.Select(i).(TurnEngine.CardBehavior).CardName().VerbatimString(false) == name {
+			return int(i)
+		}
+	}
+	t.Fatalf("missing card %s", name)
+	return 0
+}
+
+func TestColoredManaAndLandSelection(t *testing.T) {
+	cards := testCatalog(t)
+	mana := Mana.Companion_Default___
+	green := Mana.Companion_Color_.Create_Green_()
+	black := Mana.Companion_Color_.Create_Black_()
+	pool := mana.AddMana(mana.ManaOf(green, dafny.One), mana.ManaOf(black, dafny.One))
+	doubleGreen := Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, mana.ManaOf(green, dafny.Two))
+	greenAndGeneric := Mana.Companion_ManaCost_.Create_ManaCost_(dafny.One, mana.ManaOf(green, dafny.One))
+	if mana.CanPay(pool, doubleGreen) || !mana.CanPay(pool, greenAndGeneric) || !mana.PayMana(pool, greenAndGeneric).Equals(mana.EmptyMana()) {
+		t.Fatal("colored requirements and generic mana payment are incorrect")
+	}
+	swamp := cardPosition(t, cards, "Swamp")
+	forest := cardPosition(t, cards, "Forest")
+	tusker := cardPosition(t, cards, "Kalonian Tusker")
+	// Neither land enables the double-green creature this turn. The forest advances its cost.
+	counts := make([]uint, cards.Cardinality())
+	counts[swamp], counts[forest], counts[tusker] = 1, 1, 1
+	state := TurnEngine.Companion_GameState_.Create_GameState_(deckCounts(counts), testCounts(cards), mana.EmptyMana(),
+		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_LandPhase_(), dafny.SeqOf())
+	next, action := TurnEngine.Companion_Default___.NextPolicyAction(state, cards)
+	if !action.Is_Cast() || action.Dtor_index().Int() != forest || mana.SourceCount(next.Dtor_sources()).Int() != 1 {
+		t.Fatalf("expected Forest to be selected ahead of Swamp, got %v %v", action, next)
+	}
+	_, action = TurnEngine.Companion_Default___.NextPolicyAction(next, cards)
+	if !action.Is_Pass() {
+		t.Fatalf("a second land play was allowed: %v", action)
+	}
+	// Blood Pet supplies fixed black mana regardless of the requested color.
+	pet := cardPosition(t, cards, "Blood Pet")
+	permanents := make([]uint, cards.Cardinality())
+	permanents[pet] = 1
+	state = TurnEngine.Companion_GameState_.Create_GameState_(testCounts(cards), deckCounts(permanents), mana.EmptyMana(),
+		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
+	activated := cards.Select(uint32(pet)).(TurnEngine.CardBehavior).Activate(state, green)
+	if !activated.Dtor_mana().Equals(mana.ManaOf(black, dafny.One)) || activated.Dtor_permanents().Select(uint32(pet)).(dafny.Int).Sign() != 0 {
+		t.Fatalf("Blood Pet must sacrifice itself for black mana: %v", activated)
+	}
+}
+
+// One dual land can pay either color, but cannot produce both until it untaps.
+func TestDualLandTapAndSummoningSickness(t *testing.T) {
+	cards := testCatalog(t)
+	mana := Mana.Companion_Default___
+	turn := TurnEngine.Companion_Default___
+	green := Mana.Companion_Color_.Create_Green_()
+	red := Mana.Companion_Color_.Create_Red_()
+	for name, colors := range map[string]string{
+		"Badlands": "BR", "Bayou": "BG", "Plateau": "RW", "Savannah": "GW",
+		"Scrubland": "WB", "Taiga": "RG", "Tropical Island": "GU",
+		"Tundra": "WU", "Underground Sea": "UB", "Volcanic Island": "UR",
+	} {
+		index := cardPosition(t, cards, name)
+		card := cards.Select(uint32(index)).(TurnEngine.CardBehavior)
+		choices := card.TapColors()
+		if choices.Cardinality() != 2 {
+			t.Fatalf("%s should offer two colors", name)
+		}
+		for _, symbol := range colors {
+			var color Mana.Color
+			switch symbol {
+			case 'W':
+				color = Mana.Companion_Color_.Create_White_()
+			case 'U':
+				color = Mana.Companion_Color_.Create_Blue_()
+			case 'B':
+				color = Mana.Companion_Color_.Create_Black_()
+			case 'R':
+				color = red
+			case 'G':
+				color = green
+			}
+			sources := dafny.SeqOf(Mana.Companion_TapSource_.Create_TapSource_(dafny.IntOfInt(index), choices, dafny.One))
+			payment := mana.FundCost(mana.EmptyMana(), sources, Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, mana.ManaOf(color, dafny.One)))
+			if !payment.Dtor_ok() || mana.SourceCount(payment.Dtor_sources()).Sign() != 0 {
+				t.Fatalf("%s should tap once for %c", name, symbol)
+			}
+		}
+	}
+	taiga := cardPosition(t, cards, "Taiga")
+	elf := cardPosition(t, cards, "Llanowar Elves")
+	pup := cardPosition(t, cards, "Jackal Pup")
+	bear := cardPosition(t, cards, "Grizzly Bears")
+	counts := func(entries map[int]uint) dafny.Sequence {
+		values := make([]uint, cards.Cardinality())
+		for index, count := range entries {
+			values[index] = count
+		}
+		return deckCounts(values)
+	}
+	state := TurnEngine.Companion_GameState_.Create_GameState_(
+		counts(map[int]uint{elf: 1, pup: 1, bear: 1}), counts(map[int]uint{taiga: 1}), mana.EmptyMana(),
+		dafny.IntOfInt(20), dafny.Zero, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
+	refreshed := turn.StartTurn(state, cards)
+	redCost := Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, mana.ManaOf(red, dafny.One))
+	greenCost := Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, mana.ManaOf(green, dafny.One))
+	if !turn.CanFund(refreshed, redCost) || !turn.CanFund(refreshed, greenCost) || mana.SourceCount(refreshed.Dtor_sources()).Int() != 1 {
+		t.Fatal("Taiga must offer one mana of either color")
+	}
+	refreshed = turn.FinishLandPhase(state, refreshed, cards)
+	played := turn.PlayCard(cards.Select(uint32(elf)).(TurnEngine.CardBehavior), refreshed)
+	if mana.SourceCount(played.Dtor_sources()).Sign() != 0 || turn.CanFund(played, redCost) {
+		t.Fatal("Taiga is tapped and the newly cast Elf has summoning sickness")
+	}
+	ready := turn.StartTurn(played, cards)
+	if !turn.CanFund(ready, cards.Select(uint32(bear)).(TurnEngine.CardBehavior).CastingCost()) {
+		t.Fatal("the Elf and Taiga must both be untapped on the following turn")
+	}
+}
+
+func testCatalog(t *testing.T) dafny.Sequence {
+	t.Helper()
+	definitions, err := loadDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return CardCatalog.Companion_Default___.BuildCatalog(definitions)
+}
+
+func TestParallelDrawBatchPreservesExactTransitions(t *testing.T) {
+	cards := testCatalog(t)
+	remaining := testCounts(cards, 2, 1, 1, 0, 2, 1, 1, 1)
+	hand := testCounts(cards, 1, 1, 0, 1, 2, 1, 1, 1)
+	permanents := testCounts(cards, 2, 0, 0, 0, 1)
+	var inputs, expected []interface{}
+	for _, life := range []int{20, 9, 0, 4} {
+		state := TurnEngine.Companion_GameState_.Create_GameState_(hand, permanents, redMana(dafny.Zero),
+			dafny.IntOfInt(life), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
+		inputs = append(inputs, dafny.TupleOf(state, remaining))
+		expected = append(expected, Lookahead.Companion_Default___.RunDrawTurns(state, remaining, cards, dafny.Two))
+	}
+	got := ParallelTurns.RunBatch(dafny.SeqOf(inputs...), cards, dafny.Two)
+	if !dafny.AreEqual(got, dafny.SeqOf(expected...)) {
+		t.Errorf("parallel results differ from sequential draw simulation: %v", got)
+	}
+}
 
 func TestParseCount(t *testing.T) {
 	maximum := ^uint(0)
@@ -24,13 +180,13 @@ func TestParseCount(t *testing.T) {
 		{"+2", 2},
 		{strconv.FormatUint(uint64(maximum), 10), maximum},
 	} {
-		got, err := parseCount(test.value, "--mountain")
+		got, err := parseCount(test.value, "--lookahead")
 		if err != nil || got != test.count {
 			t.Errorf("parseCount(%q) = (%d, %v), want (%d, nil)", test.value, got, err, test.count)
 		}
 	}
 	for _, value := range []string{"-1", " 2", "++2", "1_000", strconv.FormatUint(uint64(maximum), 10) + "0"} {
-		if _, err := parseCount(value, "--mountain"); err == nil {
+		if _, err := parseCount(value, "--lookahead"); err == nil {
 			t.Errorf("parseCount(%q) accepted an invalid count", value)
 		}
 	}
@@ -61,6 +217,15 @@ func TestFormatPercentageBeyondNativeRange(t *testing.T) {
 	}
 }
 
+func writeDeck(t *testing.T, contents string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "deck.txt")
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestHelpFlags(t *testing.T) {
 	for _, flag := range []string{"--help", "-h"} {
 		t.Run(flag, func(t *testing.T) {
@@ -68,7 +233,7 @@ func TestHelpFlags(t *testing.T) {
 			if code := runCLI([]string{flag}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 				t.Fatalf("got exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
 			}
-			for _, option := range []string{"--mountain", "--lightning-bolt", "--mox-ruby", "--black-lotus", "--jackal-pup", "--lookahead", "Omitted card counts default to 0."} {
+			for _, option := range []string{"DECK.txt", "--lookahead", "--progress"} {
 				if !strings.Contains(stderr.String(), option) {
 					t.Errorf("help is missing %q in %q", option, &stderr)
 				}
@@ -79,7 +244,7 @@ func TestHelpFlags(t *testing.T) {
 
 func TestMatchReportsBothSeatingsAndAverage(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	args := []string{"match", "--a-mountain", "8", "--b-mountain", "8"}
+	args := []string{"match", writeDeck(t, "8 Mountain\n"), writeDeck(t, "8 Mountain\n")}
 	if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
@@ -95,7 +260,7 @@ Average: A 50.00%, B 50.00%
 
 func TestMatchProgressGoesToStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"match", "--progress", "--a-mountain", "8", "--b-mountain", "8"},
+	if code := runCLI([]string{"match", "--progress", writeDeck(t, "8 Mountain\n"), writeDeck(t, "8 Mountain\n")},
 		&stdout, &stderr); code != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
@@ -109,14 +274,40 @@ func TestMatchProgressGoesToStderr(t *testing.T) {
 	}
 }
 
+func TestGoldfishProgressGoesToStderr(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"--progress", writeDeck(t, "8 Mountain\n")}, &stdout, &stderr); code != 0 {
+		t.Fatalf("got exit %d, stderr %q", code, &stderr)
+	}
+	for _, needle := range []string{"Goldfish progress: turn 1, 0/1 states", "layer ETA unknown", "1/1 states, 100.00% of weighted deals", "layer ETA ~0s"} {
+		if !strings.Contains(stderr.String(), needle) {
+			t.Errorf("stderr lacks %q: %q", needle, &stderr)
+		}
+	}
+	if strings.Contains(stdout.String(), "ETA") || !strings.Contains(stdout.String(), "Exhausted: 100.00%") {
+		t.Errorf("unexpected stdout: %q", &stdout)
+	}
+}
+
+func TestGoldfishProgressCountsEveryDeal(t *testing.T) {
+	cards := testCatalog(t)
+	progress := &countedProgress{}
+	result := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(
+		testCounts(cards, 2, 2), dafny.One, dafny.IntOfInt(3), cards, dafny.Zero, progress,
+	)
+	if progress.total.Int() != 24 || progress.done.Cmp(result.Dtor_processed()) != 0 {
+		t.Errorf("progress = %s/%s, want %s/24", progress.done, progress.total, result.Dtor_processed())
+	}
+}
+
 func TestMatchLayerEta(t *testing.T) {
 	var stderr bytes.Buffer
 	now := time.Now()
-	update := matchProgressUpdate{
-		aStarts: true, turn: dafny.One, completed: dafny.One, states: dafny.IntOfInt(4),
+	update := progressUpdate{
+		seating: Progress.Companion_Seating_.Create_AOnPlay_(), turn: dafny.One, completed: dafny.One, states: dafny.IntOfInt(4),
 		deals: dafny.Two, totalDeals: dafny.IntOfInt(20), layerStarted: now.Add(-10 * time.Second),
 	}
-	printMatchProgress(&stderr, &update, now.Add(-10*time.Second), now)
+	printProgress(&stderr, &update, now.Add(-10*time.Second), now, "Match")
 	if !strings.Contains(stderr.String(), "layer ETA ~30s") {
 		t.Errorf("after one of four states: got %q, want layer ETA ~30s", &stderr)
 	}
@@ -128,17 +319,19 @@ func TestInvalidArguments(t *testing.T) {
 		args       []string
 		diagnostic string
 	}{
+		{[]string{"deck.txt", "--mountain", "1"}, "Unknown option"},
+		{[]string{"match", "deck.txt"}, "Expected 2 deck file(s)"},
+		{[]string{"--progress", "--progress"}, "was specified more than once"},
 		{[]string{"match", "--mountain", "1"}, "Unknown option '--mountain'."},
-		{[]string{"match", "--a-mountain", "1", "--a-mountain", "2"}, "was specified more than once"},
+		{[]string{"match", "--a-mountain", "1"}, "Unknown option"},
 		{[]string{"--lookahead"}, "requires a count"},
 		{[]string{"--lookahead", "-1"}, "must be a non-negative integer"},
 		{[]string{"--lookahead", "0", "--lookahead", "2"}, "was specified more than once"},
 		{[]string{"--unknown"}, "Unknown option '--unknown'."},
-		{[]string{"--mountain", "1", "--mountain", "2"}, "was specified more than once"},
-		{[]string{"--mountain"}, "requires a count"},
-		{[]string{"--mountain", "-1"}, "must be a non-negative integer"},
-		{[]string{"--mountain", maximum, "--mox-ruby", "1"}, "The deck size is too large."},
-		{[]string{"--mountain", "4294967294"}, "The deck size is too large."},
+		{[]string{}, "Expected 1 deck file(s)"},
+		{[]string{"a.txt", "b.txt"}, "Expected 1 deck file(s)"},
+		{[]string{writeDeck(t, maximum+" Mountain\n1 Mox Ruby\n")}, "The deck size is too large."},
+		{[]string{writeDeck(t, "4294967294 Mountain\n")}, "The deck size is too large."},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := runCLI(test.args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), test.diagnostic) {
@@ -147,15 +340,33 @@ func TestInvalidArguments(t *testing.T) {
 	}
 }
 
+func TestDeckFileErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deck.txt")
+	for _, test := range []struct{ contents, diagnostic string }{
+		{"Deck\n4 Forest\n", ":2: unsupported card"},
+		{"-1 Mountain\n", ":1: card count"},
+		{"4\n", ":1: expected a card count and name"},
+		{strconv.FormatUint(uint64(^uint(0)), 10) + " Mountain\n1 Mountain\n", ":2: The deck size is too large"},
+	} {
+		if err := os.WriteFile(path, []byte(test.contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readDeckFile(path, []string{"mountain"})
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(test.diagnostic)) {
+			t.Errorf("contents %q: error %v, want %q", test.contents, err, test.diagnostic)
+		}
+	}
+}
+
 func TestReportsWinsAndDefaults(t *testing.T) {
-	const want = `Deck: 10 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 7, --mox-ruby: 0, --black-lotus: 3, --jackal-pup: 0)
+	const want = `Deck: 10 cards across 2 card types (Lightning Bolt: 7, Black Lotus: 3)
 Opening draw: 7; opponent life: 20
-Complete deals processed: 720
+Complete deals processed: 7.20e+2
 Turn 4: 100.00%
 Exhausted: 0.00%
 `
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"--black-lotus", "3", "--lightning-bolt", "7"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := runCLI([]string{writeDeck(t, "3 Black Lotus\n7 Lightning Bolt\n")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {
@@ -164,13 +375,13 @@ Exhausted: 0.00%
 }
 
 func TestReportsEmptyDeck(t *testing.T) {
-	const want = `Deck: 0 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 0, --black-lotus: 0, --jackal-pup: 0)
+	const want = `Deck: 0 cards across 0 card types ()
 Opening draw: 0; opponent life: 20
-Complete deals processed: 1
+Complete deals processed: 1.00e+0
 Exhausted: 100.00%
 `
 	var stdout, stderr bytes.Buffer
-	if code := runCLI(nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := runCLI([]string{writeDeck(t, "")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {
@@ -191,14 +402,14 @@ func TestReportsNonzeroTurnThatRoundsToZero(t *testing.T) {
 
 // Three Moxes can fund an early attack. Across the 720 deals, the first possible lethal is turn four.
 func TestJackalPupCombat(t *testing.T) {
-	const want = `Deck: 10 cards across 5 registered card types (--mountain: 0, --lightning-bolt: 0, --mox-ruby: 3, --black-lotus: 0, --jackal-pup: 7)
+	const want = `Deck: 10 cards across 2 card types (Mox Ruby: 3, Jackal Pup: 7)
 Opening draw: 7; opponent life: 20
-Complete deals processed: 720
+Complete deals processed: 7.20e+2
 Turn 4: 87.50%
 Exhausted: 12.50%
 `
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"--mox-ruby", "3", "--jackal-pup", "7"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := runCLI([]string{writeDeck(t, "3 Mox Ruby\n7 Jackal Pup\n")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {
@@ -218,7 +429,7 @@ func TestLookaheadHorizon(t *testing.T) {
 		{[]string{"--lookahead", "0"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
-		args := append([]string{"--black-lotus", "2", "--jackal-pup", "7"}, tc.option...)
+		args := append([]string{writeDeck(t, "2 Black Lotus\n7 Jackal Pup\n")}, tc.option...)
 		if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 			t.Fatalf("args %v: got exit %d, stderr %q", args, code, &stderr)
 		}
@@ -230,24 +441,22 @@ func TestLookaheadHorizon(t *testing.T) {
 	}
 }
 
-// A ready Mountain can pay for either spell. Casting the Pup first lets it attack before Bolt.
+// Lookahead can choose immediate lethal damage ahead of the default creature play.
 func TestLookaheadReordersSpells(t *testing.T) {
-	cards := CardCatalog.Companion_Default___.BuiltInCardCatalog()
+	cards := testCatalog(t)
 	state := TurnEngine.Companion_GameState_.Create_GameState_(
-		dafny.SeqOf(dafny.Zero, dafny.One, dafny.Zero, dafny.Zero, dafny.One),
-		dafny.SeqOf(dafny.One, dafny.Zero, dafny.Zero, dafny.Zero, dafny.Zero),
-		dafny.Zero, dafny.IntOfInt(4), dafny.Zero, dafny.Zero,
-		TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(),
+		testCounts(cards, 0, 1, 0, 0, 1),
+		testCounts(cards, 1),
+		redMana(dafny.Zero), dafny.IntOfInt(3), dafny.Zero, dafny.Zero,
+		TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf(),
 	)
 	planned := Lookahead.Companion_Default___.RunPlannedTurn(state, cards, dafny.One)
-	next := TurnEngine.Companion_Default___.RunTurn(planned, cards)
-	if next.Dtor_life().Sign() != 0 {
-		t.Errorf("lookahead should win on turn two, got life %s", next.Dtor_life())
+	if planned.Dtor_life().Sign() != 0 {
+		t.Errorf("lookahead should win immediately, got life %s", planned.Dtor_life())
 	}
 
 	defaultTurn := TurnEngine.Companion_Default___.RunTurn(state, cards)
-	defaultNext := TurnEngine.Companion_Default___.RunTurn(defaultTurn, cards)
-	if defaultNext.Dtor_life().Sign() == 0 {
-		t.Error("default spell order should miss the turn-two kill")
+	if defaultTurn.Dtor_life().Int() != 3 || defaultTurn.Dtor_permanents().Select(4).(dafny.Int).Int() != 1 {
+		t.Error("default spell order should cast the creature first")
 	}
 }

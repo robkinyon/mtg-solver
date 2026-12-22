@@ -1,6 +1,7 @@
 package DrawFrontier
 
 import (
+	"Mana"
 	"NativeMap"
 	"TurnEngine"
 	"dafny"
@@ -10,8 +11,8 @@ import (
 func TestEqualDrawStatesShareAHash(t *testing.T) {
 	makeKey := func(counts dafny.Sequence, mana dafny.Int) DrawState {
 		state := TurnEngine.Companion_GameState_.Create_GameState_(
-			counts, counts, mana, dafny.IntOf(20), dafny.Two, dafny.One,
-			TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(),
+			counts, counts, Mana.Companion_Default___.ManaOf(Mana.Companion_Color_.Create_Red_(), mana), dafny.IntOf(20), dafny.Two, dafny.One,
+			TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf(),
 		)
 		return Companion_DrawState_.Create_DrawState_(state, counts)
 	}

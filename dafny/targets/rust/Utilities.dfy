@@ -33,14 +33,4 @@ module TargetUtilities refines UtilityContracts {
 
   function Max ... { if a >= b then a else b }
 
-  function FoldLeft ... { FoldFrom(step, init, values, 0) }
-
-  // Use a tail-recursive index walk to accumulate without allocating sequence slices.
-  function FoldFrom<A, T>(step: (A, T) -> A, init: A, values: seq<T>, index: nat): A
-    requires index <= |values|
-    decreases |values| - index
-  {
-    if index == |values| then init
-    else FoldFrom(step, step(init, values[index]), values, index + 1)
-  }
 }

@@ -157,17 +157,39 @@ module VerificationExamples {
 module CardVerificationExamples {
   import opened CardCatalog
   import opened TurnEngine
+  import opened Mana
   import Decks
+
+  // Colored symbols cannot be paid with other colors, while generic costs can.
+  method {:isolate_assertions} ColoredPaymentProof()
+  {
+    var pool := ManaPool(0, 0, 1, 0, 1, 0);
+    var mixed := ManaCost(1, ManaPool(0, 0, 0, 0, 1, 0));
+    assert CanPay(pool, mixed);
+    assert !CanPay(pool, ManaCost(0, ManaOf(Green, 2)));
+    assert TotalMana(PayMana(pool, mixed)) == 0;
+  }
+
+  // A fixed-color sacrifice supplies its declared mana, independent of the requested color.
+  method FixedManaSacrificeProof()
+  {
+    var pet: DefinedCard := new DefinedCard(CardDefinition("Test Pet", Creature,
+      ManaCost(0, ManaOf(Black, 1)), [], 0, SacrificeForFixedMana(ManaOf(Black, 1)),
+      1, 1, 0, false, false), 0);
+    var state := GameState([0], [1], EmptyMana, 20, 1, 0, SpellPhase);
+    var activated := pet.activate(state, Green);
+    assert activated.permanents == [0] && activated.mana == ManaOf(Black, 1);
+  }
 
   // Check that the generic resolver preserves the turn and phase and cannot increase hand size or
   // opponent life.
-  method CatalogResolverContractProof()
+  method CatalogResolverContractProof(cards: seq<CardBehavior>)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
   {
-    var cards := BuiltInCardCatalog();
     var initial := GameState(
       Decks.ZeroCounts(|cards|),
       Decks.ZeroCounts(|cards|),
-      0,
+      EmptyMana,
       20,
       0,
       0,
@@ -181,67 +203,60 @@ module CardVerificationExamples {
     assert resolved.life <= initial.life;
   }
 
-  // Check immediate mana from playing a Mox and recurring mana on the following turn.
-  method MoxRubyBehaviorProof()
+  // Check that a mana permanent untaps on the next turn.
+  method {:isolate_assertions} TapManaProof()
   {
-    var mox: MoxRuby := new MoxRuby();
-    var state := GameState([0, 0, 1], [0, 0, 0], 0, 20, 1, 0, SpellPhase);
-
-    assert mox.cardType() == Artifact;
-    assert mox.castingCost() == 0;
-    assert mox.canBePlayed(state) && mox.shouldBePlayed(state);
-    var played := mox.play(state);
-    assert played.mana == 1;
-    assert SumCounts(played.permanents) == 1;
-
-    var mountain: CardBehavior := new Mountain();
-    var bolt: CardBehavior := new LightningBolt();
-    var moxCard: CardBehavior := mox;
-    var cards: seq<CardBehavior> := [mountain, bolt, moxCard];
-    assert played.permanents == [0, 0, 1];
-    assert RecurringMana(played, cards, 2) == 1;
-    assert RecurringMana(played, cards, 1) == 1;
-    assert RecurringMana(played, cards, 0) == 1;
-    var nextTurn := BeginTurn(played, cards);
-    assert nextTurn.mana == RecurringMana(played, cards, 0);
-    assert nextTurn.permanents == played.permanents;
-    assert SumCounts(nextTurn.permanents) == 1;
-    assert nextTurn.mana == 1;
+    var source: DefinedCard := new DefinedCard(CardDefinition("Test Mana", Artifact,
+      EmptyCost, [Red], 0, NoActivation, 0, 0, 0, false, false), 0);
+    var cards: seq<CardBehavior> := [source];
+    var state := GameState([0], [1], EmptyMana, 20, 1, 0, SpellPhase);
+    assert ReadySources(state, cards, 0) == [TapSource(0, [Red], 1)];
+    var refreshed := StartTurn(state, cards);
+    assert refreshed.mana == EmptyMana && refreshed.sources == [TapSource(0, [Red], 1)] && refreshed.permanents == [1];
   }
 
-  // Check that two Pups deal no casting damage and attack on each subsequent turn.
-  method {:isolate_assertions} JackalPupCombatProof()
+  // A dual land pays one colored symbol, preserving the total available mana.
+  method {:isolate_assertions} DualLandPaymentProof()
   {
-    var pup: JackalPup := new JackalPup();
-    var cards: seq<CardBehavior> := [pup];
-    var state := GameState([0, 0, 0, 0, 2], [0, 0, 0, 0, 0], 2, 7, 1, 0, SpellPhase);
+    var sources := [TapSource(0, [Red, Green], 1)];
+    var cost := ManaCost(0, ManaOf(Green, 1));
+    var payment := FundCost(EmptyMana, sources, cost);
+    assert payment.ok;
+    assert SourceCount(payment.sources) == 0;
+    assert TotalMana(PayMana(payment.pool, cost)) == 0;
+  }
 
-    assert pup.cardType() == Creature;
-    assert pup.castingCost() == 1 && pup.power() == 2 && pup.toughness() == 1;
-    var first := pup.play(state);
-    var played := pup.play(first);
-    assert played.life == 7 && played.mana == 0;
-    assert played.hand == [0, 0, 0, 0, 0];
-    Decks.AllZeroSum(played.hand, 0);
-    assert CombatDamage(played, cards, 0) == 4;
-
-    var secondTurn := BeginTurn(played, cards);
-    assert secondTurn.turn == 2 && secondTurn.life == 3;
-    assert SumCounts(secondTurn.hand) <= SumCounts(played.hand);
-    assert CombatDamage(secondTurn, cards, 0) == 4;
-    var thirdTurn := BeginTurn(secondTurn, cards);
+  // Check the repeated damage of two ready two-power creatures.
+  method {:isolate_assertions} CreatureCombatProof()
+  {
+    var creature: DefinedCard := new DefinedCard(CardDefinition("Test Creature", Creature,
+      ManaCost(0, ManaOf(Red, 1)), [], 0, NoActivation, 2, 1, 0, false, true), 0);
+    var cards: seq<CardBehavior> := [creature];
+    var played := GameState([0], [2], EmptyMana, 7, 1, 0, SpellPhase);
+    assert seq(|cards|, i requires 0 <= i < |cards| => CountAt(played.permanents, cards[i].cardIndex())) == [2];
+    assert creature.tapColors() == [];
+    assert AttackReady(played, cards) == [2];
+    assert CombatParticipants([2], cards, true) == [2];
+    assert BattleCryBonus([2], cards, 0) == 0;
+    assert SumAttackDamage([2], cards, 0, 0) == 4;
+    assert CombatDamage(played, cards) == 4;
+    var secondTurn := FinishLandPhase(played, played.(turn := 2, phase := LandPhase), cards);
+    assert secondTurn.turn == 2 && secondTurn.life == 3 && secondTurn.permanents == [2];
+    assert AttackReady(secondTurn, cards) == [2];
+    assert CombatDamage(secondTurn, cards) == 4;
+    var thirdTurn := FinishLandPhase(secondTurn, secondTurn.(turn := 3, phase := LandPhase), cards);
     assert thirdTurn.turn == 3 && thirdTurn.life == 0;
   }
 
   // Check the spell resolver’s turn, phase, life, and vector width guarantees with the built-in
   // catalog.
-  method CurrentPhaseResolverContractProof()
+  method CurrentPhaseResolverContractProof(cards: seq<CardBehavior>)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
   {
-    var cards := BuiltInCardCatalog();
     var state := GameState(
       Decks.ZeroCounts(|cards|),
       Decks.ZeroCounts(|cards|),
-      0,
+      EmptyMana,
       20,
       1,
       0,

@@ -6,55 +6,128 @@ module MatchCombat {
   import Utilities = TargetUtilities
 
   datatype CombatResult = CombatResult(attacking: seq<nat>, defending: seq<nat>,
-    tapped: seq<nat>, damage: nat)
+    tapped: seq<nat>, damage: nat, attackingControllerDamage: nat, defendingControllerDamage: nat,
+    attackingModifiers: seq<CreatureModifier>, defendingModifiers: seq<CreatureModifier>)
 
-  // Pair ready attackers with untapped defenders in catalog order, one blocker per attacker.
-  // Identical copies fight in groups. Combat damage is simultaneous and only unblocked power
-  // reaches the defending player.
-  method {:isolate_assertions} Fight(ready: seq<nat>, attacking: seq<nat>, defending: seq<nat>,
+  // Split one boosted copy from identical creatures for combat damage accounting.
+  function SplitCounts(counts: seq<nat>, boost: CombatBoost, stride: nat): (groups: seq<nat>)
+    requires stride == 1 || stride == 2
+    ensures |groups| == stride * |counts|
+  {
+    if stride == 1 then counts else
+      seq(2 * |counts|, i requires 0 <= i < 2 * |counts| =>
+        var extra := if boost.amount > 0 && i/2 == boost.target && counts[i/2] > 0 then 1 else 0;
+        if i % 2 == 0 then counts[i/2] - extra else extra)
+  }
+
+  function CollapseCounts(groups: seq<nat>, width: nat, stride: nat): (counts: seq<nat>)
+    requires stride == 1 || stride == 2
+    requires |groups| == stride * width
+    ensures |counts| == width
+  { if stride == 1 then groups else seq(width, i requires 0 <= i < width => groups[2*i] + groups[2*i+1]) }
+
+  // The ordinary combat entry point uses the same grouped rules without boosts.
+  method Fight(ready: seq<nat>, attacking: seq<nat>, defending: seq<nat>,
       tappedDefenders: seq<nat>, cards: seq<CardBehavior>) returns (result: CombatResult)
     requires |ready| == |attacking| == |defending| == |tappedDefenders| == |cards|
     ensures |result.attacking| == |result.defending| == |result.tapped| == |cards|
   {
-    var available: seq<nat> := seq(|cards|, i requires 0 <= i < |cards| =>
-      if defending[i] >= tappedDefenders[i] then defending[i] - tappedDefenders[i] else 0);
-    var survivors: seq<nat> := attacking;
-    var blockers: seq<nat> := defending;
-    var tapped: seq<nat> := Decks.ZeroCounts(|cards|);
-    var damage: nat := 0;
-    for i: nat := 0 to |cards|
-      invariant |survivors| == |blockers| == |available| == |tapped| == |cards|
-      invariant forall j | 0 <= j < |cards| :: available[j] <= blockers[j]
-      invariant forall j | i <= j < |cards| :: survivors[j] == attacking[j]
-    {
-      var attacker := cards[i];
-      var attackers := Utilities.Min(ready[i], attacking[i]) as nat;
-      if attackers > 0 && attacker.toughness() > 0 && attacker.power() > 0 {
-        var unblocked: nat := attackers;
-        var killed: nat := 0;
-        for j: nat := 0 to |cards|
-          invariant |blockers| == |available| == |cards|
-          invariant forall k | 0 <= k < |cards| :: available[k] <= blockers[k]
-          invariant killed + unblocked <= attackers
-        {
-          var blocker := cards[j];
-          if unblocked > 0 && available[j] > 0 && blocker.toughness() > 0 {
-            var paired: nat := Utilities.Min(unblocked, available[j]) as nat;
-            unblocked := unblocked - paired;
-            available := available[j := available[j] - paired];
-            if attacker.power() >= blocker.toughness() {
-              blockers := blockers[j := blockers[j] - paired];
-            }
-            if blocker.power() >= attacker.toughness() {
-              killed := killed + paired;
-            }
-          }
-        }
-        damage := damage + unblocked * attacker.power();
-        survivors := survivors[i := attacking[i] - killed];
-        tapped := tapped[i := attackers - killed];
+    result := FightBoosted(ready, attacking, defending, tappedDefenders, cards,
+      NoBoost, NoBoost);
+  }
+
+  // Intermediate result of pairing one attacking group with defenders.
+  datatype BlockResolution = BlockResolution(blockers: seq<nat>, available: seq<nat>,
+    killed: nat, unblocked: nat, attackingDamage: nat, defendingDamage: nat)
+
+  function PairBlockers(cards: seq<CardBehavior>, stride: nat, attacker: CardBehavior, power: nat,
+      attackerBoost: nat, defenseBoost: CombatBoost, j: nat, current: BlockResolution): (result: BlockResolution)
+    requires stride == 1 || stride == 2
+    requires |current.blockers| == |current.available| == stride*|cards| && j <= |current.blockers|
+    requires forall k | 0 <= k < |current.available| :: current.available[k] <= current.blockers[k]
+    ensures |result.blockers| == |result.available| == |current.blockers|
+    ensures forall k | 0 <= k < |result.available| :: result.available[k] <= result.blockers[k]
+    ensures result.killed+result.unblocked <= current.killed+current.unblocked
+    decreases |current.blockers|-j
+  {
+    if j == |current.blockers| then current else
+    var blocker := cards[j/stride];
+    var boost := if stride == 2 && j%2 == 1 then defenseBoost.amount else 0;
+    var blockerPower := blocker.power()+boost;
+    var paired := Utilities.Min(current.unblocked,current.available[j]) as nat;
+    var next := if paired == 0 then current else current.(
+      unblocked := current.unblocked-paired,
+      available := current.available[j := current.available[j]-paired],
+      attackingDamage := current.attackingDamage+paired*attacker.damageToController(blockerPower),
+      defendingDamage := current.defendingDamage+paired*blocker.damageToController(power),
+      blockers := if power >= blocker.toughness()+boost then current.blockers[j := current.blockers[j]-paired] else current.blockers,
+      killed := if blockerPower >= attacker.toughness()+attackerBoost then current.killed+paired else current.killed);
+    PairBlockers(cards,stride,attacker,power,attackerBoost,defenseBoost,j+1,next)
+  }
+
+  datatype CombatGroups = CombatGroups(survivors: seq<nat>, blockers: seq<nat>, available: seq<nat>, tapped: seq<nat>,
+    damage: nat, attackingDamage: nat, defendingDamage: nat, modifiers: seq<CreatureModifier>)
+
+  // Pair each declared attacking group in catalog order and retain surviving modifiers.
+  function {:isolate_assertions} FightGroups(cards: seq<CardBehavior>, stride: nat, attacking: seq<nat>,
+      declared: seq<nat>, bonus: nat, attackBoost: CombatBoost, defenseBoost: CombatBoost,
+      i: nat, current: CombatGroups): (result: CombatGroups)
+    requires stride == 1 || stride == 2
+    requires |attacking| == |declared| == |current.survivors| == |current.blockers| == |current.available| == |current.tapped| == stride*|cards|
+    requires i <= |attacking|
+    requires forall j | 0 <= j < |declared| :: declared[j] <= attacking[j] && current.available[j] <= current.blockers[j]
+    ensures |result.survivors| == |result.blockers| == |result.tapped| == |attacking|
+    decreases |attacking|-i
+  {
+    if i == |attacking| then current else
+    if declared[i] == 0 then FightGroups(cards,stride,attacking,declared,bonus,attackBoost,defenseBoost,i+1,current) else
+    var attacker := cards[i/stride];
+    var boost := if stride == 2 && i%2 == 1 then attackBoost.amount else 0;
+    var power := AttackPower(attacker,bonus)+boost;
+    var blocks := PairBlockers(cards,stride,attacker,power,boost,defenseBoost,0,
+      BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage));
+    var powerBonus := Utilities.Max(0,power-attacker.power()) as nat;
+    var next := CombatGroups(current.survivors[i := attacking[i]-blocks.killed],blocks.blockers,blocks.available,
+      current.tapped[i := declared[i]-blocks.killed], current.damage+blocks.unblocked*power,
+      blocks.attackingDamage,blocks.defendingDamage,
+      if declared[i]>blocks.killed && (powerBonus>0 || boost>0) then
+        current.modifiers+[CreatureModifier(i/stride,powerBonus,boost,declared[i]-blocks.killed,true)] else current.modifiers);
+    FightGroups(cards,stride,attacking,declared,bonus,attackBoost,defenseBoost,i+1,next)
+  }
+
+  // Pair ready attackers with untapped defenders in catalog order, one blocker per attacker.
+  // Identical copies fight in groups; retain controller damage and temporary modifications.
+  opaque function {:isolate_assertions} FightBoosted(ready: seq<nat>, attacking: seq<nat>, defending: seq<nat>,
+      tappedDefenders: seq<nat>, cards: seq<CardBehavior>, attackBoost: CombatBoost, defenseBoost: CombatBoost): (result: CombatResult)
+    requires |ready| == |attacking| == |defending| == |tappedDefenders| == |cards|
+    ensures |result.attacking| == |result.defending| == |result.tapped| == |cards|
+  {
+    var readyAttackers := seq(|cards|, i requires 0 <= i < |cards| => Utilities.Min(ready[i],attacking[i]) as nat);
+    var declared := CombatParticipants(readyAttackers,cards,true);
+    var bonus := BattleCryBonus(declared,cards,0);
+    var untappedDefenders := seq(|cards|, i requires 0 <= i < |cards| => if defending[i]>=tappedDefenders[i] then defending[i]-tappedDefenders[i] else 0);
+    var eligible := if StrategyOf(cards).block then CombatParticipants(untappedDefenders,cards,SumCounts(declared)>=2) else Decks.ZeroCounts(|cards|);
+    var stride: nat := if attackBoost.amount == 0 && defenseBoost.amount == 0 then 1 else 2;
+    var width := stride*|cards|;
+    var attackingGroups := SplitCounts(attacking,attackBoost,stride);
+    var defendingGroups := SplitCounts(defending,defenseBoost,stride);
+    var declaredGroups := SplitCounts(declared,attackBoost,stride);
+    var available := SplitCounts(eligible,defenseBoost,stride);
+    assert forall j | 0 <= j < width :: available[j] <= defendingGroups[j] by {
+      forall j | 0 <= j < width ensures available[j] <= defendingGroups[j] {
+        assert eligible[j/stride] <= untappedDefenders[j/stride] <= defending[j/stride];
       }
     }
-    result := CombatResult(survivors, blockers, tapped, damage);
+    assert forall j | 0 <= j < width :: declaredGroups[j] <= attackingGroups[j] by {
+      forall j | 0 <= j < width ensures declaredGroups[j] <= attackingGroups[j] {
+        assert declared[j/stride] <= readyAttackers[j/stride] <= attacking[j/stride];
+      }
+    }
+    var groups := FightGroups(cards,stride,attackingGroups,declaredGroups,bonus,attackBoost,defenseBoost,0,
+      CombatGroups(attackingGroups,defendingGroups,available,Decks.ZeroCounts(width),0,0,0,[]));
+    var defenseModifiers := if stride == 2 && defenseBoost.amount>0 && defenseBoost.target<|cards| && groups.blockers[2*defenseBoost.target+1]>0
+      then [CreatureModifier(defenseBoost.target,defenseBoost.amount,defenseBoost.amount,1,false)] else [];
+    CombatResult(CollapseCounts(groups.survivors,|cards|,stride),CollapseCounts(groups.blockers,|cards|,stride),
+      CollapseCounts(groups.tapped,|cards|,stride),groups.damage,groups.attackingDamage,groups.defendingDamage,groups.modifiers,defenseModifiers)
   }
 }

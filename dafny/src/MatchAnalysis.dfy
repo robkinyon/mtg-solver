@@ -9,32 +9,26 @@ module MatchAnalysis {
   import opened Lookahead
   import TurnEngine
   import opened MatchFrontier
-  import opened SimpleMatch
   import DrawFrontier
-  import NativeMap
+  import opened Progress
+  import opened MatchReference
+  import WeightedMapProofs
 
   datatype MatchWins = MatchWins(a: nat, b: nat)
 
   datatype Matchup = Matchup(aStarts: MatchWins, bStarts: MatchWins)
 
-  // All entries count the full suffix weight of the state they represent.
-  // Each analysis owns its table so the catalog and lookahead stay fixed for every entry.
-  opaque ghost predicate MemoIsNormalized(memo: NativeMap.MutableMap<MatchState, MatchWins>)
-    reads memo
-  {
-    forall state | state in memo.entries ::
-      memo.entries[state].a + memo.entries[state].b == CompletionMass(state)
-  }
+  ghost function WinnerCount(wins: MatchWins,winner: Side): nat
+  { if winner==A then wins.a else wins.b }
 
-  // Store a completed state's counts without changing the other entries.
-  method Remember(memo: NativeMap.MutableMap<MatchState, MatchWins>, state: MatchState, wins: MatchWins)
-    requires MemoIsNormalized(memo)
-    requires wins.a + wins.b == CompletionMass(state)
-    modifies memo
-    ensures MemoIsNormalized(memo)
+  ghost function ReferenceWin(a: Deck,b: Deck,requestedOpening: nat,life: nat,first: Side,
+      cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side): nat
+    requires |a.counts|==|b.counts|==|cards|
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
   {
-    reveal MemoIsNormalized();
-    memo.Put(state, wins);
+    var ao := ReferencePlayers(a,requestedOpening,life);
+    var bo := ReferencePlayers(b,requestedOpening,life);
+    OpeningPairs(ao,bo,first,cards,lookahead,winner,|ao|)
   }
 
   // Total physical deals for both opening hands and both ordered libraries.
@@ -46,13 +40,6 @@ module MatchAnalysis {
       (Factorial(DeckSize(a) - drawA) * Factorial(DeckSize(b) - drawB))
   }
 
-  // Observe weighted deals as they are accounted for without changing solver state.
-  trait MatchProgress {
-    method Start(totalDeals: nat)
-    method Credit(deals: nat)
-    method Report(aStarts: bool, turn: nat, completed: nat, total: nat)
-  }
-
   // Evaluate both starting-player assignments over the same weighted opening compositions.
   method AnalyzeDeckMatch(a: Deck, b: Deck, requestedOpening: nat, life: nat,
       cards: seq<TurnEngine.CardBehavior>, lookahead: nat := DefaultHorizon) returns (result: Matchup)
@@ -60,39 +47,36 @@ module MatchAnalysis {
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     ensures result.aStarts.a + result.aStarts.b == DeckMatchMass(a, b, requestedOpening)
     ensures result.bStarts.a + result.bStarts.b == DeckMatchMass(a, b, requestedOpening)
+    ensures forall winner: Side :: (WinnerCount(result.aStarts,winner)==ReferenceWin(a,b,requestedOpening,life,A,cards,lookahead,winner) &&
+      WinnerCount(result.bStarts,winner)==ReferenceWin(a,b,requestedOpening,life,B,cards,lookahead,winner))
   {
     result := AnalyzeDeckMatchWithProgress(a, b, requestedOpening, life, cards, lookahead, null);
   }
 
-  // Evaluate the weighted deals using the depth-first reference counter.
-  method {:isolate_assertions} AnalyzeDeckMatchReference(a: Deck, b: Deck, requestedOpening: nat,
-      life: nat, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
-      returns (result: Matchup)
+  // Evaluate unmerged depth-first winner counts using the independent recurrence.
+  method AnalyzeDeckMatchReference(a: Deck,b: Deck,requestedOpening: nat,life: nat,
+      cards: seq<TurnEngine.CardBehavior>,lookahead: nat) returns (result: Matchup)
     requires |a.counts| == |cards| == |b.counts|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    ensures result.aStarts.a + result.aStarts.b == DeckMatchMass(a, b, requestedOpening)
-    ensures result.bStarts.a + result.bStarts.b == DeckMatchMass(a, b, requestedOpening)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+    ensures forall winner: Side :: (WinnerCount(result.aStarts,winner)==ReferenceWin(a,b,requestedOpening,life,A,cards,lookahead,winner) &&
+      WinnerCount(result.bStarts,winner)==ReferenceWin(a,b,requestedOpening,life,B,cards,lookahead,winner))
   {
-    var aOpeners := OpeningPlayers(a, requestedOpening, life);
-    var bOpeners := OpeningPlayers(b, requestedOpening, life);
-    var aRemaining := DeckSize(a) - OpeningDraw(a, requestedOpening);
-    var bRemaining := DeckSize(b) - OpeningDraw(b, requestedOpening);
-    var factorials := BuildFactorialTable(aRemaining + bRemaining);
-    var memo := new NativeMap.MutableMap<MatchState, MatchWins>();
-    reveal MemoIsNormalized();
-    var aStarts := CountOpeningPairs(aOpeners, bOpeners, A, cards, aRemaining, bRemaining, factorials, lookahead, memo);
-    var bStarts := CountOpeningPairs(aOpeners, bOpeners, B, cards, aRemaining, bRemaining, factorials, lookahead, memo);
-    result := Matchup(aStarts, bStarts);
+    var ao := OpeningPlayers(a,requestedOpening,life);
+    var bo := OpeningPlayers(b,requestedOpening,life);
+    result := Matchup(MatchWins(OpeningPairs(ao,bo,A,cards,lookahead,A,|ao|),OpeningPairs(ao,bo,A,cards,lookahead,B,|ao|)),
+      MatchWins(OpeningPairs(ao,bo,B,cards,lookahead,A,|ao|),OpeningPairs(ao,bo,B,cards,lookahead,B,|ao|)));
   }
 
   // Count both seatings by merging weighted prefixes at every turn.
   method {:isolate_assertions} AnalyzeDeckMatchWithProgress(a: Deck, b: Deck, requestedOpening: nat,
-      life: nat, cards: seq<TurnEngine.CardBehavior>, lookahead: nat, progress: MatchProgress?)
+      life: nat, cards: seq<TurnEngine.CardBehavior>, lookahead: nat, progress: AnalysisProgress?)
       returns (result: Matchup)
     requires |a.counts| == |cards| == |b.counts|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     ensures result.aStarts.a + result.aStarts.b == DeckMatchMass(a, b, requestedOpening)
     ensures result.bStarts.a + result.bStarts.b == DeckMatchMass(a, b, requestedOpening)
+    ensures forall winner: Side :: (WinnerCount(result.aStarts,winner)==ReferenceWin(a,b,requestedOpening,life,A,cards,lookahead,winner) &&
+      WinnerCount(result.bStarts,winner)==ReferenceWin(a,b,requestedOpening,life,B,cards,lookahead,winner))
   {
     var aOpeners := OpeningPlayers(a, requestedOpening, life);
     var bOpeners := OpeningPlayers(b, requestedOpening, life);
@@ -131,7 +115,7 @@ module MatchAnalysis {
   ghost predicate Follows(current: Layer, next: Layer)
     reads current, next
   {
-    next.active == Opponent(current.active) && !next.skipDraw && next.width == current.width && next.rules == current.rules &&
+    next.active == Opponent(current.active) && !next.skipDraw && next.width == current.width &&
     next.aRemaining == (if current.active == A && !current.skipDraw && current.aRemaining > 0 then current.aRemaining - 1 else current.aRemaining) &&
     next.bRemaining == (if current.active == B && !current.skipDraw && current.bRemaining > 0 then current.bRemaining - 1 else current.bRemaining)
   }
@@ -140,17 +124,22 @@ module MatchAnalysis {
   method {:isolate_assertions} ExpandBranch(key: MatchState, weight: nat, draw: nat,
       current: Layer, next: Layer, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
       returns (wins: MatchWins)
-    requires current.ValidKey(key) && current.rules.GeneralRules? && Follows(current, next) && next.Complete()
+    requires current.ValidKey(key) && Follows(current, next) && next.Valid()
     requires current.table != next.table
     requires current.width == |cards| && forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires key.skipDraw || DeckSize(Seat(key, key.active).library) == 0 ||
       (draw < |cards| && Seat(key, key.active).library.counts[draw] > 0)
-    modifies next, next.table
-    ensures next.Complete()
+    modifies next.table
+    ensures next.Valid()
     ensures wins.a + wins.b + next.Total() == old(next.Total()) + weight
-    ensures !key.skipDraw && DeckSize(Seat(key, key.active).library) == 0 ==> next.keys == old(next.keys)
+    ensures forall winner: Side :: (WinnerCount(wins,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)==
+      old(next.OutcomeValue(cards,lookahead,winner))+weight*MatchBranchCount(key,cards,lookahead,winner,draw))
+    ensures !key.skipDraw && DeckSize(Seat(key, key.active).library) == 0 ==> next.table.entries == old(next.table.entries)
   {
     var step := TakeMatchTurn(key, cards, draw, lookahead);
+    LayerMassDefinition(next);
+    assert BranchMass(key)==LayerMass(next);
+    assert next.untapped==ZeroCounts(next.width) by { reveal next.Valid(); }
     if step.Won? {
       wins := WinnerWeight(step.winner, weight);
     } else {
@@ -158,95 +147,81 @@ module MatchAnalysis {
       next.Add(step.state, weight);
       wins := MatchWins(0, 0);
     }
+    forall winner: Side
+      ensures WinnerCount(wins,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)==
+        old(next.OutcomeValue(cards,lookahead,winner))+weight*MatchBranchCount(key,cards,lookahead,winner,draw)
+    {
+      BranchDefinition(key,cards,lookahead,winner,draw);
+      if step.Continues? {
+        var measure := MatchMeasure(next.active,next.skipDraw,next.width,cards,lookahead,winner);
+        RestoreCanonical(step.state);
+        assert measure(MatchKeyOf(step.state))==MatchSuffixCount(step.state,cards,lookahead,winner);
+        if weight>0 { WeightedMapProofs.Add(old(next.table.entries),MatchKeyOf(step.state),weight,measure); }
+      }
+    }
   }
 
   // Distribute a state's weight over the possible draws.
-  method {:isolate_assertions} ExpandGeneralState(key: MatchState, weight: nat,
+  method {:isolate_assertions} ExpandState(compact: MatchKey, weight: nat,
       current: Layer, next: Layer, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
       returns (wins: MatchWins)
-    requires current.ValidKey(key) && current.rules.GeneralRules? && Follows(current, next) && next.Complete()
+    requires current.Valid() && current.ValidCompactKey(compact) && Follows(current, next) && next.Valid()
     requires current.table != next.table
     requires current.width == |cards| && forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    modifies next, next.table
-    ensures next.Complete()
+    modifies next.table
+    ensures next.Valid()
     ensures wins.a + wins.b + next.Total() == old(next.Total()) + weight * Choices(current)
-    ensures !key.skipDraw && DeckSize(Seat(key, key.active).library) == 0 ==> next.keys == old(next.keys)
+    ensures forall winner: Side :: (WinnerCount(wins,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)==
+      old(next.OutcomeValue(cards,lookahead,winner))+weight*MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner)(compact))
+    ensures !current.skipDraw && (if current.active == A then current.aRemaining else current.bRemaining) == 0 ==> next.table.entries == old(next.table.entries)
   {
+    reveal current.ValidCompactKey();
+    var key := RestoreMatchKey(compact, current.active, current.skipDraw, current.untapped);
+    assert current.untapped==ZeroCounts(current.width) by { reveal current.Valid(); }
+    forall winner: Side
+      ensures MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner)(compact)==MatchSuffixCount(key,cards,lookahead,winner)
+    { SuffixDefinition(key,cards,lookahead,winner); }
     var library := Seat(key, key.active).library;
     var n := if current.active == A then current.aRemaining else current.bRemaining;
     assert n == DeckSize(library);
     if current.skipDraw || n == 0 {
       wins := ExpandBranch(key, weight, 0, current, next, cards, lookahead);
+      forall winner: Side ensures MatchSuffixCount(key,cards,lookahead,winner)==MatchBranchCount(key,cards,lookahead,winner,0)
+      { SuffixDefinition(key,cards,lookahead,winner); }
       return;
     }
     ghost var before := next.Total();
+    forall winner: Side ensures MatchSuffixCount(key,cards,lookahead,winner)==MatchSuffixBranches(key,cards,lookahead,winner,0)
+    { SuffixDefinition(key,cards,lookahead,winner); }
     wins := MatchWins(0, 0);
     for i: nat := 0 to |cards|
-      invariant next.Complete()
+      invariant next.Valid()
       invariant wins.a + wins.b + next.Total() == before + weight * SumPrefix(library.counts, i)
+      invariant forall winner: Side :: (WinnerCount(wins,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)+weight*MatchSuffixBranches(key,cards,lookahead,winner,i)==
+        old(next.OutcomeValue(cards,lookahead,winner))+weight*MatchSuffixCount(key,cards,lookahead,winner))
     {
       var copies := library.counts[i];
+      ghost var prior := wins;
+      forall winner: Side
+        ensures MatchSuffixBranches(key,cards,lookahead,winner,i)==(if copies==0 then 0 else copies*MatchBranchCount(key,cards,lookahead,winner,i))+MatchSuffixBranches(key,cards,lookahead,winner,i+1)
+      { BranchesDefinition(key,cards,lookahead,winner,i); }
       if copies > 0 {
         var branch := ExpandBranch(key, weight * copies, i, current, next, cards, lookahead);
         wins := AddWins(wins, branch, 1);
+        forall winner: Side
+          ensures WinnerCount(wins,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)+weight*MatchSuffixBranches(key,cards,lookahead,winner,i+1)==
+            old(next.OutcomeValue(cards,lookahead,winner))+weight*MatchSuffixCount(key,cards,lookahead,winner)
+        {
+          DrawFrontier.WeightedSum(0,LayerMass(next),WinnerCount(prior,winner),WinnerCount(branch,winner));
+          DrawFrontier.AssociateWeights(weight,copies,MatchBranchCount(key,cards,lookahead,winner,i));
+          DrawFrontier.WeightedSum(0,weight,copies*MatchBranchCount(key,cards,lookahead,winner,i),MatchSuffixBranches(key,cards,lookahead,winner,i+1));
+        }
       }
       DrawFrontier.WeightedSum(before, weight, SumPrefix(library.counts, i), copies);
     }
     SumCountsDecompose(library.counts, |cards|);
-  }
-
-  // Advance a scalar branch and merge its prefix into the next layer.
-  method {:isolate_assertions} ExpandOrdinaryBranch(key: LayerKey, weight: nat, drawLand: bool,
-      current: Layer, next: Layer) returns (wins: MatchWins)
-    requires key.OrdinaryKey? && current.ValidCompactKey(key) && Follows(current, next) && next.Complete()
-    requires current.table != next.table
-    requires weight == 0 || current.skipDraw || current.ActiveRemaining() == 0 ||
-      (if drawLand then key.ordinary.position.libraryLands > 0 else key.ordinary.position.libraryLands as nat < current.ActiveRemaining())
-    modifies next, next.table
-    ensures next.Complete()
-    ensures wins.a + wins.b + next.Total() == old(next.Total()) + weight
-    ensures !current.skipDraw && current.ActiveRemaining() == 0 ==> next.keys == old(next.keys)
-  {
-    wins := MatchWins(0, 0);
-    if weight == 0 { return; }
-    var step := TakeOrdinaryTurn(key.ordinary, current.rules, current.active, current.skipDraw,
-      current.ActiveRemaining(), current.DefendingRemaining(), drawLand);
-    if step.OrdinaryWon? {
-      wins := WinnerWeight(step.winner, weight);
-    } else {
-      next.AddKey(OrdinaryKey(step.key), weight);
-    }
-  }
-
-  // The two possible draw types exhaust this layer's physical draw choices.
-  method {:isolate_assertions} ExpandState(key: LayerKey, weight: nat,
-      current: Layer, next: Layer, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
-      returns (wins: MatchWins)
-    requires current.ValidCompactKey(key) && Follows(current, next) && next.Complete()
-    requires current.table != next.table
-    requires current.width == |cards| && forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    modifies next, next.table
-    ensures next.Complete()
-    ensures wins.a + wins.b + next.Total() == old(next.Total()) + weight * Choices(current)
-    ensures !current.skipDraw && current.ActiveRemaining() == 0 ==> next.keys == old(next.keys)
-  {
-    if key.FullKey? {
-      var state := RestoreMatchKey(key.full, current.active, current.skipDraw, current.untapped);
-      wins := ExpandGeneralState(state, weight, current, next, cards, lookahead);
-      return;
-    }
-    var n := current.ActiveRemaining();
-    if current.skipDraw || n == 0 {
-      wins := ExpandOrdinaryBranch(key, weight, false, current, next);
-      return;
-    }
-    var lands := key.ordinary.position.libraryLands as nat;
-    var creatures := n - lands;
-    ghost var initial := next.Total();
-    var landWins := ExpandOrdinaryBranch(key, weight * lands, true, current, next);
-    var creatureWins := ExpandOrdinaryBranch(key, weight * creatures, false, current, next);
-    wins := AddWins(landWins, creatureWins, 1);
-    DrawFrontier.WeightedSum(initial, weight, lands, creatures);
+    forall winner: Side ensures MatchSuffixBranches(key,cards,lookahead,winner,|cards|)==0
+    { BranchesDefinition(key,cards,lookahead,winner,|cards|); }
   }
 
   // One consumed prefix shifts its weighted choices from pending to finalized or next-layer weights.
@@ -278,28 +253,31 @@ module MatchAnalysis {
 
   // Drop terminal prefixes into the result and merge continuing ones in a fresh layer.
   method {:isolate_assertions} AdvanceMatch(current: Layer, cards: seq<TurnEngine.CardBehavior>,
-      factorials: seq<nat>, lookahead: nat, progress: MatchProgress?, aStarts: bool, turn: nat)
+      factorials: seq<nat>, lookahead: nat, progress: AnalysisProgress?, aStarts: bool, turn: nat)
       returns (next: Layer, wins: MatchWins)
     requires current.Valid() && current.width == |cards|
     requires current.aRemaining + current.bRemaining < |factorials| && FactorialTableIsExact(factorials)
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    modifies current
+    modifies current.table
     ensures fresh(next) && fresh(next.table) && next.Valid() && Follows(current, next)
-    ensures !current.skipDraw && (if current.active == A then current.aRemaining else current.bRemaining) == 0 ==> next.keys.NoKeys?
+    ensures !current.skipDraw && (if current.active == A then current.aRemaining else current.bRemaining) == 0 ==> next.Empty()
     ensures wins.a + wins.b + next.Total() * LayerMass(next) == old(current.Total()) * LayerMass(current)
+    ensures forall winner: Side :: WinnerCount(wins,winner)+next.OutcomeValue(cards,lookahead,winner)==old(current.OutcomeValue(cards,lookahead,winner))
   {
     var n := if current.active == A then current.aRemaining else current.bRemaining;
     var draws := Choices(current);
     var aLeft := if current.active == A && !current.skipDraw && n > 0 then current.aRemaining - 1 else current.aRemaining;
     var bLeft := if current.active == B && !current.skipDraw && n > 0 then current.bRemaining - 1 else current.bRemaining;
-    next := new Layer(Opponent(current.active), false, aLeft, bLeft, |cards|, current.rules);
+    next := new Layer(Opponent(current.active), false, aLeft, bLeft, |cards|);
     assert Follows(current, next);
+    assert next.table.entries==map[];
+    forall winner: Side ensures next.OutcomeValue(cards,lookahead,winner)==0
+    { WeightedMapProofs.Empty(MatchMeasure(next.active,next.skipDraw,next.width,cards,lookahead,winner)); }
     FactorialTableAt(factorials, aLeft);
     FactorialTableAt(factorials, bLeft);
     var suffixMass := factorials[aLeft] * factorials[bLeft];
     ghost var initial := current.Total();
     var raw := DrainLayer(current, next, cards, lookahead, progress, aStarts, turn, suffixMass);
-    next.CompleteIsValid();
     LayerMassDefinition(next);
     assert suffixMass == LayerMass(next);
     ScaleLayerMass(current, next);
@@ -315,47 +293,82 @@ module MatchAnalysis {
     }
   }
 
+  // Combine one finalized winner contribution with the remaining two layer potentials.
+  lemma PreserveOutcomeSum(rawBefore: nat,rawBranch: nat,rawAfter: nat,mass: nat,
+      beforeNext: nat,afterNext: nat,beforeCurrent: nat,afterCurrent: nat,consumed: nat,total: nat)
+    requires rawAfter==rawBefore+rawBranch
+    requires rawBranch*mass+afterNext==beforeNext+consumed
+    requires beforeCurrent==afterCurrent+consumed
+    requires rawBefore*mass+beforeNext+beforeCurrent==total
+    ensures rawAfter*mass+afterNext+afterCurrent==total
+  {
+    DrawFrontier.WeightedSum(0,mass,rawBefore,rawBranch);
+  }
+
   // Consume a layer, counting raw prefix weights before multiplying by the common suffix mass.
   method {:isolate_assertions} DrainLayer(current: Layer, next: Layer, cards: seq<TurnEngine.CardBehavior>,
-      lookahead: nat, progress: MatchProgress?, aStarts: bool, turn: nat, suffixMass: nat)
+      lookahead: nat, progress: AnalysisProgress?, aStarts: bool, turn: nat, suffixMass: nat)
       returns (raw: MatchWins)
-    requires current.Valid() && next.Complete() && Follows(current, next)
+    requires current.Valid() && next.Valid() && Follows(current, next)
     requires current.table != next.table
     requires current.width == |cards| && forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    modifies current, next, next.table
-    ensures current.Valid() && current.keys.NoKeys? && next.Complete()
-    ensures !current.skipDraw && (if current.active == A then current.aRemaining else current.bRemaining) == 0 ==> next.keys == old(next.keys)
+    modifies current.table, next.table
+    ensures current.Valid() && current.Empty() && next.Valid()
+    ensures !current.skipDraw && (if current.active == A then current.aRemaining else current.bRemaining) == 0 ==> next.table.entries == old(next.table.entries)
     ensures raw.a + raw.b + next.Total() == old(next.Total()) + old(current.Total()) * Choices(current)
+    ensures forall winner: Side :: (WinnerCount(raw,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)==
+      old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner)))
   {
     var n := if current.active == A then current.aRemaining else current.bRemaining;
     var draws := Choices(current);
     ghost var initial := current.Total();
     ghost var initialNext := next.Total();
-    ghost var initialKeys := next.keys;
-    var total := current.count;
+    ghost var initialKeys := next.table.entries;
+    var total := current.Count();
     var pendingCredit: nat := 0;
     var reportCounter: bv8 := 0;
     raw := MatchWins(0, 0);
     if progress != null {
-      progress.Report(aStarts, turn, 0, total);
+      progress.Report(if aStarts then AOnPlay else BOnPlay, turn, 0, total);
     }
-    while !current.keys.NoKeys?
-      decreases current.keys
-      invariant current.Valid() && next.Complete()
-      invariant current.count <= total
-      invariant !current.skipDraw && n == 0 ==> next.keys == initialKeys
+    while !current.Empty()
+      decreases |current.table.entries|
+      invariant current.Valid() && next.Valid()
+      invariant current.Count() <= total
+      invariant !current.skipDraw && n == 0 ==> next.table.entries == initialKeys
       invariant raw.a + raw.b + next.Total() + current.Total() * draws == initialNext + initial * draws
+      invariant forall winner: Side :: (WinnerCount(raw,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)+current.OutcomeValue(cards,lookahead,winner)==
+        old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner)))
     {
       ghost var before := current.Total();
       ghost var prior := raw.a + raw.b + next.Total();
       assert prior + before * draws == initialNext + initial * draws;
+      ghost var priorEntries,priorRaw := current.table.entries,raw;
       var key, weight := current.Take();
       ghost var remaining := current.Total();
       assert before == remaining + weight;
-      ghost var previousKeys := next.keys;
+      ghost var previousKeys := next.table.entries;
       var branch := ExpandState(key, weight, current, next, cards, lookahead);
-      assert !current.skipDraw && n == 0 ==> next.keys == previousKeys;
+      assert !current.skipDraw && n == 0 ==> next.table.entries == previousKeys;
       raw := AddWins(raw, branch, 1);
+      forall winner: Side
+        ensures WinnerCount(raw,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)+current.OutcomeValue(cards,lookahead,winner)==
+          old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner))
+      {
+        var measure := MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner);
+        var nextMeasure := MatchMeasure(next.active,next.skipDraw,next.width,cards,lookahead,winner);
+        var beforeCurrent := WeightedMapProofs.Value(priorEntries,measure);
+        var beforeNext := WeightedMapProofs.Value(previousKeys,nextMeasure);
+        var consumed := weight*measure(key);
+        var mass := LayerMass(next);
+        WeightedMapProofs.Remove(priorEntries,key,measure);
+        assert beforeCurrent == current.OutcomeValue(cards,lookahead,winner)+consumed;
+        assert WinnerCount(branch,winner)*mass+next.OutcomeValue(cards,lookahead,winner)==beforeNext+consumed;
+        assert WinnerCount(priorRaw,winner)*mass+beforeNext+beforeCurrent==old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner));
+        PreserveOutcomeSum(WinnerCount(priorRaw,winner),WinnerCount(branch,winner),WinnerCount(raw,winner),mass,
+          beforeNext,next.OutcomeValue(cards,lookahead,winner),beforeCurrent,current.OutcomeValue(cards,lookahead,winner),consumed,
+          old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner)));
+      }
       assert current.Total() == remaining;
       assert raw.a + raw.b + next.Total() == prior + weight * draws;
       PreservePrefixMass(prior, before, remaining, weight, draws, initialNext + initial * draws);
@@ -365,56 +378,58 @@ module MatchAnalysis {
           pendingCredit := pendingCredit + branch.a + branch.b;
         }
         reportCounter := reportCounter + 1;
-        if reportCounter == 0 || current.keys.NoKeys? {
+        if reportCounter == 0 || current.Empty() {
           if pendingCredit > 0 {
-            progress.Credit(pendingCredit * suffixMass);
+            progress.Credit(WeightedDeals(pendingCredit, suffixMass));
             pendingCredit := 0;
           }
-          progress.Report(aStarts, turn, total - current.count, total);
+          progress.Report(if aStarts then AOnPlay else BOnPlay, turn, total - current.Count(), total);
         }
       }
     }
-    current.ZeroWeightWhenEmpty();
+    assert current.table.entries==map[];
+    forall winner: Side ensures current.OutcomeValue(cards,lookahead,winner)==0
+    { WeightedMapProofs.Empty(MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner)); }
+
   }
 
   // Iterate turn layers until all deals have reached a winner.
   method {:isolate_assertions} CountForward(a: seq<WeightedPlayer>, b: seq<WeightedPlayer>,
       first: Side, cards: seq<TurnEngine.CardBehavior>, aRemaining: nat, bRemaining: nat,
-      factorials: seq<nat>, lookahead: nat, progress: MatchProgress?) returns (wins: MatchWins)
+      factorials: seq<nat>, lookahead: nat, progress: AnalysisProgress?) returns (wins: MatchWins)
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    requires forall opener <- a :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == aRemaining
-    requires forall opener <- b :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == bRemaining
+    requires forall opener <- a :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == aRemaining && opener.player.tapped == ZeroCounts(|cards|) && opener.player.readySources == []
+    requires forall opener <- b :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == bRemaining && opener.player.tapped == ZeroCounts(|cards|) && opener.player.readySources == []
     requires aRemaining + bRemaining < |factorials| && FactorialTableIsExact(factorials)
     ensures wins.a + wins.b == OpeningMass(a) * OpeningMass(b) * (Factorial(aRemaining) * Factorial(bRemaining))
+    ensures forall winner: Side :: WinnerCount(wins,winner)==OpeningPairs(a,b,first,cards,lookahead,winner,|a|)
   {
-    var rules := SelectRules(cards, lookahead);
-    if rules.OrdinaryRules? && (!(forall opener <- a :: Supports(opener.player, rules)) ||
-        !(forall opener <- b :: Supports(opener.player, rules))) {
-      rules := GeneralRules;
-    }
-    var current := Seed(a, b, first, aRemaining, bRemaining, |cards|, rules);
-    current.CompleteIsValid();
+    var current := Seed(a, b, first, aRemaining, bRemaining, |cards|,cards,lookahead);
     LayerMassDefinition(current);
     var turn := 1;
     wins := MatchWins(0, 0);
-    while !current.keys.NoKeys?
-      decreases !current.keys.NoKeys?, current.aRemaining + current.bRemaining, current.skipDraw
+    while !current.Empty()
+      decreases !current.Empty(), current.aRemaining + current.bRemaining, current.skipDraw
       invariant fresh(current) && fresh(current.table) && current.Valid()
       invariant current.width == |cards| && current.aRemaining + current.bRemaining < |factorials|
       invariant wins.a + wins.b + current.Total() * LayerMass(current) ==
         OpeningMass(a) * OpeningMass(b) * (Factorial(aRemaining) * Factorial(bRemaining))
+      invariant forall winner: Side :: WinnerCount(wins,winner)+current.OutcomeValue(cards,lookahead,winner)==OpeningPairs(a,b,first,cards,lookahead,winner,|a|)
     {
       var next, branch := AdvanceMatch(current, cards, factorials, lookahead, progress, first == A, turn);
       wins := AddWins(wins, branch, 1);
       current := next;
       turn := turn + 1;
     }
-    current.ZeroWeightWhenEmpty();
+    assert current.table.entries==map[];
+    forall winner: Side ensures current.OutcomeValue(cards,lookahead,winner)==0
+    { WeightedMapProofs.Empty(MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner)); }
   }
 
   // Add wins multiplied by the number of deals represented by the branch.
   function AddWins(total: MatchWins, branch: MatchWins, weight: nat): (wins: MatchWins)
     ensures wins.a + wins.b == total.a + total.b + weight * (branch.a + branch.b)
+    ensures forall winner: Side :: WinnerCount(wins,winner)==WinnerCount(total,winner)+weight*WinnerCount(branch,winner)
   {
     DrawFrontier.WeightedSum(total.a + total.b, weight, branch.a, branch.b);
     if branch.a == 0 && branch.b == 0 then total
@@ -422,207 +437,14 @@ module MatchAnalysis {
     else MatchWins(total.a + weight * branch.a, total.b + weight * branch.b)
   }
 
-  // Weight and add the result of each A opener against the full list of B openers.
-  method {:isolate_assertions} CountOpeningPairs(a: seq<WeightedPlayer>, b: seq<WeightedPlayer>,
-      first: Side, cards: seq<TurnEngine.CardBehavior>, aRemaining: nat, bRemaining: nat,
-      factorials: seq<nat>, lookahead: nat, memo: NativeMap.MutableMap<MatchState, MatchWins>) returns (wins: MatchWins)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    requires forall opener <- a :: (PlayerWidth(opener.player, |cards|) &&
-      DeckSize(opener.player.library) == aRemaining)
-    requires forall opener <- b :: (PlayerWidth(opener.player, |cards|) &&
-      DeckSize(opener.player.library) == bRemaining)
-    requires aRemaining + bRemaining < |factorials| && FactorialTableIsExact(factorials)
-    requires MemoIsNormalized(memo)
-    modifies memo
-    ensures MemoIsNormalized(memo)
-    ensures wins.a + wins.b == OpeningMass(a) * OpeningMass(b) *
-      (Factorial(aRemaining) * Factorial(bRemaining))
-  {
-    ghost var suffixMass := Factorial(aRemaining) * Factorial(bRemaining);
-    ghost var perA := OpeningMass(b) * suffixMass;
-    wins := MatchWins(0, 0);
-    var i: nat := 0;
-    while i < |a|
-      invariant i <= |a|
-      invariant MemoIsNormalized(memo)
-      invariant wins.a + wins.b == OpeningMass(a[..i]) * perA
-    {
-      var branch := CountAgainstOpeners(a[i], b, first, cards, bRemaining,
-        factorials, lookahead, memo);
-      ghost var prior := OpeningMass(a[..i]);
-      wins := AddWins(wins, branch, a[i].weight);
-      OpeningMassConcat(a[..i], [a[i]]);
-      assert a[..i] + [a[i]] == a[..i + 1];
-      DrawFrontier.WeightedSum(0, perA, prior, a[i].weight);
-      i := i + 1;
-    }
-    assert a[..i] == a;
-    DrawFrontier.AssociateWeights(OpeningMass(a), OpeningMass(b), suffixMass);
-  }
-
-  // For a fixed A opener, count every B opener and both libraries' subsequent draw orders.
-  method {:isolate_assertions} CountAgainstOpeners(a: WeightedPlayer, b: seq<WeightedPlayer>,
-      first: Side, cards: seq<TurnEngine.CardBehavior>, bRemaining: nat,
-      factorials: seq<nat>, lookahead: nat, memo: NativeMap.MutableMap<MatchState, MatchWins>) returns (wins: MatchWins)
-    requires PlayerWidth(a.player, |cards|)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    requires forall opener <- b :: (PlayerWidth(opener.player, |cards|) &&
-      DeckSize(opener.player.library) == bRemaining)
-    requires DeckSize(a.player.library) + bRemaining < |factorials| && FactorialTableIsExact(factorials)
-    requires MemoIsNormalized(memo)
-    modifies memo
-    ensures MemoIsNormalized(memo)
-    ensures wins.a + wins.b == OpeningMass(b) * (Factorial(DeckSize(a.player.library)) * Factorial(bRemaining))
-  {
-    ghost var suffixMass := Factorial(DeckSize(a.player.library)) * Factorial(bRemaining);
-    wins := MatchWins(0, 0);
-    var i: nat := 0;
-    while i < |b|
-      invariant i <= |b|
-      invariant MemoIsNormalized(memo)
-      invariant wins.a + wins.b == OpeningMass(b[..i]) * suffixMass
-    {
-      var start := MatchState(a.player, b[i].player, first, true);
-      var branch := CountSuffixes(start, cards, factorials, lookahead, memo);
-      CompletionMassBySeat(start, A);
-      ghost var prior := OpeningMass(b[..i]);
-      wins := AddWins(wins, branch, b[i].weight);
-      OpeningMassConcat(b[..i], [b[i]]);
-      assert b[..i] + [b[i]] == b[..i + 1];
-      calc {
-        wins.a + wins.b;
-      == prior * suffixMass + b[i].weight * suffixMass;
-      == { DrawFrontier.WeightedSum(0, suffixMass, prior, b[i].weight); }
-        (prior + b[i].weight) * suffixMass;
-      == OpeningMass(b[..i + 1]) * suffixMass;
-      }
-      i := i + 1;
-    }
-    assert b[..i] == b;
-  }
-
-  // Count all physical ways the two independent remaining libraries can be ordered.
-  opaque ghost function CompletionMass(state: MatchState): nat
-  {
-    Factorial(DeckSize(state.a.library)) * Factorial(DeckSize(state.b.library))
-  }
-
-  // The completion weight is the same whichever seat is the active player.
-  lemma CompletionMassBySeat(state: MatchState, side: Side)
-    ensures CompletionMass(state) ==
-      Factorial(DeckSize(Seat(state, side).library)) *
-      Factorial(DeckSize(Seat(state, Opponent(side)).library))
-  {
-    reveal CompletionMass();
-  }
-
   // Put all completions of a finished game in its winner's bucket.
-  function WinnerWeight(side: Side, mass: nat): MatchWins
-  {
-    if side == A then MatchWins(mass, 0) else MatchWins(0, mass)
-  }
+  function WinnerWeight(side: Side,mass: nat): (wins: MatchWins)
+    ensures forall winner: Side :: WinnerCount(wins,winner)==(if side==winner then mass else 0)
+  { if side==A then MatchWins(mass,0) else MatchWins(0,mass) }
 
-  // Count the outcomes of all remaining draw orders from a selected pair of opening hands.
-  method AnalyzeMatch(start: MatchState, cards: seq<TurnEngine.CardBehavior>,
-      lookahead: nat := DefaultHorizon) returns (wins: MatchWins)
-    requires PlayerWidth(start.a, |cards|) && PlayerWidth(start.b, |cards|)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    ensures wins.a + wins.b == CompletionMass(start)
-  {
-    var factorials := BuildFactorialTable(DeckSize(start.a.library) + DeckSize(start.b.library));
-    var memo := new NativeMap.MutableMap<MatchState, MatchWins>();
-    reveal MemoIsNormalized();
-    wins := CountSuffixes(start, cards, factorials, lookahead, memo);
-  }
-
-  // Weight each draw by its remaining copies in the depth-first reference.
-  method {:isolate_assertions} CountSuffixes(state: MatchState, cards: seq<TurnEngine.CardBehavior>,
-      factorials: seq<nat>, lookahead: nat, memo: NativeMap.MutableMap<MatchState, MatchWins>) returns (wins: MatchWins)
-    requires PlayerWidth(state.a, |cards|) && PlayerWidth(state.b, |cards|)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    requires DeckSize(state.a.library) + DeckSize(state.b.library) < |factorials|
-    requires FactorialTableIsExact(factorials)
-    requires MemoIsNormalized(memo)
-    modifies memo
-    ensures MemoIsNormalized(memo)
-    ensures wins.a + wins.b == CompletionMass(state)
-    decreases DeckSize(state.a.library) + DeckSize(state.b.library), state.skipDraw
-  {
-    var found, cached := memo.Get(state, MatchWins(0, 0));
-    if found {
-      assert cached.a + cached.b == CompletionMass(state) by {
-        reveal MemoIsNormalized();
-      }
-      return cached;
-    }
-
-    var library := Seat(state, state.active).library;
-    var n := DeckSize(library);
-    var other := DeckSize(Seat(state, Opponent(state.active)).library);
-    assert n + other == DeckSize(state.a.library) + DeckSize(state.b.library);
-    FactorialTableAt(factorials, n);
-    FactorialTableAt(factorials, other);
-    CompletionMassBySeat(state, state.active);
-    assert CompletionMass(state) == Factorial(n) * Factorial(other);
-
-    if state.skipDraw || n == 0 {
-      var step := TakeMatchTurn(state, cards, 0, lookahead);
-      if step.Won? {
-        var mass := factorials[n] * factorials[other];
-        wins := WinnerWeight(step.winner, mass);
-      } else {
-        assert state.skipDraw;
-        assert DeckSize(step.state.a.library) + DeckSize(step.state.b.library) == n + other;
-        CompletionMassBySeat(step.state, state.active);
-        assert CompletionMass(step.state) == CompletionMass(state);
-        wins := CountSuffixes(step.state, cards, factorials, lookahead, memo);
-      }
-      Remember(memo, state, wins);
-      return;
-    }
-
-    FactorialTableAt(factorials, n - 1);
-    var suffixMass := factorials[n - 1] * factorials[other];
-    wins := MatchWins(0, 0);
-    for i: nat := 0 to |cards|
-      invariant MemoIsNormalized(memo)
-      invariant wins.a + wins.b == SumPrefix(library.counts, i) * suffixMass
-    {
-      var copies := library.counts[i];
-      ghost var prior := wins.a + wins.b;
-      var branch := MatchWins(0, 0);
-      if copies > 0 {
-        var step := TakeMatchTurn(state, cards, i, lookahead);
-        if step.Won? {
-          branch := WinnerWeight(step.winner, suffixMass);
-        } else {
-          assert DeckSize(step.state.a.library) + DeckSize(step.state.b.library) == n + other - 1;
-          CompletionMassBySeat(step.state, state.active);
-          assert DeckSize(Seat(step.state, state.active).library) == n - 1;
-          assert DeckSize(Seat(step.state, Opponent(state.active)).library) == other;
-          assert CompletionMass(step.state) == suffixMass;
-          branch := CountSuffixes(step.state, cards, factorials, lookahead, memo);
-        }
-        assert branch.a + branch.b == suffixMass;
-      }
-      wins := AddWins(wins, branch, copies);
-      calc {
-        wins.a + wins.b;
-      == prior + copies * (branch.a + branch.b);
-      == prior + copies * suffixMass;
-      == (SumPrefix(library.counts, i) + copies) * suffixMass;
-      == SumPrefix(library.counts, i + 1) * suffixMass;
-      }
-    }
-    SumCountsDecompose(library.counts, |cards|);
-    calc {
-      wins.a + wins.b;
-    == n * suffixMass;
-    == { DrawFrontier.AssociateWeights(n, Factorial(n - 1), Factorial(other)); }
-      (n * Factorial(n - 1)) * Factorial(other);
-    == Factorial(n) * Factorial(other);
-    == CompletionMass(state);
-    }
-    Remember(memo, state, wins);
-  }
+  // Independent reference for one specified initial state.
+  function AnalyzeMatch(start: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat := DefaultHorizon): MatchWins
+    requires MatchWidth(start,cards)
+    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+  { MatchWins(MatchSuffixCount(start,cards,lookahead,A),MatchSuffixCount(start,cards,lookahead,B)) }
 }

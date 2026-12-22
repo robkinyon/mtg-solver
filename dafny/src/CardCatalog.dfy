@@ -1,192 +1,29 @@
 include "TurnEngine.dfy"
+include "NativeMap.dfy"
 
 module CardCatalog {
   import opened TurnEngine
+  import opened Mana
   import Decks
+  import NativeMap
   import Utilities = TargetUtilities
 
-  class Mountain extends CardBehavior {
-    // Construct the stateless Mountain behavior used by the catalog.
-    constructor() {}
-    // Classify Mountain as a land for phase and land-limit checks.
-    function cardType(): CardType { Land }
-    // Declare the ordinary match behavior supported by this card.
-    function matchCardMode(): MatchCardMode
-      ensures matchCardMode() == ManaLand
-    { ManaLand }
-    // Use the Mountain coordinate at the start of the catalog.
-    function cardIndex(): nat { 0 }
-    // Name the flag that supplies Mountain copies.
-    function cliOption(): string { "mountain" }
-    // Report zero mana cost for a land play.
-    function castingCost(): nat { 0 }
-    // Supply one red mana each turn for each Mountain in play.
-    function recurringMana(): nat { 1 }
-    // Report no direct damage from playing a Mountain.
-    function damage(): nat { 0 }
-    // This card does not attack.
-    function power(): nat { 0 }
-    // This card is not a creature.
-    function toughness(): nat { 0 }
+  datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
-    // Keep the state unchanged because recurring land mana is handled at turn start.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
-      ensures !shouldActivate(state, cards)
-    { false }
+  // The supported card mechanics are parameters of one verified implementation.
+  datatype CardDefinition = CardDefinition(name: string, kind: CardType,
+    cost: ManaCost, tap: seq<Color>, castDamage: nat, ability: Activation, attack: nat, defense: nat,
+    cry: nat, companion: bool, reflect: bool, pump: nat := 0, destroy: bool := false, colors: seq<Color> := [], artifactCreature: bool := false)
 
-    function activate(state: GameState): (next: GameState)
-      ensures next == state
-    { state }
-
-    // Check that the Mountain slots are present and the hand contains a copy.
-    function canBePlayed(state: GameState): bool
-      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
-      ensures canBePlayed(state) == (cardIndex() < |state.permanents| && CountAt(state.hand, cardIndex()) > 0)
-    {
-      cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0
-    }
-
-    // Select Mountain in the land phase. The resolver checks the land allowance separately.
-    function shouldBePlayed(state: GameState): bool
-      ensures shouldBePlayed(state) == (state.phase == LandPhase)
-    {
-      state.phase == LandPhase
-    }
-
-    // Move a Mountain to the battlefield and produce one mana now. The engine uses the land play.
-    method play(state: GameState) returns (next: GameState)
-      requires cardIndex() < |state.permanents|
-      requires canBePlayed(state)
-      ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
-    {
-      next := MoveToPermanents(state, cardIndex()).(mana := state.mana + 1);
-    }
-
+  // Catalog identity is a nonempty, unique printed name. Card mechanics may combine
+  // independently; type-specific rules belong in the simulator.
+  ghost predicate ValidDefinitions(definitions: seq<CardDefinition>)
+  {
+    (forall i | 0 <= i < |definitions| :: definitions[i].name != "") &&
+    (forall i, j | 0 <= i < j < |definitions| :: definitions[i].name != definitions[j].name)
   }
 
-  class LightningBolt extends CardBehavior {
-    // Construct the stateless LightningBolt behavior used by the catalog.
-    constructor() {}
-    // Classify Lightning Bolt as an instant handled in the spell phase.
-    function cardType(): CardType { Instant }
-    // Declare the ordinary match behavior supported by this card.
-    function matchCardMode(): MatchCardMode
-      ensures matchCardMode() == InactiveWhenAbsent
-    { InactiveWhenAbsent }
-    // Use the Lightning Bolt coordinate in the catalog.
-    function cardIndex(): nat { 1 }
-    // Name the flag that supplies Lightning Bolt copies.
-    function cliOption(): string { "lightning-bolt" }
-    // Charge one red mana to cast Lightning Bolt.
-    function castingCost(): nat { 1 }
-    // Report no recurring mana because Lightning Bolt does not become a permanent.
-    function recurringMana(): nat { 0 }
-    // Report three damage per Lightning Bolt for spell and Lotus policy calculations.
-    function damage(): nat { 3 }
-    // This card does not attack.
-    function power(): nat { 0 }
-    // This card is not a creature.
-    function toughness(): nat { 0 }
-
-    // Keep the state unchanged because Lightning Bolt has no permanent ability.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
-      ensures !shouldActivate(state, cards)
-    { false }
-
-    function activate(state: GameState): (next: GameState)
-      ensures next == state
-    { state }
-
-    // Check vector bounds, the presence of a Bolt in hand, and sufficient mana.
-    function canBePlayed(state: GameState): bool
-      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
-    {
-      cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
-    }
-
-    // Favor casting Lightning Bolt in the spell phase. canBePlayed checks affordability.
-    function shouldBePlayed(state: GameState): bool
-    {
-      state.phase == SpellPhase
-    }
-
-    // Spend the mana, remove the Bolt from hand, and subtract its damage with life floored at zero.
-    method play(state: GameState) returns (next: GameState)
-      requires cardIndex() < |state.permanents|
-      requires canBePlayed(state)
-      ensures next == RemoveFromHand(state, cardIndex()).(
-        mana := state.mana - castingCost(),
-        life := Utilities.Max(0, state.life - damage()) as nat)
-    {
-      next := RemoveFromHand(state, cardIndex()).(
-        mana := state.mana - castingCost(),
-        life := Utilities.Max(0, state.life - damage()) as nat);
-    }
-
-  }
-
-  class MoxRuby extends CardBehavior {
-    // Construct the stateless MoxRuby behavior used by the catalog.
-    constructor() {}
-    // Classify Mox Ruby as an artifact played in the spell phase.
-    function cardType(): CardType { Artifact }
-    // Declare the ordinary match behavior supported by this card.
-    function matchCardMode(): MatchCardMode
-      ensures matchCardMode() == InactiveWhenAbsent
-    { InactiveWhenAbsent }
-    // Use the Mox Ruby coordinate in the catalog.
-    function cardIndex(): nat { 2 }
-    // Name the flag that supplies Mox Ruby copies.
-    function cliOption(): string { "mox-ruby" }
-    // Report zero mana cost for casting Mox Ruby.
-    function castingCost(): nat { 0 }
-    // Supply one red mana each turn for each Mox Ruby in play.
-    function recurringMana(): nat { 1 }
-    // Report no direct damage from casting Mox Ruby.
-    function damage(): nat { 0 }
-    // This card does not attack.
-    function power(): nat { 0 }
-    // This card is not a creature.
-    function toughness(): nat { 0 }
-
-    // Keep the state unchanged because recurring artifact mana is handled at turn start.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
-      ensures !shouldActivate(state, cards)
-    { false }
-
-    function activate(state: GameState): (next: GameState)
-      ensures next == state
-    { state }
-
-    // Check vector bounds and the presence of a Mox in hand. It costs no mana.
-    function canBePlayed(state: GameState): bool
-      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
-    {
-      cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0
-    }
-
-    // Select Mox Ruby during the spell phase.
-    function shouldBePlayed(state: GameState): bool
-    {
-      state.phase == SpellPhase
-    }
-
-    // Move a Mox to the battlefield and produce one mana immediately without using a land play.
-    method play(state: GameState) returns (next: GameState)
-      requires cardIndex() < |state.permanents|
-      requires canBePlayed(state)
-      ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana + 1)
-    {
-      next := MoveToPermanents(state, cardIndex()).(mana := state.mana + 1);
-    }
-
-  }
-
-  // Sum the casting cost and direct damage of pending nonfree cards selected by policy. The
-  // estimate includes unaffordable spells for the Lotus decision.
+  // Sum the casting cost and direct damage of pending nonfree cards selected by policy.
   function PendingSpells(state: GameState, cards: seq<CardBehavior>, index: nat): (nat, nat)
     requires index <= |cards|
     decreases |cards| - index
@@ -195,165 +32,369 @@ module CardCatalog {
       var (cost, damage) := PendingSpells(state, cards, index + 1);
       var card := cards[index];
       var count := CountAt(state.hand, card.cardIndex());
-      if card.castingCost() == 0 || !card.shouldBePlayed(state) then (cost, damage) else
-        (cost + count * card.castingCost(), damage + count * card.damage())
+      if TotalCost(card.castingCost()) == 0 || !card.shouldBePlayed(state) then (cost, damage) else
+        (cost + count * TotalCost(card.castingCost()), damage + count * card.damage())
   }
 
-  class BlackLotus extends CardBehavior {
-    // Construct the stateless BlackLotus behavior used by the catalog.
-    constructor() {}
-    // Classify Black Lotus as an artifact played in the spell phase.
-    function cardType(): CardType { Artifact }
-    // Declare the ordinary match behavior supported by this card.
-    function matchCardMode(): MatchCardMode
-      ensures matchCardMode() == InactiveWhenAbsent
-    { InactiveWhenAbsent }
-    // Use the Black Lotus coordinate in the catalog.
-    function cardIndex(): nat { 3 }
-    // Name the flag that supplies Black Lotus copies.
-    function cliOption(): string { "black-lotus" }
-    // Report zero mana cost for casting Black Lotus.
-    function castingCost(): nat { 0 }
-    // Report no recurring mana. A Lotus produces mana only when sacrificed.
-    function recurringMana(): nat { 0 }
-    // Report no direct damage from casting Black Lotus.
-    function damage(): nat { 0 }
-    // This card does not attack.
-    function power(): nat { 0 }
-    // This card is not a creature.
-    function toughness(): nat { 0 }
+  // The default mana-activation policy waits for useful mana or a lethal spell sequence.
+  function WantsMana(state: GameState, cards: seq<CardBehavior>, production: ManaPool): bool
+  {
+    var (cost, damage) := PendingSpells(state, cards, 0);
+    var total := AvailableMana(state.mana, state.sources);
+    var amount := TotalMana(production);
+    var charged := AddMana(state.mana, production);
+    cost >= total + amount ||
+      (cost > total && cost <= total + amount && damage >= state.life) ||
+      (cost <= total && AffordableCards(state, charged, cards, 0) > AffordableCards(state, state.mana, cards, 0))
+  }
 
-    // Check vector bounds and the presence of a Lotus in hand. It costs no mana.
+  class DefinedCard extends CardBehavior {
+    const definition: CardDefinition
+    const index: nat
+    const policy: Strategy
+
+    constructor(card: CardDefinition, position: nat, settings: Strategy := DefaultStrategy)
+      ensures definition == card && index == position && policy == settings
+    {
+      definition := card;
+      index := position;
+      policy := settings;
+    }
+
+    function strategy(): Strategy { policy }
+    function cardType(): CardType { definition.kind }
+    function cardIndex(): nat { index }
+    function cardName(): string { definition.name }
+    function castingCost(): ManaCost { definition.cost }
+    function tapColors(): seq<Color> { definition.tap }
+    function damage(): nat { definition.castDamage }
+    function boost(): nat { definition.pump }
+    function destroysNonblack(): bool { definition.destroy }
+    function isBlack(): bool { Black in definition.colors }
+    function isArtifact(): bool { cardType() == Artifact || definition.artifactCreature }
+    function activationDamage(): nat
+    { if definition.ability.SacrificeForDamage? then definition.ability.amount else 0 }
+    function activationMana(): nat
+    { if definition.ability.SacrificeForMana? then definition.ability.amount
+      else if definition.ability.SacrificeForFixedMana? then TotalMana(definition.ability.fixed) else 0 }
+    function choosesManaColor(): bool { definition.ability.SacrificeForMana? }
+    function power(): nat { definition.attack }
+    function toughness(): nat { definition.defense }
+    function battleCry(): nat { definition.cry }
+    function requiresCompanion(): bool { definition.companion }
+    function damageToController(amount: nat): nat { if definition.reflect then amount else 0 }
+
+    // Check presence and affordability of any card, independent of the phase rule.
     function canBePlayed(state: GameState): bool
       ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
     {
-      cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0
+      definition.pump == 0 && !definition.destroy && index < |state.permanents| && CountAt(state.hand, index) > 0 && CanFund(state, castingCost())
     }
 
-    // Select Black Lotus for casting in the spell phase, independently of the sacrifice decision.
     function shouldBePlayed(state: GameState): bool
-    {
-      state.phase == SpellPhase
-    }
+    { if cardType() == Land then state.phase == LandPhase else state.phase == SpellPhase && definition.pump == 0 && !definition.destroy }
 
-    // Move one Black Lotus to the battlefield without producing mana yet.
-    method play(state: GameState) returns (next: GameState)
+    // Pay by tapping sources, and make new noncreature mana sources available immediately.
+    function play(state: GameState): (next: GameState)
       requires cardIndex() < |state.permanents|
       requires canBePlayed(state)
-      ensures next == MoveToPermanents(state, cardIndex())
+      ensures next.turn == state.turn && next.phase == state.phase
+      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+      ensures SumCounts(next.hand) < SumCounts(state.hand) && ActionCount(next) < ActionCount(state)
+      ensures next.life <= state.life
     {
-      next := MoveToPermanents(state, cardIndex());
+      var paid := PayCost(state, castingCost());
+      if cardType() == Instant then RemoveFromHand(paid, index).(life := Utilities.Max(0, state.life - damage()) as nat)
+      else
+        var moved := MoveToPermanents(paid, index);
+        if cardType() == Creature then moved else moved.(sources := AddSource(moved.sources,index,tapColors()))
     }
 
-    // Report the one-time mana produced by sacrificing one Black Lotus.
-    function sacrificeMana(): nat { 3 }
-
-    // Preserve a Lotus until pending spells need all three extra mana or can use the extra mana to
-    // deliver lethal damage.
+    // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.
     function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
-      ensures CountAt(state.permanents, cardIndex()) == 0 ==> !shouldActivate(state, cards)
     {
-      if state.life == 0 || CountAt(state.permanents, cardIndex()) == 0 then false else
-        var (cost, damage) := PendingSpells(state, cards, 0);
-        cost >= state.mana + sacrificeMana() ||
-          (cost > state.mana && cost <= state.mana + sacrificeMana() && damage >= state.life)
+      if state.life == 0 || CountAt(state.permanents, index) == 0 then false else
+        match definition.ability
+        case NoActivation => false
+        case SacrificeForDamage(amount) => state.life <= CountAt(state.permanents, index) * amount
+        case SacrificeForMana(amount) => !policy.conserveSacrificeMana || WantsMana(state, cards, ManaOf(PreferredManaColor(state, cards, amount), amount))
+        case SacrificeForFixedMana(fixed) => !policy.conserveSacrificeMana || WantsMana(state, cards, fixed)
     }
 
-    // Sacrifice one available Black Lotus permanent and add three mana.
-    function activate(state: GameState): (next: GameState)
+    // Interpret an activated sacrifice effect, removing exactly one permanent when it is used.
+    function activate(state: GameState, color: Color): (next: GameState)
       ensures next.turn == state.turn && next.phase == state.phase
       ensures next.landPlaysThisTurn == state.landPlaysThisTurn
       ensures next.hand == state.hand && |next.permanents| == |state.permanents|
       ensures next != state ==> ActionCount(next) < ActionCount(state)
       ensures next.life <= state.life
     {
-      if state.life == 0 || CountAt(state.permanents, cardIndex()) == 0 then state else
-        assert cardIndex() < |state.permanents|;
-        var remaining := state.permanents[cardIndex()] - 1;
-        Decks.SumCountsUpdate(state.permanents, 0, cardIndex(), remaining);
-        state.(permanents := state.permanents[cardIndex() := remaining],
-               mana := state.mana + sacrificeMana())
-    }
-
-  }
-
-  class JackalPup extends CardBehavior {
-    // Construct the stateless Jackal Pup behavior used by the catalog.
-    constructor() {}
-    // Classify Jackal Pup as a creature played in the spell phase.
-    function cardType(): CardType { Creature }
-    // Declare the ordinary match behavior supported by this card.
-    function matchCardMode(): MatchCardMode
-      ensures matchCardMode() == VanillaCreature
-    { VanillaCreature }
-    // Use the Jackal Pup coordinate in the catalog.
-    function cardIndex(): nat { 4 }
-    // Name the flag that supplies Jackal Pup copies.
-    function cliOption(): string { "jackal-pup" }
-    // Spend one mana to cast Jackal Pup.
-    function castingCost(): nat { 1 }
-    // Jackal Pup produces no mana.
-    function recurringMana(): nat { 0 }
-    // Casting Jackal Pup deals no immediate damage.
-    function damage(): nat { 0 }
-    // Report the damage dealt by one attacking Jackal Pup.
-    function power(): nat { 2 }
-    // Report the creature's toughness.
-    function toughness(): nat { 1 }
-
-    // Jackal Pup has no activated ability in the simulator.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
-      ensures !shouldActivate(state, cards)
-    { false }
-
-    function activate(state: GameState): (next: GameState)
-      ensures next == state
-    { state }
-
-    // Require an available copy and enough mana to cast it.
-    function canBePlayed(state: GameState): bool
-      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
-      ensures canBePlayed(state) == (cardIndex() < |state.permanents| && CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost())
-    {
-      cardIndex() < |state.permanents| &&
-        CountAt(state.hand, cardIndex()) > 0 && state.mana >= castingCost()
-    }
-
-    // Cast an affordable Jackal Pup during the spell phase.
-    function shouldBePlayed(state: GameState): bool
-      ensures shouldBePlayed(state) == (state.phase == SpellPhase)
-    {
-      state.phase == SpellPhase
-    }
-
-    // Move Jackal Pup to the battlefield. Combat sees it starting on the following turn.
-    method play(state: GameState) returns (next: GameState)
-      requires cardIndex() < |state.permanents|
-      requires canBePlayed(state)
-      ensures next == MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost())
-    {
-      next := MoveToPermanents(state, cardIndex()).(mana := state.mana - castingCost());
+      if definition.ability.NoActivation? || state.life == 0 || CountAt(state.permanents, index) == 0 then state else
+        assert index < |state.permanents|;
+        var remaining := state.permanents[index] - 1;
+        Decks.SumCountsUpdate(state.permanents, 0, index, remaining);
+        var sacrificed := state.(permanents := state.permanents[index := remaining], sources := RemoveSourceCopies(state.sources, index, 1));
+        match definition.ability
+        case NoActivation => state
+        case SacrificeForMana(amount) => if color == Colorless then state else sacrificed.(mana := AddMana(state.mana, ManaOf(color, amount)))
+        case SacrificeForFixedMana(fixed) => sacrificed.(mana := AddMana(state.mana, fixed))
+        case SacrificeForDamage(amount) => sacrificed.(life := Utilities.Max(0, state.life - amount) as nat)
     }
   }
 
-  // Keep CLI names unambiguous and reserve --help for usage.
-  ghost predicate CatalogFlagsAreUsable(cards: seq<CardBehavior>)
-  {
-    (forall i | 0 <= i < |cards| :: cards[i].cliOption() != "" && cards[i].cliOption() != "help" && cards[i].cliOption() != "lookahead") &&
-    (forall i, j | 0 <= i < j < |cards| :: cards[i].cliOption() != cards[j].cliOption())
-  }
-
-  // Construct the card behaviors in the stable order shared by all count vectors and CLI flags.
-  method BuiltInCardCatalog() returns (cards: seq<CardBehavior>)
+  // Construct indexed behavior objects from the selected definitions; their order is the deck order.
+  method BuildCatalog(definitions: seq<CardDefinition>) returns (cards: seq<CardBehavior>)
+    ensures |cards| == |definitions|
     ensures forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-    ensures CatalogFlagsAreUsable(cards)
   {
-    var mountain: CardBehavior := new Mountain();
-    var bolt: CardBehavior := new LightningBolt();
-    var moxRuby: CardBehavior := new MoxRuby();
-    var lotus: CardBehavior := new BlackLotus();
-    var jackalPup: CardBehavior := new JackalPup();
-    cards := [mountain, bolt, moxRuby, lotus, jackalPup];
+    cards := BuildCatalogWithStrategy(definitions, DefaultStrategy);
+  }
+
+  method BuildCatalogWithStrategy(definitions: seq<CardDefinition>, policy: Strategy) returns (cards: seq<CardBehavior>)
+    ensures |cards| == |definitions|
+    ensures forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i && cards[i].strategy() == policy
+  {
+    cards := [];
+    for i: nat := 0 to |definitions|
+      invariant |cards| == i
+      invariant forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j && cards[j].strategy() == policy
+    {
+      var card: CardBehavior := new DefinedCard(definitions[i], i, policy);
+      cards := cards + [card];
+    }
+  }
+  datatype CatalogKey = CatalogKey(value: string)
+
+  datatype ParsedDefinition = Defined(card: CardDefinition) | InvalidDefinition(reason: string)
+  datatype ParsedCatalog = Catalog(definitions: seq<CardDefinition>) | InvalidCatalog(line: nat, reason: string)
+
+  const CatalogHeader: string := "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors"
+
+  // Split the catalog's unquoted tab-separated records and newline-separated rows.
+  method Split(text: string, separator: char) returns (parts: seq<string>)
+    ensures |parts| > 0
+  {
+    parts := [];
+    var start: nat := 0;
+    for i: nat := 0 to |text|
+      invariant start <= i
+    {
+      if text[i] == separator {
+        parts := parts + [text[start..i]];
+        start := i + 1;
+      }
+    }
+    parts := parts + [text[start..]];
+  }
+
+  // Parse a nonnegative base-ten integer using Dafny's exact naturals.
+  method ParseNumber(text: string) returns (ok: bool, value: nat)
+  {
+    value := 0;
+    if |text| == 0 { return false, 0; }
+    for i: nat := 0 to |text| {
+      var c := text[i];
+      if c < '0' || c > '9' { return false, 0; }
+      value := value * 10 + ((c as int) - ('0' as int)) as nat;
+    }
+    ok := true;
+  }
+
+  // Translate a mana symbol into its typed color, rejecting unsupported symbols.
+  method ParseSymbol(symbol: char) returns (ok: bool, color: Color)
+  {
+    if symbol == 'W' { return true, White; }
+    if symbol == 'U' { return true, Blue; }
+    if symbol == 'B' { return true, Black; }
+    if symbol == 'R' { return true, Red; }
+    if symbol == 'G' { return true, Green; }
+    if symbol == 'C' { return true, Colorless; }
+    return false, Red;
+  }
+
+  datatype ParsedStrategy = ValidStrategy(policy: Strategy) | InvalidStrategy(line: nat, reason: string)
+
+  // Trim the whitespace allowed around a strategy key or value.
+  function TrimStrategy(text: string): string
+    decreases |text|
+  {
+    if |text| == 0 then text else
+    if text[0] in [' ', '\t', '\r'] then TrimStrategy(text[1..]) else
+    if text[|text|-1] in [' ', '\t', '\r'] then TrimStrategy(text[..|text|-1]) else text
+  }
+
+  // Accept the flat TOML subset used by strategies: integer and boolean keys,
+  // comments and whitespace. Reject unknown keys, duplicates and invalid values.
+  method ParseStrategy(lines: seq<string>) returns (result: ParsedStrategy)
+  {
+    var policy := DefaultStrategy;
+    var seen: set<string> := {};
+    for i: nat := 0 to |lines| {
+      var comments := Split(lines[i], '#');
+
+      var line := TrimStrategy(comments[0]);
+      if line == "" { continue; }
+      var fields := Split(line, '=');
+      if |fields| != 2 { return InvalidStrategy(i+1, "expected key = value"); }
+      var key, value := TrimStrategy(fields[0]), TrimStrategy(fields[1]);
+      if key in seen { return InvalidStrategy(i+1, "duplicate strategy key"); }
+      seen := seen + {key};
+      if key == "lookahead" {
+        var ok, horizon := ParseNumber(value);
+        if !ok { return InvalidStrategy(i+1, "lookahead must be a natural number"); }
+        policy := policy.(lookahead := horizon);
+      } else {
+        if value != "true" && value != "false" { return InvalidStrategy(i+1, "expected boolean"); }
+        var enabled := value == "true";
+        if key == "prefer_creatures" { policy := policy.(preferCreatures := enabled); }
+        else if key == "prefer_affordable_lands" { policy := policy.(preferAffordableLands := enabled); }
+        else if key == "reserve_mana_creatures" { policy := policy.(reserveManaCreatures := enabled); }
+        else if key == "conserve_sacrifice_mana" { policy := policy.(conserveSacrificeMana := enabled); }
+        else if key == "attack" { policy := policy.(attack := enabled); }
+        else if key == "block" { policy := policy.(block := enabled); }
+        else if key == "pump_combat" { policy := policy.(pumpCombat := enabled); }
+        else if key == "prefer_strongest_target" { policy := policy.(preferStrongestTarget := enabled); }
+        else if key == "redirect_damage" { policy := policy.(redirectDamage := enabled); }
+        else if key == "defensive_replies" { policy := policy.(defensiveReplies := enabled); }
+        else { return InvalidStrategy(i+1, "unknown strategy key"); }
+      }
+    }
+    return ValidStrategy(policy);
+  }
+
+  // Parse a list of distinct colors. A tap ability chooses one; a card can possess several.
+  method ParseColors(text: string) returns (ok: bool, colors: seq<Color>)
+  {
+    colors := [];
+    if text == "0" { return true, colors; }
+    if |text| == 0 { return false, colors; }
+    for i: nat := 0 to |text| {
+      var valid, color := ParseSymbol(text[i]);
+      if !valid || color in colors { return false, []; }
+      colors := colors + [color];
+    }
+    ok := true;
+  }
+
+  // Parse a fixed pool of mana symbols, with zero denoting no production.
+  method ParseProduction(text: string) returns (ok: bool, pool: ManaPool)
+  {
+    pool := EmptyMana;
+    if text == "0" { return true, pool; }
+    if |text| == 0 { return false, pool; }
+    for i: nat := 0 to |text| {
+      var valid, color := ParseSymbol(text[i]);
+      if !valid { return false, EmptyMana; }
+      pool := AddMana(pool, ManaOf(color, 1));
+    }
+    ok := true;
+  }
+
+  // Parse optional leading generic mana followed by colored or colorless symbols.
+  method ParseCost(text: string) returns (ok: bool, cost: ManaCost)
+  {
+    if |text| == 0 { return false, EmptyCost; }
+    var prefix: nat := 0;
+    while prefix < |text| && '0' <= text[prefix] <= '9'
+      decreases |text| - prefix
+      invariant prefix <= |text|
+    {
+      prefix := prefix + 1;
+    }
+    var generic: nat := 0;
+    if prefix > 0 {
+      ok, generic := ParseNumber(text[..prefix]);
+      if !ok { return false, EmptyCost; }
+    }
+    var colored := EmptyMana;
+    for i: nat := prefix to |text| {
+      var valid, color := ParseSymbol(text[i]);
+      if !valid { return false, EmptyCost; }
+      colored := AddMana(colored, ManaOf(color, 1));
+    }
+    return true, ManaCost(generic, colored);
+  }
+
+  // Parse one record into a typed definition and validate the supported effect combinations.
+  method ParseDefinition(fields: seq<string>) returns (result: ParsedDefinition)
+    ensures result.Defined? ==> result.card.name != ""
+  {
+    if |fields| != 15 { return InvalidDefinition("expected 15 tab-separated fields"); }
+    var kind := if fields[1] == "Land" then Land else if fields[1] == "Instant" then Instant
+      else if fields[1] == "Artifact" then Artifact else Creature;
+    if fields[1] !in {"Land", "Instant", "Artifact", "Creature", "Artifact Creature"} {
+      return InvalidDefinition("unsupported card type");
+    }
+    var costOk, cost := ParseCost(fields[2]);
+    if !costOk { return InvalidDefinition("invalid mana cost"); }
+    var manaOk, mana := ParseColors(fields[3]);
+    if !manaOk { return InvalidDefinition("invalid tap mana ability"); }
+    var flexibleOk, flexible := ParseNumber(fields[5]);
+    var fixed := EmptyMana;
+    if !flexibleOk {
+      var fixedOk: bool;
+      fixedOk, fixed := ParseProduction(fields[5]);
+      if !fixedOk { return InvalidDefinition("invalid sacrifice mana production"); }
+    }
+    var colorsOk, colors := ParseColors(fields[14]);
+    if !colorsOk { return InvalidDefinition("invalid card colors"); }
+    var values: seq<nat> := [];
+    for i: nat := 4 to |fields| - 1
+      invariant |values| == i - 4
+    {
+      if i == 5 {
+        values := values + [flexible];
+      } else {
+        var ok, value := ParseNumber(fields[i]);
+        if !ok { return InvalidDefinition("expected a nonnegative integer for card effect or statistic"); }
+        values := values + [value];
+      }
+    }
+    if (values[1] > 0 || fixed != EmptyMana) && values[2] > 0 { return InvalidDefinition("only one sacrifice ability is supported"); }
+    if values[6] > 1 || values[7] > 1 || values[9] > 1 { return InvalidDefinition("boolean fields must be 0 or 1"); }
+    var ability := if values[1] > 0 then SacrificeForMana(values[1])
+      else if fixed != EmptyMana then SacrificeForFixedMana(fixed)
+      else if values[2] > 0 then SacrificeForDamage(values[2]) else NoActivation;
+    var card := CardDefinition(fields[0], kind, cost, mana, values[0], ability,
+      values[3], values[4], values[5], values[6] == 1, values[7] == 1, values[8], values[9] == 1, colors, fields[1] == "Artifact Creature");
+    if card.name == "" { return InvalidDefinition("missing printed card name"); }
+    return Defined(card);
+  }
+
+  // Validate every catalog record and reject duplicate printed names.
+  method ParseCatalog(lines: seq<string>) returns (result: ParsedCatalog)
+    ensures result.Catalog? ==> ValidDefinitions(result.definitions)
+  {
+    if |lines| == 0 { return InvalidCatalog(1, "missing catalog header"); }
+    var header := lines[0];
+    if |header| > 0 && header[|header|-1] == '\r' { header := header[..|header|-1]; }
+    if header != CatalogHeader { return InvalidCatalog(1, "invalid card catalog header"); }
+    var placeholder := CardDefinition("", Land, EmptyCost, [], 0, NoActivation, 0, 0, 0, false, false);
+    var definitions := new CardDefinition[|lines| - 1](i => placeholder);
+    var count: nat := 0;
+    var names := new NativeMap.MutableMap<CatalogKey, bool>();
+    for i: nat := 1 to |lines|
+      invariant count < i && count <= definitions.Length
+      invariant ValidDefinitions(definitions[..count])
+      invariant forall j | 0 <= j < count :: CatalogKey(definitions[j].name) in names.entries
+    {
+      var line := lines[i];
+      if |line| > 0 && line[|line|-1] == '\r' { line := line[..|line|-1]; }
+      if line != "" {
+        var fields := Split(line, '\t');
+        var parsed := ParseDefinition(fields);
+        if parsed.InvalidDefinition? { return InvalidCatalog(i + 1, parsed.reason); }
+        var card := parsed.card;
+        var nameKey := CatalogKey(card.name);
+        var seenName, _ := names.Get(nameKey, false);
+        if seenName { return InvalidCatalog(i + 1, "duplicate card name"); }
+        ghost var prior := definitions[..count];
+        definitions[count] := card;
+        count := count + 1;
+        assert definitions[..count] == prior + [card];
+        names.Put(nameKey, true);
+      }
+    }
+    return Catalog(definitions[..count]);
   }
 }

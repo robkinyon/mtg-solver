@@ -1,6 +1,10 @@
 package MatchPlay
 
-import "NativeMap"
+import (
+	"Mana"
+	"NativeMap"
+	"dafny"
+)
 
 // DafnyMapHash assigns equal match states to the same native-map bucket.
 func (key MatchState) DafnyMapHash() uint64 {
@@ -24,7 +28,15 @@ func hashPlayer(hash uint64, player Player) uint64 {
 	hash = NativeMap.HashWord(hash, NativeMap.HashNatural(player.Dtor_life()))
 	hash = NativeMap.HashWord(hash, NativeMap.HashNatural(player.Dtor_turn()))
 	hash = NativeMap.HashNaturals(hash, player.Dtor_tapped())
-	return NativeMap.HashWord(hash, NativeMap.HashNatural(player.Dtor_readyMana()))
+	return hashSourceCounts(hash, player.Dtor_readySources())
+}
+
+func hashSourceCounts(hash uint64, sources dafny.Sequence) uint64 {
+	for i := uint32(0); i < sources.Cardinality(); i++ {
+		source := sources.Select(i).(Mana.TapSource)
+		hash = NativeMap.HashNaturalValues(hash, source.Dtor_index(), source.Dtor_copies())
+	}
+	return hash
 }
 
 // DafnyMapHash hashes the compact layer key without the refreshed active fields.
@@ -36,24 +48,4 @@ func (key MatchKey) DafnyMapHash() uint64 {
 	hash = NativeMap.HashWord(hash, NativeMap.HashNatural(position.Dtor_life()))
 	hash = NativeMap.HashWord(hash, NativeMap.HashNatural(position.Dtor_turn()))
 	return hashPlayer(hash, key.Dtor_defender())
-}
-
-// DafnyMapHash hashes the representation chosen for this match layer.
-func (key LayerKey) DafnyMapHash() uint64 {
-	if key.Is_FullKey() {
-		return key.Dtor_full().DafnyMapHash()
-	}
-	ordinary := key.Dtor_ordinary()
-	hash := hashOrdinaryPosition(NativeMap.HashSeed, ordinary.Dtor_position())
-	hash = hashOrdinaryPosition(hash, ordinary.Dtor_defender())
-	return NativeMap.HashWord(hash, ordinary.Dtor_tappedDefender())
-}
-
-func hashOrdinaryPosition(hash uint64, position OrdinaryPosition) uint64 {
-	hash = NativeMap.HashWord(hash, position.Dtor_libraryLands())
-	hash = NativeMap.HashWord(hash, position.Dtor_handLands())
-	hash = NativeMap.HashWord(hash, position.Dtor_handCreatures())
-	hash = NativeMap.HashWord(hash, position.Dtor_lands())
-	hash = NativeMap.HashWord(hash, position.Dtor_creatures())
-	return NativeMap.HashWord(hash, position.Dtor_life())
 }

@@ -4,8 +4,10 @@
 import argparse
 import difflib
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 import unittest
 
@@ -16,10 +18,21 @@ def main():
     parser.add_argument("fixtures", nargs="*", type=Path, help="fixture files (default: CI suite)")
     parser.add_argument("--timeout", type=int, default=60, help="seconds allowed per deck")
     parser.add_argument("--check-reference", action="store_true", help="compare exact match counts with the depth-first solver")
-    parser.add_argument("--progress", action="store_true", help="report and check match progress")
+    parser.add_argument("--exact-counts", action="store_true", help="compare raw integer counts against the frozen reference fixtures")
+    parser.add_argument("--check-goldfish-reference", action="store_true", help="compare a bounded goldfish case against unmerged enumeration")
+    parser.add_argument("--progress", action="store_true", help="report and check analysis progress")
     parser.add_argument("--case", action="append", help="run only the named case (repeatable)")
+    parser.add_argument("--num-cpus", type=int, help="limit CPUs available to the solver")
+    parser.add_argument("--max-ram", help="limit solver address space, e.g. 4G")
     args = parser.parse_args()
     binary = args.binary.resolve()
+    launcher = [str(binary)]
+    if args.num_cpus is not None or args.max_ram is not None:
+        launcher = [sys.executable, str(Path(__file__).resolve().parents[1] / "resource_limits.py"), str(binary)]
+        if args.num_cpus is not None:
+            launcher.extend(["--num-cpus", str(args.num_cpus)])
+        if args.max_ram is not None:
+            launcher.extend(["--max-ram", args.max_ram])
     fixture_files = args.fixtures or sorted(Path(__file__).with_name("fixtures").glob("*.json"))
 
     available = {case["name"] for file in fixture_files for case in json.loads(file.read_text())}
@@ -33,29 +46,52 @@ def main():
                     if args.case and case["name"] not in args.case:
                         continue
                     with self.subTest(fixture=file.name, deck=case["name"]):
-                        command = [str(binary), *case["args"]]
+                        command = [*launcher, *case["args"]]
                         match = case["args"][:1] == ["match"]
-                        if match and args.check_reference:
+                        if (match and args.check_reference) or (not match and args.check_goldfish_reference):
                             command.append("--check-reference")
-                        if match and args.progress:
+                        if args.exact_counts and "expected_error" not in case:
+                            if "exact_counts" not in case:
+                                self.fail(f"missing frozen exact counts for {case['name']}")
+                            command.append("--json")
+                        if args.progress:
                             command.append("--progress")
+                        environment = os.environ.copy()
+                        environment["MTG_STRATEGY"] = str(Path(__file__).resolve().parents[1] / "strategies/aggro.toml")
+                        if "catalog" in case:
+                            environment["MTG_CARD_CATALOG"] = str((file.parent / case["catalog"]).resolve())
+                        else:
+                            environment["MTG_CARD_CATALOG"] = str(Path(__file__).resolve().parents[1] / "cards.tsv")
                         start = time.monotonic()
                         try:
                             result = subprocess.run(
                                 command,
+                                cwd=Path(__file__).resolve().parents[2],
                                 capture_output=True,
+                                env=environment,
                                 text=True,
                                 timeout=args.timeout,
                             )
                         except subprocess.TimeoutExpired as error:
                             self.fail(f"Timed out after {args.timeout}s\n{(error.stderr or b'').decode(errors='replace')}")
+                        if "expected_error" in case:
+                            self.assertEqual(result.returncode, 2, result.stderr)
+                            self.assertEqual(result.stdout, "")
+                            self.assertIn(case["expected_error"], result.stderr)
+                            print(f"PASS {case['name']} ({time.monotonic() - start:.3f}s)", flush=True)
+                            continue
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        if match and args.progress:
+                        if args.progress:
+                            prefix = r"Match progress: B on the play, " if match else r"Goldfish progress: "
                             self.assertRegex(result.stderr.splitlines()[-1],
-                                             r"B on the play, turn \d+, (\d+)/\1 states, 100\.00% of weighted deals")
+                                             prefix + r"turn \d+, (\d+)/\1 states, 100\.00% of weighted deals")
                             print(result.stderr, end="")
                         else:
                             self.assertEqual(result.stderr, "")
+                        if args.exact_counts:
+                            self.assertEqual(json.loads(result.stdout), case["exact_counts"])
+                            print(f"PASS {case['name']} ({time.monotonic() - start:.3f}s)", flush=True)
+                            continue
                         expected = "\n".join(case["expected"]) + "\n"
                         if result.stdout != expected:
                             diff = "".join(difflib.unified_diff(

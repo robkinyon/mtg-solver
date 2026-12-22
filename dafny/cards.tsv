@@ -1,0 +1,39 @@
+name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors
+Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0
+Lightning Bolt	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R
+Mox Ruby	Artifact	0	R	0	0	0	0	0	0	0	0	0	0	0
+Black Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0
+Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R
+Mogg Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R
+Goblin Wardriver	Creature	RR	0	0	0	0	2	2	1	0	0	0	0	R
+Mogg Flunkies	Creature	1R	0	0	0	0	3	3	0	1	0	0	0	R
+Plains	Land	0	W	0	0	0	0	0	0	0	0	0	0	0
+Island	Land	0	U	0	0	0	0	0	0	0	0	0	0	0
+Swamp	Land	0	B	0	0	0	0	0	0	0	0	0	0	0
+Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0
+Elite Vanguard	Creature	W	0	0	0	0	2	1	0	0	0	0	0	W
+Coral Merfolk	Creature	1U	0	0	0	0	2	1	0	0	0	0	0	U
+Walking Corpse	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B
+Grizzly Bears	Creature	1G	0	0	0	0	2	2	0	0	0	0	0	G
+Willow Elf	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G
+Kalonian Tusker	Creature	GG	0	0	0	0	3	3	0	0	0	0	0	G
+Swordwise Centaur	Creature	GG	0	0	0	0	3	2	0	0	0	0	0	G
+Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B
+Bane Alley Blackguard	Creature	1B	0	0	0	0	1	3	0	0	0	0	0	B
+Barony Vampire	Creature	2B	0	0	0	0	3	2	0	0	0	0	0	B
+Badlands	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0
+Bayou	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0
+Plateau	Land	0	RW	0	0	0	0	0	0	0	0	0	0	0
+Savannah	Land	0	GW	0	0	0	0	0	0	0	0	0	0	0
+Scrubland	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0
+Taiga	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0
+Tropical Island	Land	0	GU	0	0	0	0	0	0	0	0	0	0	0
+Tundra	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0
+Underground Sea	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0
+Volcanic Island	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0
+Llanowar Elves	Creature	G	G	0	0	0	1	1	0	0	0	0	0	G
+Hill Giant	Creature	3R	0	0	0	0	3	3	0	0	0	0	0	R
+Axebane Beast	Creature	3G	0	0	0	0	3	4	0	0	0	0	0	G
+Dross Crocodile	Creature	3B	0	0	0	0	5	1	0	0	0	0	0	B
+Giant Growth	Instant	G	0	0	0	0	0	0	0	0	0	3	0	G
+Terror	Instant	1B	0	0	0	0	0	0	0	0	0	0	1	B

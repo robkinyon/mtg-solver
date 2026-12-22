@@ -1,26 +1,155 @@
 # Dafny solver design
 
-The Dafny solver computes the exact distribution of turns on which a given
-deck wins against a passive opponent. It analyzes a fixed deck under one
-deterministic play policy. It counts every physical deal compatible with the
-opening-hand and draw rules, then groups deals by outcome.
+## Long-term goals
+
+For constructed formats, the solver should identify strong decks from a card
+pool, calculate matchup odds, and compare the effectiveness of different play
+strategies for each matchup. For limited formats, it should evaluate draft
+picks by how they affect the resulting deck's matchup quality.
+
+The current simulation focuses on aggressive decks. Future support for
+control, combo, midrange and other archetypes will require configurable play
+strategies, additional card effects and richer interaction rules. The exact
+deal-counting engine can serve all these use cases, with card rules and
+strategy decisions kept independently configurable as the model grows.
+
+For a large card pool, declarative card definitions can carry mana costs,
+types, creature statistics and parameters for supported effects. Dafny can
+validate those definitions and verify the shared rules that interpret them.
+New mechanics will require additional verified behavior, while new cards
+that use existing mechanics can be added as data. A compact catalog for each
+analysis can map printed card names to the coordinates needed by the
+decks being evaluated, keeping state vectors proportional to the matchup's
+card types.
+
+The codebase will be structured around a reusable collectible card game
+engine, encompassing decks, cards, game state, state transitions, probability
+analysis and strategy interfaces. Individual games will supply their own
+rules, turn structures, card mechanics and strategies. Dafny will verify
+both the generic engine's invariants and the game-specific rules.
+
+### Historically versioned game rules
+
+Future historical simulation must select a ruleset independently of the card
+pool and strategy. Rules changes can alter how an unchanged card behaves.
+Store dated ruleset definitions and effective intervals tied to Wizards of
+the Coast's Comprehensive Rules, Magic Tournament Rules, update announcements
+and card-specific Oracle errata. Each historical event selects the ruleset
+and text revision effective on its date and platform. Rule data can select
+supported, verified rule variants, such as mulligan procedures, combat-damage
+sequencing, mana burn and timing rules. A new variant requires a verified
+Dafny transition and regression cases. Keep historical revisions available so
+an intentional rules change never silently changes the result of an older
+analysis. See [historical backtesting](BACKTESTING.md).
+
+### Card representation and validation
+
+The shared [cards.tsv](cards.tsv) catalog contains printed names,
+types, colors, mana costs, tap abilities, statistics and supported effect
+parameters. `CardDefinition` and `Activation` represent the parsed values.
+Goblin Wardriver carries a battle cry value of one, Mogg Flunkies has the
+companion restriction, and Mogg Fanatic has `SacrificeForDamage(1)`.
+
+The verified rules engine interprets these effects. The battle cry rule
+establishes the attack trigger, its recipients, and its duration. The
+companion rule determines which attack and block declarations are legal.
+Universal rules such as priority, mana payment, turn sequencing and combat
+resolution also belong to the verified engine. A card definition supplies
+the parameters for those rules.
+
+A native loader reads the external file. The Dafny parser checks unique printed names, well-formed costs and statistics, and supported effect constructors. It does not infer restrictions on printed cards from their types.
+`ParseCatalog` returns definitions satisfying `ValidDefinitions` or an error
+with a line number. Both CLIs select the definitions used by either deck and
+call `BuildCatalog` to assign contiguous indices. The shared `DefinedCard`
+interprets the verified rules for those parameters.
+
+Keep effect interpretation and validation together in Dafny and use
+exhaustive matches over the effect datatype. Adding an effect then requires
+implementing its validation and verified transition. Version the data
+schema, retain the source revision of the imported Oracle card definitions,
+and validate the entire catalog in CI. Changes to the schema or rules must
+migrate and revalidate affected definitions and exercise their regression
+cases. Card-specific tests and review of the Oracle mapping establish the
+accuracy of the imported parameters and effect choices. The proofs establish
+the behavior of the declared effects for valid definitions.
+
+### Independently extensible player strategies
+
+The current strategy parameters are supplied by a validated [TOML file](STRATEGIES.md).
+The following interface is the planned extension for more expressive policies
+and independently configured players.
+
+Separate the legal game transitions from the policy that selects them. The
+rules engine enumerates the legal actions at each decision point and applies
+a selected legal action, preserving the verified game-state invariants. A
+strategy receives a player's view and the available actions, and chooses
+one of those actions. The view contains that player's hand, public game
+information and any information legitimately known about the decks.
+
+For example, the proposed interfaces could have this shape in Dafny.
+
+```dafny
+function LegalActions(state: MatchState, side: Side): seq<Action>
+  requires ValidMatchState(state)
+
+method ApplyAction(state: MatchState, side: Side, action: Action)
+    returns (next: MatchState)
+  requires ValidMatchState(state)
+  requires action in LegalActions(state, side)
+  ensures ValidMatchState(next)
+
+trait Strategy {
+  method ChooseAction(view: PlayerView, legal: seq<Action>)
+      returns (choice: Action)
+    requires |legal| > 0
+    ensures choice in legal
+}
+```
+
+Actions include casting a spell with its target, using an ability, choosing
+attackers and blockers, and passing when permitted. The present
+creature-first, attack-all policy can become an aggressive strategy. Other
+strategies can evaluate the same legal actions using different priorities,
+planning horizons and opponent models. Each matchup can select a separate
+strategy and settings for each player. The counting engine can then compare
+strategies for the same decks without changing the card rules.
+
+Keep each analysis's strategies and settings fixed while merging weighted
+states. If a strategy depends on remembered observations, that memory must
+be included in the state key. A strategy must make decisions using its legal
+information, even though the exact deal traversal maintains both players'
+full states. The available actions must respect this information boundary.
+The current deterministic strategy model admits exact counts.
+Randomized strategies would additionally need explicit weighted action
+branches to preserve exact probabilities.
+
+Supporting combo decks and resource-generating effects will also require
+generalizing the current action-count termination proof. The rules engine
+must account for progress and resolve game loops according to the modeled
+rules, including when repeated legal actions create resources.
+
+## Current scope
+
+The Dafny solver computes the exact distribution of turns on which a deck
+wins against a passive opponent, or the win probabilities for a pair of decks
+in an interactive matchup. It analyzes supplied decks using a deterministic
+play policy with configurable lookahead. It counts every physical deal
+compatible with the opening-hand and draw rules, then groups deals by outcome.
 
 ## Inputs and outputs
 
-Run the solver from the repository root with named card counts.
+Run the solver from the repository root with a decklist.
 
 ```sh
-./dafny/run.sh --mountain 12 --mox-ruby 8 --lightning-bolt 20
+./dafny/run.sh decks/mountain-12-mox-8-bolt-20.txt
 ```
 
-The CLI derives flag names and their positions from the built-in catalog.
-Counts can appear in any order and omitted cards default to zero. The CLI
-rejects unknown or repeated flags, missing or invalid counts, and a total that
-overflows a native unsigned integer. The Go CLI also checks that the outcome
-buckets fit the generated runtime's sequence length. Both CLIs request an
-opening hand of up to seven cards and start the opponent at 20 life. Dafny callers can supply a different requested
-opening size and initial life to `AnalyzeAllPossibleDeals`.
-The optional `--lookahead TURNS` flag selects the forecast horizon and defaults to two future turns.
+The CLI resolves printed card names through the shared catalog and reads
+only the main deck. Both targets require one decklist for goldfish analysis
+or two for a match. The CLI checks counts and native deck size. Both targets
+request an opening hand of up to seven cards and start the opponent at 20
+life. Dafny callers may supply a different opening size and initial life.
+The optional `--lookahead TURNS` flag defaults to two future turns.
 
 The CLI prints the deck, opening size, number of complete deals, win
 probability for each possible turn, and the probability of exhaustion. Counts
@@ -29,7 +158,7 @@ percentage independently, rounding ties up. It starts at two decimal places
 and uses up to six for small nonzero values. Turn rows with no winning deals
 are omitted. Displayed percentages can sum to slightly more or less than 100%.
 
-The simulator has two phases, a single mana pool, and no opponent actions.
+The simulator has two phases, a color-aware mana pool, and no opponent actions.
 The result distribution describes one deck evaluated under the policy
 implemented in the card catalog and turn engine. The policy selects one play
 per decision.
@@ -38,21 +167,23 @@ per decision.
 
 ```mermaid
 flowchart TD
-    A["run.sh selects the Rust or Go CLI"] --> B["Load catalog and parse card counts"]
+    A["run.sh selects the target and applies optional resource limits"] --> B["Load catalog and parse deck input"]
     B --> C["AnalyzeAllPossibleDeals"]
     C --> D["Build binomial and factorial tables"]
     D --> E["Enumerate and weight opening hand vectors"]
     E --> F["Resolve turn 1 and seed the first frontier"]
     F --> M{"Any unprocessed states in this frontier?"}
-    M -->|"Yes"| G{"Take the next weighted state and classify it"}
+    M -->|"Yes"| S["Remove a bounded batch of weighted states"]
+    S --> K["Simulate the available draws of surviving states across CPU workers"]
+    K --> G{"Classify the next state in the batch"}
     G -->|"Opponent life is zero"| H["Add prefix weight × remaining factorial to wins"]
     G -->|"Alive, no draws left"| I["Add prefix weight to exhaustion"]
-    G -->|"Alive, draws available"| J["Branch over card types still in the deck"]
-    J --> K["Draw a card and resolve the next turn"]
-    K --> L["Multiply by remaining copies and merge into next frontier"]
-    H --> M
-    I --> M
-    L --> M
+    G -->|"Alive, draws available"| L["Multiply simulated draws by remaining copies and merge into next frontier"]
+    H --> T{"More states in the batch?"}
+    I --> T
+    L --> T
+    T -->|"Yes"| G
+    T -->|"No"| M
     M -->|"No"| N{"Next frontier is empty?"}
     N -->|"No"| Q["Advance to the next frontier"]
     Q --> M
@@ -69,19 +200,21 @@ frontier can contain all three kinds of state.
 | Source | Responsibility |
 |---|---|
 | [Decks.dfy](src/Decks.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
+| [Mana.dfy](src/Mana.dfy) | Temporary colored pools, available tap sources, generic and colored costs, and conservation of mana during payment. |
 | [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
 | [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by the earliest forecasted kill. |
 | [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
 | [MatchOpenings.dfy](src/MatchOpenings.dfy) | Enumerate each deck's weighted opening compositions. |
-| [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Advance weighted turn layers, count both players' wins, and retain the depth-first reference solver. |
+| [MatchAnalysis.dfy](src/MatchAnalysis.dfy), [MatchReference.dfy](src/MatchReference.dfy) | Advance weighted turn layers, count both players' wins, and specify the independent depth-first recurrence. |
 | [MatchFrontier.dfy](src/MatchFrontier.dfy) | Merge exact state keys and their prefix weights within a turn layer. |
-| [SimpleMatch.dfy](src/SimpleMatch.dfy) | Select and execute bounded scalar transitions for ordinary land and vanilla creature matches. |
-| [CardCatalog.dfy](src/CardCatalog.dfy) | Built-in card implementations and their stable catalog order. |
+| [CardCatalog.dfy](src/CardCatalog.dfy), [cards.tsv](cards.tsv) | Typed card definitions, validation, data, and shared behavior. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
 | [Combinatorics.dfy](src/Combinatorics.dfy) | Factorial and binomial specifications, proved exact lookup tables, and supporting lemmas. |
 | [OpeningHandWeights.dfy](src/OpeningHandWeights.dfy) and [OpeningHandSeeding.dfy](src/OpeningHandSeeding.dfy) | Opening-hand weight specifications and proofs, and weighted opening enumeration that seeds the initial frontier. |
 | [DrawFrontier.dfy](src/DrawFrontier.dfy) | Draw keys, pending states, and verified advancement of a turn layer. |
+| [Progress.dfy](src/Progress.dfy) | Shared progress callbacks and exact weighted-deal totals for both analysis modes. |
+| [ParallelTurns.dfy](src/ParallelTurns.dfy) | Ordered batch scheduling contract for independent single-deck draw simulations. |
 | [ExactFractions.dfy](src/ExactFractions.dfy) | Fraction arithmetic with positive denominators. |
 | [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
 | [NativeMap.dfy](src/NativeMap.dfy), [native_map.rs](src/native_map.rs), and [Go native map](src/go/NativeMap/) | Generic mutable-map contract and its Rust and Go implementations. |
@@ -106,7 +239,7 @@ A card ID is a natural number equal to its position in the catalog. A deck,
 hand, or collection of permanents uses a vector of counts in that same order.
 The aggregate API requires the deck vector and catalog to have equal lengths
 and requires each card's reported index to match its position. During a solve,
-the state carries hand and permanent vectors, current mana, remaining opponent
+the state carries hand and permanent vectors, temporary mana by color, available tap sources, remaining opponent
 life, the turn number, the number of lands played this turn, and the current
 phase. The remaining library is maintained separately from that state.
 
@@ -116,14 +249,19 @@ additional card is drawn on turn 1. On later turns, a draw removes one copy
 from the library and adds it to the player's hand before running the turn.
 
 At the start of a turn, `BeginTurn` increments the turn number, resets the
-land counter, and computes mana from recurring production by permanents.
+land counter, clears temporary mana, and untaps the existing mana sources.
 During the land phase a land is eligible only if no land has been played that
-turn. The resolver consumes that allowance for any successful land play.
+turn. The resolver consumes that allowance for any successful land play. The default
+land policy ranks legal lands by the number of spells their mana enables,
+then by the colored demand they cover. Lookahead can evaluate alternate land
+plays.
 After the land phase, creatures that were in play at the start of the turn
 attack for their total power in single-deck analysis. The spell phase
 follows combat and admits the other card types. In either phase, the
-resolver scans the catalog in order and takes the first eligible play whose
-`canBePlayed` and `shouldBePlayed` functions both succeed. When the spell phase
+resolver scans the catalog in order and identifies an eligible play whose
+`canBePlayed` and `shouldBePlayed` functions both succeed. If that play is an
+instant, the resolver selects the first eligible creature instead if one is
+available, since creatures provide repeatable damage. When the spell phase
 has no such play, it tries activations in catalog order. Each successful play
 or activation restarts the scan on the updated state.
 
@@ -146,13 +284,20 @@ increase the opponent's life.
 
 | Built-in card | Policy and effect |
 |---|---|
-| Mountain | Plays in the land phase and provides one mana immediately and one each subsequent turn. |
-| Lightning Bolt | Casts in the spell phase when at least one mana is available, spends one mana, and deals three damage, with life clamped at zero. |
-| Mox Ruby | Casts for zero mana in the spell phase and produces one mana immediately and one each subsequent turn. |
-| Black Lotus | Casts for zero mana and remains in play until sacrificed. It produces three mana upon sacrifice and has no recurring production. The resolver tries spells before activating it. Its heuristic sacrifices when all three mana can be spent on pending spells or the additional mana can pay for the pending spells and their damage is lethal. |
-| Jackal Pup | Casts for one mana as a 2/1 creature. It remains in play and attacks for two damage each turn starting on the turn after it was cast. |
+| Basic lands | Tap for one mana of their own color. The default policy ranks available land plays. |
+| Lightning Bolt | Casts in the spell phase when red mana is available, spends one red mana, and deals three damage, with life clamped at zero. |
+| Mox Ruby | Casts for zero mana in the spell phase and can tap for one red mana immediately or on later turns. |
+| Black Lotus | Casts for zero mana and remains in play until sacrificed. It produces three mana of one chosen color upon sacrifice and has no tap ability. The resolver tries spells before activating it. Its heuristic sacrifices when all three mana can be spent on pending spells or the additional mana can pay for the pending spells and their damage is lethal. |
+| Jackal Pup | Casts for one mana as a 2/1 creature. It attacks for two damage each turn starting on the turn after it was cast. Damage dealt to it triggers equal damage to its controller. |
+| Mogg Fanatic | Casts for one mana as a 1/1 creature. Its free sacrifice ability deals one damage. The default goldfish policy sacrifices Fanatics for lethal damage, and match play also uses the ability against creatures. |
+| Blood Pet | Casts for one black mana as a 1/1 and can sacrifice itself for one black mana. |
+| Goblin Wardriver | Casts for two red mana as a 2/2. Each attacking copy increases the power of every other attacker by one until the turn changes. |
+| Mogg Flunkies | Casts for one generic and one red mana as a 3/3. Attacking or blocking requires another creature to participate. |
 
 ## Two-deck race
+
+The [matchup play style](PLAY_STYLE.md) describes the players' decision policy,
+combat rules, spell targeting, defensive replies and lookahead in English.
 
 The two-deck race uses the same card effects with a separate hand, battlefield,
 life total, and library for each seat. The first player skips the draw. Later,
@@ -172,29 +317,26 @@ library factorials. At each layer boundary, finalized win mass plus pending
 prefix mass multiplied by the layer's suffix factorials equals the initial
 seating mass. The completed layer is discarded.
 
-General keys retain all fields observable by the next turn. The active seat,
+Match keys retain all fields observable by the next turn. The active seat,
 skipped draw, and remaining library sizes belong to the layer, and the active
-player's previous taps and mana refresh before play. For a zero-lookahead
-match containing one ordinary mana land and one vanilla creature type, card
-behavior contracts permit a scalar key and bulk transition. Library creature
-counts follow from the remaining library sizes and land counts. Each player's
-hand and battlefield contain only those two types, and only the defending
-player's tapped creature count affects the next combat. The scalar transition
-uses native 64-bit counts within proved boundaries, while prefix and suffix
-weights remain exact arbitrary-precision naturals. Other configurations use
-the general transition.
+player's permanents untap and temporary mana clears before play. Every match uses the
+shared card behavior and combat transitions, with exact arbitrary-precision
+prefix and suffix weights.
 
 The depth-first reference remains available through `AnalyzeMatch` and
 `AnalyzeDeckMatchReference`. The CLI's `--check-reference` option compares
 all four exact win counts against the forward counter.
 
-Ready creatures
-attack and untapped defenders block in catalog order, one blocker per attacker.
+Ready eligible creatures attack and untapped eligible defenders block in
+catalog order, one blocker per attacker. The shared combat participant
+function applies companion requirements for both goldfish and match play.
+The attacking group determines the total battle cry bonus, with each creature's
+own contribution excluded from its power bonus. Surviving creatures retain temporary power and toughness modifiers through the spell phase. Those modifiers are grouped by card index, statistics, and number of copies; they are discarded at the turn boundary.
 Combat damage is simultaneous. Only unblocked attackers damage the opponent.
 Attacking survivors stay tapped until their next turn.
-Damaging instants target an opposing creature they can kill, preferring the
+Damaging instants and activated abilities target an opposing creature they can kill, preferring the
 highest power, unless they can deal lethal damage to the opposing player.
-The defender can cast one damaging instant before combat and reply with one
+The defender can use one damaging instant or activated ability before combat and reply with one
 before each opposing cast resolves, using an unused mana source or a mana
 ability. A lethal reply ends the match before combat damage or the original
 spell. Temporary mana expires when the phase ends.
@@ -254,14 +396,24 @@ as the bucket index. The CLI prints only turn buckets through
 
 ## Frontier storage and verification
 
-A frontier stores the turn, number of remaining cards, vector width, unique
-pending keys, and their positive weights. `Add` updates the map and records a
-key on its first insertion. `Take` advances the linked list of pending keys,
-which avoids recursively dropping a large key chain in the Rust translation.
-Consumed keys can remain in the native map until the frontier is dropped.
-Only pending keys contribute to the frontier's ghost total. The traversal
-builds the next draw layer and advances to it after the current layer is
-consumed, leaving no per-state suffix histograms.
+A frontier stores its layer metadata and a native weighted map of pending
+states. Each distinct key has a positive weight. The weighted map stores
+keys and values in a dense collection, with a hash index for accumulation.
+Adding a weight merges equal keys in one native operation. The index is
+released when draining starts, and taking a state pops its entry without a
+lookup. The index is rebuilt if insertion resumes into a partly consumed map.
+The traversal builds the next layer while the current one drains, leaving no
+per-state suffix histograms or separate pending-key chain.
+
+Single-deck analysis drains a bounded group of pending states, submits their
+independent draw simulations to the native scheduler, and merges the returned
+results in the same group order. Dafny verifies the individual simulations,
+weight conservation through each group, and the conservation of complete-deal
+mass across the whole layer. The native scheduler only needs to preserve input
+order and call the verified simulation for each input. Go uses goroutines and
+Rust uses scoped threads with the translator's thread-safe runtime. Each group
+shares the immutable catalog and state values, so concurrent execution does
+not require copies of the complete frontier. Match traversal remains serial.
 
 The size of each draw layer depends on the number of distinct reachable
 states. Runtime work grows with the number of those states and the number of
@@ -270,8 +422,8 @@ physical deals. Deal weights and their products still grow in bit width with
 deck size. The binomial table stores rows through `N` and columns through
 `h`, and the factorial table stores the factorials through `N - h`.
 
-The Dafny proof checks the relationship between the pending keys and the
-stored weights, consistency of turn and remaining counts within a layer,
+The Dafny proof checks exact weight accumulation and removal, consistency
+of turn and remaining counts within a layer,
 the weight added by each draw branch, conservation of factorial-weighted
 completion mass, and agreement between the bucket sum and the total number
 of physical deals. Card and turn contracts verify state-shape, indexing, and
@@ -279,25 +431,26 @@ progress obligations. Opaque ghost predicates and helper lemmas expose specific
 proof facts where needed, which keeps the verifier from having to unfold the
 whole frontier model for every arithmetic obligation.
 
-The native map is a trusted boundary. `NativeMap.dfy` declares a ghost
-map and specifies construction, lookup, and insertion. Dafny assumes these
-contracts for the external methods. Rust implements them using a
-`RefCell<HashMap<K, V>>` and generated structural equality and hashing for the
-keys. Go uses structural hashes for draw states and checks collisions with the
-Dafny runtime's key equality. Dafny implements card logic, computes weights,
-and selects paths to merge. The verifier reasons about the implementation under the map
-contracts. The executable also relies on the behavior of the native
-adapter, compiler translation, and CLI presentation code. Exact per-bucket
-comparisons supplement the proof of total mass by checking outcome
-classification when the traversal changes.
+The native maps are trusted boundaries. `NativeMap.dfy` declares ghost maps
+and specifies exact lookup and insertion and weight accumulation and
+consumption for the forward frontiers. Rust uses a native
+hash index and Go uses structural hashes with exact collision checks.
+Dafny owns the keys, computes the weights, selects branches, and proves mass
+conservation under those contracts. The native adapter tests cover exact
+equality, collisions, accumulation of large weights, and consumption.
+The forward solvers also prove that every resolved outcome plus its pending
+reference continuation weight is conserved. The unmerged reference recurrence
+specifies exact turn buckets and winner counts. The parallel scheduler
+contract requires coordinate equality with sequential turns, and the compact
+match keys are lossless on reachable states. Exact integer E2E fixtures
+provide independent regression evidence. See [performance equivalence](PERFORMANCE_EQUIVALENCE.md).
 
 ## Build and verification workflow
 
 `./dafny/run.sh verify` checks the shared production and reference modules with
 Dafny and Z3. The default `translate`, `build`, and `test` commands use Go.
 Each target selects a project file under `targets/` and checks the corresponding
-implementation of `UtilityContracts`. Go uses `Std.Collections.Seq` for count
-and fraction folds and `Std.Math` for bounds. Dafny generates the Go packages
+implementation of `UtilityContracts`. Go uses `Std.Collections.Seq` for count folds and `Std.Math` for bounds. Dafny generates the Go packages
 under `dafny/build/DealAnalysis-go/`, where the script stages the native adapters
 and sets up the local `GOPATH`. Rust uses portable Dafny utilities and Cargo
 builds the CLI against the output under `dafny/build/DealAnalysis-rust/`.
@@ -312,15 +465,14 @@ files belong under the ignored `dafny/build/` directory. Make edits in
 
 ## Extending the solver
 
-For a card whose effects fit the existing model, implement `CardBehavior` in
-[CardCatalog.dfy](src/CardCatalog.dfy) and append it to `BuiltInCardCatalog`.
-Use the new catalog position as its index and a unique `cliOption()` name.
-The CLI uses that name automatically. Implement the card's legality and
-policy predicates separately, as well as the play and draw transitions.
-Cards without an activation return their input state from `activate`.
-Check the action progress, state-shape, and numeric bounds in the trait
-contracts. Run verification and exercise the card in a small deck where the
-expected outcomes can be counted by hand.
+For a card whose effects fit the existing model, add a row to
+[cards.tsv](cards.tsv). Use a unique printed name, a supported card
+type, the mana cost and tap mana symbols, and the supported effect and
+creature parameters. A zero value denotes an absent numeric effect, and
+the companion and reflection fields use zero or one. Mana costs use an optional generic count followed by W, U, B, R, G or C symbols. Card colors are stored independently of the cost. A tap ability lists the possible colors of a single mana; sacrifice mana uses a numeric amount for one chosen color, or fixed symbols for a fixed pool. The parser rejects
+unsupported combinations. The CLI assigns the analysis index automatically.
+Exercise the new card in a small deck where the expected outcomes can be
+counted by hand.
 
 For a rule or effect that requires new state, update the shared state and
 turn contracts before introducing the new behavior. Any state that can change
@@ -331,5 +483,14 @@ layer invariant and exact weighting model. A policy that explores multiple
 legal choices per deal needs a different interpretation from the current
 deterministic distribution.
 
-See [Maintainability review](MAINTAINABILITY.md) for proposed cleanup,
-constraint review, and module organization.
+## Maintaining the proofs
+
+Use `./dafny/run.sh verify --analyze-proofs --allow-warnings --log-format text`
+to investigate unused assumptions and proof dependencies. A redundant-looking
+assertion may still stabilize an automated proof, so check removals with the
+pinned compiler and solver. Keep client-side checks when eliminating
+postconditions, since weakening a contract can leave its implementation
+verified. Consult declaration references separately to identify unused lemmas.
+
+Use the [E2E fixtures](tests/README.md) for exact outcome comparisons and
+performance benchmarks.

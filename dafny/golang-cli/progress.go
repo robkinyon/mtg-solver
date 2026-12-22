@@ -6,44 +6,45 @@ import (
 	"os"
 	"time"
 
-	"MatchAnalysis"
+	"Progress"
 	"dafny"
 )
 
-type matchProgressUpdate struct {
-	aStarts, boundary       bool
+type progressUpdate struct {
+	seating                 Progress.Seating
+	boundary                bool
 	turn, completed, states dafny.Int
 	layerStarted            time.Time
 	deals, totalDeals       dafny.Int
 }
 
-type matchProgress struct {
-	updates     chan matchProgressUpdate
-	current     matchProgressUpdate
+type progressReporter struct {
+	updates     chan progressUpdate
+	current     progressUpdate
 	nextPublish time.Time
 }
 
-func (*matchProgress) String() string { return "match progress" }
+func (*progressReporter) String() string { return "analysis progress" }
 
-func (p *matchProgress) Start(totalDeals dafny.Int) {
+func (p *progressReporter) Start(totalDeals dafny.Int) {
 	p.current.deals, p.current.totalDeals = dafny.Zero, totalDeals
 }
 
-func (p *matchProgress) Credit(deals dafny.Int) {
+func (p *progressReporter) Credit(deals dafny.Int) {
 	p.current.deals = p.current.deals.Plus(deals)
 }
 
-func (p *matchProgress) Report(aStarts bool, turn, completed, states dafny.Int) {
+func (p *progressReporter) Report(seating Progress.Seating, turn, completed, states dafny.Int) {
 	if completed.Sign() == 0 {
 		p.current.layerStarted = time.Now()
 	}
-	p.current.aStarts, p.current.turn = aStarts, turn
+	p.current.seating, p.current.turn = seating, turn
 	p.current.completed, p.current.states = completed, states
 	p.publish(completed.Sign() == 0 || completed.Cmp(states) == 0)
 }
 
 // Snapshot the exact count at most once a second between layer boundaries.
-func (p *matchProgress) publish(boundary bool) {
+func (p *progressReporter) publish(boundary bool) {
 	now := time.Now()
 	if boundary || !now.Before(p.nextPublish) {
 		p.nextPublish = now.Add(time.Second)
@@ -64,18 +65,22 @@ func terminalOutput(stderr io.Writer) bool {
 }
 
 // Report layer boundaries and send a heartbeat during long layers.
-func startMatchProgress(stderr io.Writer, enabled bool) (MatchAnalysis.MatchProgress, func()) {
+func startProgress(stderr io.Writer, enabled, matchMode bool) (Progress.AnalysisProgress, func()) {
 	if !enabled {
 		return nil, func() {}
 	}
-	progress := &matchProgress{updates: make(chan matchProgressUpdate)}
+	name := "Goldfish"
+	if matchMode {
+		name = "Match"
+	}
+	progress := &progressReporter{updates: make(chan progressUpdate)}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		start := time.Now()
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
-		var current *matchProgressUpdate
+		var current *progressUpdate
 		for {
 			select {
 			case update, ok := <-progress.updates:
@@ -84,10 +89,10 @@ func startMatchProgress(stderr io.Writer, enabled bool) (MatchAnalysis.MatchProg
 				}
 				current = &update
 				if update.boundary {
-					printMatchProgress(stderr, current, start, time.Now())
+					printProgress(stderr, current, start, time.Now(), name)
 				}
 			case <-ticker.C:
-				printMatchProgress(stderr, current, start, time.Now())
+				printProgress(stderr, current, start, time.Now(), name)
 			}
 		}
 	}()
@@ -98,15 +103,17 @@ func startMatchProgress(stderr io.Writer, enabled bool) (MatchAnalysis.MatchProg
 }
 
 // Estimate layer completion time from the number of states processed.
-func printMatchProgress(stderr io.Writer, update *matchProgressUpdate, start, now time.Time) {
+func printProgress(stderr io.Writer, update *progressUpdate, start, now time.Time, name string) {
 	elapsed := now.Sub(start)
 	if update == nil {
-		fmt.Fprintf(stderr, "Match progress: preparing opening hands, elapsed %.0fs, ETA unknown\n", elapsed.Seconds())
+		fmt.Fprintf(stderr, "%s progress: preparing opening hands, elapsed %.0fs, ETA unknown\n", name, elapsed.Seconds())
 		return
 	}
-	side := "A"
-	if !update.aStarts {
-		side = "B"
+	seating := ""
+	if update.seating.Is_AOnPlay() {
+		seating = "A on the play, "
+	} else if update.seating.Is_BOnPlay() {
+		seating = "B on the play, "
 	}
 	eta := "unknown"
 	if update.completed.Sign() > 0 {
@@ -116,6 +123,6 @@ func printMatchProgress(stderr io.Writer, update *matchProgressUpdate, start, no
 			Plus(divisor.DivBy(dafny.IntOfInt(2))).DivBy(divisor)
 		eta = fmt.Sprintf("~%ss", seconds)
 	}
-	fmt.Fprintf(stderr, "Match progress: %s on the play, turn %s, %s/%s states, %s of weighted deals, elapsed %.0fs, layer ETA %s\n",
-		side, update.turn, update.completed, update.states, formatPercentage(update.deals, update.totalDeals), elapsed.Seconds(), eta)
+	fmt.Fprintf(stderr, "%s progress: %sturn %s, %s/%s states, %s of weighted deals, elapsed %.0fs, layer ETA %s\n",
+		name, seating, update.turn, update.completed, update.states, formatPercentage(update.deals, update.totalDeals), elapsed.Seconds(), eta)
 }

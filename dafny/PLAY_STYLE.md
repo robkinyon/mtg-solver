@@ -1,0 +1,160 @@
+# Matchup play style
+
+Both decks use the same deterministic strategy. A match starts with 20 life
+per player, an empty battlefield and an opening hand of seven cards (or the
+entire deck if it contains fewer than seven cards). There are no mulligans.
+The solver considers every possible opening hand and sequence of draws for
+each player, and evaluates each deck both on the play and on the draw.
+
+## Taking a turn
+
+1. Draw a card. The player going first skips their first draw. A player who
+   attempts to draw from an empty library loses immediately.
+2. Untap permanents and clear temporary mana. Play one land if available.
+   A newly played basic land provides its color of mana this turn as well as on later turns.
+3. The active player may use damaging abilities to remove opposing creatures
+   or deal lethal damage. The defending player may respond before combat if
+   the active player still has creatures that can attack.
+4. Attack with all eligible surviving creatures that were on the battlefield
+   before this turn began. Apply attack-triggered power bonuses, then resolve
+   blocks and combat damage.
+5. Play spells and activate mana abilities until the active player passes or
+   either player loses. The defender can reply before each active spell.
+6. End the turn. Unspent temporary mana is lost, while untapped mana
+   sources remain available to pay for replies during the opponent's turn.
+   Surviving attackers stay tapped until their controller's next turn.
+
+## Choosing cards to play
+
+With `--lookahead 0`, the active player repeatedly scans the catalog in order
+and plays the first card that is legal and recommended by its card policy, subject to the land and creature priorities below.
+When the first eligible card is an instant, the player checks for an eligible
+creature and casts it first. Creatures provide repeated damage over multiple
+turns. The catalog order breaks ties within each type. Lands can only be played in the land phase. Ordinary spells are played after combat, while creature removal and pump spells may be played before combat damage. When no spell is selected, the player scans
+for a recommended activation. Each action restarts the scan.
+
+### Colored mana and land selection
+
+Mana is tracked separately for white, blue, black, red, green and colorless.
+Colored costs require the corresponding mana, and explicitly colorless costs
+require colorless mana. Mana sources remain untapped until needed. Payment uses existing temporary mana, then taps fixed-color sources before flexible sources. Each dual land offers a choice of two colors when tapped. A generic cost may use any remaining color. Creatures cannot tap for mana on the turn they enter play.
+
+When several lands are available, the default policy chooses the land that
+makes the most copies of spells in hand individually affordable. For ties,
+it chooses the land that covers more of the hand's colored mana requirements.
+Remaining ties follow catalog order. Lookahead can select a different legal
+land if the resulting forecast deals lethal damage earlier.
+
+| Card | Default behavior |
+| --- | --- |
+| Basic lands | Play one land per turn using the land-selection policy. Each taps for one mana of its own color. |
+| Lightning Bolt | Cast whenever affordable. Deal three damage, using the targeting rules below. |
+| Mox Ruby | Cast for zero mana. Taps for one red mana immediately or on later turns. |
+| Black Lotus | Cast for zero mana. Sacrifice for three mana of one selected color when the mana-activation policy recommends it. Choose the color using the same affordability and colored-demand ranking as land selection. |
+| Blood Pet | Cast for one black mana as a 1/1. Sacrifice for one black mana when the additional mana is useful under the default mana-activation policy. |
+| Jackal Pup | Cast whenever affordable. Attacks for two damage from the following turn onward. Has one toughness. Whenever it receives damage, it deals the full amount to its controller, even if the creature dies. |
+| Mogg Fanatic | Cast for one mana as a 1/1 creature. Retain it for repeated attacks unless sacrificing it can deal lethal damage or remove an opposing creature. Sacrificing it deals one damage and requires no mana. |
+| Goblin Wardriver | Cast for two red mana as a 2/2 creature. When it attacks, battle cry increases each other attacking creature's power by one until the turn changes. |
+| Mogg Flunkies | Cast for one generic and one red mana as a 3/3 creature. It can attack or block only if another creature also attacks or blocks. |
+
+| Dual lands | Tap for one mana of either listed color. |
+| Llanowar Elves | A 1/1 costing G, with a tap ability to produce G. The default policy reserves it for mana if there are colored spells in hand. |
+| Giant Growth | During combat, cast affordable copies on one participating creature, giving it +3/+3 per cast until the end of the turn. The surviving boosted copy retains its toughness during subsequent spell replies. |
+| Terror | Destroy an eligible nonblack, nonartifact creature, preferring greatest power. Regeneration is not yet modeled. |
+
+The default policy is aggressive. It favors creatures over direct-damage instants,
+and attacks with eligible creatures except those reserved for mana.
+Unused mana can fund defensive spells, but the default policy does not
+deliberately reserve mana for that purpose.
+
+## Combat and spell interaction
+
+The defender blocks as many attacking creatures as possible with eligible
+untapped creatures. Attackers and blockers are paired in catalog order, one
+blocker per attacker. Under this pairing policy, Mogg Flunkies can block only
+when at least two attacking creatures and two eligible blockers are present.
+Two Flunkies can accompany each other. Each attacking Wardriver contributes
+one battle cry bonus to every other attacker, including other Wardrivers.
+The bonus affects damage to blockers as well as unblocked damage and is
+recomputed for each attack. Each pair deals damage simultaneously; a creature dies if the
+opposing creature's power meets or exceeds its toughness. Only unblocked
+attackers damage the defending player. For example, an attacking Jackal Pup
+blocked by another Jackal Pup kills both creatures, and each controller's
+Pup triggers for two damage. Direct unblocked combat damage is resolved
+first, followed by the defending player's damage triggers and then the
+active player's damage triggers. If either player reaches zero life, the
+match ends before the remaining triggers resolve.
+
+An active Lightning Bolt targets the opponent if it can kill them immediately.
+Otherwise it kills the opposing creature with the highest power that it can
+kill, breaking ties in catalog order. If no creature is a valid kill target,
+it damages the opponent. A Bolt that kills Jackal Pup also deals three
+damage to its controller. For copies with identical power and toughness, creature removal prefers an untapped copy.
+
+The targeting heuristic uses each creature's current power and toughness, including temporary modifiers that remain until the turn changes. It does not plan combined
+nonlethal damage from multiple sources within the turn.
+
+The defender can use one removal or damaging instant or damaging activated ability before
+combat when there is an eligible attacker, and one before each opposing spell
+resolves. The defender scans damaging instants in catalog order and casts the first affordable one
+that can kill the active player or remove an opposing creature. It may use
+available untapped mana sources or activate one permanent mana ability to fund the
+reply, including sacrificing a Black Lotus. If no instant is selected, it
+checks for a damaging ability that can kill the active player or a creature.
+A Fanatic can sacrifice even while tapped or on the turn it enters play.
+The defender saves its spell if it has neither a lethal player target nor a creature it can kill. A lethal
+reply wins before the original spell or combat damage resolves.
+
+## Lookahead
+
+`--lookahead 0` uses the default card policy, `--lookahead 1` forecasts one
+future turn of the active player, and `--lookahead 2` (the default) forecasts
+two. Each forecast also considers lethal damage on the current turn. The
+remaining library size caps the number of future turns considered.
+
+The planner follows the default sequence of actions in a phase. At each
+decision it considers passing, playing another legal card, or using another
+available mana ability, including alternative Lotus colors when the hand requires non-red mana. It forecasts the effects of that one deviation,
+then continues with the default policy. The candidate must forecast a kill
+strictly earlier than the default sequence to change a decision. Ties keep
+the default or the first equally good alternative. The match spell phase
+replans after each executed action, including any resulting interaction.
+
+A forecast assumes no future draws and treats the opponent as passive. It
+uses the active player's current hand and battlefield and the opponent's
+current life total. Actual match resolution still applies blocking, creature
+removal and defensive replies. Lookahead can change which land a player plays, when a player casts a
+spell or passes, and when and for which color a player sacrifices a Lotus, but attack selection, blocking, spell
+targeting and defensive replies always follow the rules above. It does not
+predict whether an opponent will block, remove a creature, cast lethal
+damage or run out of cards.
+
+For example, with one mana, a Jackal Pup and a Lightning Bolt in hand, the
+default policy casts the Pup. If the opponent has three life, a positive
+horizon can choose the Bolt for immediate lethal damage instead.
+
+With two Black Lotuses and five Jackal Pups, a player can spend
+six mana to cast all five creatures, wasting one mana. The default policy
+preserves the second Lotus once only two Pups remain in hand. A two-turn
+forecast can choose to sacrifice it anyway if casting the extra creatures
+provides lethal damage sooner.
+
+## Interpreting the results
+
+The win percentages are exact counts for the configured policy, rounded for
+display. Every lookahead setting counts the same possible physical deals.
+The selected horizon applies to both players, so a change in win percentage
+describes the matchup under the new shared policy.
+Increasing the horizon can improve decisions when the passive-opponent
+forecast is relevant, but can also change a matchup outcome adversely. The
+solver uses simplified timing, priority, targeting and combat rules and
+optimizes forecast lethal timing. Its forecasts omit opponent replies and
+unknown future draws, so optimal matchup play remains an open question.
+
+In a matchup containing only Mountains and Jackal Pups, every available land
+or creature play advances the passive-opponent forecast as quickly as possible.
+Passing cannot improve that forecast. The planner still evaluates these
+alternatives at a positive horizon. Every matchup uses the shared match engine.
+
+See the [solver design](DESIGN.md) for the exact counting algorithm and the
+[benchmark results](tests/README.md) for the cost of different configurations.

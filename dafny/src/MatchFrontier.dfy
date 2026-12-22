@@ -1,6 +1,6 @@
 include "MatchOpenings.dfy"
+include "MatchReference.dfy"
 include "DrawFrontier.dfy"
-include "SimpleMatch.dfy"
 
 module MatchFrontier {
   import opened MatchPlay
@@ -8,7 +8,9 @@ module MatchFrontier {
   import opened Decks
   import opened DrawFrontier
   import NativeMap
-  import opened SimpleMatch
+  import TurnEngine
+  import opened MatchReference
+  import WeightedMapProofs
 
   // All states in one layer have the same active seat and remaining library sizes.
   class Layer {
@@ -17,28 +19,21 @@ module MatchFrontier {
     const aRemaining: nat
     const bRemaining: nat
     const width: nat
-    const rules: MatchRules
     const untapped: seq<nat>
-    const table: NativeMap.MutableMap<LayerKey, nat>
-    var keys: FrontierKeys<LayerKey>
-    var count: nat
+    const table: NativeMap.WeightMap<MatchKey>
 
-    constructor(side: Side, skip: bool, a: nat, b: nat, cardCount: nat, matchRules: MatchRules)
+    constructor(side: Side, skip: bool, a: nat, b: nat, cardCount: nat)
       ensures active == side && skipDraw == skip && aRemaining == a && bRemaining == b && width == cardCount
-      ensures untapped == ZeroCounts(width) && rules == matchRules
-      ensures fresh(table) && Complete() && keys.NoKeys? && Total() == 0 && count == 0
+      ensures untapped == ZeroCounts(width)
+      ensures fresh(table) && Valid() && Empty() && Total() == 0
     {
       active := side;
       skipDraw := skip;
       aRemaining := a;
       bRemaining := b;
       width := cardCount;
-      rules := matchRules;
       untapped := ZeroCounts(cardCount);
-      table := new NativeMap.MutableMap<LayerKey, nat>();
-      keys := NoKeys;
-      count := 0;
-      reveal Complete();
+      table := new NativeMap.WeightMap<MatchKey>();
       reveal Valid();
       reveal Total();
     }
@@ -46,156 +41,114 @@ module MatchFrontier {
     ghost predicate ValidKey(key: MatchState)
       reads this
     {
-      key.active == active && key.skipDraw == skipDraw &&
+      key.active == active && key.skipDraw == skipDraw && CanonicalActive(key) &&
       PlayerWidth(key.a, width) && PlayerWidth(key.b, width) &&
-      DeckSize(key.a.library) == aRemaining && DeckSize(key.b.library) == bRemaining &&
-      (rules.OrdinaryRules? ==> Supports(key.a, rules) && Supports(key.b, rules))
+      DeckSize(key.a.library) == aRemaining && DeckSize(key.b.library) == bRemaining
     }
 
-    function ActiveRemaining(): nat { if active == A then aRemaining else bRemaining }
-    function DefendingRemaining(): nat { if active == A then bRemaining else aRemaining }
-
-    // General keys restore full states. Ordinary keys retain the library's land
-    // coordinate, so the other coordinate is determined by the layer.
-    ghost predicate ValidCompactKey(key: LayerKey)
+    // Restore the active fields supplied by this layer before checking the state.
+    opaque ghost predicate ValidCompactKey(key: MatchKey)
       reads this
     {
-      if key.FullKey? then
-        rules.GeneralRules? &&
-        ValidKey(RestoreMatchKey(key.full, active, skipDraw, untapped))
-      else
-        rules.OrdinaryRules? &&
-        OrdinaryBounds(key.ordinary.position, ActiveRemaining()) &&
-        OrdinaryBounds(key.ordinary.defender, DefendingRemaining()) &&
-        key.ordinary.tappedDefender <= key.ordinary.defender.creatures
+      ValidKey(RestoreMatchKey(key, active, skipDraw, untapped))
     }
-
-    function Encode(state: MatchState): LayerKey
-      requires ValidKey(state)
-      reads this
-    {
-      if rules.OrdinaryRules? then OrdinaryKey(OrdinaryKeyOf(state, rules)) else FullKey(MatchKeyOf(state))
-    }
-
-    lemma CompactKeyIsValid(state: MatchState)
-      requires ValidKey(state) && untapped == ZeroCounts(width)
-      ensures ValidCompactKey(Encode(state))
-    {}
 
     opaque ghost predicate Valid()
       reads this, table
     {
-      untapped == ZeroCounts(width) && DistinctKeys(keys) && KeysOf(keys) <= table.entries.Keys &&
-      count == |KeysOf(keys)| &&
+      untapped == ZeroCounts(width) &&
       forall key | key in table.entries :: ValidCompactKey(key) && table.entries[key] > 0
     }
 
-    opaque ghost predicate Complete()
-      reads this, table
+    function Empty(): bool
+      reads table
+      ensures Empty() <==> table.entries == map[]
+      ensures Empty() ==> Total() == 0
     {
-      Valid() && KeysOf(keys) == table.entries.Keys
+      reveal Total();
+      table.Empty()
     }
+
+    function Count(): nat
+      reads table
+      ensures Count() == |table.entries|
+    { table.Size() }
 
     opaque ghost function Total(): nat
-      reads this, table
-    {
-      PendingWeight(keys, table.entries)
-    }
+      reads table
+    { table.total }
 
-    lemma CompleteIsValid()
-      requires Complete()
-      ensures Valid()
-    {
-      reveal Complete();
-    }
+    ghost function OutcomeValue(cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side): nat
+      reads table
+      requires forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+    { WeightedMapProofs.Value(table.entries,MatchMeasure(active,skipDraw,width,cards,lookahead,winner)) }
 
-    lemma ZeroWeightWhenEmpty()
-      requires keys.NoKeys?
-      ensures Total() == 0
-    {
-      reveal Total();
-    }
-
-    // Consume a pending state exactly once while retaining its table entry until the layer is dropped.
-    method Take() returns (key: LayerKey, weight: nat)
-      requires Valid() && !keys.NoKeys?
-      modifies this
+    // Consume a pending state exactly once.
+    method Take() returns (key: MatchKey, weight: nat)
+      requires Valid() && !Empty()
+      modifies table
       ensures Valid() && ValidCompactKey(key) && weight > 0
-      ensures key == old(keys.head) && keys == old(keys.tail)
-      ensures old(Total()) == Total() + weight && count + 1 == old(count)
+      ensures old(Total()) == Total() + weight && Count() + 1 == old(Count())
+      ensures key in old(table.entries) && weight == old(table.entries)[key] && table.entries == old(table.entries)-{key}
     {
       reveal Valid();
       reveal Total();
-      key := keys.head;
-      var found;
-      found, weight := table.Get(key, 0);
-      assert found;
-      assert KeysOf(keys) == {key} + KeysOf(keys.tail);
-      keys := keys.tail;
-      count := count - 1;
+      key, weight := table.TakeWeight();
     }
 
-    // Encode an opening or general successor before inserting it.
+    // Encode an opening or successor before inserting it.
     method Add(state: MatchState, amount: nat)
-      requires Complete() && ValidKey(state)
-      modifies this, table
-      ensures Complete() && Total() == old(Total()) + amount
+      requires Valid() && ValidKey(state)
+      modifies table
+      ensures Valid() && Total() == old(Total()) + amount
+      ensures amount==0 ==> table.entries==old(table.entries)
+      ensures amount>0 ==> table.entries==old(table.entries)[MatchKeyOf(state) := (if MatchKeyOf(state) in old(table.entries) then old(table.entries)[MatchKeyOf(state)] else 0)+amount]
     {
-      reveal Complete();
       reveal Valid();
-      CompactKeyIsValid(state);
-      AddKey(Encode(state), amount);
-    }
-
-    // Merge each weighted prefix into the exact resulting key.
-    method {:isolate_assertions} AddKey(key: LayerKey, amount: nat)
-      requires Complete() && ValidCompactKey(key)
-      modifies this, table
-      ensures Complete() && Total() == old(Total()) + amount
-    {
       if amount == 0 { return; }
-      reveal Complete();
-      reveal Valid();
+      reveal ValidCompactKey();
+      RestoreCanonical(state);
+      assert untapped == ZeroCounts(|Seat(state, state.active).hand|);
+      assert RestoreMatchKey(MatchKeyOf(state), active, skipDraw, untapped) == state;
       reveal Total();
-      var found, previous := table.Get(key, 0);
-      ghost var before := table.entries;
-      ghost var priorKeys := keys;
-      assert previous == StoredWeight(before, key);
-      IncreasePendingWeight(priorKeys, before, key, amount);
-      table.Put(key, previous + amount);
-      if !found {
-        keys := KeyNode(key, keys);
-        count := count + 1;
-      }
-      assert KeysOf(keys) == table.entries.Keys;
+      table.AddWeight(MatchKeyOf(state), amount);
     }
   }
 
   // Seed every combination of physical openings into the same layer.
   method {:isolate_assertions} Seed(a: seq<WeightedPlayer>, b: seq<WeightedPlayer>,
-      first: Side, aRemaining: nat, bRemaining: nat, width: nat, rules: MatchRules) returns (layer: Layer)
-    requires forall opener <- a :: PlayerWidth(opener.player, width) && DeckSize(opener.player.library) == aRemaining && (rules.OrdinaryRules? ==> Supports(opener.player, rules))
-    requires forall opener <- b :: PlayerWidth(opener.player, width) && DeckSize(opener.player.library) == bRemaining && (rules.OrdinaryRules? ==> Supports(opener.player, rules))
-    ensures fresh(layer) && fresh(layer.table) && layer.Complete()
-    ensures layer.active == first && layer.skipDraw && layer.aRemaining == aRemaining && layer.bRemaining == bRemaining && layer.width == width && layer.rules == rules
+      first: Side, aRemaining: nat, bRemaining: nat, width: nat, ghost cards: seq<TurnEngine.CardBehavior>, ghost lookahead: nat) returns (layer: Layer)
+    requires width==|cards| && forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+    requires forall opener <- a :: PlayerWidth(opener.player, width) && DeckSize(opener.player.library) == aRemaining && opener.player.tapped == ZeroCounts(width) && opener.player.readySources == []
+    requires forall opener <- b :: PlayerWidth(opener.player, width) && DeckSize(opener.player.library) == bRemaining && opener.player.tapped == ZeroCounts(width) && opener.player.readySources == []
+    ensures fresh(layer) && fresh(layer.table) && layer.Valid()
+    ensures layer.active == first && layer.skipDraw && layer.aRemaining == aRemaining && layer.bRemaining == bRemaining && layer.width == width
     ensures layer.Total() == OpeningMass(a) * OpeningMass(b)
+    ensures forall winner: Side :: layer.OutcomeValue(cards,lookahead,winner)==OpeningPairs(a,b,first,cards,lookahead,winner,|a|)
   {
-    layer := new Layer(first, true, aRemaining, bRemaining, width, rules);
+    layer := new Layer(first, true, aRemaining, bRemaining, width);
+    ghost var perA := OpeningMass(b);
+    assert layer.table.entries==map[];
+    forall winner: Side ensures layer.OutcomeValue(cards,lookahead,winner)==0
+    { WeightedMapProofs.Empty(MatchMeasure(first,true,width,cards,lookahead,winner)); }
     var i: nat := 0;
     while i < |a|
-      invariant i <= |a| && layer.Complete()
-      invariant layer.Total() == OpeningMass(a[..i]) * OpeningMass(b)
+      invariant i <= |a| && layer.Valid()
+      invariant layer.Total() == OpeningMass(a[..i]) * perA
+      invariant forall winner: Side :: layer.OutcomeValue(cards,lookahead,winner)==OpeningPairs(a,b,first,cards,lookahead,winner,i)
     {
       ghost var prior := OpeningMass(a[..i]);
-      SeedAgainst(layer, a[i], b);
+      SeedAgainst(layer, a[i], b,cards,lookahead);
       OpeningMassConcat(a[..i], [a[i]]);
       assert a[..i] + [a[i]] == a[..i+1];
       calc {
         layer.Total();
-      == prior * OpeningMass(b) + a[i].weight * OpeningMass(b);
-      == { WeightedSum(0, OpeningMass(b), prior, a[i].weight); }
-        (prior + a[i].weight) * OpeningMass(b);
-      == OpeningMass(a[..i+1]) * OpeningMass(b);
+      == prior * perA + a[i].weight * perA;
+      == perA * prior + perA * a[i].weight;
+      == { WeightedSum(0, perA, prior, a[i].weight); }
+        perA * (prior + a[i].weight);
+      == (prior + a[i].weight) * perA;
+      == OpeningMass(a[..i+1]) * perA;
       }
       i := i+1;
     }
@@ -203,23 +156,36 @@ module MatchFrontier {
   }
 
   // Add the opening pairs for one fixed A hand.
-  method {:isolate_assertions} SeedAgainst(layer: Layer, a: WeightedPlayer, b: seq<WeightedPlayer>)
-    requires layer.Complete() && layer.skipDraw
-    requires PlayerWidth(a.player, layer.width) && DeckSize(a.player.library) == layer.aRemaining && (layer.rules.OrdinaryRules? ==> Supports(a.player, layer.rules))
-    requires forall opener <- b :: PlayerWidth(opener.player, layer.width) && DeckSize(opener.player.library) == layer.bRemaining && (layer.rules.OrdinaryRules? ==> Supports(opener.player, layer.rules))
-    modifies layer, layer.table
-    ensures layer.Complete()
+  method {:isolate_assertions} SeedAgainst(layer: Layer, a: WeightedPlayer, b: seq<WeightedPlayer>, ghost cards: seq<TurnEngine.CardBehavior>, ghost lookahead: nat)
+    requires layer.Valid() && layer.skipDraw
+    requires layer.width==|cards| && forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+    requires PlayerWidth(a.player, layer.width) && DeckSize(a.player.library) == layer.aRemaining && a.player.tapped == ZeroCounts(layer.width) && a.player.readySources == []
+    requires forall opener <- b :: PlayerWidth(opener.player, layer.width) && DeckSize(opener.player.library) == layer.bRemaining && opener.player.tapped == ZeroCounts(layer.width) && opener.player.readySources == []
+    modifies layer.table
+    ensures layer.Valid()
     ensures layer.Total() == old(layer.Total()) + a.weight * OpeningMass(b)
+    ensures forall winner: Side :: layer.OutcomeValue(cards,lookahead,winner)==old(layer.OutcomeValue(cards,lookahead,winner))+OpeningAgainst(a,b,layer.active,cards,lookahead,winner,|b|)
   {
-    layer.CompleteIsValid();
     ghost var initial := layer.Total();
     var j: nat := 0;
     while j < |b|
-      invariant j <= |b| && layer.Complete()
+      invariant j <= |b| && layer.Valid()
       invariant layer.Total() == initial + a.weight * OpeningMass(b[..j])
+      invariant forall winner: Side :: (layer.OutcomeValue(cards,lookahead,winner)==old(layer.OutcomeValue(cards,lookahead,winner))+OpeningAgainst(a,b,layer.active,cards,lookahead,winner,j))
     {
       ghost var prior := OpeningMass(b[..j]);
-      layer.Add(MatchState(a.player, b[j].player, layer.active, true), a.weight * b[j].weight);
+      var state := MatchState(a.player,b[j].player,layer.active,true);
+      var amount := a.weight*b[j].weight;
+      ghost var entries := layer.table.entries;
+      layer.Add(state,amount);
+      forall winner: Side
+        ensures layer.OutcomeValue(cards,lookahead,winner)==old(layer.OutcomeValue(cards,lookahead,winner))+OpeningAgainst(a,b,layer.active,cards,lookahead,winner,j+1)
+      {
+        var measure := MatchMeasure(layer.active,true,layer.width,cards,lookahead,winner);
+        RestoreCanonical(state);
+        assert measure(MatchKeyOf(state))==MatchSuffixCount(state,cards,lookahead,winner);
+        if amount>0 { WeightedMapProofs.Add(entries,MatchKeyOf(state),amount,measure); }
+      }
       OpeningMassConcat(b[..j], [b[j]]);
       assert b[..j] + [b[j]] == b[..j+1];
       calc {

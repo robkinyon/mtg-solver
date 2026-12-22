@@ -56,6 +56,14 @@ func HashNaturals(hash uint64, counts dafny.Sequence) uint64 {
 	return hash
 }
 
+// HashNaturalValues adds a fixed list of natural-number key components.
+func HashNaturalValues(hash uint64, values ...dafny.Int) uint64 {
+	for _, value := range values {
+		hash = HashWord(hash, HashNatural(value))
+	}
+	return hash
+}
+
 // Dafny naturals can exceed 64 bits. Map those values to a shared hash component.
 func HashNatural(value dafny.Int) uint64 {
 	if value.Cmp(maxHashInt) > 0 {
@@ -67,4 +75,71 @@ func HashNatural(value dafny.Int) uint64 {
 // HashWord adds one integer component to the hash.
 func HashWord(hash, value uint64) uint64 {
 	return (hash ^ value) * 1099511628211
+}
+
+// A weight map keeps each value beside its exact key in a dense slice.
+// Bucket heads and collision links are indices. The index is discarded
+// when draining begins and rebuilt only if insertion resumes.
+type weightEntry struct {
+	key      any
+	weight   dafny.Int
+	hash     uint64
+	previous int
+}
+
+type WeightMap struct {
+	positions map[uint64]int
+	entries   []weightEntry
+}
+
+func New_WeightMap_() *WeightMap {
+	return &WeightMap{positions: make(map[uint64]int)}
+}
+
+func (m *WeightMap) Empty() bool {
+	return len(m.entries) == 0
+}
+
+func (m *WeightMap) Size() dafny.Int {
+	return dafny.IntOfInt(len(m.entries))
+}
+
+func (m *WeightMap) AddWeight(key any, amount dafny.Int) {
+	if m.positions == nil {
+		m.positions = make(map[uint64]int, len(m.entries))
+		for index := range m.entries {
+			entry := &m.entries[index]
+			head, found := m.positions[entry.hash]
+			if !found {
+				head = -1
+			}
+			entry.previous = head
+			m.positions[entry.hash] = index
+		}
+	}
+	hash := bucketFor(key)
+	head, found := m.positions[hash]
+	if !found {
+		head = -1
+	}
+	for index := head; index >= 0; index = m.entries[index].previous {
+		entry := &m.entries[index]
+		if dafny.AreEqual(entry.key, key) {
+			entry.weight = entry.weight.Plus(amount)
+			return
+		}
+	}
+	m.positions[hash] = len(m.entries)
+	m.entries = append(m.entries, weightEntry{key, amount, hash, head})
+}
+
+func (m *WeightMap) TakeWeight() (any, dafny.Int) {
+	last := len(m.entries) - 1
+	entry := m.entries[last]
+	// Draining a layer never needs its lookup index.
+	m.positions = nil
+	// Release references to the consumed state before the layer is dropped.
+	m.entries[last] = weightEntry{}
+	m.entries = m.entries[:last]
+	return entry.key, entry.weight
 }

@@ -12,4 +12,4 @@ name = "dafny_generated"
 path = "../build/DealAnalysis-rust/src/DealAnalysis.rs"
 
 [dependencies]
-dafny_runtime = { path = "../build/DealAnalysis-rust/runtime" }
+dafny_runtime = { path = "../build/DealAnalysis-rust/runtime", features = ["sync"] }

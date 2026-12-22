@@ -1,10 +1,93 @@
 use std::process::{Command, Output};
 
+#[path = "../src/card_catalog.rs"]
+mod card_catalog;
+
+#[test]
+fn parallel_draw_batch_preserves_exact_transitions() {
+    use dafny_generated::{
+        CardCatalog, Lookahead, Mana, ParallelTurns,
+        TurnEngine::{GameState, PlayPhase},
+    };
+    use dafny_runtime::{DafnyInt, Rc, Sequence};
+    let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions().unwrap());
+    let counts = |values: [usize; 8]| {
+        let mut values: Vec<_> = values.into_iter().map(DafnyInt::from).collect();
+        values.resize(cards.cardinality_usize(), DafnyInt::from(0_usize));
+        Sequence::from_array_owned(values)
+    };
+    let remaining = counts([2, 1, 1, 0, 2, 1, 1, 1]);
+    let hand = counts([1, 1, 0, 1, 2, 1, 1, 1]);
+    let permanents = counts([2, 0, 0, 0, 1, 0, 0, 0]);
+    let inputs = Sequence::from_array_owned(
+        [20_usize, 9, 0, 4]
+            .into_iter()
+            .map(|life| {
+                (
+                    Rc::new(GameState::GameState {
+                        hand: hand.clone(),
+                        permanents: permanents.clone(),
+                        mana: Mana::_default::EmptyMana(),
+                        life: DafnyInt::from(life),
+                        turn: DafnyInt::from(1_usize),
+                        landPlaysThisTurn: DafnyInt::from(0_usize),
+                        phase: Rc::new(PlayPhase::SpellPhase {}),
+                        sources: Sequence::from_array_owned(Vec::new()),
+                    }),
+                    remaining.clone(),
+                )
+            })
+            .collect(),
+    );
+    let horizon = DafnyInt::from(2_usize);
+    let expected = Sequence::from_array_owned(
+        inputs
+            .to_array()
+            .iter()
+            .map(|(state, remaining)| {
+                Lookahead::_default::RunDrawTurns(state, remaining, &cards, &horizon)
+            })
+            .collect(),
+    );
+    assert_eq!(
+        ParallelTurns::_default::RunBatch(&inputs, &cards, &horizon),
+        expected
+    );
+}
+
 fn cli(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dafny-cli"))
         .args(arguments)
         .output()
         .expect("run dafny-cli")
+}
+
+// Use real decklists for the CLI integration tests and remove them after each invocation.
+fn cli_decks(arguments: &[&str], decks: &[&str]) -> Output {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "mtg-decks-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&path).unwrap();
+    let files: Vec<_> = decks
+        .iter()
+        .enumerate()
+        .map(|(index, deck)| {
+            let file = path.join(format!("deck-{index}.txt"));
+            std::fs::write(&file, deck).unwrap();
+            file
+        })
+        .collect();
+    let output = Command::new(env!("CARGO_BIN_EXE_dafny-cli"))
+        .args(arguments)
+        .args(files)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(path).unwrap();
+    output
 }
 
 #[test]
@@ -14,23 +97,15 @@ fn accepts_both_help_flags() {
         assert!(output.status.success());
         assert!(output.stdout.is_empty());
         let help = String::from_utf8(output.stderr).unwrap();
-        for option in [
-            "--mountain",
-            "--lightning-bolt",
-            "--mox-ruby",
-            "--black-lotus",
-            "--jackal-pup",
-            "--lookahead",
-        ] {
+        for option in ["DECK.txt", "--lookahead", "--progress"] {
             assert!(help.contains(option), "missing {option} in {help}");
         }
-        assert!(help.contains("Omitted card counts default to 0."));
     }
 }
 
 #[test]
 fn match_reports_both_seatings_and_average() {
-    let output = cli(&["match", "--a-mountain", "8", "--b-mountain", "8"]);
+    let output = cli_decks(&["match"], &["8 Mountain\n", "8 Mountain\n"]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert_eq!(
@@ -46,7 +121,7 @@ fn match_reports_both_seatings_and_average() {
 
 #[test]
 fn match_progress_goes_to_stderr() {
-    let output = cli(&["match", "--progress", "--a-mountain", "8", "--b-mountain", "8"]);
+    let output = cli_decks(&["match", "--progress"], &["8 Mountain\n", "8 Mountain\n"]);
     assert!(output.status.success());
     let progress = String::from_utf8(output.stderr).unwrap();
     assert!(progress.contains("A on the play, turn 1, 0/1 states"));
@@ -59,22 +134,37 @@ fn match_progress_goes_to_stderr() {
 }
 
 #[test]
+fn goldfish_progress_goes_to_stderr() {
+    let output = cli_decks(&["--progress"], &["8 Mountain\n"]);
+    assert!(output.status.success());
+    let progress = String::from_utf8(output.stderr).unwrap();
+    assert!(progress.contains("Goldfish progress: turn 1, 0/1 states"));
+    assert!(progress.contains("ETA unknown"));
+    assert!(progress.contains("1/1 states, 100.00% of weighted deals"));
+    assert!(progress.contains("ETA ~0s"));
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("Exhausted: 100.00%"));
+    assert!(!report.contains("ETA"));
+}
+
+#[test]
 fn rejects_invalid_arguments_and_overflow() {
-    let maximum = usize::MAX.to_string();
     let cases: &[(&[&str], &str)] = &[
-        (&["match", "--mountain", "1"], "Unknown option '--mountain'."),
-        (&["--unknown"], "Unknown option '--unknown'."),
+        (&["deck.txt", "--mountain", "1"], "Unknown option"),
+        (&["match", "deck.txt"], "Expected 2 deck file(s)"),
+        (&[], "Expected 1 deck file(s)"),
         (
-            &["--mountain", "1", "--mountain", "2"],
+            &["--progress", "--progress"],
             "was specified more than once",
         ),
-        (&["--mountain"], "requires a count"),
-        (&["--mountain", "-1"], "must be a non-negative integer"),
-        (
-            &["--mountain", &maximum, "--mox-ruby", "1"],
-            "The deck size is too large.",
-        ),
+        (&["--unknown"], "Unknown option '--unknown'."),
+        (&["--lookahead"], "requires a count"),
+        (&["--lookahead", "-1"], "must be a non-negative integer"),
     ];
+    let maximum = format!("{} Mountain\n1 Mox Ruby\n", usize::MAX);
+    let output = cli_decks(&[], &[&maximum]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("The deck size is too large."));
     for (arguments, diagnostic) in cases {
         let output = cli(arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
@@ -86,26 +176,29 @@ fn rejects_invalid_arguments_and_overflow() {
 
 #[test]
 fn reports_wins_and_omitted_card_counts() {
-    let output = cli(&["--black-lotus", "3", "--lightning-bolt", "7"]);
+    let output = cli_decks(&[], &["3 Black Lotus\n7 Lightning Bolt\n"]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let report = String::from_utf8(output.stdout).unwrap();
-    assert!(report.contains("--mountain: 0"));
-    assert!(report.contains("--mox-ruby: 0"));
-    assert!(report.contains("Complete deals processed: 720"));
-    let turns: Vec<_> = report.lines().filter(|line| line.starts_with("Turn ")).collect();
+    assert!(!report.contains("Mountain:"));
+    assert!(!report.contains("Mox Ruby:"));
+    assert!(report.contains("Complete deals processed: 7.20e+2"));
+    let turns: Vec<_> = report
+        .lines()
+        .filter(|line| line.starts_with("Turn "))
+        .collect();
     assert_eq!(turns, ["Turn 4: 100.00%"]);
     assert!(report.lines().any(|line| line == "Exhausted: 0.00%"));
 }
 
 #[test]
 fn reports_exhaustion_for_the_empty_deck() {
-    let output = cli(&[]);
+    let output = cli_decks(&[], &[""]);
     assert!(output.status.success());
     let report = String::from_utf8(output.stdout).unwrap();
     assert!(report
         .lines()
-        .any(|line| line == "Complete deals processed: 1"));
+        .any(|line| line == "Complete deals processed: 1.00e+0"));
     assert!(report.lines().any(|line| line == "Exhausted: 100.00%"));
     assert!(!report.lines().any(|line| line.starts_with("Turn ")));
 }
@@ -113,17 +206,16 @@ fn reports_exhaustion_for_the_empty_deck() {
 #[test]
 fn lookahead_finds_turn_three_creature_kills() {
     for (lookahead, expected) in [("0", None), ("1", None), ("2", Some("Turn 3: 58.33%"))] {
-        let output = cli(&[
-            "--black-lotus",
-            "2",
-            "--lookahead",
-            lookahead,
-            "--jackal-pup",
-            "7",
-        ]);
+        let output = cli_decks(
+            &["--lookahead", lookahead],
+            &["2 Black Lotus\n7 Jackal Pup\n"],
+        );
         assert!(output.status.success());
         assert!(output.stderr.is_empty());
         let report = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(report.lines().find(|line| line.starts_with("Turn 3:")), expected);
+        assert_eq!(
+            report.lines().find(|line| line.starts_with("Turn 3:")),
+            expected
+        );
     }
 }

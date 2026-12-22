@@ -69,17 +69,23 @@ def count_seating(first: Deck, second: Deck) -> tuple[int, int]:
             other_left, other_lands, other_hand, other_board, other_tapped, other_life = defender
 
             # Identical 2/1 creatures trade in pairs. The surviving attackers
-            # will be tapped when the other player takes their turn.
+            # will be tapped when the other player takes their turn. Each
+            # paired Pup deals two damage to its controller. The defending
+            # player's triggers resolve before the active player's triggers.
             blocked = min(board, other_board - other_tapped)
             attacks = board - blocked
-            if attacks >= other_life:
+            if attacks + blocked >= other_life:
                 choices = 1 if skip_draw else active_remaining
                 wins[int(not active_first)] += weight * choices * suffix
+                continue
+            if blocked >= life:
+                choices = 1 if skip_draw else active_remaining
+                wins[int(active_first)] += weight * choices * suffix
                 continue
 
             next_active: Position = (
                 other_left, other_lands, other_hand, other_board - blocked,
-                0, other_life - attacks,
+                0, other_life - attacks - blocked,
             )
             draws = ((0, 0, 1),) if skip_draw else (
                 (1, 0, library_lands),
@@ -96,7 +102,7 @@ def count_seating(first: Deck, second: Deck) -> tuple[int, int]:
                 cast = min(new_lands, hand + drawn_pup)
                 next_defender: Position = (
                     left, new_lands, hand + drawn_pup - cast,
-                    attacks + cast, attacks, life,
+                    attacks + cast, attacks, life - blocked,
                 )
                 following[next_active, next_defender] += weight * copies
 

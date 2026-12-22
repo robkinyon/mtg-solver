@@ -16,7 +16,8 @@ Run from the repository root.
 The CLI accepts zero or more copies of either supported card on each side.
 It reports win percentages for both starting-player assignments and their
 average. The model uses the same opening-hand size, first-player draw rule,
-blocking, and exhaustion rules as the Dafny match solver.
+blocking, Jackal Pup's damage-to-controller trigger, and exhaustion rules
+as the Dafny match solver.
 
 Run the shared end-to-end performance fixture.
 
