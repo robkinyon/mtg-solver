@@ -1,7 +1,7 @@
 pub mod ParallelTurns {
     use crate::Lookahead;
-    use crate::TurnEngine::{CardBehavior, GameState};
-    use dafny_runtime::{DafnyInt, Object, Rc, Sequence};
+    use crate::TurnEngine::{EngineCard, GameState, Strategy};
+    use dafny_runtime::{DafnyInt, Rc, Sequence};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     pub struct _default;
@@ -19,7 +19,8 @@ pub mod ParallelTurns {
         /// Run the verified draw simulation independently for every input, in input order.
         pub fn RunBatch(
             inputs: &Sequence<(Rc<GameState>, Sequence<DafnyInt>)>,
-            cards: &Sequence<Object<dyn CardBehavior>>,
+            cards: &Sequence<Rc<EngineCard>>,
+            strategy: &Rc<Strategy>,
             horizon: &DafnyInt,
         ) -> Sequence<Sequence<Rc<GameState>>> {
             let inputs = inputs.to_array();
@@ -32,15 +33,18 @@ pub mod ParallelTurns {
                     inputs
                         .iter()
                         .map(|(state, remaining)| {
-                            Lookahead::_default::RunDrawTurns(state, remaining, cards, horizon)
+                            Lookahead::_default::RunDrawTurns(state, remaining, cards, strategy, horizon)
                         })
                         .collect(),
                 );
             }
             let pending = AtomicUsize::new(0);
             let run_worker = || {
-                // Keep the catalog sequence's reference count local to the worker.
-                let cards = Sequence::from_array_owned(cards.to_array().as_ref().clone());
+                // Keep the catalog's reference counts local to the worker.
+                let cards = Sequence::from_array_owned(
+                    cards.to_array().iter().map(|card| Rc::new((**card).clone())).collect(),
+                );
+                let strategy = Rc::new((**strategy).clone());
                 let mut results = Vec::new();
                 loop {
                     let index = pending.fetch_add(1, Ordering::Relaxed);
@@ -49,7 +53,7 @@ pub mod ParallelTurns {
                     };
                     results.push((
                         index,
-                        Lookahead::_default::RunDrawTurns(state, remaining, &cards, horizon),
+                        Lookahead::_default::RunDrawTurns(state, remaining, &cards, &strategy, horizon),
                     ));
                 }
                 results

@@ -9,10 +9,9 @@ module {:extern "ParallelTurns"} ParallelTurns {
   method {:extern} {:axiom} BatchSize() returns (size: nat)
     ensures size > 0
 
-  method {:extern} {:axiom} RunBatch(inputs: seq<(GameState, seq<nat>)>, cards: seq<CardBehavior>, horizon: nat)
+  method {:extern} {:axiom} RunBatch(inputs: seq<(GameState, seq<nat>)>, cards: seq<EngineCard>, strategy: Strategy, horizon: nat)
       returns (results: seq<seq<GameState>>)
-    requires IndexedCatalog(cards)
     requires forall p | p in inputs :: |p.0.hand| == |p.0.permanents| == |p.1| == |cards|
     ensures |results| == |inputs|
-    ensures forall j | 0 <= j < |inputs| :: results[j] == Lookahead.RunDrawTurns(inputs[j].0, inputs[j].1, cards, horizon)
+    ensures forall j | 0 <= j < |inputs| :: results[j] == Lookahead.RunDrawTurns(inputs[j].0, inputs[j].1, cards, strategy, horizon)
 }

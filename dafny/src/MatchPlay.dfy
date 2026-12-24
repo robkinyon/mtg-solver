@@ -89,10 +89,9 @@ module MatchPlay {
 
   // Run one turn of the match. The opening player skips the draw. A later failed draw loses
   // immediately. A successful last draw still allows its owner to play the whole turn.
-  opaque function {:isolate_assertions} TakeMatchTurn(state: MatchState, cards: seq<CardBehavior>,
+  opaque function {:isolate_assertions} TakeMatchTurn(state: MatchState, cards: seq<EngineCard>, strategy: Strategy,
       draw: CardIndex, lookahead: nat): (step: MatchStep)
     requires PlayerWidth(state.a, |cards|) && PlayerWidth(state.b, |cards|)
-    requires IndexedCatalog(cards)
     requires state.skipDraw || DeckSize(Seat(state, state.active).library) == 0 ||
       (draw < |cards| && Seat(state, state.active).library.counts[draw] > 0)
     ensures step.Continues? ==> PlayerWidth(step.state.a, |cards|) && PlayerWidth(step.state.b, |cards|)
@@ -111,39 +110,39 @@ module MatchPlay {
     var initial := GameState(active.hand,active.permanents,EmptyMana,defending.life,active.turn,0,SpellPhase);
     if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
     var (library,turn) := if state.skipDraw then (active.library,initial) else
-      (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,cards,draw));
+      (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
     var horizon := Utilities.Min(lookahead,DeckSize(library)) as nat;
     var started := StartTurn(turn,cards);
-    var land := if horizon == 0 then ResolveCardBehaviors(started,cards) else PlannedPhase(turn,started,cards,horizon).end;
+    var land := if horizon == 0 then ResolveCardBehaviors(started,cards,strategy) else PlannedPhase(turn,started,cards,strategy,horizon).end;
     if land.life == 0 then Won(state.active) else
-    var (land,damagedBoard) := ResolveDamageAbilities(land,Defense(defending.permanents,defending.tapped),cards);
+    var (land,damagedBoard) := ResolveDamageAbilities(land,Defense(defending.permanents,defending.tapped),cards,strategy);
     if land.life == 0 then Won(state.active) else
     var reply := GameState(defending.hand,damagedBoard.permanents,EmptyMana,active.life,defending.turn,0,SpellPhase,
       RemovedSources(defending.readySources,defending.permanents,damagedBoard.permanents,0));
     var defender := SpellSide(reply,damagedBoard.tapped);
     var beforeRemoval := land;
-    var removal := RemovalMove(land,Board(defender),cards);
+    var removal := RemovalMove(land,Board(defender),cards,strategy);
     var (land,defender) := if removal.action.Pass? then (land,defender) else
-      var (afterRemoval,removed) := ApplySpellTarget(land,removal,Board(defender),cards);
+      var (afterRemoval,removed) := ApplySpellTarget(land,removal,Board(defender),cards,strategy);
       (afterRemoval,defender.(game := ReconcilePermanents(defender.game,removed.permanents),tapped := removed.tapped));
     var precombatTaps := AfterMove(SpellSide(beforeRemoval,ZeroCounts(|cards|)),PhaseMove(land,removal.action)).tapped;
     var threat := Defense(land.permanents,ZeroCounts(|cards|));
-    var replies := CombatDamage(land,cards)>0 && HasReply(defender.game,cards);
+    var replies := CombatDamage(land,cards,strategy)>0 && HasReply(defender.game,cards,strategy);
     var (defender,battlefield) := if replies then
-      var (response,target) := ReplyFrom(defender,threat,cards,0);
+      var (response,target) := ReplyFrom(defender,threat,cards,strategy,0);
       (response,RemoveTarget(threat,target).permanents)
       else (defender,land.permanents);
     if replies && defender.game.life == 0 then Won(Opponent(state.active)) else
-    var ready := AttackReady(turn,cards);
+    var ready := AttackReady(turn,cards,strategy);
     var readyPresent := seq(|cards|, i requires 0 <= i < |cards| => Minimum(ready[i],battlefield[i]));
     var attackers := CombatParticipants(readyPresent,cards,true);
     var beforeCombat := TapAttackers(ReconcilePermanents(land,battlefield),attackers,cards,0);
-    var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,BoostTarget(attackers,cards,0),0,0);
+    var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,strategy,BoostTarget(attackers,cards,0),0,0);
     var untappedDefenders := seq(|cards|, i requires 0 <= i < |cards| => Difference(defender.game.permanents[i],defender.tapped[i]));
-    var blockers := if StrategyOf(cards).block then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
-    var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,
+    var blockers := if strategy.block then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
+    var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,strategy,
       if TurnEngine.SumCounts(attackers)>0 then BoostTarget(blockers,cards,0) else |cards|,0,0);
-    var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,attackBoost,defenseBoost);
+    var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,strategy,attackBoost,defenseBoost);
     var defender := AfterMove(defender,PhaseMove(defenseState,Cast(0)));
     var spells := ReconcilePermanents(attackState,combat.attacking).(
       life := Utilities.Max(0,land.life-combat.damage-combat.defendingControllerDamage) as nat,phase := SpellPhase,mana := EmptyMana);
@@ -155,7 +154,7 @@ module MatchPlay {
     if defender.game.life == 0 then Won(Opponent(state.active)) else
     var activeTaps := MergeTaps(combat.tapped,precombatTaps,combat.attacking);
     var castTaps := ClipTaps(AfterMove(SpellSide(beforeCombat,activeTaps),PhaseMove(attackState,Cast(0))).tapped,combat.attacking);
-    var (played,defense) := ResolveMatchSpells(turn,SpellSide(spells,castTaps,combat.attackingModifiers),defender,cards,horizon);
+    var (played,defense) := ResolveMatchSpells(turn,SpellSide(spells,castTaps,combat.attackingModifiers),defender,cards,strategy,horizon);
     if defense.game.life == 0 then Won(Opponent(state.active)) else
     if played.game.life == 0 then Won(state.active) else
     var updated := WithSeat(state,state.active,Player(played.game.hand,played.game.permanents,library,defense.game.life,

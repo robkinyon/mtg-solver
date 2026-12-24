@@ -60,8 +60,9 @@ the parameters for those rules.
 A native loader reads the external file. The Dafny parser checks unique printed names, well-formed costs and statistics, and supported effect constructors. It does not infer restrictions on printed cards from their types.
 `ParseCatalog` returns definitions satisfying `ValidDefinitions` or an error
 with a line number. Both CLIs select the definitions used by either deck and
-call `BuildCatalog` to assign contiguous indices. The shared `DefinedCard`
-interprets the verified rules for those parameters.
+call `BuildCatalog`, which compiles each one to an `EngineCard` holding only what
+the rules read. A card's position is its index, and the strategy is passed
+alongside the cards.
 
 Keep effect interpretation and validation together in Dafny and use
 exhaustive matches over the effect datatype. Adding an effect then requires
@@ -201,7 +202,7 @@ frontier can contain all three kinds of state.
 |---|---|
 | [Decks.dfy](src/Decks.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
 | [Mana.dfy](src/Mana.dfy) | Temporary colored pools, available tap sources, generic and colored costs, and conservation of mana during payment. |
-| [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
+| [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, compiled card data, phase rules, action selection, and turn transitions. |
 | [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by expected win turn. |
 | [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
 | [MatchOpenings.dfy](src/MatchOpenings.dfy) | Enumerate each deck's weighted opening compositions. |

@@ -14,11 +14,10 @@ module OpeningHandSeeding {
   import WeightedMapProofs
 
   // Check shared catalog, draw bound, and exact table for an opening enumeration.
-  ghost predicate OpeningContext(deck: Deck, drawCount: nat, cards: seq<CardBehavior>,
+  ghost predicate OpeningContext(deck: Deck, drawCount: nat, cards: seq<EngineCard>,
                                  binomials: seq<seq<nat>>)
   {
     |cards| == |deck.counts| &&
-    IndexedCatalog(cards) &&
     drawCount <= DeckSize(deck) &&
     DeckSize(deck) < |binomials| &&
     BinomialTableIsExact(binomials, drawCount)
@@ -26,33 +25,31 @@ module OpeningHandSeeding {
 
   // Reference opening contribution, summing physical subset multiplicities and
   // exact suffix outcomes without merging states.
-  function OpeningValue(deck: Deck, draw: nat, life: nat, cards: seq<CardBehavior>,
+  function OpeningValue(deck: Deck, draw: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy,
       index: nat, left: nat, hand: seq<nat>, lookahead: nat, outcome: Outcome): nat
     requires |deck.counts| == |cards| && PartialHand(deck,draw,index,left,hand)
-    requires IndexedCatalog(cards)
     decreases |deck.counts|-index, 1, 0
   {
     if index == |deck.counts| then
       if left == 0 then
         var remaining := RemoveOpeningHand(deck,Hand(hand));
-        var state := OpeningState(deck,Hand(hand),cards,life,lookahead);
-        SuffixCount(DrawState(state,remaining.counts),cards,lookahead,outcome)
+        var state := OpeningState(deck,Hand(hand),cards,strategy,life,lookahead);
+        SuffixCount(DrawState(state,remaining.counts),cards,strategy,lookahead,outcome)
       else 0
-    else OpeningRange(deck,draw,life,cards,index,left,hand,0,Utilities.Min(deck.counts[index],left) as nat + 1,lookahead,outcome)
+    else OpeningRange(deck,draw,life,cards,strategy,index,left,hand,0,Utilities.Min(deck.counts[index],left) as nat + 1,lookahead,outcome)
   }
 
-  function OpeningRange(deck: Deck, draw: nat, life: nat, cards: seq<CardBehavior>, index: nat,
+  function OpeningRange(deck: Deck, draw: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, index: nat,
       left: nat, hand: seq<nat>, start: nat, end: nat, lookahead: nat, outcome: Outcome): nat
     requires |deck.counts| == |cards| && PartialHand(deck,draw,index,left,hand)
-    requires IndexedCatalog(cards)
     requires index < |cards| && start <= end <= deck.counts[index]+1 && end <= left+1
     decreases |deck.counts|-index, 0, end-start
   {
     if start == end then 0 else
       Decks.SumCountsUpdate(hand,0,index,start);
       var selected := hand[index := start];
-      Binomial(deck.counts[index],start)*OpeningValue(deck,draw,life,cards,index+1,left-start,selected,lookahead,outcome) +
-      OpeningRange(deck,draw,life,cards,index,left,hand,start+1,end,lookahead,outcome)
+      Binomial(deck.counts[index],start)*OpeningValue(deck,draw,life,cards,strategy,index+1,left-start,selected,lookahead,outcome) +
+      OpeningRange(deck,draw,life,cards,strategy,index,left,hand,start+1,end,lookahead,outcome)
   }
 
   // Enumerate weighted opening counts by card type and seed turn one when all slots are filled.
@@ -60,7 +57,7 @@ module OpeningHandSeeding {
       deck: Deck,
       drawCount: nat,
       life: nat,
-      cards: seq<CardBehavior>,
+      cards: seq<EngineCard>, strategy: Strategy,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
@@ -77,15 +74,15 @@ module OpeningHandSeeding {
     ensures frontier.Valid()
     ensures frontier.Total() == old(frontier.Total()) + weight *
       VectorWeight(deck.counts, index, cardsLeft)
-    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningValue(deck,drawCount,life,cards,index,cardsLeft,handCounts,lookahead,outcome))
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*OpeningValue(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,lookahead,outcome))
     decreases |deck.counts| - index, 2, 0
   {
     var remainingDeckCount := DeckSize(deck) - drawCount;
     if index == |deck.counts| {
       if cardsLeft == 0 {
         var hand := Hand(handCounts);
-        var remaining, afterOpeningTurn := RunOpeningTurn(deck, hand, cards, life, lookahead);
+        var remaining, afterOpeningTurn := RunOpeningTurn(deck, hand, cards, strategy, life, lookahead);
         assert forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i];
         SumCountsPointwiseAdd(remaining.counts, hand.counts, deck.counts, 0);
         assert DeckSize(remaining) + Decks.SumCounts(hand.counts, 0) == DeckSize(deck);
@@ -93,12 +90,12 @@ module OpeningHandSeeding {
         var key := DrawState(afterOpeningTurn,remaining.counts);
         frontier.Add(key,weight);
         forall outcome: Outcome
-          ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-            WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningValue(deck,drawCount,life,cards,index,cardsLeft,handCounts,lookahead,outcome)
+          ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+            WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*OpeningValue(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,lookahead,outcome)
         {
-          var measure := OutcomeMeasure(cards,lookahead,outcome);
+          var measure := OutcomeMeasure(cards,strategy,lookahead,outcome);
           WeightedMapProofs.Add(old(frontier.table.entries),key,weight,measure);
-          assert measure(key) == SuffixCount(key,cards,lookahead,outcome);
+          assert measure(key) == SuffixCount(key,cards,strategy,lookahead,outcome);
         }
         assert VectorWeight(deck.counts, index, cardsLeft) == 1;
       } else {
@@ -108,7 +105,7 @@ module OpeningHandSeeding {
       var maximum := Utilities.Min(deck.counts[index], cardsLeft) as nat;
       var choiceEnd := maximum + 1;
       AnalyzeHandTypeChoiceRange(
-        deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
+        deck, drawCount, life, cards, strategy, binomials, index, cardsLeft, handCounts, weight,
         0, choiceEnd, frontier, lookahead);
       if choiceEnd < deck.counts[index] + 1 {
         assert maximum == cardsLeft;
@@ -125,7 +122,7 @@ module OpeningHandSeeding {
       deck: Deck,
       drawCount: nat,
       life: nat,
-      cards: seq<CardBehavior>,
+      cards: seq<EngineCard>, strategy: Strategy,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
@@ -148,8 +145,8 @@ module OpeningHandSeeding {
       weight *
         Binomial(deck.counts[index], count) *
         VectorWeight(deck.counts, index + 1, cardsLeft - count)
-    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,count,count+1,lookahead,outcome))
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,count,count+1,lookahead,outcome))
     decreases |deck.counts| - index, 0, 0
   {
     var nextHandCounts := handCounts[index := count];
@@ -167,13 +164,13 @@ module OpeningHandSeeding {
     BinomialTableAt(binomials, drawCount, population, count);
     var nextWeight := weight * binomials[population][count];
     AnalyzeHandTypes(
-      deck, drawCount, life, cards, binomials, index + 1, cardsLeft - count,
+      deck, drawCount, life, cards, strategy, binomials, index + 1, cardsLeft - count,
       nextHandCounts, nextWeight, frontier, lookahead);
     forall outcome: Outcome
-      ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-        WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,count,count+1,lookahead,outcome)
+      ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+        WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,count,count+1,lookahead,outcome)
     {
-      AssociateWeights(weight,Binomial(deck.counts[index],count),OpeningValue(deck,drawCount,life,cards,index+1,cardsLeft-count,nextHandCounts,lookahead,outcome));
+      AssociateWeights(weight,Binomial(deck.counts[index],count),OpeningValue(deck,drawCount,life,cards,strategy,index+1,cardsLeft-count,nextHandCounts,lookahead,outcome));
     }
   }
 
@@ -182,7 +179,7 @@ module OpeningHandSeeding {
       deck: Deck,
       drawCount: nat,
       life: nat,
-      cards: seq<CardBehavior>,
+      cards: seq<EngineCard>, strategy: Strategy,
       binomials: seq<seq<nat>>,
       index: nat,
       cardsLeft: nat,
@@ -206,14 +203,14 @@ module OpeningHandSeeding {
     ensures frontier.Total() == old(frontier.Total()) +
       weight *
         VectorWeightRange(deck.counts, index, cardsLeft, start, end)
-    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,end,lookahead,outcome))
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,start,end,lookahead,outcome))
     decreases |deck.counts| - index, 1, end - start
   {
     if start < end {
       ghost var initial := frontier.Total();
       AnalyzeOneHandTypeChoice(
-        deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, start,
+        deck, drawCount, life, cards, strategy, binomials, index, cardsLeft, handCounts, start,
         weight, frontier, lookahead);
       ghost var handWeight := Binomial(deck.counts[index], start);
       ghost var laterWeight := VectorWeight(deck.counts, index + 1, cardsLeft - start);
@@ -225,26 +222,26 @@ module OpeningHandSeeding {
       assert afterChoice == initial + weight * firstWeight;
       if start + 1 < end {
         AnalyzeHandTypeChoiceRange(
-          deck, drawCount, life, cards, binomials, index, cardsLeft, handCounts, weight,
+          deck, drawCount, life, cards, strategy, binomials, index, cardsLeft, handCounts, weight,
           start + 1, end, frontier, lookahead);
       } else {
         assert restWeight == 0;
       }
       assert frontier.Total() == afterChoice + weight * restWeight;
       forall outcome: Outcome
-        ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-          WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,end,lookahead,outcome)
+        ensures WeightedMapProofs.Value(frontier.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+          WeightedMapProofs.Value(old(frontier.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,start,end,lookahead,outcome)
       {
-        var first := OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,start+1,lookahead,outcome);
-        var rest := OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start+1,end,lookahead,outcome);
+        var first := OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,start,start+1,lookahead,outcome);
+        var rest := OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,start+1,end,lookahead,outcome);
         var selected := handCounts[index := start];
         Decks.SumCountsUpdate(handCounts,0,index,start);
         assert handCounts[index] == 0;
         assert PartialHand(deck,drawCount,index+1,cardsLeft-start,selected);
-        assert OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start+1,start+1,lookahead,outcome) == 0;
-        assert first == Binomial(deck.counts[index],start)*OpeningValue(deck,drawCount,life,cards,index+1,cardsLeft-start,selected,lookahead,outcome);
-        assert OpeningRange(deck,drawCount,life,cards,index,cardsLeft,handCounts,start,end,lookahead,outcome) == first+rest;
-        var measure := OutcomeMeasure(cards,lookahead,outcome);
+        assert OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,start+1,start+1,lookahead,outcome) == 0;
+        assert first == Binomial(deck.counts[index],start)*OpeningValue(deck,drawCount,life,cards,strategy,index+1,cardsLeft-start,selected,lookahead,outcome);
+        assert OpeningRange(deck,drawCount,life,cards,strategy,index,cardsLeft,handCounts,start,end,lookahead,outcome) == first+rest;
+        var measure := OutcomeMeasure(cards,strategy,lookahead,outcome);
         assert WeightedMapProofs.Value(afterEntries,measure) == WeightedMapProofs.Value(old(frontier.table.entries),measure)+weight*first;
         assert WeightedMapProofs.Value(frontier.table.entries,measure) == WeightedMapProofs.Value(afterEntries,measure)+weight*rest;
         WeightedSum(WeightedMapProofs.Value(old(frontier.table.entries),measure),weight,first,rest);

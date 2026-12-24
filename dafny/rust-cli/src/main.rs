@@ -151,10 +151,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         }
     }
     let policy = card_catalog::load_strategy(strategy_path)?;
-    let cards = CardCatalog::_default::BuildCatalogWithStrategy(
-        &Sequence::from_array_owned(active_definitions),
-        &policy,
-    );
+    let cards =
+        CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));
     let life = DafnyInt::from(20_usize);
     let lookahead = lookahead
         .map(DafnyInt::from)
@@ -174,6 +172,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &DafnyInt::from(7_usize),
             &life,
             &cards,
+            &policy,
             &lookahead,
             &reporter,
         );
@@ -188,6 +187,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
                 &DafnyInt::from(7_usize),
                 &life,
                 &cards,
+                &policy,
                 &lookahead,
             );
             if result != reference {
@@ -212,6 +212,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         &opening_draw,
         &life,
         &cards,
+        &policy,
         &lookahead,
         &reporter,
     );
@@ -225,6 +226,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &opening_draw,
             &life,
             &cards,
+            &policy,
             &lookahead,
         );
         if distribution != reference {

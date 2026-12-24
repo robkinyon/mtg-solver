@@ -15,10 +15,9 @@ module ScriptedDeals {
   // Use the same opening turn and draw transitions as the weighted solver.
   // A completed deal stops at lethal or library exhaustion.
   method RunDrawSequence(
-      deck: Deck, openingHand: Hand, sequence: seq<CardIndex>, cards: seq<CardBehavior>, life: nat, lookahead: nat := DefaultHorizon)
+      deck: Deck, openingHand: Hand, sequence: seq<CardIndex>, cards: seq<EngineCard>, strategy: Strategy, life: nat, lookahead: nat := DefaultHorizon)
     returns (result: ScriptResult, remaining: Deck, finalState: GameState)
     requires |openingHand.counts| == |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires forall i | 0 <= i < |deck.counts| :: openingHand.counts[i] <= deck.counts[i]
     ensures |remaining.counts| == |deck.counts|
     ensures result.Completed? && result.outcome.Win? ==> result.outcome.turn <= |sequence| + 1
@@ -26,7 +25,7 @@ module ScriptedDeals {
     ensures result.ScriptEnded? ==> DeckSize(remaining) > 0
     ensures result.UnavailableDraw? ==> result.card >= |remaining.counts| || remaining.counts[result.card] == 0
   {
-    remaining, finalState := RunOpeningTurn(deck, openingHand, cards, life, lookahead);
+    remaining, finalState := RunOpeningTurn(deck, openingHand, cards, strategy, life, lookahead);
     var index := 0;
     while index < |sequence| && finalState.life > 0 && DeckSize(remaining) > 0
       invariant 0 <= index <= |sequence|
@@ -41,8 +40,8 @@ module ScriptedDeals {
       }
 
       remaining := RemoveAvailableCard(remaining, card);
-      finalState := AddDrawnCardToHand(finalState, cards, card);
-      finalState := RunPlannedTurn(finalState, cards, Utilities.Min(lookahead, DeckSize(remaining)) as nat);
+      finalState := AddDrawnCardToHand(finalState, card);
+      finalState := RunPlannedTurn(finalState, cards, strategy, Utilities.Min(lookahead, DeckSize(remaining)) as nat);
       index := index + 1;
     }
     result := if finalState.life == 0 then Completed(Win(finalState.turn))
@@ -55,17 +54,16 @@ module ScriptedDeals {
   // scripts, as well as out-of-range wins, leave the histogram unchanged.
   method AggregateFixedSequence(
       distribution: OutcomeCounts, deck: Deck, openingHand: Hand,
-      sequence: seq<CardIndex>, cards: seq<CardBehavior>, life: nat, lookahead: nat := DefaultHorizon)
+      sequence: seq<CardIndex>, cards: seq<EngineCard>, strategy: Strategy, life: nat, lookahead: nat := DefaultHorizon)
     returns (updated: OutcomeCounts, result: ScriptResult)
     requires |openingHand.counts| == |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
     requires forall i | 0 <= i < |deck.counts| :: openingHand.counts[i] <= deck.counts[i]
     requires IsNormalized(distribution)
     ensures IsNormalized(updated)
     ensures if result.Completed? && (!result.outcome.Win? || result.outcome.turn < |distribution.turnCounts|)
       then updated.processed == distribution.processed + 1 else updated == distribution
   {
-    var scripted, _, _ := RunDrawSequence(deck, openingHand, sequence, cards, life, lookahead);
+    var scripted, _, _ := RunDrawSequence(deck, openingHand, sequence, cards, strategy, life, lookahead);
     result := scripted;
     if result.Completed? && (!result.outcome.Win? || result.outcome.turn < |distribution.turnCounts|) {
       updated := AddWeightedOutcome(distribution, result.outcome, 1);

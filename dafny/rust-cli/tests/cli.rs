@@ -7,7 +7,7 @@ mod card_catalog;
 fn parallel_draw_batch_preserves_exact_transitions() {
     use dafny_generated::{
         CardCatalog, Lookahead, Mana, ParallelTurns,
-        TurnEngine::{GameState, PlayPhase},
+        TurnEngine::{self, GameState, PlayPhase},
     };
     use dafny_runtime::{DafnyInt, Rc, Sequence};
     let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions().unwrap());
@@ -40,17 +40,18 @@ fn parallel_draw_batch_preserves_exact_transitions() {
             .collect(),
     );
     let horizon = DafnyInt::from(2_usize);
+    let strategy = TurnEngine::_default::DefaultStrategy();
     let expected = Sequence::from_array_owned(
         inputs
             .to_array()
             .iter()
             .map(|(state, remaining)| {
-                Lookahead::_default::RunDrawTurns(state, remaining, &cards, &horizon)
+                Lookahead::_default::RunDrawTurns(state, remaining, &cards, &strategy, &horizon)
             })
             .collect(),
     );
     assert_eq!(
-        ParallelTurns::_default::RunBatch(&inputs, &cards, &horizon),
+        ParallelTurns::_default::RunBatch(&inputs, &cards, &strategy, &horizon),
         expected
     );
 }
