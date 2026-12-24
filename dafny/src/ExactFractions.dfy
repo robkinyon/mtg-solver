@@ -9,29 +9,4 @@ module ExactFractions {
   {
     value
   }
-
-  // Multiply two exact fractions, leaving numerator and denominator unreduced.
-  method Multiply(left: Fraction, right: Fraction)
-      returns (product: Fraction)
-    ensures product.numerator == left.numerator * right.numerator
-    ensures product.denominator == left.denominator * right.denominator
-  {
-    product := Fraction(
-      left.numerator * right.numerator,
-      ToPositive(left.denominator * right.denominator)
-    );
-  }
-
-  // Add two exact fractions over the product of their denominators without reducing.
-  opaque function Add(left: Fraction, right: Fraction): (sum: Fraction)
-    ensures sum.numerator ==
-      left.numerator * right.denominator + right.numerator * left.denominator
-    ensures sum.denominator == left.denominator * right.denominator
-  {
-    Fraction(
-      left.numerator * right.denominator + right.numerator * left.denominator,
-      ToPositive(left.denominator * right.denominator)
-    )
-  }
-
 }

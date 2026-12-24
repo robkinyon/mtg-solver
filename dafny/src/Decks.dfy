@@ -1,5 +1,7 @@
+include "Utilities.dfy"
+
 module Decks {
-  import Utilities = TargetUtilities
+  import Utilities
 
   // Cards are stable numeric indexes into the shared card catalog. Deck and
   // hand vectors use that same order, and can therefore grow with the catalog.
@@ -8,13 +10,6 @@ module Decks {
   datatype Deck = Deck(counts: seq<nat>)
   datatype Hand = Hand(counts: seq<nat>)
 
-  // Read the in-range count for a card in a catalog-ordered vector.
-  function Count(counts: seq<nat>, card: CardIndex): nat
-    requires card < |counts|
-  {
-    counts[card]
-  }
-
   // Sum the suffix beginning at index.
   opaque function SumCounts(counts: seq<nat>, index: nat): (sum: nat)
     requires index <= |counts|
@@ -22,8 +17,7 @@ module Decks {
     ensures index < |counts| ==> sum == counts[index] + SumCounts(counts, index + 1)
     decreases |counts| - index
   {
-    reveal SumCounts();
-    Utilities.SumCounts(counts, index)
+    if index == |counts| then 0 else counts[index] + SumCounts(counts, index + 1)
   }
 
   // Sum the first length coordinates for enumeration prefix accounting.
@@ -33,8 +27,37 @@ module Decks {
     ensures length > 0 ==> sum == SumPrefix(counts, length - 1) + counts[length - 1]
     decreases length
   {
-    reveal SumPrefix();
-    Utilities.SumPrefix(counts, length)
+    if length == 0 then 0 else SumPrefix(counts, length - 1) + counts[length - 1]
+  }
+
+  // Equal suffixes have equal sums even if the preceding entries differ.
+  lemma EqualSuffixSum(left: seq<nat>, right: seq<nat>, index: nat)
+    requires index <= |left| && index <= |right|
+    requires left[index..] == right[index..]
+    ensures SumCounts(left, index) == SumCounts(right, index)
+    decreases |left| - index
+  {
+    if index < |left| {
+      assert left[index] == right[index];
+      assert left[index + 1..] == right[index + 1..];
+      EqualSuffixSum(left, right, index + 1);
+    } else {
+      assert index == |right|;
+    }
+  }
+
+  // Equal prefixes have equal sums even if the following entries differ.
+  lemma EqualPrefixSum(left: seq<nat>, right: seq<nat>, length: nat)
+    requires length <= |left| && length <= |right|
+    requires left[..length] == right[..length]
+    ensures SumPrefix(left, length) == SumPrefix(right, length)
+    decreases length
+  {
+    if length > 0 {
+      assert left[length - 1] == right[length - 1];
+      assert left[..length - 1] == right[..length - 1];
+      EqualPrefixSum(left, right, length - 1);
+    }
   }
 
   // Split the total into a chosen prefix and the remaining suffix.
@@ -68,10 +91,7 @@ module Decks {
       assert SumCounts(counts[target := value], start) ==
         value + SumCounts(counts[target := value], start + 1);
       assert counts[target := value][start + 1..] == counts[start + 1..];
-      assert SumCounts(counts[target := value], start + 1) == SumCounts(counts, start + 1) by {
-        Utilities.EqualSuffixSum(counts[target := value], counts, start + 1);
-        reveal SumCounts();
-      }
+      EqualSuffixSum(counts[target := value], counts, start + 1);
     }
   }
 
@@ -127,29 +147,6 @@ module Decks {
   {
     SumCountsUpdate(deck.counts,0,card,deck.counts[card]-1);
     Deck(deck.counts[card := deck.counts[card]-1])
-  }
-
-  // Remove one copy of the requested card when present; report a miss and leave the deck unchanged
-  // otherwise.
-  method DrawCard(deck: Deck, card: CardIndex)
-      returns (remaining: Deck, drew: bool)
-    requires card < |deck.counts|
-    ensures |remaining.counts| == |deck.counts|
-    ensures !drew ==> remaining == deck
-    ensures drew <==> Count(deck.counts, card) > 0
-    ensures drew ==> remaining.counts == deck.counts[card := deck.counts[card]-1]
-    ensures drew ==> Count(remaining.counts, card) + 1 == Count(deck.counts, card)
-    ensures drew ==> DeckSize(remaining) + 1 == DeckSize(deck)
-    ensures drew ==> forall i | 0 <= i < |deck.counts| && i != card ::
-      remaining.counts[i] == deck.counts[i]
-  {
-    if deck.counts[card] == 0 {
-      remaining := deck;
-      drew := false;
-    } else {
-      remaining := RemoveAvailableCard(deck, card);
-      drew := true;
-    }
   }
 
   // Subtract an admissible opening hand coordinate by coordinate and retain catalog order.

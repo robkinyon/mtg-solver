@@ -35,7 +35,7 @@ case "$target" in
   rust|rs)
     target=rust
     native_sources=(src/native_map.rs src/parallel_turns.rs)
-    translation_inputs=(rs --rust-sync targets/rust/dfyconfig.toml "${native_sources[@]}")
+    translation_inputs=(rs --rust-sync dfyconfig.toml "${native_sources[@]}")
     translation_output="$BUILD_DIR/DealAnalysis.rs"
     generated_files=(
       "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs"
@@ -54,18 +54,15 @@ case "$target" in
       src/go/DrawFrontier/draw_state_codec.go src/go/DrawFrontier/draw_state_codec_test.go
       src/go/MatchPlay/match_state_codec.go src/go/MatchPlay/match_state_codec_test.go
       src/go/NativeMap/source_codec.go
-      src/go/CardCatalog/catalog_key_hash.go
       src/go/ParallelTurns/parallel_turns.go
     )
-    translation_inputs=(go targets/go/dfyconfig.toml)
+    translation_inputs=(go dfyconfig.toml)
     translation_output="$BUILD_DIR/DealAnalysis.go"
     go_workspace="$ROOT_DIR/$BUILD_DIR/DealAnalysis-go"
     go_cache=${GOCACHE:-"$ROOT_DIR/$BUILD_DIR/go-cache"}
     generated_files=(
       "$go_workspace/src/DealAnalysis/DealAnalysis.go"
       "$go_workspace/src/dafny/dafny.go"
-      "$go_workspace/src/Std_Collections_Seq/Std_Collections_Seq.go"
-      "$go_workspace/src/Std_Math/Std_Math.go"
     )
     for source in "${native_sources[@]}"; do
       generated_files+=("$go_workspace/src/${source#src/go/}")
@@ -77,8 +74,7 @@ case "$target" in
     ;;
 esac
 
-project_dir="targets/$target"
-project_file="$project_dir/dfyconfig.toml"
+project_file=dfyconfig.toml
 TRANSLATION_OPTIONS=(
   "${translation_inputs[@]}"
   --solver-path "$Z3_PATH"
@@ -97,7 +93,7 @@ translation_key() {
 
   {
     printf '%s\0' "$dafny_version" "$z3_version" "${TRANSLATION_OPTIONS[@]}"
-    for source in "$project_file" src/*.dfy "$project_dir"/*.dfy "${native_sources[@]}"; do
+    for source in "$project_file" src/*.dfy "${native_sources[@]}"; do
       printf '%s\0' "$source"
       sha256sum "$source"
     done

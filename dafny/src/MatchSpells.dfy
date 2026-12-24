@@ -4,7 +4,7 @@ module MatchSpells {
   import opened TurnEngine
   import opened Mana
   import opened Lookahead
-  import Utilities = TargetUtilities
+  import Utilities
   import Decks
 
   datatype Defense = Defense(permanents: seq<nat>, tapped: seq<nat>, modifiers: seq<CreatureModifier> := [])
@@ -287,17 +287,6 @@ module MatchSpells {
           else ReplyFrom(side,threat,cards,i+1)
         else ReplyFrom(side,threat,cards,i+1)
       else ReplyFrom(side,threat,cards,i+1)
-  }
-
-  method Reply(side: SpellSide, threat: Defense, cards: seq<CardBehavior>) returns (after: SpellSide,target: CreatureTarget)
-    requires |side.game.hand| == |side.game.permanents| == |side.tapped| == |cards|
-    requires |threat.permanents| == |threat.tapped| == |cards|
-    requires IndexedCatalog(cards)
-    requires side.game.phase == SpellPhase
-    ensures PhaseResult(side.game,after.game) && |after.tapped| == |cards| && target.index <= |cards|
-  {
-    var (selected,victim) := ReplyFrom(side,threat,cards,0);
-    after,target := selected,victim;
   }
 
   // Choose a removal spell when its target and cost are both legal.

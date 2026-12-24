@@ -215,9 +215,9 @@ frontier can contain all three kinds of state.
 | [DrawFrontier.dfy](src/DrawFrontier.dfy) | Draw keys, pending states, and verified advancement of a turn layer. |
 | [Progress.dfy](src/Progress.dfy) | Shared progress callbacks and exact weighted-deal totals for both analysis modes. |
 | [ParallelTurns.dfy](src/ParallelTurns.dfy) | Ordered batch scheduling contract for independent single-deck draw simulations. |
-| [ExactFractions.dfy](src/ExactFractions.dfy) | Fraction arithmetic with positive denominators. |
+| [ExactFractions.dfy](src/ExactFractions.dfy) | Exact fractions with positive denominators. |
 | [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
-| [NativeMap.dfy](src/NativeMap.dfy), [native_map.rs](src/native_map.rs), and [Go native map](src/go/NativeMap/) | Generic mutable-map contract and its Rust and Go implementations. |
+| [NativeMap.dfy](src/NativeMap.dfy), [native_map.rs](src/native_map.rs), and [Go native map](src/go/NativeMap/) | Weight-map contract and its Rust and Go implementations. |
 | [reference/](reference/) | Verification examples, explicit enumeration, [opening hand probabilities](reference/OpeningHandProbabilities.dfy), and scripted deals. |
 | [rust-cli/src/main.rs](rust-cli/src/main.rs), [golang-cli/main.go](golang-cli/main.go), and [run.sh](run.sh) | CLI input and output, verification, target selection, translation, and build orchestration. |
 
@@ -438,12 +438,12 @@ proof facts where needed, which keeps the verifier from having to unfold the
 whole frontier model for every arithmetic obligation.
 
 The native maps are trusted boundaries. `NativeMap.dfy` declares ghost maps
-and specifies exact lookup and insertion and weight accumulation and
+and specifies weight accumulation and
 consumption for the forward frontiers. Both targets compare the packed key
 bytes, so the codec is part of this boundary.
 Dafny owns the keys, computes the weights, selects branches, and proves mass
 conservation under those contracts. The native adapter tests cover exact
-equality, collisions, codec round trips, accumulation of large weights, and
+equality, codec round trips, accumulation of large weights, and
 consumption.
 The forward solvers also prove that every resolved outcome plus its pending
 reference continuation weight is conserved. The unmerged reference recurrence
@@ -456,19 +456,18 @@ provide independent regression evidence. See [performance equivalence](PERFORMAN
 
 `./dafny/run.sh verify` checks the shared production and reference modules with
 Dafny and Z3. The default `translate`, `build`, and `test` commands use Go.
-Each target selects a project file under `targets/` and checks the corresponding
-implementation of `UtilityContracts`. Go uses `Std.Collections.Seq` for count folds and `Std.Math` for bounds. Dafny generates the Go packages
-under `dafny/build/DealAnalysis-go/`, where the script stages the native adapters
-and sets up the local `GOPATH`. Rust uses portable Dafny utilities and Cargo
+Both targets translate the same sources, listed in `dfyconfig.toml`. Dafny
+generates the Go packages under `dafny/build/DealAnalysis-go/`, where the script
+stages the native adapters and sets up the local `GOPATH`. For Rust, Cargo
 builds the CLI against the output under `dafny/build/DealAnalysis-rust/`.
 Use `./dafny/run.sh --target rust all` to verify and build Rust.
 `Z3_SOLVER_PATH` sets the solver path for both targets.
 
-The script fingerprints the Dafny and Z3 versions, translation options, selected project file,
+The script fingerprints the Dafny and Z3 versions, translation options, project file,
 production Dafny sources, and native adapters. It reuses a translation only
 when its fingerprint matches and its expected output files exist. Generated
 files belong under the ignored `dafny/build/` directory. Make edits in
-`src/`, `targets/`, `rust-cli/`, or `golang-cli/` and regenerate as needed.
+`src/`, `rust-cli/`, or `golang-cli/` and regenerate as needed.
 
 ## Extending the solver
 

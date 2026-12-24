@@ -6,7 +6,7 @@ module MatchOpenings {
   import opened Decks
   import opened OpeningHandWeights
   import opened Combinatorics
-  import Utilities = TargetUtilities
+  import Utilities
 
   datatype WeightedPlayer = WeightedPlayer(player: Player, weight: nat)
 

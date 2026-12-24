@@ -8,7 +8,7 @@ module MatchPlay {
   import opened Lookahead
   import MatchCombat
   import opened MatchSpells
-  import Utilities = TargetUtilities
+  import Utilities
 
   datatype Side = A | B
 
