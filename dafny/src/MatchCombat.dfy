@@ -30,7 +30,7 @@ module MatchCombat {
   datatype BlockResolution = BlockResolution(blockers: seq<nat>, available: seq<nat>,
     killed: nat, unblocked: nat, attackingDamage: nat, defendingDamage: nat)
 
-  function PairBlockers(cards: seq<CardBehavior>, stride: nat, attacker: CardBehavior, power: nat,
+  function PairBlockers(cards: seq<EngineCard>, stride: nat, attacker: EngineCard, power: nat,
       attackerBoost: nat, defenseBoost: CombatBoost, j: nat, current: BlockResolution): (result: BlockResolution)
     requires stride == 1 || stride == 2
     requires |current.blockers| == |current.available| == stride*|cards| && j <= |current.blockers|
@@ -43,15 +43,15 @@ module MatchCombat {
     if j == |current.blockers| then current else
     var blocker := cards[j/stride];
     var boost := if stride == 2 && j%2 == 1 then defenseBoost.amount else 0;
-    var blockerPower := blocker.power()+boost;
+    var blockerPower := blocker.power+boost;
     var paired := Utilities.Min(current.unblocked,current.available[j]) as nat;
     var next := if paired == 0 then current else current.(
       unblocked := current.unblocked-paired,
       available := current.available[j := current.available[j]-paired],
-      attackingDamage := current.attackingDamage+paired*attacker.damageToController(blockerPower),
-      defendingDamage := current.defendingDamage+paired*blocker.damageToController(power),
-      blockers := if power >= blocker.toughness()+boost then current.blockers[j := current.blockers[j]-paired] else current.blockers,
-      killed := if blockerPower >= attacker.toughness()+attackerBoost then current.killed+paired else current.killed);
+      attackingDamage := current.attackingDamage+paired*attacker.DamageToController(blockerPower),
+      defendingDamage := current.defendingDamage+paired*blocker.DamageToController(power),
+      blockers := if power >= blocker.toughness+boost then current.blockers[j := current.blockers[j]-paired] else current.blockers,
+      killed := if blockerPower >= attacker.toughness+attackerBoost then current.killed+paired else current.killed);
     PairBlockers(cards,stride,attacker,power,attackerBoost,defenseBoost,j+1,next)
   }
 
@@ -59,7 +59,7 @@ module MatchCombat {
     damage: nat, attackingDamage: nat, defendingDamage: nat, modifiers: seq<CreatureModifier>)
 
   // Pair each declared attacking group in catalog order and retain surviving modifiers.
-  function {:isolate_assertions} FightGroups(cards: seq<CardBehavior>, stride: nat, attacking: seq<nat>,
+  function {:isolate_assertions} FightGroups(cards: seq<EngineCard>, stride: nat, attacking: seq<nat>,
       declared: seq<nat>, bonus: nat, attackBoost: CombatBoost, defenseBoost: CombatBoost,
       i: nat, current: CombatGroups): (result: CombatGroups)
     requires stride == 1 || stride == 2
@@ -76,7 +76,7 @@ module MatchCombat {
     var power := AttackPower(attacker,bonus)+boost;
     var blocks := PairBlockers(cards,stride,attacker,power,boost,defenseBoost,0,
       BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage));
-    var powerBonus := Utilities.Max(0,power-attacker.power()) as nat;
+    var powerBonus := Utilities.Max(0,power-attacker.power) as nat;
     var next := CombatGroups(current.survivors[i := attacking[i]-blocks.killed],blocks.blockers,blocks.available,
       current.tapped[i := declared[i]-blocks.killed], current.damage+blocks.unblocked*power,
       blocks.attackingDamage,blocks.defendingDamage,
@@ -88,7 +88,7 @@ module MatchCombat {
   // Pair ready attackers with untapped defenders in catalog order, one blocker per attacker.
   // Identical copies fight in groups; retain controller damage and temporary modifications.
   opaque function {:isolate_assertions} FightBoosted(ready: seq<nat>, attacking: seq<nat>, defending: seq<nat>,
-      tappedDefenders: seq<nat>, cards: seq<CardBehavior>, attackBoost: CombatBoost, defenseBoost: CombatBoost): (result: CombatResult)
+      tappedDefenders: seq<nat>, cards: seq<EngineCard>, strategy: Strategy, attackBoost: CombatBoost, defenseBoost: CombatBoost): (result: CombatResult)
     requires |ready| == |attacking| == |defending| == |tappedDefenders| == |cards|
     ensures |result.attacking| == |result.defending| == |result.tapped| == |cards|
   {
@@ -96,7 +96,7 @@ module MatchCombat {
     var declared := CombatParticipants(readyAttackers,cards,true);
     var bonus := BattleCryBonus(declared,cards,0);
     var untappedDefenders := seq(|cards|, i requires 0 <= i < |cards| => if defending[i]>=tappedDefenders[i] then defending[i]-tappedDefenders[i] else 0);
-    var eligible := if StrategyOf(cards).block then CombatParticipants(untappedDefenders,cards,SumCounts(declared)>=2) else Decks.ZeroCounts(|cards|);
+    var eligible := if strategy.block then CombatParticipants(untappedDefenders,cards,SumCounts(declared)>=2) else Decks.ZeroCounts(|cards|);
     var stride: nat := if attackBoost.amount == 0 && defenseBoost.amount == 0 then 1 else 2;
     var width := stride*|cards|;
     var attackingGroups := SplitCounts(attacking,attackBoost,stride);

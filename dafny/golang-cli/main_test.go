@@ -23,15 +23,28 @@ func redMana(amount dafny.Int) Mana.ManaPool {
 	return Mana.Companion_Default___.ManaOf(Mana.Companion_Color_.Create_Red_(), amount)
 }
 
-func cardPosition(t *testing.T, cards dafny.Sequence, name string) int {
+// Positions in the compiled catalog follow the loaded definitions.
+func cardPosition(t *testing.T, name string) int {
 	t.Helper()
-	for i := uint32(0); i < cards.Cardinality(); i++ {
-		if cards.Select(i).(TurnEngine.CardBehavior).CardName().VerbatimString(false) == name {
+	definitions, err := loadDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := uint32(0); i < definitions.Cardinality(); i++ {
+		if definitions.Select(i).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false) == name {
 			return int(i)
 		}
 	}
 	t.Fatalf("missing card %s", name)
 	return 0
+}
+
+func engineCard(cards dafny.Sequence, index int) TurnEngine.EngineCard {
+	return cards.Select(uint32(index)).(TurnEngine.EngineCard)
+}
+
+func defaultStrategy() TurnEngine.Strategy {
+	return TurnEngine.Companion_Default___.DefaultStrategy()
 }
 
 func TestColoredManaAndLandSelection(t *testing.T) {
@@ -45,30 +58,30 @@ func TestColoredManaAndLandSelection(t *testing.T) {
 	if mana.CanPay(pool, doubleGreen) || !mana.CanPay(pool, greenAndGeneric) || !mana.PayMana(pool, greenAndGeneric).Equals(mana.EmptyMana()) {
 		t.Fatal("colored requirements and generic mana payment are incorrect")
 	}
-	swamp := cardPosition(t, cards, "Swamp")
-	forest := cardPosition(t, cards, "Forest")
-	tusker := cardPosition(t, cards, "Kalonian Tusker")
+	swamp := cardPosition(t, "Swamp")
+	forest := cardPosition(t, "Forest")
+	tusker := cardPosition(t, "Kalonian Tusker")
 	// Neither land enables the double-green creature this turn. The forest advances its cost.
 	counts := make([]uint, cards.Cardinality())
 	counts[swamp], counts[forest], counts[tusker] = 1, 1, 1
-	state := TurnEngine.Companion_GameState_.Create_GameState_(deckCounts(counts), testCounts(cards), mana.EmptyMana(),
+	state := TurnEngine.Companion_GameState_.Create_GameState_(deckCounts(counts), testCounts(t, cards), mana.EmptyMana(),
 		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_LandPhase_(), dafny.SeqOf())
-	move := TurnEngine.Companion_Default___.PolicyMove(state, cards)
+	move := TurnEngine.Companion_Default___.PolicyMove(state, cards, defaultStrategy())
 	next, action := move.Dtor_next(), move.Dtor_action()
 	if !action.Is_Cast() || action.Dtor_index().Int() != forest || mana.SourceCount(next.Dtor_sources()).Int() != 1 {
 		t.Fatalf("expected Forest to be selected ahead of Swamp, got %v %v", action, next)
 	}
-	action = TurnEngine.Companion_Default___.PolicyMove(next, cards).Dtor_action()
+	action = TurnEngine.Companion_Default___.PolicyMove(next, cards, defaultStrategy()).Dtor_action()
 	if !action.Is_Pass() {
 		t.Fatalf("a second land play was allowed: %v", action)
 	}
 	// Blood Pet supplies fixed black mana regardless of the requested color.
-	pet := cardPosition(t, cards, "Blood Pet")
+	pet := cardPosition(t, "Blood Pet")
 	permanents := make([]uint, cards.Cardinality())
 	permanents[pet] = 1
-	state = TurnEngine.Companion_GameState_.Create_GameState_(testCounts(cards), deckCounts(permanents), mana.EmptyMana(),
+	state = TurnEngine.Companion_GameState_.Create_GameState_(testCounts(t, cards), deckCounts(permanents), mana.EmptyMana(),
 		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
-	activated := cards.Select(uint32(pet)).(TurnEngine.CardBehavior).Activate(state, green)
+	activated := TurnEngine.Companion_Default___.Activate(cards, dafny.IntOfInt(pet), state, green)
 	if !activated.Dtor_mana().Equals(mana.ManaOf(black, dafny.One)) || activated.Dtor_permanents().Select(uint32(pet)).(dafny.Int).Sign() != 0 {
 		t.Fatalf("Blood Pet must sacrifice itself for black mana: %v", activated)
 	}
@@ -86,9 +99,9 @@ func TestDualLandTapAndSummoningSickness(t *testing.T) {
 		"Scrubland": "WB", "Taiga": "RG", "Tropical Island": "GU",
 		"Tundra": "WU", "Underground Sea": "UB", "Volcanic Island": "UR",
 	} {
-		index := cardPosition(t, cards, name)
-		card := cards.Select(uint32(index)).(TurnEngine.CardBehavior)
-		choices := card.TapColors()
+		index := cardPosition(t, name)
+		card := engineCard(cards, index)
+		choices := card.Dtor_tap()
 		if choices.Cardinality() != 2 {
 			t.Fatalf("%s should offer two colors", name)
 		}
@@ -113,10 +126,10 @@ func TestDualLandTapAndSummoningSickness(t *testing.T) {
 			}
 		}
 	}
-	taiga := cardPosition(t, cards, "Taiga")
-	elf := cardPosition(t, cards, "Llanowar Elves")
-	pup := cardPosition(t, cards, "Jackal Pup")
-	bear := cardPosition(t, cards, "Grizzly Bears")
+	taiga := cardPosition(t, "Taiga")
+	elf := cardPosition(t, "Llanowar Elves")
+	pup := cardPosition(t, "Jackal Pup")
+	bear := cardPosition(t, "Grizzly Bears")
 	counts := func(entries map[int]uint) dafny.Sequence {
 		values := make([]uint, cards.Cardinality())
 		for index, count := range entries {
@@ -133,13 +146,13 @@ func TestDualLandTapAndSummoningSickness(t *testing.T) {
 	if !turn.CanFund(refreshed, redCost) || !turn.CanFund(refreshed, greenCost) || mana.SourceCount(refreshed.Dtor_sources()).Int() != 1 {
 		t.Fatal("Taiga must offer one mana of either color")
 	}
-	refreshed = turn.FinishLandPhase(state, refreshed, cards)
-	played := turn.PlayCard(cards.Select(uint32(elf)).(TurnEngine.CardBehavior), refreshed)
+	refreshed = turn.FinishLandPhase(state, refreshed, cards, defaultStrategy())
+	played := turn.PlayCard(cards, dafny.IntOfInt(elf), refreshed)
 	if mana.SourceCount(played.Dtor_sources()).Sign() != 0 || turn.CanFund(played, redCost) {
 		t.Fatal("Taiga is tapped and the newly cast Elf has summoning sickness")
 	}
 	ready := turn.StartTurn(played, cards)
-	if !turn.CanFund(ready, cards.Select(uint32(bear)).(TurnEngine.CardBehavior).CastingCost()) {
+	if !turn.CanFund(ready, engineCard(cards, bear).Dtor_cost()) {
 		t.Fatal("the Elf and Taiga must both be untapped on the following turn")
 	}
 }
@@ -155,17 +168,17 @@ func testCatalog(t *testing.T) dafny.Sequence {
 
 func TestParallelDrawBatchPreservesExactTransitions(t *testing.T) {
 	cards := testCatalog(t)
-	remaining := testCounts(cards, 2, 1, 1, 0, 2, 1, 1, 1)
-	hand := testCounts(cards, 1, 1, 0, 1, 2, 1, 1, 1)
-	permanents := testCounts(cards, 2, 0, 0, 0, 1)
+	remaining := testCounts(t, cards, 2, 1, 1, 0, 2, 1, 1, 1)
+	hand := testCounts(t, cards, 1, 1, 0, 1, 2, 1, 1, 1)
+	permanents := testCounts(t, cards, 2, 0, 0, 0, 1)
 	var inputs, expected []interface{}
 	for _, life := range []int{20, 9, 0, 4} {
 		state := TurnEngine.Companion_GameState_.Create_GameState_(hand, permanents, redMana(dafny.Zero),
 			dafny.IntOfInt(life), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
 		inputs = append(inputs, dafny.TupleOf(state, remaining))
-		expected = append(expected, Lookahead.Companion_Default___.RunDrawTurns(state, remaining, cards, dafny.Two))
+		expected = append(expected, Lookahead.Companion_Default___.RunDrawTurns(state, remaining, cards, defaultStrategy(), dafny.Two))
 	}
-	got := ParallelTurns.RunBatch(dafny.SeqOf(inputs...), cards, dafny.Two)
+	got := ParallelTurns.RunBatch(dafny.SeqOf(inputs...), cards, defaultStrategy(), dafny.Two)
 	if !dafny.AreEqual(got, dafny.SeqOf(expected...)) {
 		t.Errorf("parallel results differ from sequential draw simulation: %v", got)
 	}
@@ -294,7 +307,7 @@ func TestGoldfishProgressCountsEveryDeal(t *testing.T) {
 	cards := testCatalog(t)
 	progress := &countedProgress{}
 	result := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(
-		testCounts(cards, 2, 2), dafny.One, dafny.IntOfInt(3), cards, dafny.Zero, progress,
+		testCounts(t, cards, 2, 2), dafny.One, dafny.IntOfInt(3), cards, defaultStrategy(), dafny.Zero, progress,
 	)
 	if progress.total.Int() != 24 || progress.done.Cmp(result.Dtor_processed()) != 0 {
 		t.Errorf("progress = %s/%s, want %s/24", progress.done, progress.total, result.Dtor_processed())
@@ -446,17 +459,17 @@ func TestLookaheadHorizon(t *testing.T) {
 func TestImmediateWinBeatsCreature(t *testing.T) {
 	cards := testCatalog(t)
 	state := TurnEngine.Companion_GameState_.Create_GameState_(
-		testCounts(cards, 0, 1, 0, 0, 1),
-		testCounts(cards, 1),
+		testCounts(t, cards, 0, 1, 0, 0, 1),
+		testCounts(t, cards, 1),
 		redMana(dafny.Zero), dafny.IntOfInt(3), dafny.Zero, dafny.Zero,
 		TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf(),
 	)
-	planned := Lookahead.Companion_Default___.RunPlannedTurn(state, cards, dafny.One)
+	planned := Lookahead.Companion_Default___.RunPlannedTurn(state, cards, defaultStrategy(), dafny.One)
 	if planned.Dtor_life().Sign() != 0 {
 		t.Errorf("lookahead should win immediately, got life %s", planned.Dtor_life())
 	}
 
-	defaultTurn := TurnEngine.Companion_Default___.RunTurn(state, cards)
+	defaultTurn := TurnEngine.Companion_Default___.RunTurn(state, cards, defaultStrategy())
 	if defaultTurn.Dtor_life().Sign() != 0 {
 		t.Errorf("default policy should win immediately, got life %s", defaultTurn.Dtor_life())
 	}

@@ -151,18 +151,16 @@ module CardVerificationExamples {
   // A fixed-color sacrifice supplies its declared mana, independent of the requested color.
   method FixedManaSacrificeProof()
   {
-    var pet: DefinedCard := new DefinedCard(CardDefinition("Test Pet", Creature,
-      ManaCost(0, ManaOf(Black, 1)), [], 0, SacrificeForFixedMana(ManaOf(Black, 1)),
-      1, 1, 0, false, false), 0);
+    var pet := EngineCard(Creature, ManaCost(0, ManaOf(Black, 1)), [], 0,
+      SacrificeForFixedMana(ManaOf(Black, 1)), 1, 1, 0, false, false);
     var state := GameState([0], [1], EmptyMana, 20, 1, 0, SpellPhase);
-    var activated := pet.activate(state, Green);
+    var activated := Activate([pet], 0, state, Green);
     assert activated.permanents == [0] && activated.mana == ManaOf(Black, 1);
   }
 
   // Check that the generic resolver preserves the turn and phase and cannot increase hand size or
   // opponent life.
-  method CatalogResolverContractProof(cards: seq<CardBehavior>)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+  method CatalogResolverContractProof(cards: seq<EngineCard>)
   {
     var initial := GameState(
       Decks.ZeroCounts(|cards|),
@@ -173,7 +171,7 @@ module CardVerificationExamples {
       0,
       LandPhase
     );
-    var resolved := ResolveCardBehaviors(initial, cards);
+    var resolved := ResolveCardBehaviors(initial, cards, DefaultStrategy);
 
     assert resolved.turn == initial.turn;
     assert resolved.phase == initial.phase;
@@ -184,9 +182,7 @@ module CardVerificationExamples {
   // Check that a mana permanent untaps on the next turn.
   method {:isolate_assertions} TapManaProof()
   {
-    var source: DefinedCard := new DefinedCard(CardDefinition("Test Mana", Artifact,
-      EmptyCost, [Red], 0, NoActivation, 0, 0, 0, false, false), 0);
-    var cards: seq<CardBehavior> := [source];
+    var cards := [EngineCard(Artifact, EmptyCost, [Red], 0, NoActivation, 0, 0, 0, false, false)];
     var state := GameState([0], [1], EmptyMana, 20, 1, 0, SpellPhase);
     assert ReadySources(state, cards, 0) == [TapSource(0, [Red], 1)];
     var refreshed := StartTurn(state, cards);
@@ -207,32 +203,29 @@ module CardVerificationExamples {
   // Check the repeated damage of two ready two-power creatures.
   method {:isolate_assertions} CreatureCombatProof()
   {
-    var creature: DefinedCard := new DefinedCard(CardDefinition("Test Creature", Creature,
-      ManaCost(0, ManaOf(Red, 1)), [], 0, NoActivation, 2, 1, 0, false, true), 0);
-    var cards: seq<CardBehavior> := [creature];
+    var creature := EngineCard(Creature, ManaCost(0, ManaOf(Red, 1)), [], 0, NoActivation, 2, 1, 0, false, true);
+    var cards := [creature];
+    var strategy := DefaultStrategy;
     var played := GameState([0], [2], EmptyMana, 7, 1, 0, SpellPhase);
-    assert seq(|cards|, i requires 0 <= i < |cards| => CountAt(played.permanents, cards[i].cardIndex())) == [2];
-    assert creature.tapColors() == [];
-    assert AttackReady(played, cards) == [2];
+    assert AttackReady(played, cards, strategy) == [2];
     assert CombatParticipants([2], cards, true) == [2];
     assert BattleCryBonus([2], cards, 0) == 0;
     assert SumAttackDamage([2], cards, 0, 0) == 4;
-    assert CombatDamage(played, cards) == 4;
+    assert CombatDamage(played, cards, strategy) == 4;
     // With no spell to cast, pumping changes nothing.
-    assert creature.boost() == 0;
-    assert forall state: GameState :: PumpCombat(state, cards, 0, 0, 0) == (state, CombatBoost(0, 0));
-    var secondTurn := FinishLandPhase(played, played.(turn := 2, phase := LandPhase), cards);
+    assert creature.pump == 0;
+    assert forall state: GameState :: PumpCombat(state, cards, strategy, 0, 0, 0) == (state, CombatBoost(0, 0));
+    var secondTurn := FinishLandPhase(played, played.(turn := 2, phase := LandPhase), cards, strategy);
     assert secondTurn.turn == 2 && secondTurn.life == 3 && secondTurn.permanents == [2];
-    assert AttackReady(secondTurn, cards) == [2];
-    assert CombatDamage(secondTurn, cards) == 4;
-    var thirdTurn := FinishLandPhase(secondTurn, secondTurn.(turn := 3, phase := LandPhase), cards);
+    assert AttackReady(secondTurn, cards, strategy) == [2];
+    assert CombatDamage(secondTurn, cards, strategy) == 4;
+    var thirdTurn := FinishLandPhase(secondTurn, secondTurn.(turn := 3, phase := LandPhase), cards, strategy);
     assert thirdTurn.turn == 3 && thirdTurn.life == 0;
   }
 
   // Check the spell resolver’s turn, phase, life, and vector width guarantees with the built-in
   // catalog.
-  method CurrentPhaseResolverContractProof(cards: seq<CardBehavior>)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+  method CurrentPhaseResolverContractProof(cards: seq<EngineCard>)
   {
     var state := GameState(
       Decks.ZeroCounts(|cards|),
@@ -243,7 +236,7 @@ module CardVerificationExamples {
       0,
       SpellPhase
     );
-    var resolved := ResolveCurrentPhase(state, cards);
+    var resolved := ResolveCurrentPhase(state, cards, DefaultStrategy);
 
     assert resolved.turn == state.turn;
     assert resolved.phase == state.phase;

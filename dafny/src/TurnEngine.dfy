@@ -21,9 +21,6 @@ module TurnEngine {
 
   const DefaultStrategy := Strategy(2, true, true, true, true, true, true, true, true, true, true)
 
-  function StrategyOf(cards: seq<CardBehavior>): Strategy
-  { if |cards| == 0 then DefaultStrategy else cards[0].strategy() }
-
   datatype GameState = GameState(
     hand: seq<nat>,
     permanents: seq<nat>,
@@ -34,12 +31,6 @@ module TurnEngine {
     phase: PlayPhase,
     sources: seq<TapSource> := []
   )
-
-  // Every card's index is its coordinate in deck, hand, and permanent counts.
-  ghost predicate IndexedCatalog(cards: seq<CardBehavior>)
-  {
-    forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
-  }
 
   // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
@@ -83,137 +74,85 @@ module TurnEngine {
     2 * SumCounts(state.hand) + SumCounts(state.permanents)
   }
 
-  trait {:termination false} CardBehavior {
-    function strategy(): Strategy
-    // Return the classification used to choose the phase that may play this card.
-    function cardType(): CardType
-    // Return the stable catalog position used by the deck, hand, and permanent vectors.
-    function cardIndex(): nat
-    // Return the printed card name.
-    function cardName(): string
-    // Report the modeled mana cost of playing one copy.
-    function castingCost(): ManaCost
-    // Report the colors of the mana ability activated by tapping this permanent.
-    function tapColors(): seq<Color>
-    // Report modeled direct damage per cast for effects that estimate pending damage.
-    function damage(): nat
-    function boost(): nat
-    function destroysNonblack(): bool
-    function isBlack(): bool
-    function isArtifact(): bool
-    // Report damage dealt by an activated ability.
-    function activationDamage(): nat
-    // Amount of mana supplied by a sacrifice ability, if any.
-    function activationMana(): nat
-    function choosesManaColor(): bool
-    // Report the attack damage of one ready permanent. Nonattackers have zero power.
-    function power(): nat
-    // Report a creature’s toughness, or zero for other permanents.
-    function toughness(): nat
-    // Report the power granted to each other attacking creature by this attacker.
-    function battleCry(): nat
-    // Require another participant when attacking or blocking.
-    function requiresCompanion(): bool
-    // Report damage triggered on the controller by a hit to this permanent.
-    function damageToController(amount: nat): nat
+  datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
-    // Express the default policy for using an available ability.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
+  // Everything the rules read about a card. A card's position in the catalog is its
+  // coordinate in deck, hand, and permanent counts.
+  datatype EngineCard = EngineCard(kind: CardType, cost: ManaCost, tap: seq<Color>, castDamage: nat,
+    ability: Activation, power: nat, toughness: nat, battleCry: nat, requiresCompanion: bool, reflect: bool,
+    pump: nat := 0, destroy: bool := false, destroyable: bool := true)
+  {
+    function ActivationDamage(): nat
+    { if ability.SacrificeForDamage? then ability.amount else 0 }
 
-    // Apply an available ability, or preserve the state if it is unavailable.
-    function activate(state: GameState, color: Color): (next: GameState)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
-      ensures next.hand == state.hand && |next.permanents| == |state.permanents|
-      ensures next != state ==> ActionCount(next) < ActionCount(state)
-      ensures next.life <= state.life
+    // Mana supplied by a sacrifice ability, if any.
+    function ActivationMana(): nat
+    { if ability.SacrificeForMana? then ability.amount else if ability.SacrificeForFixedMana? then TotalMana(ability.fixed) else 0 }
 
-    // Check the card’s prerequisites for play, including an available copy in hand.
-    function canBePlayed(state: GameState): bool
-      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
-    // Express the deterministic solver policy for selecting this card when it can be played.
-    function shouldBePlayed(state: GameState): bool
+    // Damage triggered on the controller by a hit to this permanent.
+    function DamageToController(amount: nat): nat { if reflect then amount else 0 }
 
-    // Apply the selected card’s state transition and decrease the size of the hand.
-    function play(state: GameState): (next: GameState)
-      requires cardIndex() < |state.permanents|
-      requires canBePlayed(state)
-      ensures next.turn == state.turn
-      ensures next.phase == state.phase
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures SumCounts(next.hand) < SumCounts(state.hand)
-      ensures ActionCount(next) < ActionCount(state)
-      ensures next.life <= state.life
-
-    // Place a drawn copy in hand without changing the other state fields. Behavior types may
-    // override this method under the same contract.
-    function addToHand(state: GameState): (next: GameState)
-      requires cardIndex() < |state.hand|
-      ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-      ensures |next.hand| == |state.hand|
-      ensures next == state.(hand := next.hand)
-    {
-      var index := cardIndex();
-      Decks.SumCountsUpdate(state.hand, 0, index, state.hand[index] + 1);
-      state.(hand := state.hand[index := state.hand[index] + 1])
-    }
+    // The default policy for casting this card. Pumps and removal are cast by their own policies.
+    predicate ShouldBePlayed(state: GameState)
+    { if kind == Land then state.phase == LandPhase else state.phase == SpellPhase && pump == 0 && !destroy }
   }
 
   // Targeted instants are selected by combat and interaction policies with a legal target.
-  function CanCastTargeted(card: CardBehavior, state: GameState): bool
-  { CountAt(state.hand, card.cardIndex()) > 0 && CanFund(state, card.castingCost()) }
+  predicate CanCastTargeted(cards: seq<EngineCard>, i: nat, state: GameState)
+    requires i < |cards|
+  { CountAt(state.hand, i) > 0 && CanFund(state, cards[i].cost) }
 
-  function CastTargeted(card: CardBehavior, state: GameState): (next: GameState)
-    requires CanCastTargeted(card, state)
+  function CastTargeted(cards: seq<EngineCard>, i: nat, state: GameState): (next: GameState)
+    requires i < |cards| && CanCastTargeted(cards, i, state)
     ensures next == state.(hand := next.hand, mana := next.mana, sources := next.sources)
     ensures |next.hand| == |state.hand| && ActionCount(next) < ActionCount(state)
     ensures SumCounts(next.hand) < SumCounts(state.hand)
   {
-    RemoveFromHand(PayCost(state, card.castingCost()), card.cardIndex())
+    RemoveFromHand(PayCost(state, cards[i].cost), i)
   }
 
   // Apply the shared phase rule and the one-land-per-turn limit.
-  function InPlayPhase(card: CardBehavior, state: GameState): bool
+  predicate InPlayPhase(card: EngineCard, state: GameState)
   {
-    (card.cardType() == Land && state.phase == LandPhase && state.landPlaysThisTurn < 1) ||
-    (card.cardType() != Land && state.phase == SpellPhase)
+    (card.kind == Land && state.phase == LandPhase && state.landPlaysThisTurn < 1) ||
+    (card.kind != Land && state.phase == SpellPhase)
   }
 
-  predicate IsManaSource(card: CardBehavior)
-  { card.cardType() == Land || (card.cardType() == Artifact && (|card.tapColors()| > 0 || card.activationMana() > 0)) }
+  predicate IsManaSource(card: EngineCard)
+  { card.kind == Land || (card.kind == Artifact && (|card.tap| > 0 || card.ActivationMana() > 0)) }
 
   // The combined cost of every spell in hand.
-  function HandCost(state: GameState, cards: seq<CardBehavior>, i: nat): ManaCost
+  function HandCost(state: GameState, cards: seq<EngineCard>, i: nat): ManaCost
     requires i <= |cards|
     decreases |cards| - i
   {
     if i == |cards| then EmptyCost else
       var rest := HandCost(state, cards, i+1);
-      var count := CountAt(state.hand, cards[i].cardIndex());
+      var count := CountAt(state.hand, i);
       if count == 0 || IsManaSource(cards[i]) then rest else
-        var cost := cards[i].castingCost();
+        var cost := cards[i].cost;
         ManaCost(rest.generic + cost.generic * count, AddMana(rest.colored, ScaleMana(cost.colored, count)))
   }
 
   // Mana still obtainable by sacrificing permanents already on the battlefield.
-  function SacrificeMana(state: GameState, cards: seq<CardBehavior>, i: nat): nat
+  function SacrificeMana(state: GameState, cards: seq<EngineCard>, i: nat): nat
     requires i <= |cards|
     decreases |cards| - i
   {
     if i == |cards| then 0 else
-      CountAt(state.permanents, cards[i].cardIndex()) * cards[i].activationMana() + SacrificeMana(state, cards, i+1)
+      CountAt(state.permanents, i) * cards[i].ActivationMana() + SacrificeMana(state, cards, i+1)
   }
 
   // Whether any spell in either deck costs more than the current sources can pay.
-  predicate UnpayableSpell(state: GameState, cards: seq<CardBehavior>, i: nat)
+  predicate UnpayableSpell(state: GameState, cards: seq<EngineCard>, i: nat)
     requires i <= |cards|
     decreases |cards| - i
   {
-    i < |cards| && ((!IsManaSource(cards[i]) && !CanFund(state, cards[i].castingCost())) || UnpayableSpell(state, cards, i+1))
+    i < |cards| && ((!IsManaSource(cards[i]) && !CanFund(state, cards[i].cost)) || UnpayableSpell(state, cards, i+1))
   }
 
   // Whether the spells in hand cost more than the available mana.
-  predicate HandShort(state: GameState, cards: seq<CardBehavior>)
+  predicate HandShort(state: GameState, cards: seq<EngineCard>)
   {
     var cost := HandCost(state, cards, 0);
     var sacrifice := SacrificeMana(state, cards, 0);
@@ -223,22 +162,22 @@ module TurnEngine {
 
   // Play a mana source for the spells in hand. Lands, limited to one a turn, are
   // also played ahead of need while a spell that could be drawn is unpayable.
-  predicate NeedsSource(card: CardBehavior, state: GameState, cards: seq<CardBehavior>)
-  { (card.cardType() == Land && UnpayableSpell(state, cards, 0)) || HandShort(state, cards) }
+  predicate NeedsSource(card: EngineCard, state: GameState, cards: seq<EngineCard>)
+  { (card.kind == Land && UnpayableSpell(state, cards, 0)) || HandShort(state, cards) }
 
-  predicate Recommended(card: CardBehavior, state: GameState, cards: seq<CardBehavior>)
-  { card.shouldBePlayed(state) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
+  predicate Recommended(card: EngineCard, state: GameState, cards: seq<EngineCard>)
+  { card.ShouldBePlayed(state) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
 
   // Untap all permanents at the start of their controller's turn.
-  function ReadySources(state: GameState, cards: seq<CardBehavior>, index: nat): seq<TapSource>
+  function ReadySources(state: GameState, cards: seq<EngineCard>, index: nat): seq<TapSource>
     requires index <= |cards|
     decreases |cards| - index
   {
     if index == |cards| then [] else
       var card := cards[index];
-      var count := CountAt(state.permanents, card.cardIndex());
-      if count == 0 || |card.tapColors()| == 0 then ReadySources(state, cards, index + 1) else
-        [TapSource(card.cardIndex(), card.tapColors(), count)] + ReadySources(state, cards, index + 1)
+      var count := CountAt(state.permanents, index);
+      if count == 0 || |card.tap| == 0 then ReadySources(state, cards, index + 1) else
+        [TapSource(index, card.tap, count)] + ReadySources(state, cards, index + 1)
   }
 
   // Test affordability by tapping available sources, without modifying the current state.
@@ -256,31 +195,31 @@ module TurnEngine {
   }
 
   // Count the colored mana symbols still needed by the spells in hand.
-  function ManaDemand(state: GameState, cards: seq<CardBehavior>, index: nat): ManaPool
+  function ManaDemand(state: GameState, cards: seq<EngineCard>, index: nat): ManaPool
     requires index <= |cards|
     decreases |cards| - index
   {
     if index == |cards| then EmptyMana else
       var card := cards[index];
-      var count := CountAt(state.hand, card.cardIndex());
-      if count == 0 || card.cardType() == Land then ManaDemand(state, cards, index + 1) else
-        AddMana(ScaleMana(card.castingCost().colored, count), ManaDemand(state, cards, index + 1))
+      var count := CountAt(state.hand, index);
+      if count == 0 || card.kind == Land then ManaDemand(state, cards, index + 1) else
+        AddMana(ScaleMana(card.cost.colored, count), ManaDemand(state, cards, index + 1))
   }
 
   // Count the spells that the available pool could pay for individually.
-  function AffordableCards(state: GameState, pool: ManaPool, cards: seq<CardBehavior>, index: nat): nat
+  function AffordableCards(state: GameState, pool: ManaPool, cards: seq<EngineCard>, index: nat): nat
     requires index <= |cards|
     decreases |cards| - index
   {
     if index == |cards| then 0 else
       var card := cards[index];
-      var count := CountAt(state.hand, card.cardIndex());
-      (if count > 0 && card.cardType() != Land && FundCost(pool, state.sources, card.castingCost()).ok then count else 0) +
+      var count := CountAt(state.hand, index);
+      (if count > 0 && card.kind != Land && FundCost(pool, state.sources, card.cost).ok then count else 0) +
         AffordableCards(state, pool, cards, index + 1)
   }
 
   // Prefer enabling more spells now, then satisfying more colored symbols in hand.
-  function ManaPreference(state: GameState, pool: ManaPool, cards: seq<CardBehavior>, demand: ManaPool): nat
+  function ManaPreference(state: GameState, pool: ManaPool, cards: seq<EngineCard>, demand: ManaPool): nat
   {
     AffordableCards(state, pool, cards, 0) * (TotalMana(demand) + 1) + TotalMana(MinMana(AddMana(pool, SourcePotential(state.sources)), demand))
   }
@@ -297,14 +236,15 @@ module TurnEngine {
     decreases |colors|
   { if |colors| == 0 then EmptyMana else AddMana(ManaOf(colors[0], copies), ColorPotential(colors[1..], copies)) }
 
-  function LandPreference(state: GameState, land: CardBehavior, cards: seq<CardBehavior>): nat
+  function LandPreference(state: GameState, i: nat, cards: seq<EngineCard>): nat
+    requires i < |cards|
   {
-    var candidate := state.(sources := AddSource(state.sources, land.cardIndex(), land.tapColors()));
+    var candidate := state.(sources := AddSource(state.sources, i, cards[i].tap));
     ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0))
   }
 
   // Find the preferred color for an ability that produces mana of any one color.
-  function BestManaColor(state: GameState, cards: seq<CardBehavior>, amount: nat, demand: ManaPool,
+  function BestManaColor(state: GameState, cards: seq<EngineCard>, amount: nat, demand: ManaPool,
       best: Color, remaining: seq<Color>): Color
     decreases |remaining|
   {
@@ -315,56 +255,56 @@ module TurnEngine {
       BestManaColor(state, cards, amount, demand, preferred, remaining[1..])
   }
 
-  function PreferredManaColor(state: GameState, cards: seq<CardBehavior>, amount: nat): Color
+  function PreferredManaColor(state: GameState, cards: seq<EngineCard>, amount: nat): Color
   {
     var demand := ManaDemand(state, cards, 0);
     if TotalMana(demand) == demand.red then Red else
       BestManaColor(state, cards, amount, demand, Red, Colors[1..])
   }
 
-  function ActivationColor(card: CardBehavior, state: GameState, cards: seq<CardBehavior>): Color
-  { if card.choosesManaColor() then PreferredManaColor(state, cards, card.activationMana()) else Red }
+  function ActivationColor(card: EngineCard, state: GameState, cards: seq<EngineCard>): Color
+  { if card.ability.SacrificeForMana? then PreferredManaColor(state, cards, card.ActivationMana()) else Red }
 
   // Other colors are only useful to a forecast when its known hand has non-red requirements.
-  function ManaActivationChoices(card: CardBehavior, state: GameState, cards: seq<CardBehavior>): seq<Color>
+  function ManaActivationChoices(card: EngineCard, state: GameState, cards: seq<EngineCard>): seq<Color>
   {
-    if !card.choosesManaColor() then [Red] else
+    if !card.ability.SacrificeForMana? then [Red] else
       var demand := ManaDemand(state, cards, 0);
       if TotalMana(demand) == demand.red then [Red] else Colors
   }
 
   // Select available creatures, excluding those that cannot participate alone when
   // only one creature can attack or block under the match policy.
-  function CombatParticipants(available: seq<nat>, cards: seq<CardBehavior>, allowMultiple: bool): (participants: seq<nat>)
+  function CombatParticipants(available: seq<nat>, cards: seq<EngineCard>, allowMultiple: bool): (participants: seq<nat>)
     requires |available| == |cards|
     ensures |participants| == |cards|
     ensures forall i | 0 <= i < |cards| :: participants[i] <= available[i]
   {
     var creatures := seq(|cards|, i requires 0 <= i < |cards| =>
-      if cards[i].cardType() == Creature then available[i] else 0);
+      if cards[i].kind == Creature then available[i] else 0);
     if allowMultiple && SumCounts(creatures) >= 2 then creatures else
       seq(|cards|, i requires 0 <= i < |cards| =>
-        if cards[i].requiresCompanion() then 0 else creatures[i])
+        if cards[i].requiresCompanion then 0 else creatures[i])
   }
 
   // Each attacking creature contributes its battle cry bonus once per copy.
-  function BattleCryBonus(attackers: seq<nat>, cards: seq<CardBehavior>, index: nat): nat
+  function BattleCryBonus(attackers: seq<nat>, cards: seq<EngineCard>, index: nat): nat
     requires |attackers| == |cards| && index <= |cards|
     decreases |cards| - index
   {
     if index == |cards| then 0 else
-      (if attackers[index] == 0 then 0 else attackers[index] * cards[index].battleCry()) +
+      (if attackers[index] == 0 then 0 else attackers[index] * cards[index].battleCry) +
         BattleCryBonus(attackers, cards, index + 1)
   }
 
   // An attacker receives every other attacker's bonus, excluding its own trigger.
-  function AttackPower(card: CardBehavior, bonus: nat): nat
+  function AttackPower(card: EngineCard, bonus: nat): nat
   {
-    card.power() + (Utilities.Max(0, (bonus as int) - card.battleCry()) as nat)
+    card.power + (Utilities.Max(0, (bonus as int) - card.battleCry) as nat)
   }
 
   // Sum the damage of the declared attackers with the shared attack bonus.
-  function SumAttackDamage(attackers: seq<nat>, cards: seq<CardBehavior>, bonus: nat, index: nat): nat
+  function SumAttackDamage(attackers: seq<nat>, cards: seq<EngineCard>, bonus: nat, index: nat): nat
     requires |attackers| == |cards| && index <= |cards|
     decreases |cards| - index
   {
@@ -374,21 +314,21 @@ module TurnEngine {
   }
 
   // An aggressive mana creature stays available for casting spells when the hand needs mana.
-  function AttackReady(state: GameState, cards: seq<CardBehavior>): seq<nat>
+  function AttackReady(state: GameState, cards: seq<EngineCard>, strategy: Strategy): seq<nat>
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
-      if !StrategyOf(cards).attack || (StrategyOf(cards).reserveManaCreatures && cards[i].cardType() == Creature && |cards[i].tapColors()| > 0 && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
-      else CountAt(state.permanents, cards[i].cardIndex()))
+      if !strategy.attack || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
+      else CountAt(state.permanents, i))
   }
 
-  function TapAttackers(state: GameState, attackers: seq<nat>, cards: seq<CardBehavior>, i: nat): (next: GameState)
+  function TapAttackers(state: GameState, attackers: seq<nat>, cards: seq<EngineCard>, i: nat): (next: GameState)
     ensures next == state.(sources := next.sources)
     requires i <= |cards| && |attackers| == |cards|
     decreases |cards| - i
   {
     if i == |cards| || |state.sources| == 0 then state else
-      var next := if attackers[i] == 0 || |cards[i].tapColors()| == 0 then state else
-        state.(sources := RemoveSourceCopies(state.sources, cards[i].cardIndex(), attackers[i]));
+      var next := if attackers[i] == 0 || |cards[i].tap| == 0 then state else
+        state.(sources := RemoveSourceCopies(state.sources, i, attackers[i]));
       TapAttackers(next, attackers, cards, i+1)
   }
 
@@ -413,74 +353,144 @@ module TurnEngine {
   datatype CreatureModifier = CreatureModifier(index: nat, powerBonus: nat, toughnessBonus: nat, copies: nat, tapped: bool)
 
   // Choose a participating creature and cast available pump spells on that one copy.
-  function BoostTarget(participants: seq<nat>, cards: seq<CardBehavior>, i: nat): nat
+  function BoostTarget(participants: seq<nat>, cards: seq<EngineCard>, i: nat): nat
     requires |participants| == |cards| && i <= |cards|
     decreases |cards| - i
   { if i == |cards| || participants[i] > 0 then i else BoostTarget(participants, cards, i+1) }
 
-  function {:isolate_assertions} PumpCombat(state: GameState, cards: seq<CardBehavior>, target: nat, i: nat, amount: nat): (result: (GameState, CombatBoost))
+  function {:isolate_assertions} PumpCombat(state: GameState, cards: seq<EngineCard>, strategy: Strategy, target: nat, i: nat, amount: nat): (result: (GameState, CombatBoost))
     requires i <= |cards|
     ensures result.0 == state.(hand := result.0.hand, mana := result.0.mana, sources := result.0.sources)
     ensures |result.0.hand| == |state.hand|
     ensures SumCounts(result.0.hand) <= SumCounts(state.hand)
     decreases ActionCount(state), |cards| - i
   {
-    if i == |cards| || target >= |cards| || !StrategyOf(cards).pumpCombat then (state, CombatBoost(target, amount)) else
+    if i == |cards| || target >= |cards| || !strategy.pumpCombat then (state, CombatBoost(target, amount)) else
       var card := cards[i];
-      if card.boost() > 0 && CanCastTargeted(card, state) then
+      if card.pump > 0 && CanCastTargeted(cards, i, state) then
         assert SumCounts(state.hand) > 0 by {
           if SumCounts(state.hand) == 0 { Decks.ZeroSumEntries(state.hand, 0); }
         }
-        PumpCombat(CastTargeted(card, state), cards, target, i, amount + card.boost())
-      else PumpCombat(state, cards, target, i+1, amount)
+        PumpCombat(CastTargeted(cards, i, state), cards, strategy, target, i, amount + card.pump)
+      else PumpCombat(state, cards, strategy, target, i+1, amount)
   }
 
   // Sum attack damage from permanents that were already in play when the turn began.
-  function CombatDamage(state: GameState, cards: seq<CardBehavior>): nat
+  function CombatDamage(state: GameState, cards: seq<EngineCard>, strategy: Strategy): nat
   {
-    var ready := AttackReady(state, cards);
+    var ready := AttackReady(state, cards, strategy);
     var attackers := CombatParticipants(ready, cards, true);
     var bonus := BattleCryBonus(attackers, cards, 0);
     SumAttackDamage(attackers, cards, bonus, 0)
   }
 
-  // Play a legal card and account for its use of the shared land allowance.
-  function PlayCard(card: CardBehavior, state: GameState): (next: GameState)
-    requires card.cardIndex() < |state.permanents|
-    requires InPlayPhase(card, state) && card.canBePlayed(state)
+  // Check presence and affordability of any card, independent of the phase rule.
+  predicate CanBePlayed(cards: seq<EngineCard>, i: nat, state: GameState)
+    requires i < |cards|
+  {
+    var card := cards[i];
+    card.pump == 0 && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost)
+  }
+
+  // Play a legal card: pay by tapping sources, make new noncreature mana sources available
+  // immediately, and account for its use of the shared land allowance.
+  function PlayCard(cards: seq<EngineCard>, i: nat, state: GameState): (next: GameState)
+    requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
     ensures next.turn == state.turn && next.phase == state.phase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) < SumCounts(state.hand)
     ensures ActionCount(next) < ActionCount(state)
     ensures next.life <= state.life
-    ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if card.cardType() == Land then 1 else 0)
+    ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if cards[i].kind == Land then 1 else 0)
   {
-    card.play(state).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.cardType() == Land then 1 else 0))
+    var card := cards[i];
+    var paid := PayCost(state, card.cost).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.kind == Land then 1 else 0));
+    if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
+    else
+      var moved := MoveToPermanents(paid, i);
+      if card.kind == Creature then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
+  }
+
+  // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.
+  predicate ShouldActivate(cards: seq<EngineCard>, i: nat, state: GameState, strategy: Strategy)
+    requires i < |cards|
+  {
+    if state.life == 0 || CountAt(state.permanents, i) == 0 then false else
+      match cards[i].ability
+      case NoActivation => false
+      case SacrificeForDamage(amount) => state.life <= CountAt(state.permanents, i) * amount
+      case SacrificeForMana(amount) => !strategy.conserveSacrificeMana || WantsMana(state, cards, ManaOf(PreferredManaColor(state, cards, amount), amount))
+      case SacrificeForFixedMana(fixed) => !strategy.conserveSacrificeMana || WantsMana(state, cards, fixed)
+  }
+
+  // Interpret an activated sacrifice effect, removing exactly one permanent when it is used.
+  function Activate(cards: seq<EngineCard>, i: nat, state: GameState, color: Color): (next: GameState)
+    requires i < |cards|
+    ensures next.turn == state.turn && next.phase == state.phase
+    ensures next.landPlaysThisTurn == state.landPlaysThisTurn
+    ensures next.hand == state.hand && |next.permanents| == |state.permanents|
+    ensures next != state ==> ActionCount(next) < ActionCount(state)
+    ensures next.life <= state.life
+  {
+    var ability := cards[i].ability;
+    if ability.NoActivation? || state.life == 0 || CountAt(state.permanents, i) == 0 then state else
+      var remaining := state.permanents[i] - 1;
+      Decks.SumCountsUpdate(state.permanents, 0, i, remaining);
+      var sacrificed := state.(permanents := state.permanents[i := remaining], sources := RemoveSourceCopies(state.sources, i, 1));
+      match ability
+      case SacrificeForMana(amount) => if color == Colorless then state else sacrificed.(mana := AddMana(state.mana, ManaOf(color, amount)))
+      case SacrificeForFixedMana(fixed) => sacrificed.(mana := AddMana(state.mana, fixed))
+      case SacrificeForDamage(amount) => sacrificed.(life := Utilities.Max(0, state.life - amount) as nat)
+  }
+
+  // Sum the casting cost and direct damage of pending nonfree cards selected by policy.
+  function PendingSpells(state: GameState, cards: seq<EngineCard>, index: nat): (nat, nat)
+    requires index <= |cards|
+    decreases |cards| - index
+  {
+    if index == |cards| then (0, 0) else
+      var (cost, damage) := PendingSpells(state, cards, index + 1);
+      var card := cards[index];
+      var count := CountAt(state.hand, index);
+      if TotalCost(card.cost) == 0 || !card.ShouldBePlayed(state) then (cost, damage) else
+        (cost + count * TotalCost(card.cost), damage + count * card.castDamage)
+  }
+
+  // The default mana-activation policy waits for useful mana or a lethal spell sequence.
+  predicate WantsMana(state: GameState, cards: seq<EngineCard>, production: ManaPool)
+  {
+    var (cost, damage) := PendingSpells(state, cards, 0);
+    var total := AvailableMana(state.mana, state.sources);
+    var amount := TotalMana(production);
+    var charged := AddMana(state.mana, production);
+    cost >= total + amount ||
+      (cost > total && cost <= total + amount && damage >= state.life) ||
+      (cost <= total && AffordableCards(state, charged, cards, 0) > AffordableCards(state, state.mana, cards, 0))
   }
 
   // Find the first legal recommended card.
-  function FirstPlayable(state: GameState, cards: seq<CardBehavior>, i: nat): (index: nat)
+  function FirstPlayable(state: GameState, cards: seq<EngineCard>, i: nat): (index: nat)
     requires i <= |cards|
     ensures i <= index <= |cards|
-    ensures index < |cards| ==> InPlayPhase(cards[index], state) && cards[index].canBePlayed(state) && Recommended(cards[index], state, cards)
+    ensures index < |cards| ==> InPlayPhase(cards[index], state) && CanBePlayed(cards, index, state) && Recommended(cards[index], state, cards)
     decreases |cards| - i
   {
     if i == |cards| then i else
-    if InPlayPhase(cards[i], state) && cards[i].canBePlayed(state) && Recommended(cards[i], state, cards) then i
+    if InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state) && Recommended(cards[i], state, cards) then i
     else FirstPlayable(state, cards, i+1)
   }
 
   // Scan the remaining cards for an alternative land with a strictly better score.
-  function PreferredLand(state: GameState, cards: seq<CardBehavior>, best: nat, i: nat): (index: nat)
+  function PreferredLand(state: GameState, cards: seq<EngineCard>, best: nat, i: nat): (index: nat)
     requires best < |cards| && i <= |cards|
-    requires InPlayPhase(cards[best], state) && cards[best].canBePlayed(state)
-    ensures index < |cards| && InPlayPhase(cards[index], state) && cards[index].canBePlayed(state)
+    requires InPlayPhase(cards[best], state) && CanBePlayed(cards, best, state)
+    ensures index < |cards| && InPlayPhase(cards[index], state) && CanBePlayed(cards, index, state)
     decreases |cards| - i
   {
     if i == |cards| then best else
     var candidate := cards[i];
-    var selected := if candidate.cardType() == Land && InPlayPhase(candidate, state) && candidate.canBePlayed(state) &&
-        Recommended(candidate, state, cards) && LandPreference(state, candidate, cards) > LandPreference(state, cards[best], cards)
+    var selected := if candidate.kind == Land && InPlayPhase(candidate, state) && CanBePlayed(cards, i, state) &&
+        Recommended(candidate, state, cards) && LandPreference(state, i, cards) > LandPreference(state, best, cards)
       then i else best;
     PreferredLand(state, cards, selected, i+1)
   }
@@ -496,42 +506,41 @@ module TurnEngine {
   // Smaller is better: an immediate win, then creatures if preferred, then the
   // earliest projected win, the most damage, the most mana left over, then a
   // creature that attacks alone and has the larger battle cry.
-  function PlayKey(card: CardBehavior, state: GameState, cards: seq<CardBehavior>): seq<int>
-    requires card.cardIndex() < |state.permanents|
-    requires InPlayPhase(card, state) && card.canBePlayed(state)
+  function PlayKey(i: nat, state: GameState, cards: seq<EngineCard>, strategy: Strategy): seq<int>
+    requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
   {
-    var after := PlayCard(card, state);
-    var damage := CombatDamage(after, cards);
+    var card := cards[i];
+    var after := PlayCard(cards, i, state);
+    var damage := CombatDamage(after, cards, strategy);
     [if after.life == 0 then 0 else 1,
-      if StrategyOf(cards).preferCreatures && card.cardType() != Creature then 1 else 0,
+      if strategy.preferCreatures && card.kind != Creature then 1 else 0,
       TurnsToKill(after.life, damage),
       after.life - damage,
       -(AvailableMana(after.mana, after.sources) as int),
       // Equal now: favor what is worth more beside later creatures.
-      if card.requiresCompanion() then 1 else 0,
-      -(card.battleCry() as int)]
+      if card.requiresCompanion then 1 else 0,
+      -(card.battleCry as int)]
   }
 
   // Scan for a spell whose resulting board is strictly better; ties keep the earlier
   // card. The best key stays empty until there is a second spell to compare.
-  function BestPlay(state: GameState, cards: seq<CardBehavior>, best: nat, i: nat, bestKey: seq<int> := []): (index: nat)
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() < |state.permanents|
+  function BestPlay(state: GameState, cards: seq<EngineCard>, strategy: Strategy, best: nat, i: nat, bestKey: seq<int> := []): (index: nat)
     requires best < |cards| && i <= |cards|
-    requires InPlayPhase(cards[best], state) && cards[best].canBePlayed(state)
-    ensures index < |cards| && InPlayPhase(cards[index], state) && cards[index].canBePlayed(state)
+    requires InPlayPhase(cards[best], state) && CanBePlayed(cards, best, state)
+    ensures index < |cards| && InPlayPhase(cards[index], state) && CanBePlayed(cards, index, state)
     decreases |cards| - i
   {
     if i == |cards| then best else
     var candidate := cards[i];
-    if InPlayPhase(candidate, state) && candidate.canBePlayed(state) && Recommended(candidate, state, cards) then
-      var incumbent := if |bestKey| == 0 then PlayKey(cards[best], state, cards) else bestKey;
-      var key := PlayKey(candidate, state, cards);
-      if CatalogOrder.Before(key, incumbent) then BestPlay(state, cards, i, i+1, key)
-      else BestPlay(state, cards, best, i+1, incumbent)
-    else BestPlay(state, cards, best, i+1, bestKey)
+    if InPlayPhase(candidate, state) && CanBePlayed(cards, i, state) && Recommended(candidate, state, cards) then
+      var incumbent := if |bestKey| == 0 then PlayKey(best, state, cards, strategy) else bestKey;
+      var key := PlayKey(i, state, cards, strategy);
+      if CatalogOrder.Before(key, incumbent) then BestPlay(state, cards, strategy, i, i+1, key)
+      else BestPlay(state, cards, strategy, best, i+1, incumbent)
+    else BestPlay(state, cards, strategy, best, i+1, bestKey)
   }
 
-  function FirstAbility(state: GameState, cards: seq<CardBehavior>, i: nat): (move: PhaseMove)
+  function FirstAbility(state: GameState, cards: seq<EngineCard>, strategy: Strategy, i: nat): (move: PhaseMove)
     requires i <= |cards|
     ensures move.next.turn == state.turn && move.next.phase == state.phase && move.next.landPlaysThisTurn == state.landPlaysThisTurn
     ensures move.next.hand == state.hand && |move.next.permanents| == |state.permanents|
@@ -542,17 +551,15 @@ module TurnEngine {
   {
     if i == |cards| then PhaseMove(state, Pass) else
     var card := cards[i];
-    if card.shouldActivate(state, cards) then
+    if ShouldActivate(cards, i, state, strategy) then
       var color := ActivationColor(card, state, cards);
-      var acted := card.activate(state, color);
-      if acted != state then PhaseMove(acted, UseAbility(i,color)) else FirstAbility(state,cards,i+1)
-    else FirstAbility(state,cards,i+1)
+      var acted := Activate(cards, i, state, color);
+      if acted != state then PhaseMove(acted, UseAbility(i,color)) else FirstAbility(state,cards,strategy,i+1)
+    else FirstAbility(state,cards,strategy,i+1)
   }
 
   // Pure default action, including the selected strategy preferences.
-  function {:isolate_assertions} PolicyMove(state: GameState, cards: seq<CardBehavior>): (move: PhaseMove)
-    requires |state.hand| == |state.permanents|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
+  function {:isolate_assertions} PolicyMove(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (move: PhaseMove)
     ensures move.next.turn == state.turn && move.next.phase == state.phase
     ensures |move.next.hand| == |state.hand| && |move.next.permanents| == |state.permanents|
     ensures SumCounts(move.next.hand) <= SumCounts(state.hand) && move.next.life <= state.life
@@ -562,18 +569,16 @@ module TurnEngine {
   {
     var i := FirstPlayable(state,cards,0);
     if i < |cards| then
-      var selected := if cards[i].cardType() != Land then BestPlay(state,cards,i,i+1)
-        else if StrategyOf(cards).preferAffordableLands then PreferredLand(state,cards,i,i+1)
+      var selected := if cards[i].kind != Land then BestPlay(state,cards,strategy,i,i+1)
+        else if strategy.preferAffordableLands then PreferredLand(state,cards,i,i+1)
         else i;
-      PhaseMove(PlayCard(cards[selected],state), Cast(selected))
-    else if state.phase == SpellPhase then FirstAbility(state,cards,0)
+      PhaseMove(PlayCard(cards,selected,state), Cast(selected))
+    else if state.phase == SpellPhase then FirstAbility(state,cards,strategy,0)
     else PhaseMove(state,Pass)
   }
 
   // Resolve the default policy to the end of the phase, a pure semantic transition.
-  function {:isolate_assertions} ResolveCardBehaviors(state: GameState, cards: seq<CardBehavior>): (next: GameState)
-    requires |state.hand| == |state.permanents|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
+  function {:isolate_assertions} ResolveCardBehaviors(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
     ensures next.turn == state.turn && next.phase == state.phase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
@@ -581,60 +586,58 @@ module TurnEngine {
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
     decreases ActionCount(state)
   {
-    var move := PolicyMove(state,cards);
+    var move := PolicyMove(state,cards,strategy);
     if state.phase == LandPhase || move.action.Pass? then move.next
-    else ResolveCardBehaviors(move.next,cards)
+    else ResolveCardBehaviors(move.next,cards,strategy)
   } by method {
-    if state.phase == LandPhase { return PolicyMove(state,cards).next; }
+    if state.phase == LandPhase { return PolicyMove(state,cards,strategy).next; }
     next := state;
     while true
       decreases ActionCount(next)
       invariant |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
       invariant next.phase == state.phase
-      invariant ResolveCardBehaviors(next,cards) == ResolveCardBehaviors(state,cards)
+      invariant ResolveCardBehaviors(next,cards,strategy) == ResolveCardBehaviors(state,cards,strategy)
     {
-      var move := PolicyMove(next,cards);
+      var move := PolicyMove(next,cards,strategy);
       if move.action.Pass? { return next; }
       next := move.next;
     }
   }
 
-  // Dispatch a drawn catalog index to that card’s hand update.
-  function AddDrawnCardToHand(state: GameState, cards: seq<CardBehavior>, cardIndex: nat): (next: GameState)
-    requires cardIndex < |cards|
-    requires cards[cardIndex].cardIndex() < |state.hand|
+  // Place a drawn copy in hand without changing the other state fields.
+  function AddDrawnCardToHand(state: GameState, i: nat): (next: GameState)
+    requires i < |state.hand|
     ensures SumCounts(next.hand) == SumCounts(state.hand) + 1
-    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-    ensures next.turn == state.turn && next.phase == state.phase
+    ensures |next.hand| == |state.hand|
+    ensures next == state.(hand := next.hand)
   {
-    cards[cardIndex].addToHand(state)
+    Decks.SumCountsUpdate(state.hand, 0, i, state.hand[i] + 1);
+    state.(hand := state.hand[i := state.hand[i] + 1])
   }
 
   // Refresh resources from the prior turn and reset the shared land allowance.
-  function StartTurn(state: GameState, cards: seq<CardBehavior>): GameState
+  function StartTurn(state: GameState, cards: seq<EngineCard>): GameState
   {
     state.(mana := EmptyMana, sources := ReadySources(state, cards, 0), turn := state.turn + 1,
       landPlaysThisTurn := 0, phase := LandPhase)
   }
 
   // Apply combat from creatures already in play before this turn.
-  function FinishLandPhase(before: GameState, afterLand: GameState, cards: seq<CardBehavior>): (next: GameState)
+  function FinishLandPhase(before: GameState, afterLand: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
     ensures next.turn == afterLand.turn && next.phase == SpellPhase
     ensures next.life <= afterLand.life
     ensures |next.hand| == |afterLand.hand| && next.permanents == afterLand.permanents
     ensures SumCounts(next.hand) <= SumCounts(afterLand.hand)
   {
-    var attackers := CombatParticipants(AttackReady(before, cards), cards, true);
+    var attackers := CombatParticipants(AttackReady(before, cards, strategy), cards, true);
     var tapped := TapAttackers(afterLand, attackers, cards, 0);
-    var (pumped, boost) := PumpCombat(tapped, cards, BoostTarget(attackers, cards, 0), 0, 0);
-    pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards) - boost.amount) as nat, phase := SpellPhase, mana := EmptyMana)
+    var (pumped, boost) := PumpCombat(tapped, cards, strategy, BoostTarget(attackers, cards, 0), 0, 0);
+    pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, strategy) - boost.amount) as nat, phase := SpellPhase, mana := EmptyMana)
   }
 
   // Refresh mana, resolve the land phase, and attack with the permanents from the previous turn
   // before entering the spell phase.
-  function {:isolate_assertions} BeginTurn(state: GameState, cards: seq<CardBehavior>): (next: GameState)
-    requires |state.hand| == |state.permanents|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
+  function {:isolate_assertions} BeginTurn(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
     ensures next.turn == state.turn + 1
     ensures next.life <= state.life
     ensures next.phase == SpellPhase
@@ -642,31 +645,27 @@ module TurnEngine {
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
   {
     var refreshed := StartTurn(state, cards);
-    var afterCards := ResolveCardBehaviors(refreshed, cards);
-    FinishLandPhase(state,afterCards,cards)
+    var afterCards := ResolveCardBehaviors(refreshed, cards, strategy);
+    FinishLandPhase(state,afterCards,cards,strategy)
   }
 
   // Resolve the spell phase of a turn that has already begun.
-  function ResolveCurrentPhase(state: GameState, cards: seq<CardBehavior>): (next: GameState)
-    requires |state.hand| == |state.permanents|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
+  function ResolveCurrentPhase(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
     requires state.phase == SpellPhase
     ensures next.turn == state.turn && next.phase == state.phase
     ensures next.life <= state.life
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
   {
-    ResolveCardBehaviors(state, cards)
+    ResolveCardBehaviors(state, cards, strategy)
   }
 
   // Refresh the turn and resolve both phases after the caller has applied any draw.
-  function RunTurn(state: GameState, cards: seq<CardBehavior>): (next: GameState)
-    requires |state.hand| == |state.permanents|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
+  function RunTurn(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
     ensures next.turn == state.turn + 1
     ensures next.life <= state.life
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
   {
-    var afterBeginning := BeginTurn(state, cards);
-    if afterBeginning.life > 0 then ResolveCurrentPhase(afterBeginning,cards) else afterBeginning
+    var afterBeginning := BeginTurn(state, cards, strategy);
+    if afterBeginning.life > 0 then ResolveCurrentPhase(afterBeginning,cards,strategy) else afterBeginning
   }
 }

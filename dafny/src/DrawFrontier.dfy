@@ -21,49 +21,45 @@ module DrawFrontier {
   datatype DrawState = DrawState(state: GameState, remaining: seq<nat>)
   datatype WeightedDraw = WeightedDraw(key: DrawState, weight: nat)
 
-  ghost predicate DrawWidth(key: DrawState, cards: seq<CardBehavior>)
+  ghost predicate DrawWidth(key: DrawState, cards: seq<EngineCard>)
   { |key.state.hand| == |key.state.permanents| == |key.remaining| == |cards| }
 
   // Reference transition for one physical draw, with the same bounded forecast as play.
-  opaque function DrawSuccessor(key: DrawState, cards: seq<CardBehavior>, lookahead: nat, i: nat): (next: DrawState)
+  opaque function DrawSuccessor(key: DrawState, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat, i: nat): (next: DrawState)
     requires DrawWidth(key,cards) && i < |cards| && key.remaining[i] > 0
-    requires IndexedCatalog(cards)
     ensures DrawWidth(next,cards) && Decks.SumCounts(next.remaining,0) + 1 == Decks.SumCounts(key.remaining,0)
     ensures next.state.turn == key.state.turn + 1
     ensures next.remaining == key.remaining[i := key.remaining[i]-1]
-    ensures next.state == RunPlannedTurn(AddDrawnCardToHand(key.state,cards,i),cards,Utilities.Min(lookahead,Decks.SumCounts(next.remaining,0)) as nat)
+    ensures next.state == RunPlannedTurn(AddDrawnCardToHand(key.state,i),cards,strategy,Utilities.Min(lookahead,Decks.SumCounts(next.remaining,0)) as nat)
   {
     var left := RemoveAvailableCard(Deck(key.remaining),i).counts;
-    var state := RunPlannedTurn(AddDrawnCardToHand(key.state,cards,i), cards, Utilities.Min(lookahead,Decks.SumCounts(left,0)) as nat);
+    var state := RunPlannedTurn(AddDrawnCardToHand(key.state,i), cards, strategy, Utilities.Min(lookahead,Decks.SumCounts(left,0)) as nat);
     DrawState(state,left)
   }
 
   // Count the physical suffixes leading to one outcome, independently of aggregation.
-  opaque function SuffixCount(key: DrawState, cards: seq<CardBehavior>, lookahead: nat, outcome: Outcome): nat
+  opaque function SuffixCount(key: DrawState, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat, outcome: Outcome): nat
     requires DrawWidth(key,cards)
-    requires IndexedCatalog(cards)
     decreases Decks.SumCounts(key.remaining,0), 1, 0
   {
     var n := Decks.SumCounts(key.remaining,0);
     if key.state.life == 0 then (if outcome == Win(key.state.turn) then Factorial(n) else 0)
     else if n == 0 then (if outcome == Exhausted then 1 else 0)
-    else SuffixBranches(key,cards,lookahead,outcome,0)
+    else SuffixBranches(key,cards,strategy,lookahead,outcome,0)
   }
 
-  opaque function SuffixBranches(key: DrawState, cards: seq<CardBehavior>, lookahead: nat, outcome: Outcome, i: nat): nat
+  opaque function SuffixBranches(key: DrawState, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat, outcome: Outcome, i: nat): nat
     requires DrawWidth(key,cards) && i <= |cards|
-    requires IndexedCatalog(cards)
     decreases Decks.SumCounts(key.remaining,0), 0, |cards|-i
   {
     if i == |cards| then 0 else
-      (if key.remaining[i] == 0 then 0 else key.remaining[i] * SuffixCount(DrawSuccessor(key,cards,lookahead,i),cards,lookahead,outcome)) +
-      SuffixBranches(key,cards,lookahead,outcome,i+1)
+      (if key.remaining[i] == 0 then 0 else key.remaining[i] * SuffixCount(DrawSuccessor(key,cards,strategy,lookahead,i),cards,strategy,lookahead,outcome)) +
+      SuffixBranches(key,cards,strategy,lookahead,outcome,i+1)
   }
 
-  ghost function OutcomeMeasure(cards: seq<CardBehavior>, lookahead: nat, outcome: Outcome): DrawState -> nat
-    requires IndexedCatalog(cards)
+  ghost function OutcomeMeasure(cards: seq<EngineCard>, strategy: Strategy, lookahead: nat, outcome: Outcome): DrawState -> nat
   {
-    key => if DrawWidth(key,cards) then SuffixCount(key,cards,lookahead,outcome) else 0
+    key => if DrawWidth(key,cards) then SuffixCount(key,cards,strategy,lookahead,outcome) else 0
   }
 
   ghost function BatchValue(batch: seq<WeightedDraw>, measure: DrawState -> nat): nat
@@ -215,20 +211,19 @@ module DrawFrontier {
   // Take one branch per available card type and merge the simulated following turn.
   // Multiply the prefix weight by the number of remaining physical copies before merging.
   method {:isolate_assertions} MergeDrawResults(key: DrawState, weight: nat, next: Frontier, turns: seq<GameState>,
-      ghost cards: seq<CardBehavior>, ghost lookahead: nat)
+      ghost cards: seq<EngineCard>, strategy: Strategy, ghost lookahead: nat)
     requires weight > 0
     requires DrawWidth(key,cards) && key.state.life > 0
-    requires IndexedCatalog(cards)
     requires |turns| == |key.remaining| == next.cardCount
-    requires forall i | 0 <= i < |cards| && key.remaining[i] > 0 :: turns[i] == DrawSuccessor(key,cards,lookahead,i).state
+    requires forall i | 0 <= i < |cards| && key.remaining[i] > 0 :: turns[i] == DrawSuccessor(key,cards,strategy,lookahead,i).state
     requires next.Valid()
     requires next.turn == key.state.turn + 1
     requires next.remaining + 1 == Decks.SumCounts(key.remaining, 0)
     modifies next.table
     ensures next.Valid()
     ensures next.Total() == old(next.Total()) + weight * Decks.SumCounts(key.remaining, 0)
-    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-      WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*SuffixCount(key,cards,lookahead,outcome))
+    ensures forall outcome: Outcome :: (WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*SuffixCount(key,cards,strategy,lookahead,outcome))
   {
     ghost var initial := next.Total();
     assert forall i | 0 <= i < |turns| && key.remaining[i] > 0 ::
@@ -236,50 +231,50 @@ module DrawFrontier {
       forall i | 0 <= i < |turns| && key.remaining[i] > 0
         ensures turns[i].turn == key.state.turn + 1 && |turns[i].hand| == |turns[i].permanents| == next.cardCount
       {
-        assert turns[i] == DrawSuccessor(key, cards, lookahead, i).state;
+        assert turns[i] == DrawSuccessor(key, cards, strategy, lookahead, i).state;
       }
     }
     forall outcome: Outcome
-      ensures SuffixCount(key,cards,lookahead,outcome)==SuffixBranches(key,cards,lookahead,outcome,0)
+      ensures SuffixCount(key,cards,strategy,lookahead,outcome)==SuffixBranches(key,cards,strategy,lookahead,outcome,0)
     { reveal SuffixCount(); }
     for i: nat := 0 to |key.remaining|
       invariant next.Valid()
       invariant next.Total() == initial + weight * Decks.SumPrefix(key.remaining, i)
-      invariant forall outcome: Outcome :: (WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) + weight*SuffixBranches(key,cards,lookahead,outcome,i) ==
-        WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*SuffixCount(key,cards,lookahead,outcome))
+      invariant forall outcome: Outcome :: (WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*SuffixBranches(key,cards,strategy,lookahead,outcome,i) ==
+        WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*SuffixCount(key,cards,strategy,lookahead,outcome))
     {
       ghost var previous := next.Total();
       ghost var priorEntries := next.table.entries;
       forall outcome: Outcome
-        ensures SuffixBranches(key,cards,lookahead,outcome,i) ==
-          (if key.remaining[i] == 0 then 0 else key.remaining[i]*SuffixCount(DrawSuccessor(key,cards,lookahead,i),cards,lookahead,outcome))+SuffixBranches(key,cards,lookahead,outcome,i+1)
+        ensures SuffixBranches(key,cards,strategy,lookahead,outcome,i) ==
+          (if key.remaining[i] == 0 then 0 else key.remaining[i]*SuffixCount(DrawSuccessor(key,cards,strategy,lookahead,i),cards,strategy,lookahead,outcome))+SuffixBranches(key,cards,strategy,lookahead,outcome,i+1)
       { reveal SuffixBranches(); }
       if key.remaining[i] > 0 {
         var afterDeck := RemoveAvailableCard(Deck(key.remaining), i);
         var nextKey := DrawState(turns[i], afterDeck.counts);
         var amount := weight * key.remaining[i];
-        assert nextKey == DrawSuccessor(key,cards,lookahead,i);
+        assert nextKey == DrawSuccessor(key,cards,strategy,lookahead,i);
         assert next.ValidKey(nextKey);
         next.Add(nextKey, amount);
         assert next.Total() == previous + amount;
         forall outcome: Outcome
-          ensures WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) + weight*SuffixBranches(key,cards,lookahead,outcome,i+1) ==
-            WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,lookahead,outcome)) + weight*SuffixCount(key,cards,lookahead,outcome)
+          ensures WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*SuffixBranches(key,cards,strategy,lookahead,outcome,i+1) ==
+            WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)) + weight*SuffixCount(key,cards,strategy,lookahead,outcome)
         {
-          var measure := OutcomeMeasure(cards,lookahead,outcome);
+          var measure := OutcomeMeasure(cards,strategy,lookahead,outcome);
           WeightedMapProofs.Add(priorEntries,nextKey,amount,measure);
-          assert measure(nextKey) == SuffixCount(nextKey,cards,lookahead,outcome);
+          assert measure(nextKey) == SuffixCount(nextKey,cards,strategy,lookahead,outcome);
           PreserveBranch(WeightedMapProofs.Value(priorEntries, measure), WeightedMapProofs.Value(next.table.entries, measure),
-            weight, key.remaining[i], measure(nextKey), SuffixBranches(key,cards,lookahead,outcome,i+1),
-            SuffixBranches(key,cards,lookahead,outcome,i),
-            WeightedMapProofs.Value(old(next.table.entries), measure) + weight * SuffixCount(key,cards,lookahead,outcome));
+            weight, key.remaining[i], measure(nextKey), SuffixBranches(key,cards,strategy,lookahead,outcome,i+1),
+            SuffixBranches(key,cards,strategy,lookahead,outcome,i),
+            WeightedMapProofs.Value(old(next.table.entries), measure) + weight * SuffixCount(key,cards,strategy,lookahead,outcome));
         }
       }
       assert next.Total() == previous + weight * key.remaining[i];
       WeightedSum(initial, weight, Decks.SumPrefix(key.remaining, i), key.remaining[i]);
     }
     forall outcome: Outcome
-      ensures SuffixBranches(key,cards,lookahead,outcome,|cards|)==0
+      ensures SuffixBranches(key,cards,strategy,lookahead,outcome,|cards|)==0
     { reveal SuffixBranches(); }
     Decks.SumCountsDecompose(key.remaining, |key.remaining|);
     assert Decks.SumCounts(key.remaining, |key.remaining|) == 0;
@@ -299,11 +294,10 @@ module DrawFrontier {
 
   // Compute a batch in parallel, then merge its results into the shared next layer.
   method {:isolate_assertions} ProcessBatch(current: Frontier, batch: seq<WeightedDraw>,
-      cards: seq<CardBehavior>, next: Frontier, factorials: seq<nat>, lookahead: nat)
+      cards: seq<EngineCard>, strategy: Strategy, next: Frontier, factorials: seq<nat>, lookahead: nat)
       returns (wins: nat, exhausted: nat)
     requires current.cardCount == |cards|
     requires forall item | item in batch :: current.ValidKey(item.key) && item.weight > 0
-    requires IndexedCatalog(cards)
     requires next.Valid() && next.cardCount == |cards| && next.turn == current.turn + 1
     requires next.remaining == (if current.remaining > 0 then current.remaining - 1 else 0)
     requires current.remaining < |factorials| && FactorialTableIsExact(factorials)
@@ -312,8 +306,8 @@ module DrawFrontier {
     ensures next.Valid() && (current.remaining == 0 ==> next.Empty())
     ensures wins + exhausted + next.Total() * Factorial(next.remaining) ==
       old(next.Total()) * Factorial(next.remaining) + BatchWeight(batch) * Factorial(current.remaining)
-    ensures forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-      WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,lookahead,outcome))+BatchValue(batch,OutcomeMeasure(cards,lookahead,outcome)))
+    ensures forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome))+BatchValue(batch,OutcomeMeasure(cards,strategy,lookahead,outcome)))
   {
     var n := current.remaining;
     var nextRemaining := next.remaining;
@@ -322,13 +316,13 @@ module DrawFrontier {
     ghost var initial := next.Total() * Factorial(nextRemaining) + BatchWeight(batch) * Factorial(n);
     var inputs: seq<(GameState, seq<nat>)> := seq(|batch|, i requires 0 <= i < |batch| =>
       (batch[i].key.state, batch[i].key.remaining));
-    var turns: seq<seq<GameState>> := ParallelTurns.RunBatch(inputs, cards, Utilities.Min(lookahead, nextRemaining) as nat);
+    var turns: seq<seq<GameState>> := ParallelTurns.RunBatch(inputs, cards, strategy, Utilities.Min(lookahead, nextRemaining) as nat);
     wins, exhausted := 0, 0;
     for index: nat := 0 to |batch|
       invariant next.Valid()
       invariant n == 0 ==> next.Empty()
-      invariant forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) + BatchValue(batch[index..],OutcomeMeasure(cards,lookahead,outcome)) ==
-        WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,lookahead,outcome))+BatchValue(batch,OutcomeMeasure(cards,lookahead,outcome)))
+      invariant forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) + BatchValue(batch[index..],OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+        WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome))+BatchValue(batch,OutcomeMeasure(cards,strategy,lookahead,outcome)))
       invariant wins + exhausted + next.Total() * Factorial(nextRemaining) +
         BatchWeight(batch[index..]) * Factorial(n) == initial
     {
@@ -345,23 +339,23 @@ module DrawFrontier {
       } else if n == 0 {
         exhausted := exhausted + weight;
       } else {
-        assert forall i | 0 <= i < |cards| && key.remaining[i] > 0 :: turns[index][i] == DrawSuccessor(key,cards,lookahead,i).state by {
+        assert forall i | 0 <= i < |cards| && key.remaining[i] > 0 :: turns[index][i] == DrawSuccessor(key,cards,strategy,lookahead,i).state by {
           forall i | 0 <= i < |cards| && key.remaining[i] > 0
-            ensures turns[index][i] == DrawSuccessor(key,cards,lookahead,i).state
+            ensures turns[index][i] == DrawSuccessor(key,cards,strategy,lookahead,i).state
           {
-            assert Decks.SumCounts(DrawSuccessor(key,cards,lookahead,i).remaining,0) == nextRemaining;
+            assert Decks.SumCounts(DrawSuccessor(key,cards,strategy,lookahead,i).remaining,0) == nextRemaining;
           }
         }
-        MergeDrawResults(key, weight, next, turns[index],cards,lookahead);
+        MergeDrawResults(key, weight, next, turns[index],cards, strategy,lookahead);
         assert next.Total() == future + weight * n;
         ExpandMass(future, weight, n);
       }
       forall outcome: Outcome
-        ensures TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) + BatchValue(batch[index+1..],OutcomeMeasure(cards,lookahead,outcome)) ==
-          WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,lookahead,outcome))+BatchValue(batch,OutcomeMeasure(cards,lookahead,outcome))
+        ensures TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) + BatchValue(batch[index+1..],OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+          WeightedMapProofs.Value(old(next.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome))+BatchValue(batch,OutcomeMeasure(cards,strategy,lookahead,outcome))
       {
-        var measure := OutcomeMeasure(cards,lookahead,outcome);
-        assert measure(key) == SuffixCount(key,cards,lookahead,outcome);
+        var measure := OutcomeMeasure(cards,strategy,lookahead,outcome);
+        assert measure(key) == SuffixCount(key,cards,strategy,lookahead,outcome);
         reveal SuffixCount();
         assert BatchValue(batch[index..],measure) == weight*measure(key)+BatchValue(batch[index+1..],measure);
       }
@@ -375,12 +369,11 @@ module DrawFrontier {
 
   // Drain the current layer into finalized outcome weights and a new layer of continuing states.
   // A terminal win counts all orders of its unused cards, even though play has already ended.
-  method {:isolate_assertions} AdvanceFrontier(current: Frontier, cards: seq<CardBehavior>, factorials: seq<nat>, lookahead: nat,
+  method {:isolate_assertions} AdvanceFrontier(current: Frontier, cards: seq<EngineCard>, strategy: Strategy, factorials: seq<nat>, lookahead: nat,
       progress: AnalysisProgress?)
       returns (next: Frontier, wins: nat, exhausted: nat)
     requires current.Valid() && current.cardCount == |cards|
     requires current.remaining < |factorials| && FactorialTableIsExact(factorials)
-    requires IndexedCatalog(cards)
     modifies current.table
     ensures current.Valid() && current.Empty()
     ensures fresh(next) && fresh(next.table) && next.Valid()
@@ -389,8 +382,8 @@ module DrawFrontier {
     ensures current.remaining == 0 ==> next.Empty()
     ensures wins + exhausted + next.Total() * Factorial(next.remaining) ==
       old(current.Total()) * Factorial(current.remaining)
-    ensures forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-      WeightedMapProofs.Value(old(current.table.entries),OutcomeMeasure(cards,lookahead,outcome)))
+    ensures forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+      WeightedMapProofs.Value(old(current.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)))
   {
     ghost var initial := current.Total();
     var n := current.remaining;
@@ -401,8 +394,8 @@ module DrawFrontier {
     var total := current.Count();
     assert next.table.entries == map[];
     forall outcome: Outcome
-      ensures WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) == 0
-    { WeightedMapProofs.Empty(OutcomeMeasure(cards,lookahead,outcome)); }
+      ensures WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) == 0
+    { WeightedMapProofs.Empty(OutcomeMeasure(cards,strategy,lookahead,outcome)); }
     var batchSize := ParallelTurns.BatchSize();
     wins, exhausted := 0, 0;
     if progress != null {
@@ -413,8 +406,8 @@ module DrawFrontier {
       invariant current.Valid() && next.Valid() && current.table != next.table
       invariant current.Count() <= total
       invariant n == 0 ==> next.Empty()
-      invariant forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) + WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-        WeightedMapProofs.Value(old(current.table.entries),OutcomeMeasure(cards,lookahead,outcome)))
+      invariant forall outcome: Outcome :: (TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) + WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+        WeightedMapProofs.Value(old(current.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)))
       invariant wins + exhausted + next.Total() * futureWeight +
         current.Total() * weight == initial * weight
     {
@@ -425,14 +418,14 @@ module DrawFrontier {
       assert previousFinalized + previousFuture * futureWeight + previousMass * weight == initial * weight;
       var batch := TakeBatch(current, batchSize);
       assert BatchWeight(batch) + current.Total() == previousMass;
-      var batchWins, batchExhausted := ProcessBatch(current, batch, cards, next, factorials, lookahead);
+      var batchWins, batchExhausted := ProcessBatch(current, batch, cards, strategy, next, factorials, lookahead);
       assert batchWins + batchExhausted + next.Total() * futureWeight == previousFuture * futureWeight + BatchWeight(batch) * weight;
       wins, exhausted := wins + batchWins, exhausted + batchExhausted;
       forall outcome: Outcome
-        ensures TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,lookahead,outcome)) + WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,lookahead,outcome)) ==
-          WeightedMapProofs.Value(old(current.table.entries),OutcomeMeasure(cards,lookahead,outcome))
+        ensures TerminalCredit(current.turn,wins,exhausted,outcome) + WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) + WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
+          WeightedMapProofs.Value(old(current.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome))
       {
-        var measure := OutcomeMeasure(cards,lookahead,outcome);
+        var measure := OutcomeMeasure(cards,strategy,lookahead,outcome);
         assert WeightedMapProofs.Value(priorCurrent,measure) == WeightedMapProofs.Value(current.table.entries,measure)+BatchValue(batch,measure);
         assert TerminalCredit(current.turn,wins,exhausted,outcome) == TerminalCredit(current.turn,priorWins,priorExhausted,outcome)+TerminalCredit(current.turn,batchWins,batchExhausted,outcome);
       }
@@ -448,8 +441,8 @@ module DrawFrontier {
     }
     assert current.table.entries == map[];
     forall outcome: Outcome
-      ensures WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,lookahead,outcome)) == 0
-    { WeightedMapProofs.Empty(OutcomeMeasure(cards,lookahead,outcome)); }
+      ensures WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) == 0
+    { WeightedMapProofs.Empty(OutcomeMeasure(cards,strategy,lookahead,outcome)); }
   }
 
 }

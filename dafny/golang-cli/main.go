@@ -175,21 +175,21 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if !lookaheadSpecified {
 		lookahead = policy.Dtor_lookahead()
 	}
-	cards := CardCatalog.Companion_Default___.BuildCatalogWithStrategy(dafny.SeqOf(activeDefinitions...), policy)
+	cards := CardCatalog.Companion_Default___.BuildCatalog(dafny.SeqOf(activeDefinitions...))
 	if experimentMethod != "" {
-		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, lookahead, experimentMethod, experimentValue, experimentSeed)
+		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, policy, lookahead, experimentMethod, experimentValue, experimentSeed)
 	}
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
 		a, b := deckCounts(activeCounts[0]), deckCounts(activeCounts[1])
 		result := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
 			a, b,
-			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, lookahead, reporter,
+			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead, reporter,
 		)
 		stop()
 		if checkReference {
 			reference := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchReference(
-				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, lookahead,
+				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead,
 			)
 			if !result.Equals(reference) {
 				return fmt.Errorf("Exact match counts differ: forward %v, reference %v", result, reference)
@@ -214,10 +214,10 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	}
 	deck := deckCounts(activeCounts[0])
 	openingDraw := dafny.IntOfUint(openingDrawCount)
-	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(deck, openingDraw, dafny.IntOfInt(20), cards, lookahead, reporter)
+	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead, reporter)
 	stop()
 	if checkReference {
-		reference := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference(deck, openingDraw, dafny.IntOfInt(20), cards, lookahead)
+		reference := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead)
 		if !distribution.Equals(reference) {
 			return fmt.Errorf("Exact goldfish counts differ between forward and reference solvers")
 		}

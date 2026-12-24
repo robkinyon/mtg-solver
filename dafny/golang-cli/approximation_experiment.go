@@ -17,6 +17,7 @@ import (
 	"MatchFrontier"
 	"MatchOpenings"
 	"MatchPlay"
+	"TurnEngine"
 	"dafny"
 )
 
@@ -107,7 +108,7 @@ func samplePlayer(deck dafny.Sequence, rng *rand.Rand) MatchPlay.Player {
 	}
 	return MatchPlay.Companion_Default___.OpenPlayer(deck, deckCounts(hand), dafny.IntOfInt(20))
 }
-func sampleWins(a, b, cards dafny.Sequence, first MatchPlay.Side, lookahead dafny.Int, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
+func sampleWins(a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, first MatchPlay.Side, lookahead dafny.Int, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
 	wins := 0
 	for i := 0; i < n; i++ {
 		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng), first, true)
@@ -116,7 +117,7 @@ func sampleWins(a, b, cards dafny.Sequence, first MatchPlay.Side, lookahead dafn
 			if !state.Dtor_skipDraw() {
 				draw = sampleIndex(MatchPlay.Companion_Default___.Seat(state, state.Dtor_active()).Dtor_library(), rng)
 			}
-			step := MatchPlay.Companion_Default___.TakeMatchTurn(state, cards, draw, lookahead)
+			step := MatchPlay.Companion_Default___.TakeMatchTurn(state, cards, strategy, draw, lookahead)
 			if step.Is_Won() {
 				if step.Dtor_winner().Is_A() {
 					wins++
@@ -129,11 +130,11 @@ func sampleWins(a, b, cards dafny.Sequence, first MatchPlay.Side, lookahead dafn
 	return MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.IntOfInt(wins), dafny.IntOfInt(n-wins))
 }
 
-func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, lookahead dafny.Int, method string, value int, seed int64) error {
+func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, lookahead dafny.Int, method string, value int, seed int64) error {
 	firstA, firstB := MatchPlay.Companion_Side_.Create_A_(), MatchPlay.Companion_Side_.Create_B_()
 	if method == "sample" {
 		rng := rand.New(rand.NewSource(seed))
-		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, firstA, lookahead, value, rng), sampleWins(a, b, cards, firstB, lookahead, value, rng)))
+		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, strategy, firstA, lookahead, value, rng), sampleWins(a, b, cards, strategy, firstB, lookahead, value, rng)))
 	}
 	ao, bo := sortedOpenings(a), sortedOpenings(b)
 	total := openingWeight(ao).Times(openingWeight(bo))
@@ -186,7 +187,7 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, lookahead daf
 		}
 		wins := MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.Zero, dafny.Zero)
 		for turn := 1; !current.Empty(); turn++ {
-			next, branch := MatchAnalysis.Companion_Default___.AdvanceMatch(current, cards, factorials, lookahead, nil, i == 0, dafny.IntOfInt(turn))
+			next, branch := MatchAnalysis.Companion_Default___.AdvanceMatch(current, cards, strategy, factorials, lookahead, nil, i == 0, dafny.IntOfInt(turn))
 			wins = MatchAnalysis.Companion_Default___.AddWins(wins, branch, dafny.One)
 			current = next
 		}

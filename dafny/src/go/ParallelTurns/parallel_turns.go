@@ -14,7 +14,7 @@ func BatchSize() dafny.Int {
 }
 
 // Run the verified draw simulation for each input, maintaining its position in the result.
-func RunBatch(inputs, cards dafny.Sequence, horizon dafny.Int) dafny.Sequence {
+func RunBatch(inputs, cards dafny.Sequence, strategy TurnEngine.Strategy, horizon dafny.Int) dafny.Sequence {
 	count := int(inputs.Cardinality())
 	results := make([]interface{}, count)
 	workers := min(runtime.GOMAXPROCS(0), count)
@@ -23,7 +23,7 @@ func RunBatch(inputs, cards dafny.Sequence, horizon dafny.Int) dafny.Sequence {
 			input := inputs.Select(uint32(i)).(dafny.Tuple)
 			state := (*input.IndexInt(0)).(TurnEngine.GameState)
 			remaining := (*input.IndexInt(1)).(dafny.Sequence)
-			results[i] = Lookahead.Companion_Default___.RunDrawTurns(state, remaining, cards, horizon)
+			results[i] = Lookahead.Companion_Default___.RunDrawTurns(state, remaining, cards, strategy, horizon)
 		}
 	}
 	var group sync.WaitGroup

@@ -4,11 +4,7 @@ include "CatalogOrder.dfy"
 module CardCatalog {
   import opened TurnEngine
   import opened Mana
-  import Decks
   import CatalogOrder
-  import Utilities
-
-  datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
   // The supported card mechanics are parameters of one verified implementation.
   datatype CardDefinition = CardDefinition(name: string, kind: CardType,
@@ -127,148 +123,21 @@ module CardCatalog {
     CatalogOrder.SortIgnoresOrder(a, b, PriorityKey);
   }
 
-  // Sum the casting cost and direct damage of pending nonfree cards selected by policy.
-  function PendingSpells(state: GameState, cards: seq<CardBehavior>, index: nat): (nat, nat)
-    requires index <= |cards|
-    decreases |cards| - index
+  // Drop what the rules never read; a card's position in the result is its deck coordinate.
+  function Compile(card: CardDefinition): EngineCard
   {
-    if index == |cards| then (0, 0) else
-      var (cost, damage) := PendingSpells(state, cards, index + 1);
-      var card := cards[index];
-      var count := CountAt(state.hand, card.cardIndex());
-      if TotalCost(card.castingCost()) == 0 || !card.shouldBePlayed(state) then (cost, damage) else
-        (cost + count * TotalCost(card.castingCost()), damage + count * card.damage())
+    EngineCard(card.kind, card.cost, card.tap, card.castDamage, card.ability, card.attack, card.defense,
+      card.cry, card.companion, card.reflect, card.pump, card.destroy,
+      Black !in card.colors && card.kind != Artifact && !card.artifactCreature)
   }
 
-  // The default mana-activation policy waits for useful mana or a lethal spell sequence.
-  function WantsMana(state: GameState, cards: seq<CardBehavior>, production: ManaPool): bool
-  {
-    var (cost, damage) := PendingSpells(state, cards, 0);
-    var total := AvailableMana(state.mana, state.sources);
-    var amount := TotalMana(production);
-    var charged := AddMana(state.mana, production);
-    cost >= total + amount ||
-      (cost > total && cost <= total + amount && damage >= state.life) ||
-      (cost <= total && AffordableCards(state, charged, cards, 0) > AffordableCards(state, state.mana, cards, 0))
-  }
-
-  class DefinedCard extends CardBehavior {
-    const definition: CardDefinition
-    const index: nat
-    const policy: Strategy
-
-    constructor(card: CardDefinition, position: nat, settings: Strategy := DefaultStrategy)
-      ensures definition == card && index == position && policy == settings
-    {
-      definition := card;
-      index := position;
-      policy := settings;
-    }
-
-    function strategy(): Strategy { policy }
-    function cardType(): CardType { definition.kind }
-    function cardIndex(): nat { index }
-    function cardName(): string { definition.name }
-    function castingCost(): ManaCost { definition.cost }
-    function tapColors(): seq<Color> { definition.tap }
-    function damage(): nat { definition.castDamage }
-    function boost(): nat { definition.pump }
-    function destroysNonblack(): bool { definition.destroy }
-    function isBlack(): bool { Black in definition.colors }
-    function isArtifact(): bool { cardType() == Artifact || definition.artifactCreature }
-    function activationDamage(): nat
-    { if definition.ability.SacrificeForDamage? then definition.ability.amount else 0 }
-    function activationMana(): nat
-    { if definition.ability.SacrificeForMana? then definition.ability.amount
-      else if definition.ability.SacrificeForFixedMana? then TotalMana(definition.ability.fixed) else 0 }
-    function choosesManaColor(): bool { definition.ability.SacrificeForMana? }
-    function power(): nat { definition.attack }
-    function toughness(): nat { definition.defense }
-    function battleCry(): nat { definition.cry }
-    function requiresCompanion(): bool { definition.companion }
-    function damageToController(amount: nat): nat { if definition.reflect then amount else 0 }
-
-    // Check presence and affordability of any card, independent of the phase rule.
-    function canBePlayed(state: GameState): bool
-      ensures canBePlayed(state) ==> CountAt(state.hand, cardIndex()) > 0
-    {
-      definition.pump == 0 && !definition.destroy && index < |state.permanents| && CountAt(state.hand, index) > 0 && CanFund(state, castingCost())
-    }
-
-    function shouldBePlayed(state: GameState): bool
-    { if cardType() == Land then state.phase == LandPhase else state.phase == SpellPhase && definition.pump == 0 && !definition.destroy }
-
-    // Pay by tapping sources, and make new noncreature mana sources available immediately.
-    function play(state: GameState): (next: GameState)
-      requires cardIndex() < |state.permanents|
-      requires canBePlayed(state)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-      ensures SumCounts(next.hand) < SumCounts(state.hand) && ActionCount(next) < ActionCount(state)
-      ensures next.life <= state.life
-    {
-      var paid := PayCost(state, castingCost());
-      if cardType() == Instant then RemoveFromHand(paid, index).(life := Utilities.Max(0, state.life - damage()) as nat)
-      else
-        var moved := MoveToPermanents(paid, index);
-        if cardType() == Creature then moved else moved.(sources := AddSource(moved.sources,index,tapColors()))
-    }
-
-    // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.
-    function shouldActivate(state: GameState, cards: seq<CardBehavior>): bool
-    {
-      if state.life == 0 || CountAt(state.permanents, index) == 0 then false else
-        match definition.ability
-        case NoActivation => false
-        case SacrificeForDamage(amount) => state.life <= CountAt(state.permanents, index) * amount
-        case SacrificeForMana(amount) => !policy.conserveSacrificeMana || WantsMana(state, cards, ManaOf(PreferredManaColor(state, cards, amount), amount))
-        case SacrificeForFixedMana(fixed) => !policy.conserveSacrificeMana || WantsMana(state, cards, fixed)
-    }
-
-    // Interpret an activated sacrifice effect, removing exactly one permanent when it is used.
-    function activate(state: GameState, color: Color): (next: GameState)
-      ensures next.turn == state.turn && next.phase == state.phase
-      ensures next.landPlaysThisTurn == state.landPlaysThisTurn
-      ensures next.hand == state.hand && |next.permanents| == |state.permanents|
-      ensures next != state ==> ActionCount(next) < ActionCount(state)
-      ensures next.life <= state.life
-    {
-      if definition.ability.NoActivation? || state.life == 0 || CountAt(state.permanents, index) == 0 then state else
-        assert index < |state.permanents|;
-        var remaining := state.permanents[index] - 1;
-        Decks.SumCountsUpdate(state.permanents, 0, index, remaining);
-        var sacrificed := state.(permanents := state.permanents[index := remaining], sources := RemoveSourceCopies(state.sources, index, 1));
-        match definition.ability
-        case NoActivation => state
-        case SacrificeForMana(amount) => if color == Colorless then state else sacrificed.(mana := AddMana(state.mana, ManaOf(color, amount)))
-        case SacrificeForFixedMana(fixed) => sacrificed.(mana := AddMana(state.mana, fixed))
-        case SacrificeForDamage(amount) => sacrificed.(life := Utilities.Max(0, state.life - amount) as nat)
-    }
-  }
-
-  // Construct indexed behavior objects from the selected definitions; their order is the deck order.
-  method BuildCatalog(definitions: seq<CardDefinition>) returns (cards: seq<CardBehavior>)
+  // Compile the selected definitions for the rules engine; their order is the deck order.
+  function BuildCatalog(definitions: seq<CardDefinition>): (cards: seq<EngineCard>)
     ensures |cards| == |definitions|
-    ensures IndexedCatalog(cards)
   {
-    cards := BuildCatalogWithStrategy(definitions, DefaultStrategy);
+    seq(|definitions|, i requires 0 <= i < |definitions| => Compile(definitions[i]))
   }
 
-  method BuildCatalogWithStrategy(definitions: seq<CardDefinition>, policy: Strategy) returns (cards: seq<CardBehavior>)
-    ensures |cards| == |definitions|
-    ensures IndexedCatalog(cards)
-    ensures forall i | 0 <= i < |cards| :: cards[i].strategy() == policy
-  {
-    cards := [];
-    for i: nat := 0 to |definitions|
-      invariant |cards| == i
-      invariant IndexedCatalog(cards)
-      invariant forall j | 0 <= j < |cards| :: cards[j].strategy() == policy
-    {
-      var card: CardBehavior := new DefinedCard(definitions[i], i, policy);
-      cards := cards + [card];
-    }
-  }
   datatype ParsedDefinition = Defined(card: CardDefinition) | InvalidDefinition(reason: string)
   datatype ParsedCatalog = Catalog(definitions: seq<CardDefinition>) | InvalidCatalog(line: nat, reason: string)
 
