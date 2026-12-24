@@ -97,9 +97,19 @@ impl Reporter {
 
 /// Report layer boundaries and send a heartbeat during long layers.
 pub fn start(match_mode: bool) -> (Object<dyn AnalysisProgress>, JoinHandle<()>) {
+    start_with(match_mode, Duration::from_secs(5), |line| {
+        eprintln!("{line}")
+    })
+}
+
+/// Write a progress line at each boundary and after each silent interval.
+fn start_with(
+    match_mode: bool,
+    interval: Duration,
+    mut write: impl FnMut(String) + Send + 'static,
+) -> (Object<dyn AnalysisProgress>, JoinHandle<()>) {
     let (sender, receiver) = mpsc::channel::<Update>();
     let worker = thread::spawn(move || {
-        let interval = Duration::from_secs(5);
         let start = Instant::now();
         let mut last_printed = start;
         let mut current = None;
@@ -115,7 +125,7 @@ pub fn start(match_mode: bool) -> (Object<dyn AnalysisProgress>, JoinHandle<()>)
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             if print {
-                print_progress(current.as_ref(), start.elapsed(), match_mode);
+                write(progress_line(current.as_ref(), start.elapsed(), match_mode));
                 last_printed = Instant::now();
             }
         }
@@ -129,14 +139,14 @@ pub fn start(match_mode: bool) -> (Object<dyn AnalysisProgress>, JoinHandle<()>)
     (reporter.as_ref().upcast(), worker)
 }
 
-fn print_progress(update: Option<&Update>, elapsed: Duration, match_mode: bool) {
+/// Estimate layer completion time from the number of states processed.
+fn progress_line(update: Option<&Update>, elapsed: Duration, match_mode: bool) -> String {
     let name = if match_mode { "Match" } else { "Goldfish" };
     let elapsed_seconds = elapsed.as_secs_f64();
     let Some(update) = update else {
-        eprintln!(
+        return format!(
             "{name} progress: preparing opening hands, elapsed {elapsed_seconds:.0}s, ETA unknown"
         );
-        return;
     };
     let deals = DafnyInt::from(update.deals.as_bytes());
     let total = DafnyInt::from(update.total_deals.as_bytes());
@@ -152,8 +162,74 @@ fn print_progress(update: Option<&Update>, elapsed: Duration, match_mode: bool) 
     } else {
         "unknown".to_owned()
     };
-    eprintln!(
+    format!(
         "{name} progress: {}turn {}, {}/{} states, {} of weighted deals, elapsed {elapsed_seconds:.0}s, layer ETA {eta}",
         update.seating, update.turn, update.completed, update.states, format_percentage(&deals, &total),
-    );
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{progress_line, start_with, Update};
+    use dafny_generated::Progress::Seating;
+    use dafny_runtime::{DafnyInt, Rc};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn estimates_the_rest_of_a_layer_from_its_states() {
+        let update = Update {
+            seating: "A on the play, ",
+            boundary: false,
+            completed: "1".to_owned(),
+            turn: "1".to_owned(),
+            states: "4".to_owned(),
+            layer_started: Instant::now() - Duration::from_secs(10),
+            deals: "2".to_owned(),
+            total_deals: "20".to_owned(),
+        };
+        assert_eq!(
+            progress_line(Some(&update), Duration::from_secs(10), true),
+            "Match progress: A on the play, turn 1, 1/4 states, 10.00% of weighted deals, \
+             elapsed 10s, layer ETA ~30s"
+        );
+    }
+
+    /// A silent layer still produces heartbeats, before and after its first report.
+    #[test]
+    fn sends_heartbeats_and_names_the_seating() {
+        for (seating, prefix) in [
+            (Seating::SingleDeck {}, "Goldfish progress: turn 1"),
+            (
+                Seating::AOnPlay {},
+                "Goldfish progress: A on the play, turn 1",
+            ),
+            (
+                Seating::BOnPlay {},
+                "Goldfish progress: B on the play, turn 1",
+            ),
+        ] {
+            let (sender, lines) = mpsc::channel();
+            let (reporter, worker) = start_with(false, Duration::from_millis(1), move |line| {
+                let _ = sender.send(line);
+            });
+            let next = || lines.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(next().starts_with("Goldfish progress: preparing opening hands"));
+            let number = |value: usize| DafnyInt::from(value);
+            reporter.as_ref().Start(&number(10));
+            reporter.as_ref().Credit(&number(5));
+            reporter
+                .as_ref()
+                .Report(&Rc::new(seating), &number(1), &number(0), &number(3));
+            let report = std::iter::repeat_with(next)
+                .find(|line| !line.contains("preparing"))
+                .unwrap();
+            assert!(report.starts_with(prefix), "{report}");
+            assert!(report.contains("0/3 states, 50.00% of weighted deals"));
+            // The next line is a heartbeat: nothing further was reported.
+            assert!(next().starts_with(prefix));
+            drop(reporter);
+            worker.join().unwrap();
+        }
+    }
 }

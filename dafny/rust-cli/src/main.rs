@@ -190,11 +190,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
                 &policy,
                 &lookahead,
             );
-            if result != reference {
-                return Err(
-                    "Exact match counts differ between forward and reference solvers.".to_owned(),
-                );
-            }
+            check_counts("match", &result, &reference)?;
         }
         if json_output {
             print_match_json(&result);
@@ -229,11 +225,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &policy,
             &lookahead,
         );
-        if distribution != reference {
-            return Err(
-                "Exact goldfish counts differ between forward and reference solvers.".to_owned(),
-            );
-        }
+        check_counts("goldfish", &distribution, &reference)?;
     }
     if json_output {
         let turns = distribution
@@ -278,6 +270,17 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         true,
     );
     Ok(())
+}
+
+/// Fail `--check-reference` when the two solvers disagree.
+fn check_counts<T: PartialEq>(kind: &str, forward: &T, reference: &T) -> Result<(), String> {
+    if forward == reference {
+        Ok(())
+    } else {
+        Err(format!(
+            "Exact {kind} counts differ between forward and reference solvers."
+        ))
+    }
 }
 
 /// Convert CLI card counts to the shared Dafny deck format.
@@ -398,7 +401,47 @@ fn print_usage(match_mode: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_percentage, parse_count, DafnyInt};
+    use super::{check_counts, format_percentage, parse_count, run, DafnyInt};
+
+    #[test]
+    fn rejects_bad_options_before_analyzing() {
+        for (arguments, diagnostic) in [
+            (&["decklist"][..], "Usage: dafny-cli decklist"),
+            (&["decklist", "a.txt", "b.txt"], "Usage: dafny-cli decklist"),
+            (&["decklist", "absent.txt"], "absent.txt"),
+            (&["absent.txt"], "absent.txt"),
+            (
+                &["--json", "--json"],
+                "'--json' was specified more than once",
+            ),
+            (
+                &["--check-reference", "--check-reference"],
+                "'--check-reference' was specified more than once",
+            ),
+            (&["--strategy"], "--strategy requires a file"),
+            (&["--strategy", ""], "--strategy requires a file"),
+            (
+                &["--strategy", "a", "--strategy", "b"],
+                "--strategy was specified more than once",
+            ),
+            (
+                &["--lookahead", "0", "--lookahead", "1"],
+                "'--lookahead' was specified more than once",
+            ),
+        ] {
+            let error = run(arguments.iter().map(|&a| a.to_owned()).collect()).unwrap_err();
+            assert!(error.contains(diagnostic), "{arguments:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn disagreeing_solvers_fail_the_check() {
+        assert_eq!(check_counts("match", &1, &1), Ok(()));
+        assert_eq!(
+            check_counts("goldfish", &1, &2),
+            Err("Exact goldfish counts differ between forward and reference solvers.".to_owned())
+        );
+    }
 
     #[test]
     fn parses_counts_at_native_boundaries() {

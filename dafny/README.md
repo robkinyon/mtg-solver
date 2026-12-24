@@ -55,7 +55,7 @@ tar -xzf /tmp/go1.26.8.linux-amd64.tar.gz -C "$go_install_dir" --strip-component
 Install Rust and Cargo through Rustup.
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.93.1
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.93.1 --component llvm-tools
 ```
 
 Add the following environment settings to `~/.bashrc` (or the startup file
@@ -169,6 +169,19 @@ For small matches, `--check-reference` also evaluates the depth-first solver
 and checks both seatings' exact win counts. The
 [design document](DESIGN.md) describes the algorithm, and the
 [testing documentation](tests/README.md) records benchmark configurations and results.
+
+### Native code coverage
+
+`./dafny/run.sh coverage` (Go) and `./dafny/run.sh --target rust coverage`
+report each hand-written native file and fail unless every Go statement and every
+Rust line is executed. CI runs both. Generated code, test files and Rust test
+modules are not counted. The first column holds the in-process unit tests alone;
+the second adds runs of the built binary (the CLI tests for Rust, and one
+deck to reach `main` for Go), which the gate uses.
+
+Rust coverage needs `llvm-cov` and `llvm-profdata` from the compiler's own LLVM.
+Rustup provides them with `rustup component add llvm-tools`. For any other
+`rustc`, put matching tools in a directory and set `LLVM_TOOLS_DIR` to it.
 
 ## Resource limits
 

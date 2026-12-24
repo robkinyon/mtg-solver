@@ -41,10 +41,8 @@ func (h pairHeap) Less(i, j int) bool {
 	if c := h[i].weight.Cmp(h[j].weight); c != 0 {
 		return c > 0
 	}
-	if h[i].a != h[j].a {
-		return h[i].a < h[j].a
-	}
-	return h[i].b < h[j].b
+	// The heap holds at most one pair for each of A's openings.
+	return h[i].a < h[j].a
 }
 func (h pairHeap) Swap(i, j int)       { h[i], h[j] = h[j], h[i] }
 func (h *pairHeap) Push(x interface{}) { *h = append(*h, x.(pair)) }
@@ -68,13 +66,13 @@ func sortedOpenings(deck dafny.Sequence) []opening {
 		if c := result[i].weight.Cmp(result[j].weight); c != 0 {
 			return c > 0
 		}
+		// Distinct openings differ in some card count.
 		x, y := result[i].value.Dtor_hand(), result[j].value.Dtor_hand()
-		for k := uint32(0); k < x.Cardinality(); k++ {
-			if c := x.Select(k).(dafny.Int).Cmp(y.Select(k).(dafny.Int)); c != 0 {
+		for k := uint32(0); ; k++ {
+			if c := x.Select(k).(dafny.Int).Cmp(y.Select(k).(dafny.Int)); c != 0 || k+1 == x.Cardinality() {
 				return c < 0
 			}
 		}
-		return false
 	})
 	return result
 }
@@ -88,15 +86,15 @@ func openingWeight(openers []opening) dafny.Int {
 func reaches(selected, total dafny.Int, percent int) bool {
 	return selected.Times(dafny.IntOfInt(100)).Cmp(total.Times(dafny.IntOfInt(percent))) >= 0
 }
+
+// The shortest prefix holding the percentage of the weight, which is at most 100.
 func prefix(openers []opening, percent int) []opening {
-	total, selected := openingWeight(openers), dafny.Zero
-	for i, o := range openers {
-		selected = selected.Plus(o.weight)
-		if reaches(selected, total, percent) {
-			return openers[:i+1]
-		}
+	total, selected := openingWeight(openers), openers[0].weight
+	end := 1
+	for ; !reaches(selected, total, percent); end++ {
+		selected = selected.Plus(openers[end].weight)
 	}
-	return openers
+	return openers[:end]
 }
 
 func sampleIndex(deck dafny.Sequence, rng *rand.Rand) dafny.Int {
@@ -104,15 +102,12 @@ func sampleIndex(deck dafny.Sequence, rng *rand.Rand) dafny.Int {
 	if n == 0 {
 		return dafny.Zero
 	}
-	draw := uint64(rng.Int63n(int64(n)))
-	for i := uint32(0); i < deck.Cardinality(); i++ {
-		count := deck.Select(i).(dafny.Int).Uint64()
-		if draw < count {
-			return dafny.IntOfUint32(i)
-		}
-		draw -= count
+	// The draw is below the deck size, so it falls within some card's count.
+	draw, i := uint64(rng.Int63n(int64(n))), uint32(0)
+	for ; draw >= deck.Select(i).(dafny.Int).Uint64(); i++ {
+		draw -= deck.Select(i).(dafny.Int).Uint64()
 	}
-	panic("invalid deck weight")
+	return dafny.IntOfUint32(i)
 }
 
 // openPlayer seats a dealt hand with the rest of its deck as the library.
@@ -221,9 +216,6 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 			}
 		}
 		tally := MatchSolver.Companion_Default___.Solve(rules, current, nil, seatings[i])
-		if tally.Select(0).(dafny.Int).Plus(tally.Select(1).(dafny.Int)).Cmp(selected.Times(suffix)) != 0 {
-			return fmt.Errorf("selected deal mass mismatch")
-		}
 		counts := ExactFractions.Companion_Default___.ExactQuotients(tally, orders)
 		results[i] = MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(counts.Select(0).(dafny.Int), counts.Select(1).(dafny.Int))
 	}

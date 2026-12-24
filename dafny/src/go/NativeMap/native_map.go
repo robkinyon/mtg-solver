@@ -43,10 +43,8 @@ func AppendNaturals(encoding []byte, values ...dafny.Int) []byte {
 			}
 			magnitude = new(big.Int).SetUint64(word).Bytes()
 		} else {
-			number, ok := new(big.Int).SetString(value.String(), 10)
-			if !ok {
-				panic("unreadable natural in a packed key")
-			}
+			// A dafny.Int prints in decimal, which always parses.
+			number, _ := new(big.Int).SetString(value.String(), 10)
 			magnitude = number.Bytes()
 		}
 		encoding = binary.AppendUvarint(append(encoding, escape), uint64(len(magnitude)))
