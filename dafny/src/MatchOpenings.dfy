@@ -1,13 +1,11 @@
 include "MatchPlay.dfy"
-include "OpeningHandSeeding.dfy"
+include "OpeningHandWeights.dfy"
 
 module MatchOpenings {
   import opened MatchPlay
   import opened Decks
-  import opened OpeningHandSeeding
   import opened OpeningHandWeights
   import opened Combinatorics
-  import DrawFrontier
   import Utilities = TargetUtilities
 
   datatype WeightedPlayer = WeightedPlayer(player: Player, weight: nat)
@@ -110,7 +108,7 @@ module MatchOpenings {
       invariant openers == ReferenceOpeningRange(deck,draw,life,index,left,hand,weight,count)
       invariant OpeningMass(openers) == weight * VectorWeightRange(deck.counts, index, left, 0, count)
       invariant forall opener <- openers :: (PlayerWidth(opener.player, |deck.counts|) &&
-        DeckSize(opener.player.library) + draw == DeckSize(deck) &&
+      DeckSize(opener.player.library) + draw == DeckSize(deck) &&
       opener.player.tapped == ZeroCounts(|deck.counts|) && opener.player.readySources == [])
     {
       var nextHand := hand[index := count];
@@ -130,9 +128,9 @@ module MatchOpenings {
         OpeningMass(openers + group);
       == { OpeningMassConcat(openers, group); }
         weight * prefix + weight * choices * tail;
-      == { DrawFrontier.AssociateWeights(weight, choices, tail); }
+      == { AssociateWeights(weight, choices, tail); }
         weight * prefix + weight * (choices * tail);
-      == { DrawFrontier.WeightedSum(0, weight, prefix, choices * tail); }
+      == { WeightedSum(0, weight, prefix, choices * tail); }
         weight * (prefix + choices * tail);
       == weight * VectorWeightRange(deck.counts, index, left, 0, count + 1);
       }

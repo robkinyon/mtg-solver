@@ -154,7 +154,7 @@ module Lookahead {
   // Each batch coordinate has a unique sequential semantic value, including unused slots.
   opaque function RunDrawTurns(state: GameState, remaining: seq<nat>, cards: seq<CardBehavior>, horizon: nat): (turns: seq<GameState>)
     requires |state.hand| == |state.permanents| == |remaining| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     ensures |turns| == |cards|
     ensures forall i | 0 <= i < |cards| ::
       (turns[i] == (if state.life > 0 && remaining[i] > 0 then RunPlannedTurn(AddDrawnCardToHand(state,cards,i),cards,horizon) else state))

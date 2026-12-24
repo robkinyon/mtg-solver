@@ -92,7 +92,7 @@ module DealAnalysis {
     requires first.Valid() && first.cardCount == |cards|
     requires first.remaining < |factorials| && FactorialTableIsExact(factorials)
     requires first.turn + first.remaining <= maximumTurn
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     ensures IsNormalized(distribution)
     modifies first.table
     ensures |distribution.turnCounts| == maximumTurn + 1
@@ -219,7 +219,7 @@ module DealAnalysis {
   method {:isolate_assertions} AnalyzeAllPossibleDealsReference(deck: Deck, requestedOpening: nat,
       life: nat, cards: seq<CardBehavior>, lookahead: nat) returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed == Binomial(DeckSize(deck), OpeningDraw(deck, requestedOpening)) *
       Factorial(DeckSize(deck) - OpeningDraw(deck, requestedOpening))
@@ -241,7 +241,7 @@ module DealAnalysis {
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<CardBehavior>, lookahead: nat := Lookahead.DefaultHorizon)
       returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed > 0
@@ -259,7 +259,7 @@ module DealAnalysis {
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<CardBehavior>, lookahead: nat,
       progress: Progress.AnalysisProgress?) returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed > 0

@@ -128,4 +128,54 @@ module Combinatorics {
       BinomialPositive(n - 1, k);
     }
   }
+
+  // Preserve the pending and finalized mass after consuming a weighted entry.
+  lemma PreserveMass(previous: nat, updated: nat, scale: nat, before: nat,
+      consumed: nat, after: nat, initial: nat)
+    requires before == consumed + after
+    requires updated == previous + consumed * scale
+    requires previous + before * scale == initial
+    ensures updated + after * scale == initial
+  {
+    WeightedSum(previous, scale, consumed, after);
+  }
+
+  // Transfer one weighted branch from the unresolved recurrence into the result.
+  lemma PreserveBranch(previous: nat, updated: nat, weight: nat, copies: nat,
+      continuation: nat, remaining: nat, branches: nat, total: nat)
+    requires branches == copies * continuation + remaining
+    requires updated == previous + weight * copies * continuation
+    requires previous + weight * branches == total
+    ensures updated + weight * remaining == total
+  {
+    AssociateWeights(weight, copies, continuation);
+    WeightedSum(previous, weight, copies * continuation, remaining);
+  }
+
+  // Combine the contributions of two partitions of the same outcomes.
+  lemma SumPartitions(leftA: nat, leftB: nat, rightA: nat, rightB: nat, left: nat, right: nat)
+    requires leftA + leftB == left
+    requires rightA + rightB == right
+    ensures (leftA + rightA) + (leftB + rightB) == left + right
+  {}
+
+  // Distribute a common product of two factors over two weights.
+  lemma ProductSum(first: nat, second: nat, scale: nat, unit: nat)
+    ensures first * scale * unit + second * scale * unit == (first + second) * scale * unit
+  {
+    AssociateWeights(first, scale, unit);
+    AssociateWeights(second, scale, unit);
+    AssociateWeights(first + second, scale, unit);
+    WeightedSum(0, scale * unit, first, second);
+  }
+
+  // Reassociate the three factors when matching the enumerator contract with the sum specification.
+  lemma AssociateWeights(scale: nat, first: nat, second: nat)
+    ensures scale * first * second == scale * (first * second)
+  {}
+
+  // Combine two contributions under a common scale in conservation and enumeration proofs.
+  lemma WeightedSum(initial: nat, weight: nat, first: nat, second: nat)
+    ensures initial + weight * first + weight * second == initial + weight * (first + second)
+  {}
 }

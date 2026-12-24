@@ -262,7 +262,7 @@ module MatchSpells {
   function ReplyFrom(side: SpellSide, threat: Defense, cards: seq<CardBehavior>, i: nat): (result: (SpellSide,CreatureTarget))
     requires |side.game.hand| == |side.game.permanents| == |side.tapped| == |cards| && i <= |cards|
     requires |threat.permanents| == |threat.tapped| == |cards|
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
+    requires IndexedCatalog(cards)
     requires side.game.phase == SpellPhase
     ensures PhaseResult(side.game,result.0.game) && |result.0.tapped| == |cards| && result.1.index <= |cards|
     decreases |cards|-i
@@ -292,7 +292,7 @@ module MatchSpells {
   method Reply(side: SpellSide, threat: Defense, cards: seq<CardBehavior>) returns (after: SpellSide,target: CreatureTarget)
     requires |side.game.hand| == |side.game.permanents| == |side.tapped| == |cards|
     requires |threat.permanents| == |threat.tapped| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     requires side.game.phase == SpellPhase
     ensures PhaseResult(side.game,after.game) && |after.tapped| == |cards| && target.index <= |cards|
   {
@@ -316,7 +316,7 @@ module MatchSpells {
   // Choose one active cast or activation, with removal and damage abilities as fallbacks.
   function SpellMove(prior: GameState, state: GameState, board: Defense, cards: seq<CardBehavior>, horizon: nat): (move: PhaseMove)
     requires |state.hand| == |state.permanents| == |cards| && |board.permanents| == |board.tapped| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     ensures IsPhaseMove(state,move,|cards|)
   {
     var first := if horizon == 0 then PolicyMove(state,cards) else PlannedPhase(prior,state,cards,horizon).first;
@@ -329,7 +329,7 @@ module MatchSpells {
       defender: SpellSide, cards: seq<CardBehavior>, horizon: nat): (result: (SpellSide,SpellSide))
     requires |start.game.hand| == |start.game.permanents| == |start.tapped| == |cards|
     requires |defender.game.hand| == |defender.game.permanents| == |defender.tapped| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     requires start.game.phase == SpellPhase && defender.game.phase == SpellPhase
     ensures PhaseResult(start.game,result.0.game) && PhaseResult(defender.game,result.1.game)
     ensures |result.0.tapped| == |result.1.tapped| == |cards|

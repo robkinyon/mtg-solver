@@ -248,4 +248,16 @@ module OpeningHandWeights {
       VandermondeWeightTotal(counts[index], Decks.SumCounts(counts, index + 1), draw);
     }
   }
+
+  // The processed prefix fits the deck and the unfilled suffix starts at zero.
+  ghost predicate PartialHand(deck: Deck, drawCount: nat, index: nat, cardsLeft: nat,
+                              handCounts: seq<nat>)
+  {
+    |handCounts| == |deck.counts| &&
+    index <= |deck.counts| &&
+    (forall i | 0 <= i < index :: handCounts[i] <= deck.counts[i]) &&
+    (forall i | index <= i < |deck.counts| :: handCounts[i] == 0) &&
+    Decks.SumCounts(handCounts, 0) + cardsLeft == drawCount
+  }
+
 }

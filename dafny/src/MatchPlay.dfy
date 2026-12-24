@@ -92,7 +92,7 @@ module MatchPlay {
   opaque function {:isolate_assertions} TakeMatchTurn(state: MatchState, cards: seq<CardBehavior>,
       draw: CardIndex, lookahead: nat): (step: MatchStep)
     requires PlayerWidth(state.a, |cards|) && PlayerWidth(state.b, |cards|)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     requires state.skipDraw || DeckSize(Seat(state, state.active).library) == 0 ||
       (draw < |cards| && Seat(state, state.active).library.counts[draw] > 0)
     ensures step.Continues? ==> PlayerWidth(step.state.a, |cards|) && PlayerWidth(step.state.b, |cards|)

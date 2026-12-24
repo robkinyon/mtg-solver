@@ -143,12 +143,11 @@ module Decks {
     ensures drew ==> forall i | 0 <= i < |deck.counts| && i != card ::
       remaining.counts[i] == deck.counts[i]
   {
-    var index := card;
-    if deck.counts[index] == 0 {
+    if deck.counts[card] == 0 {
       remaining := deck;
       drew := false;
     } else {
-      remaining := RemoveAvailableCard(deck,index);
+      remaining := RemoveAvailableCard(deck, card);
       drew := true;
     }
   }
@@ -165,5 +164,17 @@ module Decks {
       deck.counts[i] - hand.counts[i]))
   }
 
+  // Lift pointwise conservation across the hand and remaining deck to conservation of their sizes.
+  lemma SumCountsPointwiseAdd(left: seq<nat>, right: seq<nat>, total: seq<nat>, index: nat)
+    requires |left| == |right| == |total|
+    requires index <= |left|
+    requires forall i | 0 <= i < |left| :: left[i] + right[i] == total[i]
+    ensures SumCounts(left, index) + SumCounts(right, index) == SumCounts(total, index)
+    decreases |left| - index
+  {
+    if index < |left| {
+      SumCountsPointwiseAdd(left, right, total, index + 1);
+    }
+  }
 
 }

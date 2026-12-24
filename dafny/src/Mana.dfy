@@ -76,7 +76,7 @@ module Mana {
   { Covers(pool, cost.colored) && (cost.generic == 0 || TotalMana(pool) >= TotalCost(cost)) }
 
   // Generic payment uses colorless first, then a fixed deterministic order of colored sources.
-  opaque function {:isolate_assertions} PayGeneric(pool: ManaPool, amount: nat): (remaining: ManaPool)
+  opaque function PayGeneric(pool: ManaPool, amount: nat): (remaining: ManaPool)
     requires TotalMana(pool) >= amount
     ensures TotalMana(remaining) + amount == TotalMana(pool)
     ensures Covers(pool, remaining)
@@ -93,7 +93,7 @@ module Mana {
   }
 
   // Reserve every required colored or colorless symbol before spending any generic mana.
-  opaque function {:isolate_assertions} PayMana(pool: ManaPool, cost: ManaCost): (remaining: ManaPool)
+  opaque function PayMana(pool: ManaPool, cost: ManaCost): (remaining: ManaPool)
     requires CanPay(pool, cost)
     ensures TotalMana(remaining) + TotalCost(cost) == TotalMana(pool)
     ensures Covers(pool, remaining)

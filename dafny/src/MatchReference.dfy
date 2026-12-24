@@ -24,7 +24,7 @@ module MatchReference {
 
   opaque function MatchSuffixCount(state: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side): nat
     requires MatchWidth(state,cards)
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
+    requires TurnEngine.IndexedCatalog(cards)
     decreases LibrarySize(state),state.skipDraw,2,0
   {
     if state.skipDraw || DeckSize(Seat(state,state.active).library)==0 then MatchBranchCount(state,cards,lookahead,winner,0)
@@ -33,7 +33,7 @@ module MatchReference {
 
   opaque function MatchSuffixBranches(state: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side,i: nat): nat
     requires MatchWidth(state,cards) && i <= |cards|
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
+    requires TurnEngine.IndexedCatalog(cards)
     decreases LibrarySize(state),state.skipDraw,1,|cards|-i
   {
     if i==|cards| then 0 else
@@ -44,7 +44,7 @@ module MatchReference {
 
   opaque function MatchBranchCount(state: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side,draw: nat): nat
     requires MatchWidth(state,cards)
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
+    requires TurnEngine.IndexedCatalog(cards)
     requires state.skipDraw || DeckSize(Seat(state,state.active).library)==0 || (draw<|cards| && Seat(state,state.active).library.counts[draw]>0)
     decreases LibrarySize(state),state.skipDraw,0,0
   {
@@ -53,35 +53,74 @@ module MatchReference {
     else MatchSuffixCount(step.state,cards,lookahead,winner)
   }
 
-  lemma SuffixDefinition(state: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side)
-    requires MatchWidth(state,cards)
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
-    ensures MatchSuffixCount(state,cards,lookahead,winner)==
-      (if state.skipDraw || DeckSize(Seat(state,state.active).library)==0 then MatchBranchCount(state,cards,lookahead,winner,0)
-      else MatchSuffixBranches(state,cards,lookahead,winner,0))
-  { reveal MatchSuffixCount(); }
+  // The winner-specific recurrence partitions all physical library orders.
+  lemma SuffixNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
+    requires MatchWidth(state, cards) && TurnEngine.IndexedCatalog(cards)
+    ensures MatchSuffixCount(state, cards, lookahead, A) + MatchSuffixCount(state, cards, lookahead, B) ==
+      Factorial(DeckSize(state.a.library)) * Factorial(DeckSize(state.b.library))
+    decreases LibrarySize(state), state.skipDraw, 2, 0
+  {
+    reveal MatchSuffixCount();
+    var n := DeckSize(Seat(state, state.active).library);
+    if state.skipDraw || n == 0 {
+      BranchNormalized(state, cards, lookahead, 0);
+    } else {
+      BranchesNormalized(state, cards, lookahead, 0);
+      assert Factorial(n) == n * Factorial(n - 1);
+      AssociateWeights(n, Factorial(n - 1), Factorial(DeckSize(Seat(state, Opponent(state.active)).library)));
+    }
+  }
 
-  lemma BranchesDefinition(state: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side,i: nat)
-    requires MatchWidth(state,cards) && i<=|cards|
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
-    ensures MatchSuffixBranches(state,cards,lookahead,winner,i)==
-      (if i==|cards| then 0 else
-      (if Seat(state,state.active).library.counts[i]==0 then 0 else Seat(state,state.active).library.counts[i]*MatchBranchCount(state,cards,lookahead,winner,i))+
-      MatchSuffixBranches(state,cards,lookahead,winner,i+1))
-  { reveal MatchSuffixBranches(); }
+  lemma {:isolate_assertions} BranchesNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat, i: nat)
+    requires MatchWidth(state, cards) && TurnEngine.IndexedCatalog(cards) && i <= |cards|
+    ensures MatchSuffixBranches(state, cards, lookahead, A, i) + MatchSuffixBranches(state, cards, lookahead, B, i) ==
+      SumCounts(Seat(state, state.active).library.counts, i) * BranchMass(state)
+    decreases LibrarySize(state), state.skipDraw, 1, |cards| - i
+  {
+    var counts := Seat(state, state.active).library.counts;
+    if i == |cards| {
+      reveal MatchSuffixBranches();
+    } else {
+      BranchesNormalized(state, cards, lookahead, i + 1);
+      var tail := SumCounts(counts, i + 1) * BranchMass(state);
+      if counts[i] > 0 {
+        BranchNormalized(state, cards, lookahead, i);
+        assert MatchSuffixBranches(state, cards, lookahead, A, i) ==
+          counts[i] * MatchBranchCount(state, cards, lookahead, A, i) + MatchSuffixBranches(state, cards, lookahead, A, i + 1)
+          by { reveal MatchSuffixBranches(); }
+        assert MatchSuffixBranches(state, cards, lookahead, B, i) ==
+          counts[i] * MatchBranchCount(state, cards, lookahead, B, i) + MatchSuffixBranches(state, cards, lookahead, B, i + 1)
+          by { reveal MatchSuffixBranches(); }
+        WeightedSum(0, counts[i], MatchBranchCount(state, cards, lookahead, A, i), MatchBranchCount(state, cards, lookahead, B, i));
+        assert MatchSuffixBranches(state, cards, lookahead, A, i) + MatchSuffixBranches(state, cards, lookahead, B, i) ==
+          counts[i] * BranchMass(state) + tail;
+      } else {
+        assert MatchSuffixBranches(state, cards, lookahead, A, i) + MatchSuffixBranches(state, cards, lookahead, B, i) == tail
+          by { reveal MatchSuffixBranches(); }
+      }
+      var remaining := SumCounts(counts, i + 1);
+      var mass := BranchMass(state);
+      assert SumCounts(counts, i) == counts[i] + remaining;
+      PreserveMass(0, counts[i] * mass, mass, SumCounts(counts, i), counts[i], remaining, SumCounts(counts, i) * mass);
+    }
+  }
 
-  lemma BranchDefinition(state: MatchState,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side,draw: nat)
-    requires MatchWidth(state,cards)
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j
-    requires state.skipDraw || DeckSize(Seat(state,state.active).library)==0 || (draw<|cards| && Seat(state,state.active).library.counts[draw]>0)
-    ensures MatchBranchCount(state,cards,lookahead,winner,draw)==
-      (var step := TakeMatchTurn(state,cards,draw,lookahead);
-       if step.Won? then (if step.winner==winner then BranchMass(state) else 0)
-       else MatchSuffixCount(step.state,cards,lookahead,winner))
-  { reveal MatchBranchCount(); }
+  lemma BranchNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat, draw: nat)
+    requires MatchWidth(state, cards) && TurnEngine.IndexedCatalog(cards)
+    requires state.skipDraw || DeckSize(Seat(state, state.active).library) == 0 ||
+      (draw < |cards| && Seat(state, state.active).library.counts[draw] > 0)
+    ensures MatchBranchCount(state, cards, lookahead, A, draw) + MatchBranchCount(state, cards, lookahead, B, draw) == BranchMass(state)
+    decreases LibrarySize(state), state.skipDraw, 0, 0
+  {
+    reveal MatchBranchCount();
+    var step := TakeMatchTurn(state, cards, draw, lookahead);
+    if step.Continues? {
+      SuffixNormalized(step.state, cards, lookahead);
+    }
+  }
 
   ghost function MatchMeasure(active: Side,skip: bool,width: nat,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side): MatchKey -> nat
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+    requires TurnEngine.IndexedCatalog(cards)
   {
     key => var state := RestoreMatchKey(key,active,skip,ZeroCounts(width));
       if MatchWidth(state,cards) then MatchSuffixCount(state,cards,lookahead,winner) else 0
@@ -90,7 +129,7 @@ module MatchReference {
   function OpeningAgainst(a: WeightedPlayer,b: seq<WeightedPlayer>,first: Side,cards: seq<TurnEngine.CardBehavior>,lookahead: nat,winner: Side,j: nat): nat
     requires PlayerWidth(a.player,|cards|) && j<=|b|
     requires forall opener <- b :: PlayerWidth(opener.player,|cards|)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex()==i
+    requires TurnEngine.IndexedCatalog(cards)
     decreases j
   {
     if j==0 then 0 else
@@ -101,9 +140,84 @@ module MatchReference {
     requires i<=|a|
     requires forall opener <- a :: PlayerWidth(opener.player,|cards|)
     requires forall opener <- b :: PlayerWidth(opener.player,|cards|)
-    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex()==j
+    requires TurnEngine.IndexedCatalog(cards)
     decreases i
   {
     if i==0 then 0 else OpeningPairs(a,b,first,cards,lookahead,winner,i-1)+OpeningAgainst(a[i-1],b,first,cards,lookahead,winner,|b|)
+  }
+
+  // Every pair of independent opening compositions partitions the same remaining library sizes.
+  lemma {:isolate_assertions} OpeningPairsNormalized(a: seq<WeightedPlayer>, b: seq<WeightedPlayer>, first: Side,
+      cards: seq<TurnEngine.CardBehavior>, lookahead: nat, aRemaining: nat, bRemaining: nat, i: nat)
+    requires TurnEngine.IndexedCatalog(cards) && i <= |a|
+    requires forall opener <- a :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == aRemaining
+    requires forall opener <- b :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == bRemaining
+    ensures OpeningPairs(a,b,first,cards,lookahead,A,i) + OpeningPairs(a,b,first,cards,lookahead,B,i) ==
+      OpeningMass(a[..i]) * OpeningMass(b) * (Factorial(aRemaining) * Factorial(bRemaining))
+    decreases i
+  {
+    if i > 0 {
+      OpeningPairsNormalized(a,b,first,cards,lookahead,aRemaining,bRemaining,i-1);
+      // Splitting the prefix lets OpeningMassConcat apply.
+      assert a[..i] == a[..i-1] + [a[i-1]];
+      assert a[i-1] in a;
+      OpeningMassConcat(a[..i-1],[a[i-1]]);
+      var mass := Factorial(aRemaining) * Factorial(bRemaining);
+      var prefix := OpeningMass(a[..i-1]);
+      var previousA := OpeningPairs(a,b,first,cards,lookahead,A,i-1);
+      var previousB := OpeningPairs(a,b,first,cards,lookahead,B,i-1);
+      var addedA := OpeningAgainst(a[i-1],b,first,cards,lookahead,A,|b|);
+      var addedB := OpeningAgainst(a[i-1],b,first,cards,lookahead,B,|b|);
+      var previousMass := prefix * OpeningMass(b) * mass;
+      var addedMass := a[i-1].weight * OpeningMass(b) * mass;
+      assert previousA + previousB == previousMass;
+      assert addedA + addedB == addedMass by {
+        assert DeckSize(a[i-1].player.library) == aRemaining;
+        OpeningAgainstNormalized(a[i-1],b,first,cards,lookahead,bRemaining,|b|);
+        // The full slice turns the lemma's OpeningMass(b[..|b|]) into OpeningMass(b).
+        assert b[..|b|] == b;
+      }
+      assert OpeningPairs(a,b,first,cards,lookahead,A,i) == previousA + addedA;
+      assert OpeningPairs(a,b,first,cards,lookahead,B,i) == previousB + addedB;
+      SumPartitions(previousA, previousB, addedA, addedB, previousMass, addedMass);
+      ProductSum(prefix, a[i-1].weight, OpeningMass(b), mass);
+    }
+  }
+
+  // Extend a normalized prefix by one opening, keeping the nonlinear step on plain numbers.
+  lemma ExtendPartition(previous: nat, added: nat, scale: nat, prefix: nat, weight: nat, mass: nat)
+    requires previous == scale * prefix * mass
+    requires added == scale * weight * mass
+    ensures previous + added == scale * (prefix + weight) * mass
+  {
+    WeightedSum(0, scale, prefix, weight);
+    WeightedSum(0, mass, scale * prefix, scale * weight);
+  }
+
+  lemma {:isolate_assertions} OpeningAgainstNormalized(a: WeightedPlayer, b: seq<WeightedPlayer>, first: Side,
+      cards: seq<TurnEngine.CardBehavior>, lookahead: nat, bRemaining: nat, j: nat)
+    requires PlayerWidth(a.player, |cards|) && TurnEngine.IndexedCatalog(cards) && j <= |b|
+    requires forall opener <- b :: PlayerWidth(opener.player, |cards|) && DeckSize(opener.player.library) == bRemaining
+    ensures OpeningAgainst(a,b,first,cards,lookahead,A,j) + OpeningAgainst(a,b,first,cards,lookahead,B,j) ==
+      a.weight * OpeningMass(b[..j]) * (Factorial(DeckSize(a.player.library)) * Factorial(bRemaining))
+    decreases j
+  {
+    if j > 0 {
+      OpeningAgainstNormalized(a,b,first,cards,lookahead,bRemaining,j-1);
+      var state := MatchState(a.player,b[j-1].player,first,true);
+      SuffixNormalized(state,cards,lookahead);
+      // Splitting the prefix lets OpeningMassConcat apply.
+      assert b[..j] == b[..j-1] + [b[j-1]];
+      OpeningMassConcat(b[..j-1],[b[j-1]]);
+      var mass := Factorial(DeckSize(a.player.library)) * Factorial(bRemaining);
+      var added := a.weight * b[j-1].weight;
+      var countA := MatchSuffixCount(state,cards,lookahead,A);
+      var countB := MatchSuffixCount(state,cards,lookahead,B);
+      WeightedSum(0,added,countA,countB);
+      ExtendPartition(
+        OpeningAgainst(a,b,first,cards,lookahead,A,j-1) + OpeningAgainst(a,b,first,cards,lookahead,B,j-1),
+        added * countA + added * countB,
+        a.weight, OpeningMass(b[..j-1]), b[j-1].weight, mass);
+    }
   }
 }
