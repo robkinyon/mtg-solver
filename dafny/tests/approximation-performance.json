@@ -1,0 +1,46 @@
+[
+  {
+    "name": "pup_40_card_lookahead_0",
+    "args": ["match", "--lookahead", "0", "decks/mountain-12-pup-28.txt", "decks/mountain-14-pup-26.txt"]
+  },
+  {
+    "name": "pup_40_card_lookahead_1",
+    "args": ["match", "--lookahead", "1", "decks/mountain-12-pup-28.txt", "decks/mountain-14-pup-26.txt"]
+  },
+  {
+    "name": "pup_40_card_lookahead_2",
+    "args": ["match", "--lookahead", "2", "decks/mountain-12-pup-28.txt", "decks/mountain-14-pup-26.txt"]
+  },
+  {
+    "name": "pup_40_mana_starved",
+    "args": ["match", "--lookahead", "0", "decks/mountain-4-pup-36.txt", "decks/mountain-12-pup-28.txt"]
+  },
+  {
+    "name": "pup_40_mana_flooded",
+    "args": ["match", "--lookahead", "0", "decks/mountain-28-pup-12.txt", "decks/mountain-12-pup-28.txt"]
+  },
+  {
+    "name": "pup_40_mana_extremes",
+    "args": ["match", "--lookahead", "0", "decks/mountain-4-pup-36.txt", "decks/mountain-28-pup-12.txt"]
+  },
+  {
+    "name": "red_aggro_20_mirror",
+    "args": ["match", "--lookahead", "0", "decks/red-aggro-20.txt", "decks/red-aggro-20.txt"]
+  },
+  {
+    "name": "red_vs_green_black_20",
+    "args": ["match", "--lookahead", "0", "decks/red-aggro-20.txt", "decks/green-black-aggro-20.txt"]
+  },
+  {
+    "name": "red_vs_green_black_20_lookahead_2",
+    "args": ["match", "--lookahead", "2", "decks/red-aggro-20.txt", "decks/green-black-aggro-20.txt"]
+  },
+  {
+    "name": "red_aggro_40_mirror",
+    "args": ["match", "--lookahead", "0", "decks/red-aggro-40.txt", "decks/red-aggro-40.txt"]
+  },
+  {
+    "name": "lotus_60_pup_vs_bolt",
+    "args": ["match", "--lookahead", "0", "decks/lotus-18-pup-42.txt", "decks/lotus-18-bolt-42.txt"]
+  }
+]

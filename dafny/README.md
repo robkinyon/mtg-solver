@@ -310,6 +310,22 @@ per-run timeout:
   --output approximation-40-card
 ```
 
+For the extended offline experiment suite, which adds 40-card and 60-card
+matchups, three horizons, mana extremes, mirrors, and multicolor interaction:
+
+```sh
+./dafny/approximation_tests.py --fixtures dafny/tests/approximation-performance.json \
+  --coverage 64,80,90,95 --pair-percent 20 \
+  --samples 1000,10000 --repetitions 3 --timeout 7200 \
+  --output approximation-large
+```
+
+Use repeatable `--case` arguments to run a subset, or `--list` to see the
+available cases. The 40-card mixed mirror and 60-card matchup may take much
+longer than the other cases. Each exact baseline must complete before its
+approximations can be compared. These experiment fixtures are intentionally
+excluded from routine CI.
+
 The methods are `joint` (highest-weight opening pairs until the selected
 probability mass is reached), `independent` (highest-weight openings to the
 specified mass in each deck), `pairs` (highest-weight fraction of opening
