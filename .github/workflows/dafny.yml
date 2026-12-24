@@ -2,6 +2,7 @@ name: Dafny CI
 
 on:
   push:
+    branches: [main]
     paths:
       - 'dafny/**'
       - '.github/workflows/dafny.yml'
@@ -16,8 +17,18 @@ permissions:
 jobs:
   verify-and-build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: go
+            binary: dafny/build/dafny-cli-go
+          - target: rust
+            binary: dafny/build/cli-target/release/dafny-cli
     env:
+      TARGET: ${{ matrix.target }}
+      CLI: ${{ matrix.binary }}
       DAFNY_VERSION: '4.11.0'
       Z3_VERSION: '4.12.1'
       RUSTUP_TOOLCHAIN: '1.93.1'
@@ -64,62 +75,48 @@ jobs:
             fi
           done
 
-      - name: Verify Dafny and run Rust tests
-        run: |
-          ./dafny/run.sh --target rust all
-          ./dafny/run.sh --target rust test
-
-      - name: Run Rust end-to-end deck regressions
-        run: |
-          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --check-reference --case both_decks_empty --case pups_4_8_vs_5_7 --case lotus_pup_vs_bolt_no_lookahead --case dual_lands_terror_and_growth --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --exact-counts --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --shuffle-catalog 1 --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --check-goldfish-reference --case pup_lotus_two --case green_black_lookahead_0 --case empty --timeout 180
-          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --num-cpus 1 --max-ram 2G --case bolt_mixed --progress
-
-      - name: Run Rust match performance regression
-        run: python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli dafny/tests/performance.json --exact-counts --progress --timeout 600
-
-      - name: Run Rust single-deck performance regressions
-        run: python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli dafny/tests/goldfish-performance.json --exact-counts --progress --timeout 600
-
       - uses: actions/setup-go@v7
+        if: matrix.target == 'go'
         with:
           go-version: '1.26.x'
           cache: false
 
       - name: Install goimports
+        if: matrix.target == 'go'
         run: |
           GOBIN="$RUNNER_TEMP/go-tools" go install golang.org/x/tools/cmd/goimports@v0.42.0
           printf '%s\n' "$RUNNER_TEMP/go-tools" >> "$GITHUB_PATH"
 
-      - name: Verify Dafny and run Go tests
+      - name: Verify Dafny and run native tests
         run: |
-          ./dafny/run.sh all
-          ./dafny/run.sh test
+          ./dafny/run.sh --target "$TARGET" all
+          ./dafny/run.sh --target "$TARGET" test
 
-      - name: Run Go end-to-end deck regressions
+      - name: Run end-to-end deck regressions
         run: |
-          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --check-reference --case both_decks_empty --case pups_4_8_vs_5_7 --case lotus_pup_vs_bolt_no_lookahead --case dual_lands_terror_and_growth --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --exact-counts --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --shuffle-catalog 1 --timeout 360
-          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --check-goldfish-reference --case pup_lotus_two --case green_black_lookahead_0 --case empty --timeout 180
-          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --num-cpus 1 --max-ram 2G --case bolt_mixed --progress
+          python3 dafny/tests/e2e.py "$CLI" --timeout 360
+          python3 dafny/tests/e2e.py "$CLI" --check-reference --case both_decks_empty --case pups_4_8_vs_5_7 --case lotus_pup_vs_bolt_no_lookahead --case dual_lands_terror_and_growth --timeout 360
+          python3 dafny/tests/e2e.py "$CLI" --exact-counts --timeout 360
+          python3 dafny/tests/e2e.py "$CLI" --shuffle-catalog 1 --timeout 360
+          python3 dafny/tests/e2e.py "$CLI" --check-goldfish-reference --case pup_lotus_two --case green_black_lookahead_0 --case empty --timeout 180
+          python3 dafny/tests/e2e.py "$CLI" --num-cpus 1 --max-ram 2G --case bolt_mixed --progress
 
-      - name: Run Go match performance regression
-        run: python3 dafny/tests/e2e.py dafny/build/dafny-cli-go dafny/tests/performance.json --exact-counts --progress --timeout 600
+      - name: Run match performance regression
+        run: python3 dafny/tests/e2e.py "$CLI" dafny/tests/performance.json --exact-counts --progress --timeout 600
 
-      - name: Run Go single-deck performance regressions
-        run: python3 dafny/tests/e2e.py dafny/build/dafny-cli-go dafny/tests/goldfish-performance.json --exact-counts --progress --timeout 600
+      - name: Run single-deck performance regressions
+        run: python3 dafny/tests/e2e.py "$CLI" dafny/tests/goldfish-performance.json --exact-counts --progress --timeout 600
 
+      # The deck search test compares both targets, so this job builds Rust too.
       - name: Test heuristic deck search and historical acquisition
+        if: matrix.target == 'go'
         run: |
+          ./dafny/run.sh --target rust build
           python3 dafny/tests/deck_search_test.py
           python3 dafny/tests/history_test.py
 
       - name: Report proof dependencies
         # Advisory only: the analysis can crash inside Dafny after every proof has passed.
+        if: matrix.target == 'rust'
         continue-on-error: true
         run: ./dafny/run.sh verify --analyze-proofs --allow-warnings --log-format text

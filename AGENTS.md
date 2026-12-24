@@ -12,3 +12,8 @@ Keep each commit focused on its intended change. Verify that the cleanup
 preserves required behavior and proof obligations, and run the relevant
 verification and tests before committing. For Dafny result or performance
 comparisons, use the end-to-end fixtures and add any missing regression case.
+
+Full verification and the end-to-end suites run in CI, on every pull request
+that touches `dafny/`. Locally, verify only what you are changing
+(`dafny/run.sh verify --filter-symbol NAME`) and run the tests that cover it,
+then open a pull request (a draft is fine) for the full check.
