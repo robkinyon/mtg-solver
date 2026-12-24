@@ -11,7 +11,7 @@ module DrawFrontier {
   import opened Combinatorics
   import opened TurnEngine
   import opened Lookahead
-  import Utilities = TargetUtilities
+  import Utilities
   import NativeMap
   import opened Progress
   import ParallelTurns

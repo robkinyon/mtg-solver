@@ -6,7 +6,7 @@ module OpeningTurn {
   import opened TurnEngine
   import opened Mana
   import opened Lookahead
-  import Utilities = TargetUtilities
+  import Utilities
 
   function OpeningState(deck: Deck, hand: Hand, cards: seq<CardBehavior>, life: nat, lookahead: nat): (after: GameState)
     requires |hand.counts| == |deck.counts| == |cards|

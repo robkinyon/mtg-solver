@@ -6,7 +6,7 @@ module ScriptedDeals {
   import opened TurnEngine
   import opened OpeningTurn
   import opened Lookahead
-  import Utilities = TargetUtilities
+  import Utilities
   import opened DealOutcomes
 
   // Scripted input can end early or ask for a card that cannot be drawn.
@@ -40,9 +40,7 @@ module ScriptedDeals {
         return;
       }
 
-      var afterDraw, drew := DrawCard(remaining, card);
-      assert drew;
-      remaining := afterDraw;
+      remaining := RemoveAvailableCard(remaining, card);
       finalState := AddDrawnCardToHand(finalState, cards, card);
       finalState := RunPlannedTurn(finalState, cards, Utilities.Min(lookahead, DeckSize(remaining)) as nat);
       index := index + 1;

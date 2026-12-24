@@ -3,7 +3,7 @@ include "TurnEngine.dfy"
 module MatchCombat {
   import opened TurnEngine
   import Decks
-  import Utilities = TargetUtilities
+  import Utilities
 
   datatype CombatResult = CombatResult(attacking: seq<nat>, defending: seq<nat>,
     tapped: seq<nat>, damage: nat, attackingControllerDamage: nat, defendingControllerDamage: nat,
@@ -25,16 +25,6 @@ module MatchCombat {
     requires |groups| == stride * width
     ensures |counts| == width
   { if stride == 1 then groups else seq(width, i requires 0 <= i < width => groups[2*i] + groups[2*i+1]) }
-
-  // The ordinary combat entry point uses the same grouped rules without boosts.
-  method Fight(ready: seq<nat>, attacking: seq<nat>, defending: seq<nat>,
-      tappedDefenders: seq<nat>, cards: seq<CardBehavior>) returns (result: CombatResult)
-    requires |ready| == |attacking| == |defending| == |tappedDefenders| == |cards|
-    ensures |result.attacking| == |result.defending| == |result.tapped| == |cards|
-  {
-    result := FightBoosted(ready, attacking, defending, tappedDefenders, cards,
-      NoBoost, NoBoost);
-  }
 
   // Intermediate result of pairing one attacking group with defenders.
   datatype BlockResolution = BlockResolution(blockers: seq<nat>, available: seq<nat>,

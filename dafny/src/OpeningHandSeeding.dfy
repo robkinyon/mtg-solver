@@ -3,7 +3,7 @@ include "OpeningHandWeights.dfy"
 include "OpeningTurn.dfy"
 
 module OpeningHandSeeding {
-  import Utilities = TargetUtilities
+  import Utilities
   import opened Decks
   import opened Combinatorics
   import opened TurnEngine

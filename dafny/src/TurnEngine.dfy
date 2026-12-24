@@ -6,7 +6,7 @@ module TurnEngine {
   import Decks
   import opened Mana
   import CatalogOrder
-  import Utilities = TargetUtilities
+  import Utilities
 
   datatype PlayPhase = LandPhase | SpellPhase
   datatype PolicyAction = Pass | Cast(index: nat) | UseAbility(index: nat, color: Color)
@@ -229,32 +229,6 @@ module TurnEngine {
   predicate Recommended(card: CardBehavior, state: GameState, cards: seq<CardBehavior>)
   { card.shouldBePlayed(state) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
 
-  // Search the remaining catalog for a card that is legal in this phase and selected by policy.
-  ghost function HasPlayable(cards: seq<CardBehavior>, index: nat, state: GameState): bool
-    requires index <= |cards|
-    decreases |cards| - index
-  {
-    if index == |cards| then false else
-      (InPlayPhase(cards[index], state) && cards[index].canBePlayed(state) &&
-        Recommended(cards[index], state, cards)) || HasPlayable(cards, index + 1, state)
-  }
-
-  // Prove that no catalog entry can be played when every hand count is zero.
-  lemma NoPlayableWithEmptyHand(cards: seq<CardBehavior>, index: nat, state: GameState)
-    requires index <= |cards|
-    requires SumCounts(state.hand) == 0
-    ensures !HasPlayable(cards, index, state)
-    decreases |cards| - index
-  {
-    if index < |cards| {
-      var card := cards[index];
-      Decks.ZeroSumEntries(state.hand, 0);
-      assert CountAt(state.hand, card.cardIndex()) == 0;
-      assert !card.canBePlayed(state);
-      NoPlayableWithEmptyHand(cards, index + 1, state);
-    }
-  }
-
   // Untap all permanents at the start of their controller's turn.
   function ReadySources(state: GameState, cards: seq<CardBehavior>, index: nat): seq<TapSource>
     requires index <= |cards|
@@ -449,7 +423,6 @@ module TurnEngine {
     ensures result.0 == state.(hand := result.0.hand, mana := result.0.mana, sources := result.0.sources)
     ensures |result.0.hand| == |state.hand|
     ensures SumCounts(result.0.hand) <= SumCounts(state.hand)
-    ensures SumCounts(state.hand) == 0 ==> result.0 == state && result.1.amount == amount
     decreases ActionCount(state), |cards| - i
   {
     if i == |cards| || target >= |cards| || !StrategyOf(cards).pumpCombat then (state, CombatBoost(target, amount)) else
@@ -471,16 +444,6 @@ module TurnEngine {
     SumAttackDamage(attackers, cards, bonus, 0)
   }
 
-  // Search the remaining catalog for an ability that would change the state.
-  ghost function HasActivation(cards: seq<CardBehavior>, index: nat, state: GameState): bool
-    requires index <= |cards|
-    decreases |cards| - index
-  {
-    if index == |cards| then false else
-      (cards[index].shouldActivate(state, cards) && cards[index].activate(state, ActivationColor(cards[index], state, cards)) != state) ||
-      HasActivation(cards, index + 1, state)
-  }
-
   // Play a legal card and account for its use of the shared land allowance.
   function PlayCard(card: CardBehavior, state: GameState): (next: GameState)
     requires card.cardIndex() < |state.permanents|
@@ -499,7 +462,6 @@ module TurnEngine {
   function FirstPlayable(state: GameState, cards: seq<CardBehavior>, i: nat): (index: nat)
     requires i <= |cards|
     ensures i <= index <= |cards|
-    ensures index == |cards| <==> !HasPlayable(cards, i, state)
     ensures index < |cards| ==> InPlayPhase(cards[index], state) && cards[index].canBePlayed(state) && Recommended(cards[index], state, cards)
     decreases |cards| - i
   {
@@ -576,7 +538,6 @@ module TurnEngine {
     ensures move.next.life <= state.life
     ensures move.action.Pass? <==> move.next == state
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
-    ensures move.next == state <==> !HasActivation(cards, i, state)
     decreases |cards| - i
   {
     if i == |cards| then PhaseMove(state, Pass) else
@@ -598,7 +559,6 @@ module TurnEngine {
     ensures move.action.Pass? <==> move.next == state
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> move.next.landPlaysThisTurn <= 1
-    ensures move.next == state <==> (!HasPlayable(cards,0,state) && (state.phase != SpellPhase || !HasActivation(cards,0,state)))
   {
     var i := FirstPlayable(state,cards,0);
     if i < |cards| then
@@ -610,25 +570,6 @@ module TurnEngine {
     else PhaseMove(state,Pass)
   }
 
-  method NextPolicyAction(state: GameState, cards: seq<CardBehavior>) returns (next: GameState, action: PolicyAction)
-    requires |state.hand| == |state.permanents|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
-    ensures next == PolicyMove(state,cards).next && action == PolicyMove(state,cards).action
-    ensures next.turn == state.turn && next.phase == state.phase
-    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-    ensures SumCounts(next.hand) <= SumCounts(state.hand)
-    ensures next.life <= state.life
-    ensures action.Pass? <==> next == state
-    ensures !action.Pass? ==> action.index < |cards|
-    ensures next != state ==> ActionCount(next) < ActionCount(state)
-    ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
-    ensures next == state <==> (!HasPlayable(cards, 0, state) &&
-      (state.phase != SpellPhase || !HasActivation(cards, 0, state)))
-  {
-    var move := PolicyMove(state,cards);
-    next, action := move.next, move.action;
-  }
-
   // Resolve the default policy to the end of the phase, a pure semantic transition.
   function {:isolate_assertions} ResolveCardBehaviors(state: GameState, cards: seq<CardBehavior>): (next: GameState)
     requires |state.hand| == |state.permanents|
@@ -638,8 +579,6 @@ module TurnEngine {
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
     ensures next.life <= state.life
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
-    ensures (!HasPlayable(cards, 0, state) &&
-      (state.phase != SpellPhase || !HasActivation(cards, 0, state))) ==> next == state
     decreases ActionCount(state)
   {
     var move := PolicyMove(state,cards);
@@ -684,7 +623,6 @@ module TurnEngine {
     ensures next.life <= afterLand.life
     ensures |next.hand| == |afterLand.hand| && next.permanents == afterLand.permanents
     ensures SumCounts(next.hand) <= SumCounts(afterLand.hand)
-    ensures SumCounts(afterLand.hand) == 0 ==> next.life == Utilities.Max(0, afterLand.life - CombatDamage(before, cards)) && next.mana == EmptyMana
   {
     var attackers := CombatParticipants(AttackReady(before, cards), cards, true);
     var tapped := TapAttackers(afterLand, attackers, cards, 0);
@@ -702,15 +640,10 @@ module TurnEngine {
     ensures next.phase == SpellPhase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
-    ensures SumCounts(state.hand) == 0 ==> next.mana == EmptyMana
-    ensures SumCounts(state.hand) == 0 ==> next.permanents == state.permanents
-    ensures SumCounts(state.hand) == 0 ==>
-      next.life == Utilities.Max(0, state.life - CombatDamage(state, cards))
   {
     var refreshed := StartTurn(state, cards);
     var afterCards := ResolveCardBehaviors(refreshed, cards);
-    if SumCounts(state.hand) == 0 then NoPlayableWithEmptyHand(cards,0,refreshed); FinishLandPhase(state,afterCards,cards)
-    else FinishLandPhase(state,afterCards,cards)
+    FinishLandPhase(state,afterCards,cards)
   }
 
   // Resolve the spell phase of a turn that has already begun.

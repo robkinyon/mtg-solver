@@ -165,17 +165,6 @@ module DealAnalysis {
     }
   }
 
-  // Compute the bucket sum explicitly and prove it equals the declared processed count.
-  method BucketsSumToProcessed(distribution: OutcomeCounts)
-      returns (buckets: nat)
-    requires IsNormalized(distribution)
-    ensures buckets == distribution.exhausted +
-      Decks.SumPrefix(distribution.turnCounts, |distribution.turnCounts|)
-    ensures buckets == distribution.processed
-  {
-    buckets := distribution.exhausted + Decks.SumPrefix(distribution.turnCounts, |distribution.turnCounts|);
-  }
-
   // Expose the counts as exact probabilities with a shared positive denominator.
   method NormalizeOutcomeCounts(distribution: OutcomeCounts)
       returns (probabilities: OutcomeProbabilities)

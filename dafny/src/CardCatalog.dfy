@@ -1,14 +1,12 @@
 include "TurnEngine.dfy"
-include "NativeMap.dfy"
 include "CatalogOrder.dfy"
 
 module CardCatalog {
   import opened TurnEngine
   import opened Mana
   import Decks
-  import NativeMap
   import CatalogOrder
-  import Utilities = TargetUtilities
+  import Utilities
 
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
@@ -271,8 +269,6 @@ module CardCatalog {
       cards := cards + [card];
     }
   }
-  datatype CatalogKey = CatalogKey(value: string)
-
   datatype ParsedDefinition = Defined(card: CardDefinition) | InvalidDefinition(reason: string)
   datatype ParsedCatalog = Catalog(definitions: seq<CardDefinition>) | InvalidCatalog(line: nat, reason: string)
 
@@ -481,11 +477,11 @@ module CardCatalog {
     var placeholder := CardDefinition("", Land, EmptyCost, [], 0, NoActivation, 0, 0, 0, false, false);
     var definitions := new CardDefinition[|lines| - 1](i => placeholder);
     var count: nat := 0;
-    var names := new NativeMap.MutableMap<CatalogKey, bool>();
+    var names: set<string> := {};
     for i: nat := 1 to |lines|
       invariant count < i && count <= definitions.Length
       invariant ValidDefinitions(definitions[..count])
-      invariant forall j | 0 <= j < count :: CatalogKey(definitions[j].name) in names.entries
+      invariant forall j | 0 <= j < count :: definitions[j].name in names
     {
       var line := lines[i];
       if |line| > 0 && line[|line|-1] == '\r' { line := line[..|line|-1]; }
@@ -494,13 +490,11 @@ module CardCatalog {
         var parsed := ParseDefinition(fields);
         if parsed.InvalidDefinition? { return InvalidCatalog(i + 1, parsed.reason); }
         var card := parsed.card;
-        var nameKey := CatalogKey(card.name);
-        var seenName, _ := names.Get(nameKey, false);
-        if seenName { return InvalidCatalog(i + 1, "duplicate card name"); }
+        if card.name in names { return InvalidCatalog(i + 1, "duplicate card name"); }
         ghost var prior := definitions[..count];
         definitions[count] := card;
         count := count + 1;
-        names.Put(nameKey, true);
+        names := names + {card.name};
       }
     }
     var ordered := Canonical(definitions[..count]);

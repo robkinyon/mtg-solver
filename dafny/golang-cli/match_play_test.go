@@ -14,6 +14,18 @@ import (
 	"dafny"
 )
 
+// Run combat without pump boosts.
+func fight(ready, attacking, defending, tapped, cards dafny.Sequence) MatchCombat.CombatResult {
+	noBoost := TurnEngine.Companion_Default___.NoBoost()
+	return MatchCombat.Companion_Default___.FightBoosted(ready, attacking, defending, tapped, cards, noBoost, noBoost)
+}
+
+// Answer a threat with the first usable reply.
+func reply(side MatchSpells.SpellSide, threat MatchSpells.Defense, cards dafny.Sequence) (MatchSpells.SpellSide, MatchSpells.CreatureTarget) {
+	result := MatchSpells.Companion_Default___.ReplyFrom(side, threat, cards, dafny.Zero)
+	return (*result.IndexInt(0)).(MatchSpells.SpellSide), (*result.IndexInt(1)).(MatchSpells.CreatureTarget)
+}
+
 func testPlayer(hand, permanents, library dafny.Sequence, life, turn dafny.Int, tapped dafny.Sequence, mana dafny.Int) MatchPlay.Player {
 	sources := dafny.SeqOf()
 	if mana.Sign() > 0 {
@@ -55,7 +67,7 @@ func TestCombatUsesOnlyUntappedBlockers(t *testing.T) {
 		{0, 1, 0, 2, 2},
 		{1, 2, 1, 4, 0},
 	} {
-		combat := MatchCombat.Companion_Default___.Fight(pups(2), pups(2), pups(1), pups(tc.tapped), cards)
+		combat := fight(pups(2), pups(2), pups(1), pups(tc.tapped), cards)
 		if count(combat.Dtor_attacking()) != tc.attackers || count(combat.Dtor_defending()) != tc.defenders ||
 			count(combat.Dtor_tapped()) != tc.attackers || combat.Dtor_damage().Int() != tc.damage ||
 			combat.Dtor_attackingControllerDamage().Int() != tc.reflected || combat.Dtor_defendingControllerDamage().Int() != tc.reflected {
@@ -77,14 +89,14 @@ func TestBattleCryBoostsEachOtherAttacker(t *testing.T) {
 		{2, 1, 10},
 	} {
 		board := testCounts(cards, 0, 0, 0, 0, tc.pups, 0, tc.wardrivers)
-		result := MatchCombat.Companion_Default___.Fight(board, board, empty, empty, cards)
+		result := fight(board, board, empty, empty, cards)
 		if result.Dtor_damage().Int() != tc.damage || !dafny.AreEqual(result.Dtor_tapped(), board) {
 			t.Errorf("%d Wardrivers and %d Pups: unexpected combat result %v", tc.wardrivers, tc.pups, result)
 		}
 	}
 	// Battle cry modifies the surviving copies until the turn ends, including when they are targeted later.
 	combined := testCounts(cards, 0, 0, 0, 0, 1, 0, 1)
-	modified := MatchCombat.Companion_Default___.Fight(combined, combined, empty, empty, cards).Dtor_attackingModifiers()
+	modified := fight(combined, combined, empty, empty, cards).Dtor_attackingModifiers()
 	if modified.Cardinality() != 1 {
 		t.Fatalf("the Pup should have a temporary +1/+0 modifier: %v", modified)
 	}
@@ -94,7 +106,7 @@ func TestBattleCryBoostsEachOtherAttacker(t *testing.T) {
 	}
 	ready := testCounts(cards, 0, 0, 0, 0, 1, 0, 1)
 	pup := testCounts(cards, 0, 0, 0, 0, 1)
-	result := MatchCombat.Companion_Default___.Fight(ready, pup, empty, empty, cards)
+	result := fight(ready, pup, empty, empty, cards)
 	if result.Dtor_damage().Int() != 2 {
 		t.Errorf("a Wardriver removed before attacks are declared should grant no bonus: %v", result)
 	}
@@ -106,14 +118,14 @@ func TestBattleCryIncreasesBlockedDamage(t *testing.T) {
 	attackers := testCounts(cards, 0, 0, 0, 0, 1, 0, 1)
 	// The Wardriver is blocked first, so a second blocker is needed to reach the boosted Pup.
 	blockers := testCounts(cards, 0, 0, 0, 0, 2)
-	result := MatchCombat.Companion_Default___.Fight(attackers, attackers, blockers, empty, cards)
+	result := fight(attackers, attackers, blockers, empty, cards)
 	if result.Dtor_defendingControllerDamage().Int() != 5 || result.Dtor_attackingControllerDamage().Int() != 2 ||
 		result.Dtor_damage().Int() != 0 || !dafny.AreEqual(result.Dtor_defending(), empty) {
 		t.Errorf("boosted Pup should deal three damage to the blocking Pup: %v", result)
 	}
 	wardrivers := testCounts(cards, 0, 0, 0, 0, 0, 0, 2)
 	defenders := testCounts(cards, 0, 0, 0, 0, 1, 0, 0, 1)
-	result = MatchCombat.Companion_Default___.Fight(wardrivers, wardrivers, defenders, empty, cards)
+	result = fight(wardrivers, wardrivers, defenders, empty, cards)
 	if !dafny.AreEqual(result.Dtor_defending(), empty) || !dafny.AreEqual(result.Dtor_attacking(), empty) {
 		t.Errorf("two Wardrivers should each have three power and kill both blockers: %v", result)
 	}
@@ -131,7 +143,7 @@ func TestFlunkiesNeedACompanionToAttack(t *testing.T) {
 		{1, 1, 5},
 	} {
 		board := testCounts(cards, 0, 0, 0, 0, tc.pups, 0, 0, tc.flunkies)
-		result := MatchCombat.Companion_Default___.Fight(board, board, empty, empty, cards)
+		result := fight(board, board, empty, empty, cards)
 		wantTapped := board
 		if tc.damage == 0 {
 			wantTapped = empty
@@ -142,7 +154,7 @@ func TestFlunkiesNeedACompanionToAttack(t *testing.T) {
 	}
 	ready := testCounts(cards, 0, 0, 0, 0, 0, 0, 0, 1)
 	board := testCounts(cards, 0, 0, 0, 0, 1, 0, 0, 1)
-	result := MatchCombat.Companion_Default___.Fight(ready, board, empty, empty, cards)
+	result := fight(ready, board, empty, empty, cards)
 	if result.Dtor_damage().Int() != 0 || !dafny.AreEqual(result.Dtor_tapped(), empty) {
 		t.Errorf("a new creature cannot accompany Flunkies on an attack: %v", result)
 	}
@@ -165,7 +177,7 @@ func TestFlunkiesNeedACompanionToBlock(t *testing.T) {
 		attacking := testCounts(cards, 0, 0, 0, 0, tc.attackers)
 		defending := testCounts(cards, 0, 0, 0, 0, tc.otherBlockers, 0, 0, tc.flunkies)
 		tapped := testCounts(cards, 0, 0, 0, 0, 0, 0, 0, tc.tappedFlunkies)
-		result := MatchCombat.Companion_Default___.Fight(attacking, attacking, defending, tapped, cards)
+		result := fight(attacking, attacking, defending, tapped, cards)
 		if result.Dtor_damage().Int() != tc.damage || !dafny.AreEqual(result.Dtor_tapped(), empty) && tc.damage == 0 {
 			t.Errorf("%+v: unexpected combat result %v", tc, result)
 		}
@@ -546,12 +558,12 @@ func TestLotusManaPersistsAcrossRepliesInPhase(t *testing.T) {
 	defender := MatchSpells.Companion_SpellSide_.Create_SpellSide_(state, empty, dafny.SeqOf())
 	threat := MatchSpells.Companion_Defense_.Create_Defense_(testCounts(cards, 0, 0, 0, 0, 2), empty, dafny.SeqOf())
 	spells := MatchSpells.Companion_Default___
-	first, target := spells.Reply(defender, threat, cards)
+	first, target := reply(defender, threat, cards)
 	if target.Dtor_index().Int() != testPosition(cards, "Jackal Pup") || first.Dtor_game().Dtor_mana().Dtor_red().Int() != 2 {
 		t.Fatalf("first Bolt should leave two red mana from Lotus: %v", first)
 	}
 	rest := spells.RemoveTarget(threat, target)
-	second, target := spells.Reply(first, rest, cards)
+	second, target := reply(first, rest, cards)
 	if target.Dtor_index().Int() != testPosition(cards, "Jackal Pup") || second.Dtor_game().Dtor_mana().Dtor_red().Int() != 1 {
 		t.Fatalf("second Bolt should consume the same Lotus's remaining mana: %v", second)
 	}

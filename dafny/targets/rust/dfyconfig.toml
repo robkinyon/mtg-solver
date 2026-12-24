@@ -1,2 +1,0 @@
-includes = ["../../src/DealAnalysis.dfy", "../../src/MatchAnalysis.dfy", "../../src/UtilityContracts.dfy", "Utilities.dfy"]
-# Rust standard-library translation is tracked in https://github.com/dafny-lang/dafny/pull/6307.

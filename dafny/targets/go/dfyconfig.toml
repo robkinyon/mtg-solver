@@ -1,4 +1,0 @@
-includes = ["../../src/DealAnalysis.dfy", "../../src/MatchAnalysis.dfy", "../../src/UtilityContracts.dfy", "Utilities.dfy"]
-
-[options]
-standard-libraries = true

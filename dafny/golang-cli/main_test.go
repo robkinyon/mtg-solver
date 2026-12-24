@@ -53,11 +53,12 @@ func TestColoredManaAndLandSelection(t *testing.T) {
 	counts[swamp], counts[forest], counts[tusker] = 1, 1, 1
 	state := TurnEngine.Companion_GameState_.Create_GameState_(deckCounts(counts), testCounts(cards), mana.EmptyMana(),
 		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_LandPhase_(), dafny.SeqOf())
-	next, action := TurnEngine.Companion_Default___.NextPolicyAction(state, cards)
+	move := TurnEngine.Companion_Default___.PolicyMove(state, cards)
+	next, action := move.Dtor_next(), move.Dtor_action()
 	if !action.Is_Cast() || action.Dtor_index().Int() != forest || mana.SourceCount(next.Dtor_sources()).Int() != 1 {
 		t.Fatalf("expected Forest to be selected ahead of Swamp, got %v %v", action, next)
 	}
-	_, action = TurnEngine.Companion_Default___.NextPolicyAction(next, cards)
+	action = TurnEngine.Companion_Default___.PolicyMove(next, cards).Dtor_action()
 	if !action.Is_Pass() {
 		t.Fatalf("a second land play was allowed: %v", action)
 	}

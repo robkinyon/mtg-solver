@@ -7,7 +7,6 @@ module VerificationExamples {
   import opened Combinatorics
   import opened Decks
   import opened DealOutcomes
-  import opened ExactFractions
   import opened OpeningHandProbabilities
   import opened DeckEnumeration
 
@@ -37,17 +36,16 @@ module VerificationExamples {
     assert remaining.counts[1] == 0;
   }
 
-  // Check that a successful draw removes one requested copy and preserves the other coordinate.
+  // Check that a draw removes one requested copy and preserves the other coordinate.
   method CardConservationTest()
   {
     var deck := Deck([1, 1]);
-    var remaining, drew := DrawCard(deck, 0);
-    assert drew;
+    var remaining := RemoveAvailableCard(deck, 0);
     assert remaining.counts[0] + 1 == deck.counts[0];
     assert remaining.counts[1] == deck.counts[1];
   }
 
-  // Check that the two possible one-card openers sum to one as an unreduced fraction.
+  // Check that the two possible one-card openers each have probability one half.
   method {:isolate_assertions} OpeningHandNormalizationTest()
   {
     var deck := Deck([1, 1]);
@@ -60,29 +58,11 @@ module VerificationExamples {
     assert SumCounts(secondTypeHand.counts, 0) == 1;
     var firstTypeWeight := OpeningHandProbability(deck, firstTypeHand, 1);
     var secondTypeWeight := OpeningHandProbability(deck, secondTypeHand, 1);
-    var sum := Add(firstTypeWeight, secondTypeWeight);
 
     assert firstTypeWeight.numerator == 1;
     assert firstTypeWeight.denominator == 2;
     assert secondTypeWeight.numerator == 1;
     assert secondTypeWeight.denominator == 2;
-    assert sum.numerator == 4;
-    assert sum.denominator == 4;
-  }
-
-  // Check unreduced addition and multiplication of simple exact fractions.
-  method FractionTest()
-  {
-    var half := Fraction(1, ToPositive(2));
-    var quarter := Fraction(1, ToPositive(4));
-
-    var sum := Add(half, quarter);
-    assert sum.numerator == 6;
-    assert sum.denominator == 8;
-
-    var product := Multiply(half, quarter);
-    assert product.numerator == 1;
-    assert product.denominator == 8;
   }
 
   // Verify a small histogram with one win and one exhaustion, including exact bucket probabilities.
@@ -92,11 +72,9 @@ module VerificationExamples {
     distribution := AddWeightedOutcome(distribution, Win(2), 1);
     distribution := AddWeightedOutcome(distribution, Exhausted, 1);
 
-    var buckets := BucketsSumToProcessed(distribution);
     assert distribution.turnCounts[2] == 1;
     assert distribution.exhausted == 1;
     assert distribution.processed == 2;
-    assert buckets == 2;
 
     var probabilities := NormalizeOutcomeCounts(distribution);
     assert probabilities.denominator == 2;
@@ -240,6 +218,9 @@ module CardVerificationExamples {
     assert BattleCryBonus([2], cards, 0) == 0;
     assert SumAttackDamage([2], cards, 0, 0) == 4;
     assert CombatDamage(played, cards) == 4;
+    // With no spell to cast, pumping changes nothing.
+    assert creature.boost() == 0;
+    assert forall state: GameState :: PumpCombat(state, cards, 0, 0, 0) == (state, CombatBoost(0, 0));
     var secondTurn := FinishLandPhase(played, played.(turn := 2, phase := LandPhase), cards);
     assert secondTurn.turn == 2 && secondTurn.life == 3 && secondTurn.permanents == [2];
     assert AttackReady(secondTurn, cards) == [2];

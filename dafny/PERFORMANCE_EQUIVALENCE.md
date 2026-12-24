@@ -122,7 +122,7 @@ Specific optimization obligations include:
 | Memoization | Each cache value equals the suffix distribution for its key |
 | State canonicalization and compressed keys | States with the same key have identical remaining outcome distributions under the fixed semantics |
 | Forward dynamic programming | Every transition preserves each outcome-specific pending and resolved contribution |
-| Dense/native maps | Replacement, merging and removal implement the same finite-map operations over exact weights |
+| Dense/native maps | Merging and removal implement the same finite-map operations over exact weights |
 | Parallel draw batches | Every returned coordinate equals the sequential transition for that input, independent of scheduling order |
 | Native arithmetic and hashing | Exact numbers and structural key equality are preserved; hash collisions cannot merge distinct keys |
 

@@ -1,5 +1,5 @@
 module Combinatorics {
-  import Utilities = TargetUtilities
+  import Utilities
 
   // Define the number of permutations of n distinct cards, including one empty permutation.
   function Factorial(n: nat): (value: nat)

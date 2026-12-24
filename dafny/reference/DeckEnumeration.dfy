@@ -2,7 +2,7 @@ include "../src/Decks.dfy"
 
 module DeckEnumeration {
   import opened Decks
-  import Utilities = TargetUtilities
+  import Utilities
   import Seq = Std.Collections.Seq
 
   // Show that a candidate matching the chosen prefix cannot spend more than the remaining draw
@@ -20,8 +20,7 @@ module DeckEnumeration {
     SumCountsDecompose(hand, index);
     SumCountsDecompose(candidate, index);
     assert SumPrefix(hand, index) == SumPrefix(candidate, index) by {
-      Utilities.EqualPrefixSum(hand, candidate, index);
-      reveal SumPrefix();
+      EqualPrefixSum(hand, candidate, index);
     }
     assert SumCounts(hand, 0) == SumPrefix(hand, index) + SumCounts(hand, index);
     assert SumCounts(candidate, 0) == SumPrefix(candidate, index) + SumCounts(candidate, index);
@@ -197,9 +196,8 @@ module DeckEnumeration {
       invariant forall sequence <- sequences ::
         |sequence.cards| <= DeckSize(deck) + |prefix|
     {
-      var remaining, drew := DrawCard(deck, index);
-      if drew {
-        var tails := EnumerateDrawSequences(remaining, prefix + [index]);
+      if deck.counts[index] > 0 {
+        var tails := EnumerateDrawSequences(RemoveAvailableCard(deck, index), prefix + [index]);
         sequences := sequences + tails;
       }
       index := index + 1;
