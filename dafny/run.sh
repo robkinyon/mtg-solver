@@ -280,6 +280,8 @@ case "${1:-all}" in
   run) shift; run "$@" ;;
   translate) translate ;;
   clean) clean ;;
+  mutdafny) shift; Z3_PATH=$Z3_PATH exec tools/mutdafny.sh "$@" ;;
+  ironspec) shift; Z3_PATH=$Z3_PATH exec tools/ironspec.sh "$@" ;;
   all) verify_and_build ;;
   *) run "$@" ;;
 esac

@@ -183,6 +183,25 @@ Rust coverage needs `llvm-cov` and `llvm-profdata` from the compiler's own LLVM.
 Rustup provides them with `rustup component add llvm-tools`. For any other
 `rustc`, put matching tools in a directory and set `LLVM_TOOLS_DIR` to it.
 
+### Dafny specification research tools
+
+`./dafny/run.sh mutdafny [--limit N] [src/FILE.dfy [SYMBOL]]` mutates the
+implementation with [MutDafny](https://github.com/MutDafny/mutdafny) and lists
+the mutants that still verify. Each mutant re-verifies its file, so select a
+symbol or set a limit: six mutants of `src/Mana.dfy` take about three minutes,
+and that file alone has 2,687. A survivor may be equivalent to the original, or
+rejected only by a caller in another file.
+
+`./dafny/run.sh ironspec [src/FILE.dfy]` tries
+[IronSpec](https://github.com/GLaDOS-Michigan/IronSpec) and currently always
+fails with the reason: its Dafny 3.8.1 rejects 18 of the 24 source files, and
+the other six declare none of the predicates it analyzes.
+
+Both are pinned third-party research code and are not run by CI. The first use
+downloads and builds one under `dafny/build/third-party/`, which `clean`
+removes. Both need `bwrap`, `git` and the .NET SDK; downloads, builds and runs
+are sandboxed to that directory, with read access to the system installation.
+
 ## Resource limits
 
 Single-deck analysis runs independent groups of draw transitions on the available
