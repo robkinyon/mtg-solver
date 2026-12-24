@@ -16,7 +16,7 @@ permissions:
 jobs:
   verify-and-build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DAFNY_VERSION: '4.11.0'
       Z3_VERSION: '4.12.1'
