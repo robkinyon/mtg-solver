@@ -91,7 +91,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	progressRequested, checkReference, jsonOutput := false, false, false
 	var deckFiles []string
-	strategyPath := ""
+	strategyPath, maxStates := "", ""
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
 		if !strings.HasPrefix(option, "-") {
@@ -119,6 +119,14 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 				return fmt.Errorf("--strategy requires one file")
 			}
 			strategyPath = arguments[index+1]
+			index += 2
+			continue
+		}
+		if option == "--max-states" {
+			if maxStates != "" || index+1 == len(arguments) || arguments[index+1] == "" {
+				return fmt.Errorf("--max-states requires one count")
+			}
+			maxStates = arguments[index+1]
 			index += 2
 			continue
 		}
@@ -174,6 +182,10 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			activeCounts[seat] = append(activeCounts[seat], counts[seat*int(cardCount)+i])
 		}
 	}
+	budget, err := stateBudget(maxStates)
+	if err != nil {
+		return err
+	}
 	policy, err := loadStrategy(strategyPath)
 	if err != nil {
 		return err
@@ -188,24 +200,19 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
 		a, b := deckCounts(activeCounts[0]), deckCounts(activeCounts[1])
-		result := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
+		result, aUnknown, bUnknown := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
 			a, b,
-			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead, reporter,
+			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead, budget, reporter,
 		)
 		stop()
+		var verified error
 		if checkReference {
 			reference := matchReference(
 				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead,
 			)
-			if !result.Equals(reference) {
-				return fmt.Errorf("Exact match counts differ: forward %v, reference %v", result, reference)
-			}
+			verified = checkMatch(result, aUnknown, bUnknown, reference)
 		}
-		if jsonOutput {
-			return printMatchJSON(stdout, result)
-		}
-		printMatch(stdout, result)
-		return nil
+		return reportMatch(stdout, verified, result, aUnknown, bUnknown, budget, jsonOutput)
 	}
 
 	deckSummary := make([]string, 0, len(activeDefinitions))
@@ -220,27 +227,43 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	}
 	deck := deckCounts(activeCounts[0])
 	openingDraw := dafny.IntOfUint(openingDrawCount)
-	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead, reporter)
+	distribution, unknown := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead, budget, reporter)
 	stop()
+	var verified error
 	if checkReference {
 		reference := goldfishReference(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead)
-		if !distribution.Equals(reference) {
-			return fmt.Errorf("Exact goldfish counts differ between forward and reference solvers")
-		}
+		verified = checkGoldfish(distribution, unknown, reference)
 	}
+	header := fmt.Sprintf("Deck: %d cards across %d card types (%s)\nOpening draw: %s; opponent life: 20\n",
+		deckSize, len(activeDefinitions), strings.Join(deckSummary, ", "), openingDraw)
+	return reportGoldfish(stdout, verified, header, distribution, unknown, budget, jsonOutput, deckSize-openingDrawCount+1)
+}
+
+// Print the goldfish report, unless its comparison with the reference failed.
+func reportGoldfish(stdout io.Writer, verified error, header string, distribution DealAnalysis.OutcomeCounts,
+	unknown, budget dafny.Int, jsonOutput bool, finalTurn uint) error {
+	if verified != nil {
+		return verified
+	}
+	total := distribution.Dtor_processed().Plus(unknown)
 	if jsonOutput {
 		turns := make([]string, distribution.Dtor_turnCounts().Cardinality())
 		for i := range turns {
 			turns[i] = distribution.Dtor_turnCounts().Select(uint32(i)).(dafny.Int).String()
 		}
-		return json.NewEncoder(stdout).Encode(map[string]interface{}{"deals": distribution.Dtor_processed().String(), "turns": turns, "exhausted": distribution.Dtor_exhausted().String()})
+		report := map[string]interface{}{"deals": total.String(), "turns": turns, "exhausted": distribution.Dtor_exhausted().String()}
+		if unknown.Sign() != 0 {
+			report["unknown"] = unknown.String()
+		}
+		return json.NewEncoder(stdout).Encode(report)
+	}
+	fmt.Fprint(stdout, header)
+	fmt.Fprintf(stdout, "Complete deals processed: %s\n", formatDealCount(total))
+	if unknown.Sign() != 0 {
+		printGoldfishBounds(stdout, distribution, unknown, budget, finalTurn)
+		return nil
 	}
 	probabilities := DealAnalysis.Companion_Default___.NormalizeOutcomeCounts(distribution)
-
-	fmt.Fprintf(stdout, "Deck: %d cards across %d card types (%s)\n", deckSize, len(activeDefinitions), strings.Join(deckSummary, ", "))
-	fmt.Fprintf(stdout, "Opening draw: %s; opponent life: 20\n", openingDraw)
-	fmt.Fprintf(stdout, "Complete deals processed: %s\n", formatDealCount(distribution.Dtor_processed()))
-	finalTurn := deckSize - openingDrawCount + 1
 	for turn := uint(1); turn <= finalTurn; turn++ {
 		printBucket(stdout, probabilities, dafny.IntOfUint(turn), fmt.Sprintf("Turn %d", turn), false)
 	}
@@ -270,16 +293,6 @@ func printMatch(stdout io.Writer, result MatchAnalysis.Matchup) {
 	fmt.Fprintf(stdout, "Average: A %s, B %s\n",
 		formatPercentage(aStarts.Dtor_a().Plus(bStarts.Dtor_a()), both),
 		formatPercentage(aStarts.Dtor_b().Plus(bStarts.Dtor_b()), both))
-}
-
-// Export exact counts as decimal strings so machine consumers retain integer precision.
-func printMatchJSON(stdout io.Writer, result MatchAnalysis.Matchup) error {
-	a, b := result.Dtor_aStarts(), result.Dtor_bStarts()
-	return json.NewEncoder(stdout).Encode(map[string]interface{}{
-		"deals_per_seating": a.Dtor_a().Plus(a.Dtor_b()).String(),
-		"a_on_play":         map[string]string{"a_wins": a.Dtor_a().String(), "b_wins": a.Dtor_b().String()},
-		"b_on_play":         map[string]string{"a_wins": b.Dtor_a().String(), "b_wins": b.Dtor_b().String()},
-	})
 }
 
 // Format the exact bucket probability to two decimal places.
@@ -330,9 +343,9 @@ func parseCount(value, option string) (uint, error) {
 // Describe the required decklists and analysis options.
 func printUsage(stderr io.Writer, matchMode bool) {
 	if matchMode {
-		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK_A.txt DECK_B.txt")
+		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt")
 	} else {
-		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK.txt")
+		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")
 		fmt.Fprintln(stderr, "Use dafny-cli decklist DECK.txt to validate and normalize a decklist.")
 	}

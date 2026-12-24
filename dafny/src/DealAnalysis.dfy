@@ -232,7 +232,7 @@ module DealAnalysis {
     distribution := OutcomeCounts(counts[..|turns|], counts[|turns|], counts[|turns| + 1]);
   }
 
-  // Analyze every opening hand and every order of the remaining cards.
+  // Analyze every opening hand and every order of the remaining cards, exactly.
   method AnalyzeAllPossibleDeals(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat := Lookahead.DefaultHorizon)
       returns (distribution: OutcomeCounts)
@@ -244,21 +244,88 @@ module DealAnalysis {
     ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) * OpeningOrders(deck, requestedOpening) ==
       OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome))
   {
-    distribution := AnalyzeAllPossibleDealsWithProgress(deck, requestedOpening, life, cards, strategy, lookahead, null);
+    var unknown;
+    distribution, unknown := AnalyzeAllPossibleDealsWithProgress(deck, requestedOpening, life, cards, strategy, lookahead, 0, null);
   }
 
-  // Seed one turn-one layer and resolve it into exact win and exhaustion counts,
-  // reporting progress in ordered deals.
+  // Divide the opening orders out of the outcome counts and the unknown remainder.
+  method {:isolate_assertions} LeaveOutOrders(tally: seq<nat>, missing: nat, orders: PositiveNat, lastTurn: nat)
+      returns (distribution: OutcomeCounts, unknown: nat)
+    requires |tally| == lastTurn + 2
+    ensures IsNormalized(distribution) && |distribution.turnCounts| == lastTurn + 1
+    ensures (distribution.processed + unknown) * orders == Decks.SumCounts(tally, 0) + missing
+    ensures unknown * orders == missing
+    ensures missing == 0 ==> unknown == 0
+    ensures forall outcome: Outcome ::
+      OutcomeValue(distribution,outcome) * orders == Tally(tally, Only(outcome, lastTurn))
+  {
+    var counts := ExactQuotients(tally, orders);
+    unknown := ExactQuotient(missing, orders);
+    Decks.SumCountsDecompose(counts, lastTurn + 1);
+    assert Decks.SumCounts(counts, lastTurn + 2) == 0;
+    Decks.EqualPrefixSum(counts, counts[..lastTurn + 1], lastTurn + 1);
+    distribution := OutcomeCounts(counts[..lastTurn + 1], counts[lastTurn + 1], Decks.SumCounts(counts, 0));
+    ScaledTotal(distribution.processed, unknown, orders, Decks.SumCounts(tally, 0), missing);
+    forall outcome: Outcome
+      ensures OutcomeValue(distribution,outcome) * orders == Tally(tally, Only(outcome, lastTurn))
+    {
+      var index := if outcome.Exhausted? then lastTurn + 1
+        else if outcome.turn <= lastTurn then outcome.turn else lastTurn + 2;
+      TallyOnly(tally, index, Only(outcome, lastTurn));
+    }
+  }
+
+  // Seed one turn-one layer within the budget and solve it. This is all in
+  // terms of the openings; the analysis relates them to the deals.
+  method SolveOpenings(r: Rules, openers: seq<(nat, Opening)>, join: Opening --> State, ghost bound: nat,
+      budget: nat, progress: Progress.AnalysisProgress?) returns (tally: seq<nat>, missing: nat)
+    requires forall p <- openers :: join.requires(p.1) && Valid(r, join(p.1)) && Rank(r, join(p.1)) < bound
+    ensures |tally| == Outcomes(r)
+    ensures Decks.SumCounts(tally, 0) + missing ==
+      Sum(openers, GoldfishSolver.Composed(join, GoldfishSolver.Mass(r)))
+    ensures forall f: nat -> nat | GoldfishSolver.Indicator(f) ::
+      Tally(tally, f) <= Sum(openers, GoldfishSolver.Composed(join, GoldfishSolver.Measure(r, f))) <=
+        Tally(tally, f) + missing
+    ensures budget == 0 ==> missing == 0
+  {
+    var table := new NativeMap.WeightMap<State>();
+    var seeded;
+    ghost var lost;
+    seeded, lost := GoldfishSolver.Seed(r, table, 1, openers, join, budget, bound);
+    if progress != null && seeded > 0 {
+      progress.Credit(seeded);
+    }
+    forall m: State -> nat
+      ensures MapSum(table.entries, m) + Sum(lost, m) == Sum(openers, GoldfishSolver.Composed(join, m))
+    {
+      Empty(m);
+    }
+    var unsolved;
+    tally, unsolved := GoldfishSolver.Solve(r, table, bound, budget, progress, Progress.SingleDeck);
+    missing := seeded + unsolved;
+    forall f: nat -> nat | GoldfishSolver.Indicator(f)
+      ensures Tally(tally, f) <= Sum(openers, GoldfishSolver.Composed(join, GoldfishSolver.Measure(r, f))) <=
+        Tally(tally, f) + missing
+    {
+      GoldfishSolver.SetAsideAtMost(r, lost, seeded, f);
+    }
+  }
+
+  // Seed one turn-one layer and resolve it into win and exhaustion counts,
+  // reporting progress in ordered deals. A nonzero budget limits the states a
+  // layer stores, and deals set aside are returned as unknown: each outcome's
+  // true count is at least its bucket and at most the bucket plus unknown.
   method {:isolate_assertions} AnalyzeAllPossibleDealsWithProgress(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat,
-      progress: Progress.AnalysisProgress?) returns (distribution: OutcomeCounts)
+      budget: nat, progress: Progress.AnalysisProgress?) returns (distribution: OutcomeCounts, unknown: nat)
     requires |deck.counts| == |cards|
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
-    ensures distribution.processed > 0
-    ensures distribution.processed * OpeningOrders(deck, requestedOpening) == Factorial(DeckSize(deck))
-    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) * OpeningOrders(deck, requestedOpening) ==
-      OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome))
+    ensures (distribution.processed + unknown) * OpeningOrders(deck, requestedOpening) == Factorial(DeckSize(deck))
+    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) * OpeningOrders(deck, requestedOpening) <=
+      OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome) <=
+      (OutcomeValue(distribution,outcome) + unknown) * OpeningOrders(deck, requestedOpening))
+    ensures budget == 0 ==> unknown == 0
   {
     var draw := OpeningDraw(deck, requestedOpening);
     var openers := Deal.Hands(deck, draw);
@@ -270,31 +337,20 @@ module DealAnalysis {
     }
     var join := Join(r, life);
     ValidOpenings(r, deck, requestedOpening, openers, life);
-    var table := new NativeMap.WeightMap<State>();
-    GoldfishSolver.Seed(r, table, 1, openers, join, remaining + 1);
-    forall m: State -> nat
-      ensures MapSum(table.entries, m) == Sum(openers, GoldfishSolver.Composed(join, m))
-    {
-      Empty(m);
-    }
-    var tally := GoldfishSolver.Solve(r, table, remaining + 1, progress, Progress.SingleDeck);
+    var tally, missing := SolveOpenings(r, openers, join, remaining + 1, budget, progress);
     SumSame(openers, GoldfishSolver.Composed(join, GoldfishSolver.Mass(r)), LibraryOrders);
-    assert Decks.SumCounts(tally, 0) == Factorial(DeckSize(deck));
 
     var orders := OpeningOrders(deck, requestedOpening);
-    var counts := ExactQuotients(tally, orders);
-    Decks.SumCountsDecompose(counts, lastTurn + 1);
-    assert Decks.SumCounts(counts, lastTurn + 2) == 0;
-    Decks.EqualPrefixSum(counts, counts[..lastTurn + 1], lastTurn + 1);
-    distribution := OutcomeCounts(counts[..lastTurn + 1], counts[lastTurn + 1], Decks.SumCounts(counts, 0));
-
+    distribution, unknown := LeaveOutOrders(tally, missing, orders, lastTurn);
     forall outcome: Outcome
-      ensures OutcomeValue(distribution,outcome) * orders ==
-        OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome)
+      ensures OutcomeValue(distribution,outcome) * orders <=
+        OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome) <=
+        (OutcomeValue(distribution,outcome) + unknown) * orders
     {
-      var index := if outcome.Exhausted? then lastTurn + 1
-        else if outcome.turn <= lastTurn then outcome.turn else lastTurn + 2;
-      TallyOnly(tally, index, Only(outcome, lastTurn));
+      var f := Only(outcome, lastTurn);
+      assert GoldfishSolver.Indicator(f);
+      ScaledBounds(OutcomeValue(distribution,outcome), unknown, orders,
+        OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome), Tally(tally, f), missing);
     }
   }
 }

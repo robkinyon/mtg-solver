@@ -26,5 +26,14 @@ module {:extern "NativeMap"} NativeMap {
       modifies this
       ensures key in old(entries) && weight == old(entries)[key]
       ensures entries == old(entries) - {key}
+
+    // TakeWeight, choosing an entry of least weight. The choice affects only how
+    // useful a result is, so no contract states it. Ties must be broken by
+    // insertion history alone, so that equal runs choose alike.
+    method {:extern} {:axiom} TakeLightest() returns (key: K, weight: nat)
+      requires |entries| > 0
+      modifies this
+      ensures key in old(entries) && weight == old(entries)[key]
+      ensures entries == old(entries) - {key}
   }
 }

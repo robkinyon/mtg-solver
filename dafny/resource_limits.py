@@ -7,6 +7,10 @@ import re
 import resource
 import sys
 
+# Memory allowed per state of the layer budget: two layers and their indexes,
+# the opening hands, and garbage collection headroom.
+BYTES_PER_STATE = 4096
+
 
 def positive_count(value):
     count = int(value)
@@ -79,6 +83,8 @@ def main():
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         # Give the Go garbage collector a target below the hard address-space limit.
         os.environ["GOMEMLIMIT"] = f"{limit * 3 // 4}B"
+        # Past this many states a layer, the solver reports ranges instead of running out.
+        os.environ.setdefault("MTG_MAX_STATES", str(limit // BYTES_PER_STATE))
     except (OSError, ValueError, OverflowError) as error:
         parser.error(f"could not apply resource limits: {error}")
 

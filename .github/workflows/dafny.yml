@@ -59,6 +59,10 @@ jobs:
             -c 'import os, resource; assert len(os.sched_getaffinity(0)) == 1; soft, hard = resource.getrlimit(resource.RLIMIT_AS); assert 0 < soft == hard <= 2 * 1024**3'
           python3 dafny/resource_limits.py "$(command -v python3)" \
             -c 'import resource; soft, hard = resource.getrlimit(resource.RLIMIT_AS); assert 0 < soft == hard'
+          python3 dafny/resource_limits.py "$(command -v python3)" --max-ram 2G \
+            -c 'import os; assert os.environ["MTG_MAX_STATES"] == str(2 * 1024**3 // 4096)'
+          MTG_MAX_STATES=7 python3 dafny/resource_limits.py "$(command -v python3)" \
+            -c 'import os; assert os.environ["MTG_MAX_STATES"] == "7"'
           unavailable=$(python3 -c 'import os; print(len(os.sched_getaffinity(0)) + 1)')
           for cpus in -2 0 "$unavailable"; do
             if python3 dafny/resource_limits.py "$(command -v python3)" --num-cpus "$cpus" -c 'pass'; then

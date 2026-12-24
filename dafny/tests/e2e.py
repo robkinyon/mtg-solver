@@ -43,6 +43,25 @@ def main():
         parser.error(f"unknown cases: {', '.join(sorted(set(args.case) - available))}")
 
     class DeckReports(unittest.TestCase):
+        def assert_bounds(self, report, exact):
+            """A budgeted report must partition every deal and bracket each exact count."""
+            def check(bounded, true, total):
+                unknown = int(bounded.get("unknown", 0))
+                counts = {name: value for name, value in bounded.items() if name in ("a_wins", "b_wins", "turns", "exhausted")}
+                flat = lambda table: [int(v) for value in table.values()
+                                      for v in (value if isinstance(value, list) else [value])]
+                lower, actual = flat(counts), flat({name: true[name] for name in counts})
+                self.assertEqual(sum(lower) + unknown, total)
+                self.assertEqual(sum(actual), total)
+                for low, value in zip(lower, actual, strict=True):
+                    self.assertTrue(low <= value <= low + unknown, (low, value, unknown))
+
+            if "a_on_play" in report:
+                for seating in ("a_on_play", "b_on_play"):
+                    check(report[seating], exact[seating], int(exact["deals_per_seating"]))
+            else:
+                check(report, exact, int(exact["deals"]))
+
         def test_reports(self):
             for file in fixture_files:
                 for case in json.loads(file.read_text()):
@@ -98,7 +117,10 @@ def main():
                         else:
                             self.assertEqual(result.stderr, "")
                         if args.exact_counts:
-                            self.assertEqual(json.loads(result.stdout), case["exact_counts"])
+                            report = json.loads(result.stdout)
+                            self.assertEqual(report, case["exact_counts"])
+                            if "true_counts" in case:
+                                self.assert_bounds(report, case["true_counts"])
                             print(f"PASS {case['name']} ({time.monotonic() - start:.3f}s)", flush=True)
                             continue
                         expected = "\n".join(case["expected"]) + "\n"

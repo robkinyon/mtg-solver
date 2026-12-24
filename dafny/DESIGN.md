@@ -223,6 +223,15 @@ refinement such as `module Solver refines WeightedGame { import G = MyGame }`.
 [Deal.dfy](src/Deal.dfy) specifies drawing without replacement, deals opening
 hands, and proves that draws conserve completions.
 
+A layer may also be limited to a budget of stored states. The solver then sets
+whole states aside, lightest first, and returns the completions they hold as
+unknown. For every outcome, or any set of outcomes, it proves that the exact
+count lies between the solved count and that count plus unknown, that solved and
+unknown add up to all completions, and that a zero budget is exact. Which states
+are set aside affects only how narrow the ranges are, so that choice carries no
+proof obligation. A match first stores only the heaviest opening pairs, without
+building the rest. Lists of distinct opening hands are not limited by the budget.
+
 ## Source map
 
 | Source | Responsibility |

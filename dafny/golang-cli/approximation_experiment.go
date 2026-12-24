@@ -159,7 +159,7 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 	firstA, firstB := MatchPlay.Companion_Side_.Create_A_(), MatchPlay.Companion_Side_.Create_B_()
 	if method == "sample" {
 		rng := rand.New(rand.NewSource(seed))
-		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, strategy, firstA, lookahead, value, rng), sampleWins(a, b, cards, strategy, firstB, lookahead, value, rng)))
+		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, strategy, firstA, lookahead, value, rng), sampleWins(a, b, cards, strategy, firstB, lookahead, value, rng)), dafny.Zero, dafny.Zero)
 	}
 	ao, bo := sortedOpenings(a), sortedOpenings(b)
 	total := openingWeight(ao).Times(openingWeight(bo))
@@ -215,7 +215,7 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 				}
 			}
 		}
-		tally := MatchSolver.Companion_Default___.Solve(rules, current, nil, seatings[i])
+		tally, _ := MatchSolver.Companion_Default___.Solve(rules, current, dafny.Zero, nil, seatings[i])
 		counts := ExactFractions.Companion_Default___.ExactQuotients(tally, orders)
 		results[i] = MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(counts.Select(0).(dafny.Int), counts.Select(1).(dafny.Int))
 	}

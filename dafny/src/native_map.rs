@@ -255,6 +255,8 @@ pub mod NativeMap {
         positions: Option<HashMap<Arc<[u8]>, usize>>,
         entries: Vec<(Arc<[u8]>, DafnyInt)>,
         scratch: Vec<u8>,
+        /// Whether the entries are ordered heaviest first, so that the last is lightest.
+        ordered: bool,
     }
 
     /// A dense collection of weighted keys, each stored once as packed bytes. The
@@ -272,6 +274,7 @@ pub mod NativeMap {
                     positions: Some(HashMap::new()),
                     entries: Vec::new(),
                     scratch: Vec::new(),
+                    ordered: false,
                 }),
                 key: std::marker::PhantomData,
             })
@@ -292,7 +295,9 @@ pub mod NativeMap {
                 positions,
                 entries,
                 scratch,
+                ordered,
             } = &mut *storage;
+            *ordered = false;
             // Draining invalidates the index. Rebuild it only if a caller
             // interleaves insertion with removal.
             let index = positions.get_or_insert_with(|| {
@@ -318,7 +323,37 @@ pub mod NativeMap {
         pub fn TakeWeight(&self) -> (K, DafnyInt) {
             let mut storage = self.storage.lock().unwrap();
             storage.positions = None;
-            let (encoding, weight) = storage.entries.pop().expect("nonempty weight map");
+            Self::decode(storage.entries.pop().expect("nonempty weight map"))
+        }
+
+        /// Remove an entry of least weight. The stable sort orders equal weights by
+        /// insertion history, and the sorted order serves later calls. The index is
+        /// kept, so that shedding between insertions does not rebuild it.
+        pub fn TakeLightest(&self) -> (K, DafnyInt) {
+            let mut storage = self.storage.lock().unwrap();
+            let WeightStorage {
+                positions,
+                entries,
+                ordered,
+                ..
+            } = &mut *storage;
+            if !*ordered {
+                entries.sort_by(|a, b| b.1.cmp(&a.1));
+                if let Some(index) = positions {
+                    for (position, (key, _)) in entries.iter().enumerate() {
+                        index.insert(key.clone(), position);
+                    }
+                }
+                *ordered = true;
+            }
+            let entry = entries.pop().expect("nonempty weight map");
+            if let Some(index) = positions {
+                index.remove(&entry.0);
+            }
+            Self::decode(entry)
+        }
+
+        fn decode((encoding, weight): (Arc<[u8]>, DafnyInt)) -> (K, DafnyInt) {
             let mut input = &encoding[..];
             let key = K::unpack(&mut input);
             assert!(input.is_empty(), "packed key has unread bytes");
@@ -566,6 +601,33 @@ pub mod NativeMap {
             });
             let openers = crate::Deal::_default::Hands(&deck, &DafnyInt::from(7_usize));
             assert_eq!(openers.cardinality_usize(), 70800);
+        }
+
+        #[test]
+        fn takes_lightest_keeping_merges_and_breaking_ties_by_insertion() {
+            let store = WeightMap::_allocate_object();
+            let map = store.as_ref();
+            let weight = |value: usize| DafnyInt::from(value);
+            for key in ["a", "b", "c", "d"] {
+                map.AddWeight(&key, &weight(2));
+            }
+            map.AddWeight(&"a", &weight(1));
+            assert_eq!(map.TakeLightest(), ("d", weight(2)));
+            // The index survives shedding: kept keys merge and shed keys start again.
+            map.AddWeight(&"b", &weight(5));
+            map.AddWeight(&"d", &weight(1));
+            assert_eq!(map.TakeLightest(), ("d", weight(1)));
+            assert_eq!(map.TakeLightest(), ("c", weight(2)));
+            assert_eq!(map.TakeLightest(), ("a", weight(3)));
+            assert_eq!(map.TakeLightest(), ("b", weight(7)));
+            assert!(map.Empty());
+            // TakeWeight drops the index, which the sort must then leave absent.
+            for key in ["a", "b", "c"] {
+                map.AddWeight(&key, &weight(1));
+            }
+            assert_eq!(map.TakeWeight(), ("c", weight(1)));
+            assert_eq!(map.TakeLightest(), ("b", weight(1)));
+            assert_eq!(map.TakeLightest(), ("a", weight(1)));
         }
 
         #[test]

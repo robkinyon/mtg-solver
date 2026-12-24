@@ -226,8 +226,32 @@ physical memory or an inherited address-space or cgroup memory limit.
 The Go garbage collector is given a lower memory
 target to leave headroom within the limit. Both options apply to the compiled
 solver process after the build. Match analysis currently evaluates states serially.
-The size of the shared exact-state layers depends on the deck and can still
-exceed a selected memory limit, in which case the solver may fail to allocate memory.
+
+## State budget and error bounds
+
+The size of the exact-state layers depends on the deck. `--max-states COUNT`
+limits the states each layer stores. When a layer would exceed it, the states
+with the fewest deals are dropped, and every deal they stand for is counted as
+unknown instead of being analyzed. The report then gives a range for each
+result, such as `A 41.20% to 43.75%, B ..., unknown 2.55%`: the true value is
+at least the first figure and at most the first figure plus unknown. Ranges are
+rounded outward, and `--json` adds an `unknown` deal count next to the wins,
+which are then lower bounds. Wins, exhaustion, and unknown always add up to all
+deals. A report with nothing unknown is exact and identical to one without a
+budget. Catalog row order does not affect which states are dropped.
+
+```sh
+./dafny/run.sh match --max-states 1000000 deck1.txt deck2.txt
+./dafny/run.sh match --max-ram 8G deck1.txt deck2.txt
+```
+
+Without `--max-states`, the budget is read from `MTG_MAX_STATES`, and 0 means
+unlimited. `run.sh` and the test runner set that variable from the memory limit
+when it is not already set, so `--max-ram` also sizes the budget. A compiled
+binary run directly is unlimited unless given either one. The budget is an
+estimate from typical state sizes, not a memory guarantee; lower `--max-states`
+if a run still fails to allocate. A tighter budget widens the ranges, and very
+large decks can leave most deals unknown.
 
 ## Heuristic deck search
 

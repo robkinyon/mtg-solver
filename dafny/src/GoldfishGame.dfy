@@ -32,6 +32,8 @@ module GoldfishGame refines Game {
 
   ghost function Completions(r: Rules, s: State): nat { Factorial(Left(s)) }
 
+  function CountCompletions(r: Rules, s: State): (completions: nat) { r.factorials[Left(s)] }
+
   function Outcomes(r: Rules): nat { r.lastTurn + 2 }
 
   predicate Finished(s: State) { s.game.life == 0 || Left(s) == 0 }

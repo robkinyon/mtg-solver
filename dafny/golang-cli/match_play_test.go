@@ -466,8 +466,8 @@ func TestMatchCountsAllPhysicalOpeningPairs(t *testing.T) {
 
 	// The first affordable Bolt wins. One opening card leaves 4! × 3! physical pairs.
 	progress := &countedProgress{}
-	result := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
-		a, b, dafny.One, dafny.IntOfInt(3), cards, defaultStrategy(), dafny.Zero, progress,
+	result, _, _ := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
+		a, b, dafny.One, dafny.IntOfInt(3), cards, defaultStrategy(), dafny.Zero, dafny.Zero, progress,
 	)
 	aStarts, bStarts := result.Dtor_aStarts(), result.Dtor_bStarts()
 	if aStarts.Dtor_a().Int() != 32 || aStarts.Dtor_b().Int() != 112 ||

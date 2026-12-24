@@ -90,6 +90,40 @@ module Weighted {
     }
   }
 
+  // Larger measures give a sum at least as large.
+  lemma SumAtMost<T>(items: seq<(nat,T)>, first: T -> nat, second: T -> nat)
+    requires forall item <- items :: first(item.1) <= second(item.1)
+    ensures Sum(items, first) <= Sum(items, second)
+  {
+    if |items| > 0 {
+      var last := items[|items|-1];
+      assert last in items;
+      SumAtMost(items[..|items|-1], first, second);
+      ScaleAtMost(last.0, first(last.1), second(last.1));
+    }
+  }
+
+  lemma ScaleAtMost(scale: nat, first: nat, second: nat)
+    requires first <= second
+    ensures scale * first <= scale * second
+  {}
+
+  // Arithmetic facts, proved away from the large contexts that use them.
+  lemma ScaleSum(scale: nat, first: nat, second: nat)
+    ensures scale * (first + second) == scale * first + scale * second
+  {}
+
+  lemma ScaleStep(scale: nat, sum: nat, weight: nat, value: nat)
+    ensures scale * (sum + weight * value) == scale * sum + (scale * weight) * value
+  {
+    ScaleSum(scale, sum, weight * value);
+    Regroup(scale, weight, value);
+  }
+
+  lemma Regroup(first: nat, second: nat, third: nat)
+    ensures first * (second * third) == first * second * third
+  {}
+
   // Measures that agree on every item give the same sum.
   lemma SumSame<T>(items: seq<(nat,T)>, first: T -> nat, second: T -> nat)
     requires forall item <- items :: first(item.1) == second(item.1)

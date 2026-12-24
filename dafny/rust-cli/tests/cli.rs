@@ -205,7 +205,11 @@ fn reports_exhaustion_for_the_empty_deck() {
 
 #[test]
 fn lookahead_finds_turn_three_creature_kills() {
-    for (lookahead, expected) in [("0", None), ("1", Some("Turn 3: 58.33%")), ("2", Some("Turn 3: 58.33%"))] {
+    for (lookahead, expected) in [
+        ("0", None),
+        ("1", Some("Turn 3: 58.33%")),
+        ("2", Some("Turn 3: 58.33%")),
+    ] {
         let output = cli_decks(
             &["--lookahead", lookahead],
             &["2 Black Lotus\n7 Jackal Pup\n"],
@@ -285,4 +289,102 @@ fn exact_counts_agree_with_the_reference_solvers() {
         report(&["--strategy", strategy], &[pups]),
         report(&[], &[pups])
     );
+}
+
+// Run a small deck, or a match between two, with enough distinct states to
+// exceed a tiny budget and few enough to check against the reference.
+fn budgeted(match_mode: bool, options: &[&str], environment: &str) -> Output {
+    let decks = std::env::temp_dir().join(format!(
+        "mtg-budget-{}-{match_mode}-{environment}-{}.txt",
+        std::process::id(),
+        options.join("_")
+    ));
+    let cards = if match_mode {
+        "5 Mountain\n4 Jackal Pup\n"
+    } else {
+        "4 Mountain\n3 Jackal Pup\n3 Mogg Fanatic\n"
+    };
+    std::fs::write(&decks, cards).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dafny-cli"));
+    if match_mode {
+        command.arg("match");
+    }
+    command.args(["--lookahead", "0"]).args(options).arg(&decks);
+    if match_mode {
+        command.arg(&decks);
+    }
+    let output = command.env("MTG_MAX_STATES", environment).output().unwrap();
+    std::fs::remove_file(decks).unwrap();
+    output
+}
+
+fn stdout(output: Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn budgeted_reports_are_ranges_around_the_reference() {
+    for (match_mode, budget, parts) in [
+        (false, "2", ["Turn 4: ", "Exhausted: ", "Unknown: "]),
+        (
+            true,
+            "4",
+            ["A on the play: A ", "Average: A ", ", unknown "],
+        ),
+    ] {
+        let text = stdout(budgeted(
+            match_mode,
+            &["--max-states", budget, "--check-reference"],
+            "",
+        ));
+        let header = format!("State budget: {budget} per layer");
+        for part in parts.iter().chain(&[header.as_str(), " to "]) {
+            assert!(text.contains(part), "missing {part} in {text}");
+        }
+        let json = stdout(budgeted(
+            match_mode,
+            &["--max-states", budget, "--json"],
+            "",
+        ));
+        assert!(json.contains("\"unknown\":"), "{json}");
+        assert_eq!(stdout(budgeted(match_mode, &[], budget)), text);
+        // The option overrides the environment, and zero means unlimited.
+        let exact = stdout(budgeted(
+            match_mode,
+            &["--max-states", "0", "--json", "--check-reference"],
+            budget,
+        ));
+        assert!(!exact.contains("unknown"), "{exact}");
+        let report = stdout(budgeted(match_mode, &["--check-reference"], ""));
+        assert!(!report.contains("budget"), "{report}");
+    }
+}
+
+#[test]
+fn usage_names_the_budget_option() {
+    for match_mode in [false, true] {
+        let output = budgeted(match_mode, &["--help"], "");
+        let usage = String::from_utf8(output.stderr).unwrap();
+        assert!(usage.contains("--max-states"), "{usage}");
+    }
+}
+
+#[test]
+fn rejects_invalid_budgets() {
+    for (options, environment, message) in [
+        (&["--max-states", "many"][..], "", "--max-states"),
+        (
+            &["--max-states", "1", "--max-states", "2"][..],
+            "",
+            "more than once",
+        ),
+        (&["--max-states", ""][..], "", "requires a count"),
+        (&[][..], "-1", "MTG_MAX_STATES"),
+    ] {
+        let output = budgeted(false, options, environment);
+        assert_eq!(output.status.code(), Some(2));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(message), "{error}");
+    }
 }
