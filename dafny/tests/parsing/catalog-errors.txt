@@ -1,0 +1,97 @@
+> 1: invalid card catalog header
+
+> 1: invalid card catalog header
+name	type
+> 1: invalid card catalog header
+ HEADER
+> 2: expected 15 tab-separated fields
+HEADER
+A	Land
+> 2: expected 15 tab-separated fields
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0	
+> 2: unsupported card type
+HEADER
+A	Sorcery	0	0	0	0	0	0	0	0	0	0	0	0	0
+> 2: invalid mana cost
+HEADER
+A	Creature		0	0	0	0	0	0	0	0	0	0	0	0
+> 2: invalid mana cost
+HEADER
+A	Creature	R1	0	0	0	0	0	0	0	0	0	0	0	0
+> 2: invalid tap mana ability
+HEADER
+A	Creature	0		0	0	0	0	0	0	0	0	0	0	0
+> 2: invalid tap mana ability
+HEADER
+A	Creature	0	RR	0	0	0	0	0	0	0	0	0	0	0
+> 2: invalid tap mana ability
+HEADER
+A	Creature	0	0R	0	0	0	0	0	0	0	0	0	0	0
+> 2: invalid sacrifice mana production
+HEADER
+A	Creature	0	0	0		0	0	0	0	0	0	0	0	0
+> 2: invalid sacrifice mana production
+HEADER
+A	Creature	0	0	0	X	0	0	0	0	0	0	0	0	0
+> 2: invalid sacrifice mana production
+HEADER
+A	Creature	0	0	0	-1	0	0	0	0	0	0	0	0	0
+> 2: invalid card colors
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	r
+> 2: expected a nonnegative integer for card effect or statistic
+HEADER
+A	Creature	0	0	-1	0	0	0	0	0	0	0	0	0	0
+> 2: expected a nonnegative integer for card effect or statistic
+HEADER
+A	Creature	0	0	0	0	+1	0	0	0	0	0	0	0	0
+> 2: expected a nonnegative integer for card effect or statistic
+HEADER
+A	Creature	0	0	0	0	0	 1	0	0	0	0	0	0	0
+> 2: expected a nonnegative integer for card effect or statistic
+HEADER
+A	Creature	0	0	0	0	0	0	1_0	0	0	0	0	0	0
+> 2: expected a nonnegative integer for card effect or statistic
+HEADER
+A	Creature	0	0	0	0	0	0	0		0	0	0	0	0
+> 2: expected a nonnegative integer for card effect or statistic
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	true	0
+> 2: only one sacrifice ability is supported
+HEADER
+A	Creature	0	0	0	1	1	0	0	0	0	0	0	0	0
+> 2: only one sacrifice ability is supported
+HEADER
+A	Creature	0	0	0	R	1	0	0	0	0	0	0	0	0
+> 2: boolean fields must be 0 or 1
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	2	0	0	0	0
+> 2: boolean fields must be 0 or 1
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	2	0	0	0
+> 2: boolean fields must be 0 or 1
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	2	0
+> 2: missing printed card name
+HEADER
+	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+> 4: duplicate card name
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+B	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0
+> 3: duplicate card name
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+broken
+> 2: missing printed card name
+HEADER
+	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+broken
+> 3: expected 15 tab-separated fields
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0
+broken
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0

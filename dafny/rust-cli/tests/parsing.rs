@@ -1,0 +1,230 @@
+// The files in tests/parsing are shared with the Go reader's tests.
+#[path = "../src/card_catalog.rs"]
+mod card_catalog;
+
+use card_catalog::{
+    find_data_file, load_definitions, load_strategy, parse_catalog, parse_strategy, text,
+};
+use dafny_generated::CardCatalog::CardDefinition;
+use dafny_generated::Mana::{self, Color, ManaPool};
+use dafny_generated::TurnEngine::{Activation, CardType};
+use dafny_runtime::{DafnyInt, Rc, Sequence};
+
+fn parsing_file(name: &str) -> String {
+    let path = format!("{}/../tests/parsing/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// Each case is an expected diagnostic line followed by the file that must produce it.
+fn error_cases(name: &str) -> Vec<(String, String)> {
+    format!("\n{}", parsing_file(name))
+        .split("\n> ")
+        .skip(1)
+        .map(|block| {
+            let (expected, contents) = block.split_once('\n').unwrap();
+            (contents.to_owned(), expected.to_owned())
+        })
+        .collect()
+}
+
+fn pool_symbols(pool: &ManaPool) -> String {
+    [
+        pool.white(),
+        pool.blue(),
+        pool.black(),
+        pool.red(),
+        pool.green(),
+        pool.colorless(),
+    ]
+    .into_iter()
+    .zip("WUBRGC".chars())
+    .map(|(amount, symbol)| symbol.to_string().repeat(amount.clone().into()))
+    .collect()
+}
+
+fn color_symbols(colors: &Sequence<Rc<Color>>) -> String {
+    let symbols: String = colors
+        .iter()
+        .map(|color| pool_symbols(&Mana::_default::ManaOf(&color, &DafnyInt::from(1))))
+        .collect();
+    if symbols.is_empty() {
+        "0".to_owned()
+    } else {
+        symbols
+    }
+}
+
+/// Write one parsed record back in the catalog's columns.
+fn render(card: &CardDefinition) -> String {
+    let kind = match card.kind().as_ref() {
+        CardType::Land {} => "Land",
+        CardType::Instant {} => "Instant",
+        CardType::Artifact {} => "Artifact",
+        _ if *card.artifactCreature() => "Artifact Creature",
+        _ => "Creature",
+    };
+    let generic = card.cost().generic();
+    let mut cost = pool_symbols(card.cost().colored());
+    if *generic > DafnyInt::from(0) || cost.is_empty() {
+        cost = format!("{generic:?}{cost}");
+    }
+    let (mut mana, mut damage) = ("0".to_owned(), "0".to_owned());
+    match card.ability().as_ref() {
+        Activation::SacrificeForMana { amount } => mana = format!("{amount:?}"),
+        Activation::SacrificeForFixedMana { fixed } => mana = pool_symbols(fixed),
+        Activation::SacrificeForDamage { amount } => damage = format!("{amount:?}"),
+        _ => {}
+    }
+    let flag = |value: &bool| u8::from(*value).to_string();
+    [
+        text(card.name()),
+        kind.to_owned(),
+        cost,
+        color_symbols(card.tap()),
+        format!("{:?}", card.castDamage()),
+        mana,
+        damage,
+        format!("{:?}", card.attack()),
+        format!("{:?}", card.defense()),
+        format!("{:?}", card.cry()),
+        flag(card.companion()),
+        flag(card.reflect()),
+        format!("{:?}", card.pump()),
+        flag(card.destroy()),
+        color_symbols(card.colors()),
+    ]
+    .join("\t")
+        + "\n"
+}
+
+// Row order in the file never affects the parsed catalog.
+#[test]
+fn parses_catalog_in_canonical_order() {
+    let contents = parsing_file("catalog.tsv");
+    let (header, rows) = contents.split_once('\n').unwrap();
+    let reversed: Vec<_> = rows.split('\n').rev().collect();
+    for input in [
+        contents.clone(),
+        format!("{header}\n{}", reversed.join("\n")),
+    ] {
+        let definitions = parse_catalog(&input).unwrap();
+        let got: String = definitions.iter().map(|card| render(&card)).collect();
+        assert_eq!(got, parsing_file("catalog.out"));
+    }
+}
+
+#[test]
+fn reports_catalog_errors() {
+    let header = parsing_file("catalog.tsv");
+    let header = header.lines().next().unwrap();
+    for (contents, expected) in error_cases("catalog-errors.txt") {
+        let result = parse_catalog(&contents.replace("HEADER", header));
+        assert_eq!(result.err(), Some(expected), "{contents:?}");
+    }
+}
+
+#[test]
+fn parses_strategy() {
+    let s = parse_strategy(&parsing_file("strategy.toml")).unwrap();
+    let flags = [
+        ("prefer_creatures", s.preferCreatures()),
+        ("prefer_affordable_lands", s.preferAffordableLands()),
+        ("reserve_mana_creatures", s.reserveManaCreatures()),
+        ("conserve_sacrifice_mana", s.conserveSacrificeMana()),
+        ("attack", s.attack()),
+        ("block", s.block()),
+        ("pump_combat", s.pumpCombat()),
+        ("prefer_strongest_target", s.preferStrongestTarget()),
+        ("redirect_damage", s.redirectDamage()),
+        ("defensive_replies", s.defensiveReplies()),
+    ];
+    let mut got = format!("lookahead = {:?}\n", s.lookahead());
+    for (key, value) in flags {
+        got += &format!("{key} = {value}\n");
+    }
+    assert_eq!(got, parsing_file("strategy.out"));
+}
+
+#[test]
+fn reports_strategy_errors() {
+    for (contents, expected) in error_cases("strategy-errors.txt") {
+        assert_eq!(
+            parse_strategy(&contents).err(),
+            Some(expected),
+            "{contents:?}"
+        );
+    }
+}
+
+/// Write a data file under a name unique to this test run.
+fn data_file(name: &str, contents: &str) -> String {
+    let path = std::env::temp_dir().join(format!("mtg-{name}-{}", std::process::id()));
+    std::fs::write(&path, contents).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+fn assert_error<T>(result: Result<T, String>, fragment: &str) {
+    let error = result.err().unwrap();
+    assert!(error.contains(fragment), "{error:?} lacks {fragment:?}");
+}
+
+// The environment is shared by the whole process, so one test covers every loader.
+#[test]
+fn loads_files_named_by_the_environment_or_found_nearby() {
+    let header = parsing_file("catalog.tsv");
+    let header = header.lines().next().unwrap();
+    let row = "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    std::env::remove_var("MTG_CARD_CATALOG");
+    std::env::remove_var("MTG_STRATEGY");
+    assert!(load_definitions().is_ok());
+    assert!(load_strategy(None).is_ok());
+
+    let missing = data_file("missing", "");
+    std::fs::remove_file(&missing).unwrap();
+    for (name, contents, diagnostic) in [
+        (
+            "header",
+            "name".to_owned(),
+            ":1: invalid card catalog header",
+        ),
+        (
+            "case",
+            format!("{header}\nA{row}a{row}"),
+            "ambiguous printed card name \"a\"",
+        ),
+        (
+            "blank",
+            format!("{header}\n {row}"),
+            "ambiguous printed card name \" \"",
+        ),
+    ] {
+        let path = data_file(name, &contents);
+        std::env::set_var("MTG_CARD_CATALOG", &path);
+        assert_error(load_definitions(), diagnostic);
+        std::fs::remove_file(path).unwrap();
+    }
+    std::env::set_var("MTG_CARD_CATALOG", &missing);
+    assert_error(load_definitions(), "read card catalog");
+
+    let strategy = data_file("strategy", "attack");
+    assert_error(
+        load_strategy(Some(&strategy)),
+        &format!("{strategy}:1: expected key = value"),
+    );
+    std::env::set_var("MTG_STRATEGY", &missing);
+    assert_error(load_strategy(None), "read strategy");
+    std::fs::remove_file(strategy).unwrap();
+
+    let error = find_data_file("no-such-data-file").err().unwrap();
+    assert_eq!(error, "data file no-such-data-file not found");
+
+    // Without a working directory there is nowhere to search from.
+    let removed = std::env::temp_dir().join(format!("mtg-removed-{}", std::process::id()));
+    std::fs::create_dir(&removed).unwrap();
+    std::env::set_current_dir(&removed).unwrap();
+    std::fs::remove_dir(&removed).unwrap();
+    std::env::remove_var("MTG_CARD_CATALOG");
+    std::env::remove_var("MTG_STRATEGY");
+    assert_error(load_definitions(), "No such file");
+    assert_error(load_strategy(None), "No such file");
+}

@@ -57,16 +57,24 @@ Universal rules such as priority, mana payment, turn sequencing and combat
 resolution also belong to the verified engine. A card definition supplies
 the parameters for those rules.
 
-A native loader reads the external file. The Dafny parser checks unique printed names, well-formed costs and statistics, and supported effect constructors. It does not infer restrictions on printed cards from their types.
-`ParseCatalog` returns definitions satisfying `ValidDefinitions` or an error
-with a line number. Both CLIs select the definitions used by either deck and
+The native readers own the file syntax:
+[parse.go](golang-cli/parse.go) and
+[card_catalog.rs](rust-cli/src/card_catalog.rs). Their contract with Dafny is
+that each record's fields mean what the file format says, including
+well-formed costs and statistics and supported effect constructors. Dafny
+does not prove this. Neither infers restrictions on printed cards from their
+types. Both report an error with a line number, and the shared cases in
+[tests/parsing](tests/parsing) require them to agree.
+`LoadCatalog` checks the records and returns them in canonical order,
+satisfying `ValidDefinitions`, or names the first record with a missing or
+repeated name. It also puts color lists in a fixed order. Both CLIs select the definitions used by either deck and
 call `BuildCatalog`, which compiles each one to an `EngineCard` holding only what
 the rules read. A card's position is its index, and the strategy is passed
 alongside the cards.
 
-Keep effect interpretation and validation together in Dafny and use
-exhaustive matches over the effect datatype. Adding an effect then requires
-implementing its validation and verified transition. Version the data
+Keep effect interpretation in Dafny and use exhaustive matches over the
+effect datatype. Adding an effect then requires reading it in both native
+parsers and implementing its verified transition. Version the data
 schema, retain the source revision of the imported Oracle card definitions,
 and validate the entire catalog in CI. Changes to the schema or rules must
 migrate and revalidate affected definitions and exercise their regression

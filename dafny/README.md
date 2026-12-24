@@ -107,8 +107,8 @@ The CLI reads a text decklist of printed card names and counts. The
 performance suites. The solver analyzes seven-card opening hands (clamped
 to deck size) and all remaining draw orders against 20 opposing life.
 
-The shared [card catalog](cards.tsv) is a tab-separated data file. The Dafny
-parser validates its syntax and unique names. Card definitions use independent
+The shared [card catalog](cards.tsv) is a tab-separated data file. Each CLI's
+reader checks its syntax, and the Dafny solver checks that names are unique. Card definitions use independent
 effect fields; game rules determine when each effect applies. Add rows for
 cards using the existing mechanics. Set `MTG_CARD_CATALOG` to use a different
 catalog. Data changes require no translation or rebuild.

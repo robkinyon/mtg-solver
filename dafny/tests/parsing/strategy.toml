@@ -1,0 +1,6 @@
+# Unset keys keep their defaults.
+
+  lookahead	=  010  # ten, not eight
+attack=false
+	redirect_damage = false
+block = true

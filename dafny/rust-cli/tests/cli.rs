@@ -1,5 +1,6 @@
 use std::process::{Command, Output};
 
+#[allow(dead_code)]
 #[path = "../src/card_catalog.rs"]
 mod card_catalog;
 

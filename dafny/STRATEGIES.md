@@ -7,7 +7,7 @@ catalog. This keeps strategy identity outside the weighted state key, since
 all merged states in one run use the same policy. The player on either side of
 a matchup currently uses the selected strategy.
 
-Copy the default file and change the parameters. The Dafny parser accepts
+Copy the default file and change the parameters. The parser accepts
 flat TOML boolean and nonnegative integer assignments, blank lines and `#`
 comments. Unspecified keys use the original aggressive defaults. Duplicate
 keys, unknown keys, unsupported TOML constructs and invalid values fail with
