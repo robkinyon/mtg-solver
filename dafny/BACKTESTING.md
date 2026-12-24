@@ -35,8 +35,8 @@ sets, banned cards, restricted cards, source change events, and notes about
 missing or provisional dates. Empty lists (`[]`) denote no recorded entries;
 `null` denotes unavailable data. If replay disagrees with the published
 current restrictions, candidate lists are retained as `provisional_banned`
-and `provisional_restricted` while authoritative fields remain `null`. The
-downloaded directory is ignored by Git.
+and `provisional_restricted` while authoritative fields remain `null`. These
+downloads are ignored by Git.
 No data is fetched by the solver or CI.
 
 Store printing identity, canonical card identity, printed name, rules text,
@@ -127,15 +127,53 @@ future work.
 
 ## Tournament data
 
-Use the [official event archive](https://magic.gg/events/event-archive) and
-[decklist hub](https://magic.gg/decklists) for Pro Tours, past PTQs from
-[MTGTop8](https://www.mtgtop8.com/event?e=219&f=EX), and historical reports
-from [The Magic Dojo](https://classicdojo.org/tourdexptqro98.html). Import
-available data using permitted downloads or manually collected exports.
-Record each source, retrieval date and checksum. Keep event ID, date,
-format, platform, round, player ID, archetype, main deck, sideboard, results,
-and game scores where available. Distinguish full fields from published
-Top 8 or winning deck samples. Preserve ties and missing results as such.
+`./dafny/history/tournaments.py` adds constructed Pro Tour and PTQ results to
+`historical-data/tournaments/`, which is committed and only ever added to:
+events already there are skipped. Each event is one JSON record holding only
+what backtesting reads, with no player names:
+
+| Field | Meaning |
+| --- | --- |
+| `date`, `format`, `type` | `type` is `pro-tour` or `qualifier`; `format` is null where unstated |
+| `decks` | `main` and `side` as `{card: copies}`, with `place` and `record` `[wins, losses, draws]` where published |
+| `matches` | `[deck, deck, games]`: indexes into `decks`, game score from the first deck's side; omitted when unpublished |
+
+Each run that adds events also adds a `provenance/` file with the source,
+retrieval date and checksum (the cache's commit, or a SHA-256 of the exports).
+A record's path names its source file or event.
+
+- `decklistcache/`: from
+  [Jiliac/MTGODecklistCache](https://github.com/Jiliac/MTGODecklistCache), a
+  community cache of MTGO and melee.gg events, under its upstream paths. MTGO
+  PTQs mostly have no Swiss round results; melee.gg Pro Tours omit draft rounds.
+  Where the cache holds one event from several sources (same name and date),
+  only the newest source's copy is kept. A later upstream correction to an event
+  already held is not picked up.
+- `mtgtop8/`: Pro Tour decklists and finishes from
+  [MTGTop8](https://www.mtgtop8.com/) as `EVENT-FORMAT.json` (its `event?e=&f=`
+  parameters), fetched at the five seconds its `robots.txt` asks. It publishes
+  no pairings. PTQ events are not collected from it unless requested with
+  `--query PTQ`.
+
+```sh
+./dafny/history/tournaments.py
+./dafny/history/tournaments.py --source decklistcache
+# Only the Pro Tours that predate the cache's melee.gg coverage
+./dafny/history/tournaments.py --source mtgtop8 --before 2023-02-01
+python3 -m unittest discover -s dafny/history
+```
+
+The official coverage on magic.wizards.com and magic.gg and the melee.gg site
+are not scraped: the Wizards terms forbid automated collection and melee.gg
+refuses automated requests. Neither source used here grants a redistribution
+license; review that before publishing the data.
+
+To fill gaps, consult the [official event archive](https://magic.gg/events/event-archive),
+[decklist hub](https://magic.gg/decklists) and historical reports from
+[The Magic Dojo](https://classicdojo.org/tourdexptqro98.html), using permitted
+downloads or manually collected exports.
+Record each source, retrieval date and checksum. Distinguish full fields from
+published Top 8 or winning deck samples. Preserve ties and missing results as such.
 Exclude draft rounds from constructed performance.
 
 ## Reproducible experiments
