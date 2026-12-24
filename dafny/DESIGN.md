@@ -28,6 +28,12 @@ analysis and strategy interfaces. Individual games will supply their own
 rules, turn structures, card mechanics and strategies. Dafny will verify
 both the generic engine's invariants and the game-specific rules.
 
+A further goal is refining a strategy for deck A against deck B specifically.
+A deck often wants one strategy against one opponent and another against the
+next, especially after sideboarding. Genetic algorithms could refine a
+strategy and propose improvements for a particular matchup, and could search
+for deck compositions that do well against a given metagame.
+
 ### Historically versioned game rules
 
 Future historical simulation must select a ruleset independently of the card
