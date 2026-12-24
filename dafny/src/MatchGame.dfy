@@ -43,6 +43,11 @@ module MatchGame refines Game {
     Factorial(DeckSize(s.position.library)) * Factorial(DeckSize(s.defender.library))
   }
 
+  function CountCompletions(r: Rules, s: State): (completions: nat)
+  {
+    r.factorials[DeckSize(s.position.library)] * r.factorials[DeckSize(s.defender.library)]
+  }
+
   // Outcome 0 is a win for A and outcome 1 a win for B.
   function Outcomes(r: Rules): nat { 2 }
 

@@ -314,8 +314,8 @@ func TestGoldfishProgressGoesToStderr(t *testing.T) {
 func TestGoldfishProgressCountsEveryDeal(t *testing.T) {
 	cards := testCatalog(t)
 	progress := &countedProgress{}
-	result := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(
-		testCounts(t, cards, 2, 2), dafny.One, dafny.IntOfInt(3), cards, defaultStrategy(), dafny.Zero, progress,
+	result, _ := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(
+		testCounts(t, cards, 2, 2), dafny.One, dafny.IntOfInt(3), cards, defaultStrategy(), dafny.Zero, dafny.Zero, progress,
 	)
 	if progress.total.Int() != 24 || progress.done.Cmp(result.Dtor_processed()) != 0 {
 		t.Errorf("progress = %s/%s, want %s/24", progress.done, progress.total, result.Dtor_processed())

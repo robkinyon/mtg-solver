@@ -60,3 +60,36 @@ func TestWeightMapMergesEqualKeysAndConsumesOnce(t *testing.T) {
 		t.Fatal("consumed keys must be insertable again")
 	}
 }
+
+func TestTakeLightestKeepsMergingAndBreaksTiesByInsertion(t *testing.T) {
+	m := New_WeightMap_()
+	for _, key := range []string{"a", "b", "c", "d"} {
+		m.AddWeight(packedKey(key), dafny.Two)
+	}
+	m.AddWeight(packedKey("a"), dafny.One)
+	take := func(want string, weight int) {
+		t.Helper()
+		key, got := m.TakeLightest()
+		if key != packedKey(want) || got.Int() != weight {
+			t.Fatalf("took %v weighing %v, want %s weighing %d", key, got, want, weight)
+		}
+	}
+	take("d", 2)
+	// The index survives shedding: kept keys merge and shed keys start again.
+	m.AddWeight(packedKey("b"), dafny.IntOfInt(5))
+	m.AddWeight(packedKey("d"), dafny.One)
+	take("d", 1)
+	take("c", 2)
+	take("a", 3)
+	take("b", 7)
+	if !m.Empty() {
+		t.Fatal("expected an empty map")
+	}
+	// TakeWeight drops the index, which the sort must then leave absent.
+	for _, key := range []string{"a", "b", "c"} {
+		m.AddWeight(packedKey(key), dafny.One)
+	}
+	m.TakeWeight()
+	take("b", 1)
+	take("a", 1)
+}

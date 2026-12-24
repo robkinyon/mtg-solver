@@ -41,6 +41,11 @@ abstract module Game {
     (step: Step) => match step case Pending(t) => Completions(r, t) case Done(_, completions) => completions
   }
 
+  // Completions as compiled code, to count the states a budget sets aside.
+  function CountCompletions(r: Rules, s: State): (completions: nat)
+    requires Valid(r, s)
+    ensures completions == Completions(r, s)
+
   // The transition neither loses nor invents a completion.
   lemma Conserves(r: Rules, s: State)
     requires Valid(r, s)
@@ -48,7 +53,9 @@ abstract module Game {
 }
 
 // Exact outcome counting for any Game: a reference recurrence, and a layered
-// solver that merges equal states and is proved equal to it.
+// solver that merges equal states. A state budget may set states aside; their
+// completions are then reported as unknown, so the counts become bounds on the
+// reference. With no budget the solver is proved equal to it.
 abstract module WeightedGame {
   import G : Game
   import opened Weighted
@@ -138,6 +145,101 @@ abstract module WeightedGame {
     G.Conserves(r, s);
   }
 
+  // A valuation that counts a chosen set of outcomes.
+  ghost predicate Indicator(f: nat -> nat) { forall i: nat :: f(i) <= 1 }
+
+  // No state is worth more than its completions.
+  lemma AtMostCompletions(r: G.Rules, s: G.State, f: nat -> nat)
+    requires G.Valid(r, s) && Indicator(f)
+    ensures Value(r, s, f) <= G.Completions(r, s)
+    decreases G.Rank(r, s)
+  {
+    var steps: seq<(nat, G.Step)> := G.Expand(r, s);
+    forall p <- steps
+      ensures Worth(r, f)(p.1) <= G.StepCompletions(r)(p.1)
+    {
+      assert G.Follows(r, s, p.1);
+      match p.1
+      case Pending(t) =>
+        AtMostCompletions(r, t, f);
+      case Done(outcome, completions) =>
+        assert f(outcome) <= 1;
+        ScaleAtMost(completions, f(outcome), 1);
+    }
+    SumAtMost(steps, Worth(r, f), G.StepCompletions(r));
+    StepsAreSum(r, s, steps, f);
+    G.Conserves(r, s);
+  }
+
+  // The states a budget set aside, and the completions they held.
+  ghost predicate SetAside(r: G.Rules, lost: seq<(nat, G.State)>, unknown: nat)
+  {
+    (forall p <- lost :: G.Valid(r, p.1)) && unknown == Sum(lost, Mass(r))
+  }
+
+  lemma SetAsideBoth(r: G.Rules, first: seq<(nat, G.State)>, unknown: nat,
+      second: seq<(nat, G.State)>, more: nat)
+    requires SetAside(r, first, unknown) && SetAside(r, second, more)
+    ensures SetAside(r, first + second, unknown + more)
+    ensures forall m: G.State -> nat :: Sum(first + second, m) == Sum(first, m) + Sum(second, m)
+  {
+    SumConcat(first, second, Mass(r));
+    forall m: G.State -> nat
+      ensures Sum(first + second, m) == Sum(first, m) + Sum(second, m)
+    {
+      SumConcat(first, second, m);
+    }
+  }
+
+  // What was set aside can add at most its completions to a count.
+  lemma SetAsideAtMost(r: G.Rules, lost: seq<(nat, G.State)>, unknown: nat, f: nat -> nat)
+    requires SetAside(r, lost, unknown) && Indicator(f)
+    ensures Sum(lost, Measure(r, f)) <= unknown
+  {
+    forall p <- lost
+      ensures Measure(r, f)(p.1) <= Mass(r)(p.1)
+    {
+      AtMostCompletions(r, p.1, f);
+    }
+    SumAtMost(lost, Measure(r, f), Mass(r));
+  }
+
+  // Above the budget, set aside the lightest states until a quarter of it is
+  // free. A zero budget keeps everything.
+  method Trim(r: G.Rules, table: NativeMap.WeightMap<G.State>, budget: nat, ghost bound: nat)
+      returns (unknown: nat, ghost lost: seq<(nat, G.State)>)
+    requires Below(r, table.entries, bound)
+    modifies table
+    ensures Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+    ensures budget == 0 ==> lost == [] && unknown == 0
+    ensures forall m: G.State -> nat ::
+      MapSum(table.entries, m) + Sum(lost, m) == old(MapSum(table.entries, m))
+  {
+    unknown, lost := 0, [];
+    if budget == 0 || table.Size() <= budget {
+      return;
+    }
+    var keep := budget - budget / 4;
+    while table.Size() > keep
+      invariant Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+      invariant forall m: G.State -> nat ::
+        MapSum(table.entries, m) + Sum(lost, m) == old(MapSum(table.entries, m))
+      decreases |table.entries|
+    {
+      ghost var before := table.entries;
+      var state, weight := table.TakeLightest();
+      SetAsideBoth(r, lost, unknown, [(weight, state)], weight * Mass(r)(state));
+      forall m: G.State -> nat
+        ensures MapSum(table.entries, m) + Sum(lost + [(weight, state)], m) == old(MapSum(table.entries, m))
+      {
+        Remove(before, state, m);
+        assert Sum([(weight, state)], m) == weight * m(state);
+      }
+      unknown := unknown + weight * G.CountCompletions(r, state);
+      lost := lost + [(weight, state)];
+    }
+  }
+
   // The keys a layer may hold: valid states of rank below the bound.
   ghost predicate Below(r: G.Rules, entries: map<G.State, nat>, bound: nat)
   {
@@ -145,41 +247,66 @@ abstract module WeightedGame {
   }
 
   // Add scale times each item's weight to the state that make gives it.
-  method Seed<X(!new)>(ghost r: G.Rules, table: NativeMap.WeightMap<G.State>, scale: nat,
-      items: seq<(nat, X)>, make: X --> G.State, ghost bound: nat)
+  method Seed<X(!new)>(r: G.Rules, table: NativeMap.WeightMap<G.State>, scale: nat,
+      items: seq<(nat, X)>, make: X --> G.State, budget: nat, ghost bound: nat)
+      returns (unknown: nat, ghost lost: seq<(nat, G.State)>)
     requires forall p <- items :: make.requires(p.1) && G.Valid(r, make(p.1)) && G.Rank(r, make(p.1)) < bound
     requires Below(r, table.entries, bound)
     modifies table
-    ensures Below(r, table.entries, bound)
-    ensures forall m: G.State -> nat :: (MapSum(table.entries, m) ==
+    ensures Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+    ensures budget == 0 ==> lost == [] && unknown == 0
+    ensures forall m: G.State -> nat :: (MapSum(table.entries, m) + Sum(lost, m) ==
       old(MapSum(table.entries, m)) + scale * Sum(items, Composed(make, m)))
   {
+    unknown, lost := 0, [];
     for i := 0 to |items|
-      invariant Below(r, table.entries, bound)
-      invariant forall m: G.State -> nat :: (MapSum(table.entries, m) ==
+      invariant Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+      invariant budget == 0 ==> lost == [] && unknown == 0
+      invariant forall m: G.State -> nat :: (MapSum(table.entries, m) + Sum(lost, m) ==
         old(MapSum(table.entries, m)) + scale * Sum(items[..i], Composed(make, m)))
     {
       var (weight, item) := items[i];
       assert items[i] in items;
       var key := make(item);
-      var amount := scale * weight;
-      ghost var before := table.entries;
-      if amount > 0 {
-        table.AddWeight(key, amount);
-      }
+      var dropped, gone := AddState(r, table, scale * weight, key, budget, bound);
       forall m: G.State -> nat
-        ensures MapSum(table.entries, m) == old(MapSum(table.entries, m)) + scale * Sum(items[..i+1], Composed(make, m))
+        ensures MapSum(table.entries, m) + Sum(lost + gone, m) ==
+          old(MapSum(table.entries, m)) + scale * Sum(items[..i+1], Composed(make, m))
       {
         SumPrefixStep(items, i, Composed(make, m));
         assert Composed(make, m)(item) == m(key);
-        if amount > 0 {
-          Add(before, key, amount, m);
-        }
-        var sum := Sum(items[..i], Composed(make, m));
-        assert scale * (sum + weight * m(key)) == scale * sum + amount * m(key);
+        SumConcat(lost, gone, m);
+        ScaleStep(scale, Sum(items[..i], Composed(make, m)), weight, m(key));
       }
+      SetAsideBoth(r, lost, unknown, gone, dropped);
+      unknown, lost := unknown + dropped, lost + gone;
     }
     assert items[..|items|] == items;
+  }
+
+  // Store one weighted state, keeping the table within the budget.
+  method AddState(r: G.Rules, table: NativeMap.WeightMap<G.State>, amount: nat, key: G.State,
+      budget: nat, ghost bound: nat) returns (unknown: nat, ghost lost: seq<(nat, G.State)>)
+    requires G.Valid(r, key) && G.Rank(r, key) < bound
+    requires Below(r, table.entries, bound)
+    modifies table
+    ensures Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+    ensures budget == 0 ==> lost == [] && unknown == 0
+    ensures forall m: G.State -> nat ::
+      MapSum(table.entries, m) + Sum(lost, m) == old(MapSum(table.entries, m)) + amount * m(key)
+  {
+    ghost var before := table.entries;
+    if amount > 0 {
+      table.AddWeight(key, amount);
+    }
+    forall m: G.State -> nat
+      ensures MapSum(table.entries, m) == old(MapSum(table.entries, m)) + amount * m(key)
+    {
+      if amount > 0 {
+        Add(before, key, amount, m);
+      }
+    }
+    unknown, lost := Trim(r, table, budget, bound);
   }
 
   ghost function Composed<X(!new)>(make: X --> G.State, m: G.State -> nat): X -> nat
@@ -187,34 +314,137 @@ abstract module WeightedGame {
     x => if make.requires(x) then m(make(x)) else 0
   }
 
-  // Seed every pair from two independent weighted lists, without building the pairs.
-  method SeedProduct<X(!new), Y(!new)>(ghost r: G.Rules, table: NativeMap.WeightMap<G.State>,
-      first: seq<(nat, X)>, second: seq<(nat, Y)>, make: (X, Y) -> G.State, ghost bound: nat)
+  // Seed pairs from two independent weighted lists, without building the pairs.
+  // Every pair has `each` completions. Past the budget, only a leading part of
+  // each row is stored and the rest is set aside, so lists ordered heaviest
+  // first keep the most.
+  method SeedProduct<X(!new), Y(!new)>(r: G.Rules, table: NativeMap.WeightMap<G.State>,
+      first: seq<(nat, X)>, second: seq<(nat, Y)>, make: (X, Y) -> G.State, each: nat,
+      budget: nat, ghost bound: nat)
+      returns (unknown: nat, ghost lost: seq<(nat, G.State)>)
     requires forall x <- first, y <- second ::
-      G.Valid(r, make(x.1, y.1)) && G.Rank(r, make(x.1, y.1)) < bound
-    requires Below(r, table.entries, bound)
+      G.Valid(r, make(x.1, y.1)) && G.Rank(r, make(x.1, y.1)) < bound && G.Completions(r, make(x.1, y.1)) == each
+    requires table.entries == map[]
     modifies table
-    ensures Below(r, table.entries, bound)
-    ensures forall m: G.State -> nat :: (MapSum(table.entries, m) ==
-      old(MapSum(table.entries, m)) + Sum(first, Pairs(second, make, m)))
+    ensures Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+    ensures budget == 0 ==> lost == [] && unknown == 0
+    ensures forall m: G.State -> nat :: (MapSum(table.entries, m) + Sum(lost, m) ==
+      Sum(first, Pairs(second, make, m)))
   {
+    var lengths := RowLengths(first, second, budget);
+    var after := SuffixWeights(second);
+    unknown, lost := 0, [];
+    forall m: G.State -> nat
+      ensures MapSum(table.entries, m) == 0
+    {
+      Empty(m);
+    }
     for i := 0 to |first|
-      invariant Below(r, table.entries, bound)
-      invariant forall m: G.State -> nat :: (MapSum(table.entries, m) ==
-        old(MapSum(table.entries, m)) + Sum(first[..i], Pairs(second, make, m)))
+      invariant Below(r, table.entries, bound) && SetAside(r, lost, unknown)
+      invariant budget == 0 ==> lost == [] && unknown == 0
+      invariant forall m: G.State -> nat :: (MapSum(table.entries, m) + Sum(lost, m) ==
+        Sum(first[..i], Pairs(second, make, m)))
     {
       var (weight, x) := first[i];
       assert first[i] in first;
-      ghost var before := table.entries;
-      Seed(r, table, weight, second, y => make(x, y), bound);
+      var length := lengths[i];
+      assert length in lengths;
+      // Only the stored prefix may be copied: a row's remainder is nearly the whole list.
+      var kept := second[..length];
+      ghost var rest := second[length..];
+      var partner := y => make(x, y);
+      var dropped, gone := Seed(r, table, weight, kept, partner, 0, bound);
+      ghost var row := Scaled(weight, rest, partner);
+      var skipped := weight * after[length] * each;
+      RowSetAside(r, weight, rest, partner, each);
+      SetAsideBoth(r, lost, unknown, row, skipped);
       forall m: G.State -> nat
-        ensures MapSum(table.entries, m) == old(MapSum(table.entries, m)) + Sum(first[..i+1], Pairs(second, make, m))
+        ensures MapSum(table.entries, m) + Sum(lost + row, m) == Sum(first[..i+1], Pairs(second, make, m))
       {
         SumPrefixStep(first, i, Pairs(second, make, m));
-        SumSame(second, Composed(y => make(x, y), m), y => m(make(x, y)));
+        assert second == kept + rest;
+        SumConcat(kept, rest, Composed(partner, m));
+        SumSame(second, Composed(partner, m), Partner(make, m, x));
+        ScaledSum(weight, rest, partner, m);
+        ScaleSum(weight, Sum(kept, Composed(partner, m)), Sum(rest, Composed(partner, m)));
       }
+      unknown, lost := unknown + skipped, lost + row;
     }
     assert first[..|first|] == first;
+  }
+
+  // The items scaled and made into states.
+  ghost function Scaled<X(!new)>(scale: nat, items: seq<(nat, X)>, make: X --> G.State): seq<(nat, G.State)>
+    requires forall p <- items :: make.requires(p.1)
+  {
+    if |items| == 0 then [] else
+      var last := items[|items|-1];
+      assert last in items;
+      Scaled(scale, items[..|items|-1], make) + [(scale * last.0, make(last.1))]
+  }
+
+  lemma ScaledSum<X(!new)>(scale: nat, items: seq<(nat, X)>, make: X --> G.State, m: G.State -> nat)
+    requires forall p <- items :: make.requires(p.1)
+    ensures Sum(Scaled(scale, items, make), m) == scale * Sum(items, Composed(make, m))
+  {
+    if |items| > 0 {
+      var rest, last := items[..|items|-1], items[|items|-1];
+      assert last in items;
+      ScaledSum(scale, rest, make, m);
+      var tail: seq<(nat, G.State)> := [(scale * last.0, make(last.1))];
+      SumConcat(Scaled(scale, rest, make), tail, m);
+      assert tail[..0] == [];
+      assert Sum(tail, m) == (scale * last.0) * m(make(last.1));
+      assert Composed(make, m)(last.1) == m(make(last.1));
+      SumPrefixStep(items, |items| - 1, Composed(make, m));
+      assert items[..|items|] == items;
+      ScaleStep(scale, Sum(rest, Composed(make, m)), last.0, m(make(last.1)));
+    }
+  }
+
+  // Setting a whole row aside holds its total weight times the completions of each.
+  lemma RowSetAside<X(!new)>(r: G.Rules, scale: nat, items: seq<(nat, X)>, make: X --> G.State, each: nat)
+    requires forall p <- items ::
+      make.requires(p.1) && G.Valid(r, make(p.1)) && G.Completions(r, make(p.1)) == each
+    ensures SetAside(r, Scaled(scale, items, make), scale * Sum(items, _ => 1) * each)
+  {
+    ScaledValid(r, scale, items, make);
+    ScaledSum(scale, items, make, Mass(r));
+    forall p <- items
+      ensures Composed(make, Mass(r))(p.1) == each
+    {}
+    SumConstant(items, Composed(make, Mass(r)), each);
+    Regroup(scale, Sum(items, _ => 1), each);
+  }
+
+  lemma ScaledValid<X(!new)>(r: G.Rules, scale: nat, items: seq<(nat, X)>, make: X --> G.State)
+    requires forall p <- items :: make.requires(p.1) && G.Valid(r, make(p.1))
+    ensures forall q <- Scaled(scale, items, make) :: G.Valid(r, q.1)
+  {
+    if |items| > 0 {
+      assert items[|items|-1] in items;
+      ScaledValid(r, scale, items[..|items|-1], make);
+    }
+  }
+
+  // The total weight from each position to the end.
+  method SuffixWeights<Y(!new)>(items: seq<(nat, Y)>) returns (after: seq<nat>)
+    ensures |after| == |items| + 1
+    ensures forall i | 0 <= i <= |items| :: after[i] == Sum(items[i..], _ => 1)
+  {
+    var sums := new nat[|items| + 1](_ => 0);
+    var i := |items|;
+    while i > 0
+      invariant 0 <= i <= |items|
+      invariant forall j | i <= j <= |items| :: sums[j] == Sum(items[j..], _ => 1)
+    {
+      i := i - 1;
+      assert items[i..] == [items[i]] + items[i+1..];
+      SumConcat([items[i]], items[i+1..], _ => 1);
+      assert Sum([items[i]], _ => 1) == items[i].0;
+      sums[i] := items[i].0 + sums[i+1];
+    }
+    after := sums[..];
   }
 
   ghost function Pairs<X(!new), Y(!new)>(second: seq<(nat, Y)>, make: (X, Y) -> G.State, m: G.State -> nat): X -> nat
@@ -225,6 +455,71 @@ abstract module WeightedGame {
   ghost function Partner<X(!new), Y(!new)>(make: (X, Y) -> G.State, m: G.State -> nat, x: X): Y -> nat
   {
     y => m(make(x, y))
+  }
+
+  // How much of each row of pairs to store: everything within the budget, else
+  // the pairs at or above the lowest weight that fits, then some of the next.
+  // Only the usefulness of a budgeted result depends on this choice.
+  method RowLengths<X, Y>(first: seq<(nat, X)>, second: seq<(nat, Y)>, budget: nat) returns (lengths: seq<nat>)
+    ensures |lengths| == |first| && forall n <- lengths :: n <= |second|
+    ensures budget == 0 ==> forall n <- lengths :: n == |second|
+  {
+    if budget == 0 || |first| * |second| <= budget {
+      return seq(|first|, _ => |second|);
+    }
+    // Lists are nonempty here, and no pair outweighs the two leading items.
+    var low, high := 0, if |first| > 0 && |second| > 0 then first[0].0 * second[0].0 + 1 else 1;
+    // Stop near the threshold: every further step scans all rows, and the
+    // weights have hundreds of bits.
+    while high - low > 1 + low / 64
+      invariant low < high
+      decreases high - low
+    {
+      var middle := low + (high - low) / 2;
+      var _, total := RowsAtLeast(first, second, middle);
+      if total <= budget {
+        high := middle;
+      } else {
+        low := middle;
+      }
+    }
+    var heavy, kept := RowsAtLeast(first, second, high);
+    var next, _ := RowsAtLeast(first, second, low);
+    var spare: nat := if kept < budget then budget - kept else 0;
+    var rows := new nat[|first|](_ => 0);
+    for i := 0 to |first|
+      invariant forall j | 0 <= j < i :: rows[j] <= |second|
+    {
+      var extra := if heavy[i] < next[i] then next[i] - heavy[i] else 0;
+      var taken: nat := if extra < spare then extra else spare;
+      spare := spare - taken;
+      var length := heavy[i] + taken;
+      rows[i] := if length <= |second| then length else |second|;
+    }
+    lengths := rows[..];
+  }
+
+  // The length of each row's leading run of pairs at or above a weight, and
+  // their total. Rows only shorten when both lists are ordered heaviest first.
+  method RowsAtLeast<X, Y>(first: seq<(nat, X)>, second: seq<(nat, Y)>, weight: nat)
+      returns (lengths: seq<nat>, total: nat)
+    ensures |lengths| == |first| && forall n <- lengths :: n <= |second|
+  {
+    var runs := new nat[|first|](_ => 0);
+    total := 0;
+    var length := |second|;
+    for i := 0 to |first|
+      invariant 0 <= length <= |second|
+      invariant forall j | 0 <= j < i :: runs[j] <= |second|
+    {
+      while length > 0 && first[i].0 * second[length-1].0 < weight
+        invariant 0 <= length <= |second|
+      {
+        length := length - 1;
+      }
+      runs[i], total := length, total + length;
+    }
+    lengths := runs[..];
   }
 
   // The reference value of seeded states, computed one state at a time.
@@ -265,14 +560,21 @@ abstract module WeightedGame {
   }
 
   // Drain layer after layer, merging equal states, until every completion has an
-  // outcome. The result equals the reference for every valuation of outcomes.
+  // outcome or was set aside to keep a layer within the budget. Outcomes and the
+  // unknown remainder partition all completions, and each indicator valuation of
+  // the reference lies between its tally and that plus the remainder. A zero
+  // budget sets nothing aside, so the result then equals the reference for every
+  // valuation of outcomes.
   method Solve(r: G.Rules, start: NativeMap.WeightMap<G.State>, ghost bound: nat,
-      progress: AnalysisProgress?, seating: Seating) returns (tally: seq<nat>)
+      budget: nat, progress: AnalysisProgress?, seating: Seating) returns (tally: seq<nat>, unknown: nat)
     requires Below(r, start.entries, bound)
     modifies start
     ensures |tally| == G.Outcomes(r)
-    ensures forall f: nat -> nat :: Tally(tally, f) == old(MapSum(start.entries, Measure(r, f)))
-    ensures Decks.SumCounts(tally, 0) == old(MapSum(start.entries, Mass(r)))
+    ensures forall f: nat -> nat | Indicator(f) ::
+      Tally(tally, f) <= old(MapSum(start.entries, Measure(r, f))) <= Tally(tally, f) + unknown
+    ensures Decks.SumCounts(tally, 0) + unknown == old(MapSum(start.entries, Mass(r)))
+    ensures budget == 0 ==> (unknown == 0 &&
+      forall f: nat -> nat :: Tally(tally, f) == old(MapSum(start.entries, Measure(r, f))))
   {
     ghost var initial := start.entries;
     var counts := new nat[G.Outcomes(r)](_ => 0);
@@ -284,34 +586,47 @@ abstract module WeightedGame {
     var layer := start;
     ghost var depth := bound;
     var turn := 1;
+    unknown := 0;
+    ghost var lost: seq<(nat, G.State)> := [];
     while !layer.Empty()
       invariant layer == start || fresh(layer)
-      invariant Below(r, layer.entries, depth)
+      invariant Below(r, layer.entries, depth) && SetAside(r, lost, unknown)
+      invariant budget == 0 ==> lost == [] && unknown == 0
       invariant forall f: nat -> nat ::
-        MapSum(layer.entries, Measure(r, f)) + Tally(counts[..], f) == MapSum(initial, Measure(r, f))
+        MapSum(layer.entries, Measure(r, f)) + Tally(counts[..], f) + Sum(lost, Measure(r, f)) ==
+        MapSum(initial, Measure(r, f))
       decreases depth
     {
       ghost var state := Pick(layer.entries);
       assert G.Rank(r, state) < depth;
-      var next := Advance(r, layer, counts, depth - 1, progress, seating, turn);
-      layer, depth, turn := next, depth - 1, turn + 1;
+      var next, dropped, gone := Advance(r, layer, counts, depth - 1, budget, progress, seating, turn);
+      SetAsideBoth(r, lost, unknown, gone, dropped);
+      layer, depth, turn, unknown, lost := next, depth - 1, turn + 1, unknown + dropped, lost + gone;
     }
     tally := counts[..];
     forall f: nat -> nat
-      ensures Tally(tally, f) == MapSum(initial, Measure(r, f))
+      ensures Tally(tally, f) + Sum(lost, Measure(r, f)) == MapSum(initial, Measure(r, f))
     {
       Empty(Measure(r, f));
     }
-    TotalIsMass(r, initial, tally);
+    forall f: nat -> nat | Indicator(f)
+      ensures Tally(tally, f) <= MapSum(initial, Measure(r, f)) <= Tally(tally, f) + unknown
+    {
+      SetAsideAtMost(r, lost, unknown, f);
+    }
+    TotalIsMass(r, initial, tally, lost, unknown);
   }
 
-  lemma TotalIsMass(r: G.Rules, initial: map<G.State, nat>, tally: seq<nat>)
+  // Valuing every outcome as one turns the tally and what was set aside into mass.
+  lemma TotalIsMass(r: G.Rules, initial: map<G.State, nat>, tally: seq<nat>,
+      lost: seq<(nat, G.State)>, unknown: nat)
     requires forall s <- initial :: G.Valid(r, s)
-    requires forall f: nat -> nat :: Tally(tally, f) == MapSum(initial, Measure(r, f))
-    ensures Decks.SumCounts(tally, 0) == MapSum(initial, Mass(r))
+    requires SetAside(r, lost, unknown)
+    requires forall f: nat -> nat :: Tally(tally, f) + Sum(lost, Measure(r, f)) == MapSum(initial, Measure(r, f))
+    ensures Decks.SumCounts(tally, 0) + unknown == MapSum(initial, Mass(r))
   {
     var one: nat -> nat := _ => 1;
-    assert Tally(tally, one) == MapSum(initial, Measure(r, one));
+    assert Tally(tally, one) + Sum(lost, Measure(r, one)) == MapSum(initial, Measure(r, one));
     TallyTotal(tally, |tally|);
     assert tally[..|tally|] == tally;
     Decks.SumCountsDecompose(tally, |tally|);
@@ -321,6 +636,12 @@ abstract module WeightedGame {
       Normalized(r, s);
     }
     MapSumSame(initial, Measure(r, one), Mass(r));
+    forall p <- lost
+      ensures Measure(r, one)(p.1) == Mass(r)(p.1)
+    {
+      Normalized(r, p.1);
+    }
+    SumSame(lost, Measure(r, one), Mass(r));
   }
 
   lemma TallyTotal(counts: seq<nat>, length: nat)
@@ -350,18 +671,22 @@ abstract module WeightedGame {
     }
   }
 
-  // Expand one whole layer into the outcome counts and a layer of continuing states.
+  // Expand one whole layer into the outcome counts and a layer of continuing
+  // states, keeping the new layer within the budget.
   method Advance(r: G.Rules, layer: NativeMap.WeightMap<G.State>, counts: array<nat>, ghost bound: nat,
-      progress: AnalysisProgress?, seating: Seating, turn: nat)
-      returns (next: NativeMap.WeightMap<G.State>)
+      budget: nat, progress: AnalysisProgress?, seating: Seating, turn: nat)
+      returns (next: NativeMap.WeightMap<G.State>, unknown: nat, ghost lost: seq<(nat, G.State)>)
     requires counts.Length == G.Outcomes(r)
     requires Below(r, layer.entries, bound + 1)
     modifies layer, counts
     ensures fresh(next) && layer.entries == map[] && Below(r, next.entries, bound)
-    ensures forall f: nat -> nat :: (MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) ==
+    ensures SetAside(r, lost, unknown)
+    ensures budget == 0 ==> lost == [] && unknown == 0
+    ensures forall f: nat -> nat :: (MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) + Sum(lost, Measure(r, f)) ==
       old(MapSum(layer.entries, Measure(r, f)) + Tally(counts[..], f)))
   {
     next := new NativeMap.WeightMap<G.State>();
+    unknown, lost := 0, [];
     forall f: nat -> nat
       ensures MapSum(next.entries, Measure(r, f)) == 0
     {
@@ -375,16 +700,21 @@ abstract module WeightedGame {
     while !layer.Empty()
       invariant layer != next && layer.Size() <= total
       invariant Below(r, layer.entries, bound + 1) && Below(r, next.entries, bound)
+      invariant SetAside(r, lost, unknown)
+      invariant budget == 0 ==> lost == [] && unknown == 0
       invariant forall f: nat -> nat ::
-        MapSum(layer.entries, Measure(r, f)) + MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) ==
+        MapSum(layer.entries, Measure(r, f)) + MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) +
+          Sum(lost, Measure(r, f)) ==
         old(MapSum(layer.entries, Measure(r, f)) + Tally(counts[..], f))
       decreases |layer.entries|
     {
       var batch := TakeBatch(r, layer, batchSize, bound + 1);
-      var credit := MergeBatch(r, batch, next, counts, bound);
+      var credit, dropped, gone := MergeBatch(r, batch, next, counts, budget, bound);
+      SetAsideBoth(r, lost, unknown, gone, dropped);
+      unknown, lost := unknown + dropped, lost + gone;
       if progress != null {
-        if credit > 0 {
-          progress.Credit(credit);
+        if credit + dropped > 0 {
+          progress.Credit(credit + dropped);
         }
         progress.Report(seating, turn, total - layer.Size(), total);
       }
@@ -427,21 +757,24 @@ abstract module WeightedGame {
 
   // Expand a batch in parallel, then merge its branches one at a time.
   method MergeBatch(r: G.Rules, batch: seq<(nat, G.State)>, next: NativeMap.WeightMap<G.State>,
-      counts: array<nat>, ghost bound: nat) returns (credit: nat)
+      counts: array<nat>, budget: nat, ghost bound: nat)
+      returns (credit: nat, unknown: nat, ghost lost: seq<(nat, G.State)>)
     requires counts.Length == G.Outcomes(r)
     requires forall p <- batch :: G.Valid(r, p.1) && G.Rank(r, p.1) <= bound
     requires Below(r, next.entries, bound)
     modifies next, counts
-    ensures Below(r, next.entries, bound)
-    ensures forall f: nat -> nat :: (MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) ==
+    ensures Below(r, next.entries, bound) && SetAside(r, lost, unknown)
+    ensures budget == 0 ==> lost == [] && unknown == 0
+    ensures forall f: nat -> nat :: (MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) + Sum(lost, Measure(r, f)) ==
       old(MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f)) + Sum(batch, Measure(r, f)))
   {
     var states := seq(|batch|, i requires 0 <= i < |batch| => batch[i].1);
     var expanded := ParallelMap.Map(s requires G.Valid(r, s) => G.Expand(r, s), states);
-    credit := 0;
+    credit, unknown, lost := 0, 0, [];
     for i := 0 to |batch|
-      invariant Below(r, next.entries, bound)
-      invariant forall f: nat -> nat :: (MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) ==
+      invariant Below(r, next.entries, bound) && SetAside(r, lost, unknown)
+      invariant budget == 0 ==> lost == [] && unknown == 0
+      invariant forall f: nat -> nat :: (MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) + Sum(lost, Measure(r, f)) ==
         old(MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f)) + Sum(batch[..i], Measure(r, f)))
     {
       var (weight, state) := batch[i];
@@ -450,8 +783,11 @@ abstract module WeightedGame {
       assert steps == G.Expand(r, state);
       var finished := MergeSteps(r, state, weight, steps, next, counts, bound);
       credit := credit + finished;
+      var dropped, gone := Trim(r, next, budget, bound);
+      SetAsideBoth(r, lost, unknown, gone, dropped);
+      unknown, lost := unknown + dropped, lost + gone;
       forall f: nat -> nat
-        ensures MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) ==
+        ensures MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f) + Sum(lost, Measure(r, f)) ==
           old(MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f)) + Sum(batch[..i+1], Measure(r, f))
       {
         SumPrefixStep(batch, i, Measure(r, f));

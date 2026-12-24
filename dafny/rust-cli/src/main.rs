@@ -1,3 +1,4 @@
+mod bounds;
 mod card_catalog;
 mod deck_file;
 mod progress;
@@ -64,6 +65,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut counts = vec![0_usize; seats * card_count];
     let mut lookahead = None;
     let mut strategy_path = None;
+    let mut max_states = None;
     let mut progress_requested = false;
     let mut check_reference = false;
     let mut json_output = false;
@@ -100,6 +102,20 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
                     .get(index + 1)
                     .filter(|path| !path.is_empty())
                     .ok_or("--strategy requires a file")?
+                    .as_str(),
+            );
+            index += 2;
+            continue;
+        }
+        if option == "--max-states" {
+            if max_states.is_some() {
+                return Err("--max-states was specified more than once".to_owned());
+            }
+            max_states = Some(
+                arguments
+                    .get(index + 1)
+                    .filter(|count| !count.is_empty())
+                    .ok_or("--max-states requires a count")?
                     .as_str(),
             );
             index += 2;
@@ -150,6 +166,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             active.push(counts[seat * card_count + i]);
         }
     }
+    let budget = bounds::state_budget(max_states)?;
     let policy = card_catalog::load_strategy(strategy_path)?;
     let cards =
         CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));
@@ -166,7 +183,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     if match_mode {
         let a = deck_counts(&active_counts[0]);
         let b = deck_counts(&active_counts[1]);
-        let result = MatchAnalysis::_default::AnalyzeDeckMatchWithProgress(
+        let (result, a_unknown, b_unknown) = MatchAnalysis::_default::AnalyzeDeckMatchWithProgress(
             &a,
             &b,
             &DafnyInt::from(7_usize),
@@ -174,13 +191,14 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &cards,
             &policy,
             &lookahead,
+            &budget,
             &reporter,
         );
         drop(reporter);
         if let Some(worker) = worker {
             let _ = worker.join();
         }
-        if check_reference {
+        let verified = if check_reference {
             let reference = MatchAnalysis::_default::AnalyzeDeckMatchReference(
                 &a,
                 &b,
@@ -190,33 +208,38 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
                 &policy,
                 &lookahead,
             );
-            check_counts("match", &result, &reference)?;
-        }
-        if json_output {
-            print_match_json(&result);
+            bounds::check_match(&result, &a_unknown, &b_unknown, &reference)
         } else {
-            print_match(&result);
-        }
-        return Ok(());
+            Ok(())
+        };
+        return bounds::report_match(
+            verified,
+            &result,
+            &a_unknown,
+            &b_unknown,
+            &budget,
+            json_output,
+        );
     }
 
     let deck = deck_counts(&active_counts[0]);
     let opening_draw_count = 7.min(deck_size);
     let opening_draw = DafnyInt::from(opening_draw_count);
-    let distribution = DealAnalysis::_default::AnalyzeAllPossibleDealsWithProgress(
+    let (distribution, unknown) = DealAnalysis::_default::AnalyzeAllPossibleDealsWithProgress(
         &deck,
         &opening_draw,
         &life,
         &cards,
         &policy,
         &lookahead,
+        &budget,
         &reporter,
     );
     drop(reporter);
     if let Some(worker) = worker {
         let _ = worker.join();
     }
-    if check_reference {
+    let verified = if check_reference {
         let reference = DealAnalysis::_default::AnalyzeAllPossibleDealsReference(
             &deck,
             &opening_draw,
@@ -225,26 +248,12 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &policy,
             &lookahead,
         );
-        check_counts("goldfish", &distribution, &reference)?;
-    }
-    if json_output {
-        let turns = distribution
-            .turnCounts()
-            .iter()
-            .map(|value| format!("\"{value:?}\""))
-            .collect::<Vec<_>>()
-            .join(",");
-        println!(
-            "{{\"deals\":\"{:?}\",\"turns\":[{turns}],\"exhausted\":\"{:?}\"}}",
-            distribution.processed(),
-            distribution.exhausted()
-        );
-        return Ok(());
-    }
-    let probabilities = DealAnalysis::_default::NormalizeOutcomeCounts(&distribution);
-
-    println!(
-        "Deck: {deck_size} cards across {} card types ({})",
+        bounds::check_goldfish(&distribution, &unknown, &reference)
+    } else {
+        Ok(())
+    };
+    let header = format!(
+        "Deck: {deck_size} cards across {} card types ({})\nOpening draw: {:?}; opponent life: 20\n",
         cards.cardinality_usize(),
         card_names
             .iter()
@@ -252,35 +261,18 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             .filter(|(_, count)| **count > 0)
             .map(|(option, count)| format!("{option}: {count}"))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
+        opening_draw
     );
-    println!("Opening draw: {:?}; opponent life: 20", opening_draw);
-    println!(
-        "Complete deals processed: {}",
-        format_deal_count(distribution.processed())
-    );
-    let final_turn = deck_size - opening_draw_count + 1;
-    for turn in 1..=final_turn {
-        print_bucket(&probabilities, turn, &format!("Turn {turn}"), false);
-    }
-    print_bucket(
-        &probabilities,
-        probabilities.turnNumerators().cardinality_usize(),
-        "Exhausted",
-        true,
-    );
-    Ok(())
-}
-
-/// Fail `--check-reference` when the two solvers disagree.
-fn check_counts<T: PartialEq>(kind: &str, forward: &T, reference: &T) -> Result<(), String> {
-    if forward == reference {
-        Ok(())
-    } else {
-        Err(format!(
-            "Exact {kind} counts differ between forward and reference solvers."
-        ))
-    }
+    bounds::report_goldfish(
+        verified,
+        &header,
+        &distribution,
+        &unknown,
+        &budget,
+        json_output,
+        deck_size - opening_draw_count + 1,
+    )
 }
 
 /// Convert CLI card counts to the shared Dafny deck format.
@@ -311,17 +303,6 @@ fn print_match(result: &MatchAnalysis::Matchup) {
         "Average: A {}, B {}",
         format_percentage(&(a_starts.a().clone() + b_starts.a().clone()), &both),
         format_percentage(&(a_starts.b().clone() + b_starts.b().clone()), &both),
-    );
-}
-
-/// Export exact counts as decimal strings for consumers that need integer precision.
-fn print_match_json(result: &MatchAnalysis::Matchup) {
-    let a = result.aStarts();
-    let b = result.bStarts();
-    let total = a.a().clone() + a.b().clone();
-    println!(
-        "{{\"deals_per_seating\":\"{total:?}\",\"a_on_play\":{{\"a_wins\":\"{:?}\",\"b_wins\":\"{:?}\"}},\"b_on_play\":{{\"a_wins\":\"{:?}\",\"b_wins\":\"{:?}\"}}}}",
-        a.a(), a.b(), b.a(), b.b()
     );
 }
 
@@ -387,9 +368,9 @@ fn parse_count(value: &str, name: &str) -> Result<usize, String> {
 /// Describe the required decklists and analysis options.
 fn print_usage(match_mode: bool) {
     if match_mode {
-        eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK_A.txt DECK_B.txt");
+        eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt");
     } else {
-        eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] DECK.txt");
+        eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt");
         eprintln!("Use dafny-cli match --help for two-deck options.");
         eprintln!("Use dafny-cli decklist DECK.txt to validate and normalize a decklist.");
     }
@@ -401,7 +382,7 @@ fn print_usage(match_mode: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_counts, format_percentage, parse_count, run, DafnyInt};
+    use super::{format_percentage, parse_count, run, DafnyInt};
 
     #[test]
     fn rejects_bad_options_before_analyzing() {
@@ -432,15 +413,6 @@ mod tests {
             let error = run(arguments.iter().map(|&a| a.to_owned()).collect()).unwrap_err();
             assert!(error.contains(diagnostic), "{arguments:?}: {error}");
         }
-    }
-
-    #[test]
-    fn disagreeing_solvers_fail_the_check() {
-        assert_eq!(check_counts("match", &1, &1), Ok(()));
-        assert_eq!(
-            check_counts("goldfish", &1, &2),
-            Err("Exact goldfish counts differ between forward and reference solvers.".to_owned())
-        );
     }
 
     #[test]

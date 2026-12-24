@@ -75,7 +75,8 @@ module Deal {
   }
 
   // Draw a hand one card at a time, merging equal hands after every draw. Each
-  // weight counts the ordered draws that give that hand.
+  // weight counts the ordered draws that give that hand. Hands are listed
+  // heaviest first, so that a budget can keep a leading part.
   method Hands(deck: Deck, draw: nat) returns (openers: seq<(nat, Opening)>)
     requires draw <= DeckSize(deck)
     ensures forall p <- openers :: Fits(deck, draw, p.1)
@@ -98,38 +99,58 @@ module Deal {
     {
       layer := DrawLayer(deck, layer, drawn, draw - drawn - 1);
     }
+    openers := HeaviestFirst(deck, draw, layer);
+    forall f: Opening -> nat
+      ensures Sum(openers, f) == DealValue(Undealt(deck), draw, f)
+    {
+      assert Drawn(0, f) == Drawn(draw - draw, f);
+    }
+    DealsAreOrders(Undealt(deck), draw);
+  }
+
+  // Empty a layer into a list, filling from the back as the lightest comes out.
+  method HeaviestFirst(deck: Deck, draw: nat, layer: NativeMap.WeightMap<Opening>)
+      returns (openers: seq<(nat, Opening)>)
+    requires forall s <- layer.entries :: Fits(deck, draw, s)
+    modifies layer
+    ensures forall p <- openers :: Fits(deck, draw, p.1)
+    ensures forall f: Opening -> nat :: Sum(openers, f) == old(MapSum(layer.entries, Drawn(0, f)))
+  {
     // Fill an array: appending one at a time nests sequences too deeply for Rust.
     // The initializer keeps Rust from dropping uninitialized slots.
     var listed: array<(nat, Opening)> := new (nat, Opening)[layer.Size()](_ => (0, Undealt(deck)));
-    for count := 0 to listed.Length
-      invariant |layer.entries| == listed.Length - count
+    var at := listed.Length;
+    while at > 0
+      invariant 0 <= at <= listed.Length && |layer.entries| == at
       invariant forall s <- layer.entries :: Fits(deck, draw, s)
-      invariant forall p <- listed[..count] :: Fits(deck, draw, p.1)
+      invariant forall p <- listed[at..] :: Fits(deck, draw, p.1)
       invariant forall f: Opening -> nat ::
-        Sum(listed[..count], f) + MapSum(layer.entries, Drawn(0, f)) == DealValue(Undealt(deck), draw, f)
+        Sum(listed[at..], f) + MapSum(layer.entries, Drawn(0, f)) == old(MapSum(layer.entries, Drawn(0, f)))
     {
       ghost var before := layer.entries;
-      var dealt, weight := layer.TakeWeight();
-      listed[count] := (weight, dealt);
-      assert listed[..count+1] == listed[..count] + [(weight, dealt)];
+      ghost var filled := listed[at..];
+      var dealt, weight := layer.TakeLightest();
+      at := at - 1;
+      listed[at] := (weight, dealt);
+      assert listed[at..] == [(weight, dealt)] + filled;
       assert before.Keys == layer.entries.Keys + {dealt};
       forall f: Opening -> nat
-        ensures Sum(listed[..count+1], f) + MapSum(layer.entries, Drawn(0, f)) == DealValue(Undealt(deck), draw, f)
+        ensures Sum(listed[at..], f) + MapSum(layer.entries, Drawn(0, f)) == old(MapSum(layer.entries, Drawn(0, f)))
       {
         Remove(before, dealt, Drawn(0, f));
-        SumConcat(listed[..count], [(weight, dealt)], f);
+        SumConcat([(weight, dealt)], filled, f);
+        assert [(weight, dealt)][..0] == [];
         assert Sum([(weight, dealt)], f) == weight * f(dealt);
         assert Drawn(0, f)(dealt) == f(dealt);
       }
     }
     openers := listed[..];
-    assert openers == listed[..listed.Length];
+    assert openers == listed[at..];
     forall f: Opening -> nat
-      ensures Sum(openers, f) == DealValue(Undealt(deck), draw, f)
+      ensures Sum(openers, f) == old(MapSum(layer.entries, Drawn(0, f)))
     {
       Empty(Drawn(0, f));
     }
-    DealsAreOrders(Undealt(deck), draw);
   }
 
   // Replace every dealt state by its draws, with `after` draws still to come.

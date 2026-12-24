@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -139,8 +140,10 @@ type weightEntry struct {
 type WeightMap struct {
 	positions map[string]int
 	entries   []weightEntry
-	unpack    func(*Decoder) any
-	scratch   []byte
+	// Whether the entries are ordered heaviest first, so that the last is lightest.
+	ordered bool
+	unpack  func(*Decoder) any
+	scratch []byte
 }
 
 func New_WeightMap_() *WeightMap {
@@ -162,6 +165,7 @@ func (m *WeightMap) AddWeight(key any, amount dafny.Int) {
 			m.positions[entry.key] = index
 		}
 	}
+	m.ordered = false
 	packed := key.(PackedKey)
 	m.scratch = packed.Pack(m.scratch[:0])
 	// A lookup by converted bytes does not allocate.
@@ -175,6 +179,29 @@ func (m *WeightMap) AddWeight(key any, amount dafny.Int) {
 	encoding := string(m.scratch)
 	m.positions[encoding] = len(m.entries)
 	m.entries = append(m.entries, weightEntry{encoding, amount})
+}
+
+// TakeLightest removes an entry of least weight. The stable sort orders equal
+// weights by insertion history, and the sorted order serves later calls.
+func (m *WeightMap) TakeLightest() (any, dafny.Int) {
+	if !m.ordered {
+		slices.SortStableFunc(m.entries, func(a, b weightEntry) int { return b.weight.Cmp(a.weight) })
+		for index, entry := range m.entries {
+			if m.positions == nil {
+				break
+			}
+			m.positions[entry.key] = index
+		}
+		m.ordered = true
+	}
+	// Keep the index, so that shedding between insertions does not rebuild it.
+	positions := m.positions
+	if positions != nil {
+		delete(positions, m.entries[len(m.entries)-1].key)
+	}
+	key, weight := m.TakeWeight()
+	m.positions = positions
+	return key, weight
 }
 
 func (m *WeightMap) TakeWeight() (any, dafny.Int) {

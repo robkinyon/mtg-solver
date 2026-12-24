@@ -667,5 +667,134 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "budgeted_pups",
+    "args": [
+      "match",
+      "--lookahead",
+      "2",
+      "decks/mountain-4-pup-8.txt",
+      "decks/mountain-5-pup-7.txt",
+      "--max-states",
+      "6"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "State budget: 6 per layer",
+      "A on the play: A 18.69% to 100.00%, B 0.00% to 81.31%, unknown 81.31%",
+      "B on the play: A 0.00% to 76.87%, B 23.13% to 100.00%, unknown 76.87%",
+      "Average: A 9.34% to 88.44%, B 11.56% to 90.66%, unknown 79.09%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "1688924160",
+        "b_wins": "0",
+        "unknown": "7343677440"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "2089704960",
+        "unknown": "6942896640"
+      },
+      "deals_per_seating": "9032601600"
+    },
+    "true_counts": {
+      "a_on_play": {
+        "a_wins": "9001912320",
+        "b_wins": "30689280"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "budgeted_lotus_vs_bolt",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/lotus-3-pup-9.txt",
+      "decks/lotus-3-bolt-9.txt",
+      "--max-states",
+      "30"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "State budget: 30 per layer",
+      "A on the play: A 13.24% to 16.97%, B 83.03% to 86.76%, unknown 3.72%",
+      "B on the play: A 56.80% to 73.19%, B 26.81% to 43.20%, unknown 16.38%",
+      "Average: A 35.02% to 45.08%, B 54.92% to 64.98%, unknown 10.05%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "1196633088",
+        "b_wins": "7500418560",
+        "unknown": "335549952"
+      },
+      "b_on_play": {
+        "a_wins": "5131413504",
+        "b_wins": "2422379520",
+        "unknown": "1478808576"
+      },
+      "deals_per_seating": "9032601600"
+    },
+    "true_counts": {
+      "a_on_play": {
+        "a_wins": "1284719616",
+        "b_wins": "7747881984"
+      },
+      "b_on_play": {
+        "a_wins": "5541239808",
+        "b_wins": "3491361792"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "budgeted_openings",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/red-mixed-12-lotus-1.txt",
+      "decks/red-mixed-12-lotus-2.txt",
+      "--max-states",
+      "2000"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "State budget: 2000 per layer",
+      "A on the play: A 20.89% to 98.89%, B 1.11% to 79.11%, unknown 77.99%",
+      "B on the play: A 0.83% to 82.38%, B 17.62% to 99.17%, unknown 81.54%",
+      "Average: A 10.86% to 90.64%, B 9.36% to 89.14%, unknown 79.77%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "1887544368",
+        "b_wins": "100956672",
+        "unknown": "7044100560"
+      },
+      "b_on_play": {
+        "a_wins": "75723552",
+        "b_wins": "1591735968",
+        "unknown": "7365142080"
+      },
+      "deals_per_seating": "9032601600"
+    },
+    "true_counts": {
+      "a_on_play": {
+        "a_wins": "8197125696",
+        "b_wins": "835475904"
+      },
+      "b_on_play": {
+        "a_wins": "611443104",
+        "b_wins": "8421158496"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]
