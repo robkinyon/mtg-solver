@@ -1,4 +1,4 @@
-package DrawFrontier
+package GoldfishGame
 
 import (
 	"Mana"
@@ -18,7 +18,7 @@ func naturals(values ...string) []any {
 	return result
 }
 
-func TestPackedDrawStatesRoundTripAndStayDistinct(t *testing.T) {
+func TestPackedGoldfishStatesRoundTripAndStayDistinct(t *testing.T) {
 	// Both sides of the one-byte and machine-word limits, and more cards than one length byte holds.
 	large := naturals("0", "1", "254", "255", "256", "65536", "18446744073709551615",
 		"18446744073709551616", "340282366920938463463374607431768211456")
@@ -29,14 +29,14 @@ func TestPackedDrawStatesRoundTripAndStayDistinct(t *testing.T) {
 	red := Mana.Companion_Color_.Create_Red_()
 	colorless := Mana.Companion_Color_.Create_Colorless_()
 	source := Mana.Companion_TapSource_.Create_TapSource_(dafny.IntOfInt(255), seq(red, colorless), dafny.Two)
-	state := func(hand, permanents, remaining dafny.Sequence, life dafny.Int, phase TurnEngine.PlayPhase, sources dafny.Sequence) DrawState {
+	state := func(hand, permanents, remaining dafny.Sequence, life dafny.Int, phase TurnEngine.PlayPhase, sources dafny.Sequence) State {
 		mana := Mana.Companion_ManaPool_.Create_ManaPool_(life, dafny.One, dafny.Two, dafny.Zero, life, dafny.One)
-		return Companion_DrawState_.Create_DrawState_(TurnEngine.Companion_GameState_.Create_GameState_(
+		return Companion_State_.Create_State_(TurnEngine.Companion_GameState_.Create_GameState_(
 			hand, permanents, mana, life, dafny.Two, dafny.One, phase, sources), remaining)
 	}
 	land := TurnEngine.Companion_PlayPhase_.Create_LandPhase_()
 	spell := TurnEngine.Companion_PlayPhase_.Create_SpellPhase_()
-	keys := []DrawState{
+	keys := []State{
 		state(seq(), seq(), seq(), dafny.Zero, land, seq()),
 		state(seq(), seq(), seq(), dafny.Zero, spell, seq()),
 		state(seq(dafny.Zero), seq(), seq(), dafny.Zero, land, seq()),
@@ -49,7 +49,7 @@ func TestPackedDrawStatesRoundTripAndStayDistinct(t *testing.T) {
 	for _, key := range keys {
 		encoding := string(key.Pack(nil))
 		decoder := NativeMap.NewDecoder(encoding)
-		decoded := key.Unpack(decoder).(DrawState)
+		decoded := key.Unpack(decoder).(State)
 		if !decoder.Done() || !decoded.Equals(key) {
 			t.Errorf("round trip changed %v into %v", key, decoded)
 		}

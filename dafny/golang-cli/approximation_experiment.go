@@ -14,14 +14,20 @@ import (
 	"Combinatorics"
 	"Decks"
 	"MatchAnalysis"
-	"MatchFrontier"
-	"MatchOpenings"
+	"MatchGame"
 	"MatchPlay"
+	"MatchSolver"
+	"NativeMap"
+	"Openings"
+	"Progress"
 	"TurnEngine"
 	"dafny"
 )
 
-type opening = MatchOpenings.WeightedPlayer
+type opening struct {
+	weight dafny.Int
+	value  Openings.Opening
+}
 
 type pair struct {
 	a, b   int
@@ -50,18 +56,19 @@ func (h *pairHeap) Pop() interface{} {
 }
 
 func sortedOpenings(deck dafny.Sequence) []opening {
-	seq := MatchOpenings.Companion_Default___.OpeningPlayers(deck, dafny.IntOfInt(7), dafny.IntOfInt(20))
+	seq, _ := Openings.Companion_Default___.Enumerate(deck, dafny.IntOfInt(7))
 	result := make([]opening, seq.Cardinality())
 	for i := range result {
-		result[i] = seq.Select(uint32(i)).(opening)
+		pair := seq.Select(uint32(i)).(dafny.Tuple)
+		result[i] = opening{(*pair.IndexInt(0)).(dafny.Int), (*pair.IndexInt(1)).(Openings.Opening)}
 	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].Dtor_weight().Cmp(result[j].Dtor_weight()) > 0 })
+	sort.SliceStable(result, func(i, j int) bool { return result[i].weight.Cmp(result[j].weight) > 0 })
 	return result
 }
 func openingWeight(openers []opening) dafny.Int {
 	total := dafny.Zero
 	for _, o := range openers {
-		total = total.Plus(o.Dtor_weight())
+		total = total.Plus(o.weight)
 	}
 	return total
 }
@@ -71,7 +78,7 @@ func reaches(selected, total dafny.Int, percent int) bool {
 func prefix(openers []opening, percent int) []opening {
 	total, selected := openingWeight(openers), dafny.Zero
 	for i, o := range openers {
-		selected = selected.Plus(o.Dtor_weight())
+		selected = selected.Plus(o.weight)
 		if reaches(selected, total, percent) {
 			return openers[:i+1]
 		}
@@ -94,6 +101,16 @@ func sampleIndex(deck dafny.Sequence, rng *rand.Rand) dafny.Int {
 	}
 	panic("invalid deck weight")
 }
+
+// openPlayer seats a dealt hand with the rest of its deck as the library.
+func openPlayer(deck, hand dafny.Sequence, life dafny.Int) MatchPlay.Player {
+	library := make([]uint, deck.Cardinality())
+	for i := range library {
+		library[i] = uint(deck.Select(uint32(i)).(dafny.Int).Uint64() - hand.Select(uint32(i)).(dafny.Int).Uint64())
+	}
+	none := deckCounts(make([]uint, len(library)))
+	return MatchPlay.Companion_Player_.Create_Player_(hand, none, deckCounts(library), life, dafny.Zero, none, dafny.SeqOf())
+}
 func samplePlayer(deck dafny.Sequence, rng *rand.Rand) MatchPlay.Player {
 	remaining := make([]uint, deck.Cardinality())
 	hand := make([]uint, len(remaining))
@@ -106,7 +123,7 @@ func samplePlayer(deck dafny.Sequence, rng *rand.Rand) MatchPlay.Player {
 		remaining[i]--
 		hand[i]++
 	}
-	return MatchPlay.Companion_Default___.OpenPlayer(deck, deckCounts(hand), dafny.IntOfInt(20))
+	return openPlayer(deck, deckCounts(hand), dafny.IntOfInt(20))
 }
 func sampleWins(a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, first MatchPlay.Side, lookahead dafny.Int, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
 	wins := 0
@@ -141,7 +158,9 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 	totalPairs := uint64(len(ao)) * uint64(len(bo))
 	ar := Decks.Companion_Default___.DeckSize(a).Minus(Decks.Companion_Default___.OpeningDraw(a, dafny.IntOfInt(7)))
 	br := Decks.Companion_Default___.DeckSize(b).Minus(Decks.Companion_Default___.OpeningDraw(b, dafny.IntOfInt(7)))
-	factorials := Combinatorics.Companion_Default___.BuildFactorialTable(ar.Plus(br))
+	factorials := Combinatorics.Companion_Default___.Factorials(ar.Plus(br))
+	untapped := deckCounts(make([]uint, cards.Cardinality()))
+	rules := MatchGame.Companion_Rules_.Create_Rules_(cards, strategy, lookahead, untapped, factorials)
 	suffix := factorials.Select(uint32(ar.Uint64())).(dafny.Int).Times(factorials.Select(uint32(br.Uint64())).(dafny.Int))
 	// Seed and resolve one seating at a time, as the exact solver does.
 	// Enumerating highest-weight pairs with a heap avoids sorting the Cartesian product.
@@ -151,25 +170,26 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 	var selected dafny.Int
 	var count uint64
 	results := make([]MatchAnalysis.MatchWins, 2)
+	seatings := []Progress.Seating{Progress.Companion_Seating_.Create_AOnPlay_(), Progress.Companion_Seating_.Create_BOnPlay_()}
 	for i, first := range []MatchPlay.Side{firstA, firstB} {
-		current := MatchFrontier.New_Layer_()
-		current.Ctor__(first, true, ar, br, dafny.IntOfUint32(cards.Cardinality()))
+		current := NativeMap.New_WeightMap_()
 		selected, count = dafny.Zero, 0
 		add := func(p pair) {
-			current.Add(MatchPlay.Companion_MatchState_.Create_MatchState_(ao[p.a].Dtor_player(), bo[p.b].Dtor_player(), first, true), p.weight)
+			key := MatchAnalysis.Companion_Default___.OpeningKey(untapped, ao[p.a].value, bo[p.b].value, first, dafny.IntOfInt(20))
+			current.AddWeight(key, p.weight)
 			selected = selected.Plus(p.weight)
 			count++
 		}
 		if method == "independent" {
 			for j, x := range ao {
 				for k, y := range bo {
-					add(pair{j, k, x.Dtor_weight().Times(y.Dtor_weight())})
+					add(pair{j, k, x.weight.Times(y.weight)})
 				}
 			}
 		} else {
 			h := pairHeap{}
 			for j, x := range ao {
-				h = append(h, pair{j, 0, x.Dtor_weight().Times(bo[0].Dtor_weight())})
+				h = append(h, pair{j, 0, x.weight.Times(bo[0].weight)})
 			}
 			heap.Init(&h)
 			for h.Len() > 0 {
@@ -180,17 +200,13 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 				}
 				if p.b+1 < len(bo) {
 					p.b++
-					p.weight = ao[p.a].Dtor_weight().Times(bo[p.b].Dtor_weight())
+					p.weight = ao[p.a].weight.Times(bo[p.b].weight)
 					heap.Push(&h, p)
 				}
 			}
 		}
-		wins := MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.Zero, dafny.Zero)
-		for turn := 1; !current.Empty(); turn++ {
-			next, branch := MatchAnalysis.Companion_Default___.AdvanceMatch(current, cards, strategy, factorials, lookahead, nil, i == 0, dafny.IntOfInt(turn))
-			wins = MatchAnalysis.Companion_Default___.AddWins(wins, branch, dafny.One)
-			current = next
-		}
+		tally := MatchSolver.Companion_Default___.Solve(rules, current, nil, seatings[i])
+		wins := MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(tally.Select(0).(dafny.Int), tally.Select(1).(dafny.Int))
 		if wins.Dtor_a().Plus(wins.Dtor_b()).Cmp(selected.Times(suffix)) != 0 {
 			return fmt.Errorf("selected deal mass mismatch")
 		}

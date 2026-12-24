@@ -172,29 +172,48 @@ flowchart TD
     B --> C["AnalyzeAllPossibleDeals"]
     C --> D["Build binomial and factorial tables"]
     D --> E["Enumerate and weight opening hand vectors"]
-    E --> F["Resolve turn 1 and seed the first frontier"]
-    F --> M{"Any unprocessed states in this frontier?"}
+    E --> F["Resolve turn 1 and seed the first layer"]
+    F --> M{"Any unprocessed states in this layer?"}
     M -->|"Yes"| S["Remove a bounded batch of weighted states"]
-    S --> K["Simulate the available draws of surviving states across CPU workers"]
-    K --> G{"Classify the next state in the batch"}
-    G -->|"Opponent life is zero"| H["Add prefix weight × remaining factorial to wins"]
-    G -->|"Alive, no draws left"| I["Add prefix weight to exhaustion"]
-    G -->|"Alive, draws available"| L["Multiply simulated draws by remaining copies and merge into next frontier"]
-    H --> T{"More states in the batch?"}
-    I --> T
+    S --> K["Expand each state's draws across CPU workers"]
+    K --> G{"Classify each branch"}
+    G -->|"Finished"| H["Add prefix weight × completions to its outcome"]
+    G -->|"Pending"| L["Add prefix weight × remaining copies into the next layer"]
+    H --> T{"More branches in the batch?"}
     L --> T
     T -->|"Yes"| G
     T -->|"No"| M
-    M -->|"No"| N{"Next frontier is empty?"}
-    N -->|"No"| Q["Advance to the next frontier"]
+    M -->|"No"| N{"Next layer is empty?"}
+    N -->|"No"| Q["Advance to the next layer"]
     Q --> M
     N -->|"Yes"| O["Normalize exact outcome counts"]
     O --> P["Round and print percentages"]
 ```
 
-Each traversal pass processes an entire frontier. The win and exhaustion
-branches in the diagram are mutually exclusive for a particular state, but a
-frontier can contain all three kinds of state.
+Each pass processes an entire layer. Both analyzers use this loop, and a layer
+can hold states that finish and states that continue.
+
+## The weighted-game kernel
+
+[WeightedGame.dfy](src/WeightedGame.dfy) separates exact counting from game
+rules. A game refines the abstract module `Game`:
+
+| Member | Meaning |
+|---|---|
+| `Rules`, `State` | Fixed data for one analysis, and the value merged between turns. |
+| `Valid`, `Rank` | The state invariant, and a measure every continuing branch lowers. |
+| `Completions` | The number of equally likely ways to finish from a state. |
+| `Outcomes` | The number of dense outcome indexes. |
+| `Expand` | The weighted branches, each continuing to a state or done with an outcome and a completion count. |
+| `Conserves` | Proof that the branches hold exactly the state's completions. |
+
+The kernel supplies the reference recurrence `Value`, the unmerged oracle, and
+the merging layer solver proved equal to it for every valuation of outcomes.
+It never names cards, turns or players. [GoldfishGame.dfy](src/GoldfishGame.dfy)
+and [MatchGame.dfy](src/MatchGame.dfy) are the two instances. Another game
+needs those members, a Go and a Rust packed codec for its state, and a
+refinement such as `module Solver refines WeightedGame { import G = MyGame }`.
+[Deal.dfy](src/Deal.dfy) proves conservation for drawing without replacement.
 
 ## Source map
 
@@ -205,19 +224,20 @@ frontier can contain all three kinds of state.
 | [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, compiled card data, phase rules, action selection, and turn transitions. |
 | [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by expected win turn. |
 | [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
-| [MatchOpenings.dfy](src/MatchOpenings.dfy) | Enumerate each deck's weighted opening compositions. |
-| [MatchAnalysis.dfy](src/MatchAnalysis.dfy), [MatchReference.dfy](src/MatchReference.dfy) | Advance weighted turn layers, count both players' wins, and specify the independent depth-first recurrence. |
-| [MatchFrontier.dfy](src/MatchFrontier.dfy) | Merge exact state keys and their prefix weights within a turn layer. |
+| [WeightedGame.dfy](src/WeightedGame.dfy), [Weighted.dfy](src/Weighted.dfy) | The game contract, reference recurrence, layered solver, and weighted-sum lemmas. |
+| [GoldfishGame.dfy](src/GoldfishGame.dfy), [MatchGame.dfy](src/MatchGame.dfy) | Single-deck and two-deck instances of the game contract. |
+| [Deal.dfy](src/Deal.dfy) | Conservation of completions when drawing a card without replacement. |
+| [Openings.dfy](src/Openings.dfy) | Enumerate a deck's weighted opening compositions. |
+| [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Seed both seatings from opening pairs and report winner counts. |
 | [CardCatalog.dfy](src/CardCatalog.dfy), [cards.tsv](cards.tsv) | Typed card definitions, validation, data, and shared behavior. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
 | [Combinatorics.dfy](src/Combinatorics.dfy) | Factorial and binomial specifications, proved exact lookup tables, and supporting lemmas. |
-| [OpeningHandWeights.dfy](src/OpeningHandWeights.dfy) and [OpeningHandSeeding.dfy](src/OpeningHandSeeding.dfy) | Opening-hand weight specifications and proofs, and weighted opening enumeration that seeds the initial frontier. |
-| [DrawFrontier.dfy](src/DrawFrontier.dfy) | Draw keys, pending states, and verified advancement of a turn layer. |
+| [OpeningHandWeights.dfy](src/OpeningHandWeights.dfy) | Opening-hand weight specifications and proofs. |
 | [Progress.dfy](src/Progress.dfy) | Shared progress callbacks and exact weighted-deal totals for both analysis modes. |
-| [ParallelTurns.dfy](src/ParallelTurns.dfy) | Ordered batch scheduling contract for independent single-deck draw simulations. |
+| [ParallelMap.dfy](src/ParallelMap.dfy), [parallel_map.rs](src/parallel_map.rs), and [Go parallel map](src/go/ParallelMap/) | Order-preserving evaluation of a pure function, and its Rust and Go implementations. |
 | [ExactFractions.dfy](src/ExactFractions.dfy) | Exact fractions with positive denominators. |
-| [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, layer orchestration, exact outcome buckets, and normalization. |
+| [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, seeding from openings, exact outcome buckets, and normalization. |
 | [NativeMap.dfy](src/NativeMap.dfy), [native_map.rs](src/native_map.rs), and [Go native map](src/go/NativeMap/) | Weight-map contract and its Rust and Go implementations. |
 | [reference/](reference/) | Verification examples, explicit enumeration, [opening hand probabilities](reference/OpeningHandProbabilities.dfy), and scripted deals. |
 | [rust-cli/src/main.rs](rust-cli/src/main.rs), [golang-cli/main.go](golang-cli/main.go), and [run.sh](run.sh) | CLI input and output, verification, target selection, translation, and build orchestration. |
@@ -307,30 +327,26 @@ combat rules, spell targeting, defensive replies and lookahead in English.
 The two-deck race uses the same card effects with a separate hand, battlefield,
 life total, and library for each seat. The first player skips the draw. Later,
 an attempt to draw from an empty library loses, and drawing the last card
-still allows the player to finish the turn. The compiled `AnalyzeMatch` entry
-point takes the two starting states and the first player. It weights each draw
-by its remaining copy count and proves that the win buckets sum to the
-product of the factorials of the two remaining library sizes.
+still allows the player to finish the turn. `AnalyzeMatch` evaluates the
+reference recurrence for one turn-boundary state. It weights each draw by its
+remaining copy count.
 `AnalyzeDeckMatch` enumerates all opening compositions for each deck, weights
 each pair by the product of its opening multiplicities, and counts both seating
 assignments. Both assignments have the same total number of physical deals.
-For each seating, the forward counter seeds one layer with all weighted opening
-pairs. It expands every distinct state once per layer, weighting each draw
-by the remaining copies and summing weights for equivalent successors. A
-terminal branch contributes its prefix weight multiplied by the two remaining
-library factorials. At each layer boundary, finalized win mass plus pending
-prefix mass multiplied by the layer's suffix factorials equals the initial
-seating mass. The completed layer is discarded.
+For each seating, the counter seeds one layer with all weighted opening
+pairs and solves it with the shared kernel, weighting each draw by its
+remaining copies. A win is credited with every order of both unused libraries,
+so the two winner counts partition the seating mass.
 
-Match keys retain all fields observable by the next turn. The active seat,
-skipped draw, and remaining library sizes belong to the layer, and the active
+Match keys retain all fields observable by the next turn, including the active
+seat and whether the draw is skipped. The active
 player's permanents untap and temporary mana clears before play. Every match uses the
 shared card behavior and combat transitions, with exact arbitrary-precision
 prefix and suffix weights.
 
 The depth-first reference remains available through `AnalyzeMatch` and
 `AnalyzeDeckMatchReference`. The CLI's `--check-reference` option compares
-all four exact win counts against the forward counter.
+all four exact win counts against the layered solver.
 
 Ready eligible creatures attack and untapped eligible defenders block in
 card order, one blocker per attacker. The shared combat participant
@@ -363,27 +379,29 @@ Vandermonde's identity. Executable counting reads from exact precomputed
 tables. The recursive factorial and binomial definitions specify those
 tables.
 
-Each vector is simulated through turn 1 and added to a shared frontier.
-A frontier key contains the full game state **and** the remaining card count
+Each vector is simulated through turn 1 and added to a shared layer.
+A layer key contains the full game state **and** the remaining card count
 vector. The value is the number of physical deal prefixes reaching that key.
 Equal keys have the same continuations under the deterministic policy, so
 adding their weights preserves every continuation's multiplicity.
 
-The solver classifies each entry with prefix weight `w` and `r` cards still
-in the library.
+The solver expands each entry with prefix weight `w` and `r` cards still
+in the library. For each card type with `c > 0` copies left, it simulates
+drawing that type and resolving the next turn.
 
-- If the opponent has zero life, add `w * r!` to the win count for this
-  turn. Every order of the undrawn cards yields the same already decided win.
-- Otherwise, if the library is empty, add `w` to exhaustion.
-- Otherwise, for each card type with `c > 0` copies still in the library,
-  simulate drawing that type and resolving the next turn. Add `w * c` to the
-  resulting key in the next frontier.
+- If the opponent then has zero life, add `w * c * (r - 1)!` to the win count
+  for that turn. Every order of the undrawn cards yields the same already
+  decided win.
+- Otherwise, if the library is now empty, add `w * c` to exhaustion.
+- Otherwise, add `w * c` to the resulting key in the next layer.
+
+An entry that is already finished, such as a turn-1 win, is credited the same
+way without a draw.
 
 The transition preserves completion mass because the copy counts sum to
-`r`, and `r * (r - 1)! = r!` for a nonempty library. The solver accumulates
-completed mass in the outcome buckets and moves unfinished mass to the next
-frontier. This weighting allows the solver to stop playing a won deal without
-losing the weight of its undrawn suffix.
+`r`, and `r * (r - 1)! = r!` for a nonempty library. This weighting allows the
+solver to stop playing a won deal without losing the weight of its undrawn
+suffix.
 
 For example, with two Mountains, one Lightning Bolt, a one-card opening hand,
 and three opposing life, there are `choose(3, 1) * 2! = 6` deals. Opening one
@@ -399,59 +417,44 @@ selects the exhaustion bucket by using the length of the win-count sequence
 as the bucket index. The CLI prints only turn buckets through
 `1 + (N - h)`, the latest possible played turn.
 
-## Frontier storage and verification
+## Layer storage and verification
 
-A frontier stores its layer metadata and a native weighted map of pending
-states. Each distinct key has a positive weight. The weighted map stores
-keys and values in a dense collection, with a hash index for accumulation.
-Each key is stored once, packed into bytes by an injective, lossless codec, and
-decoded when it is taken. Adding a weight merges equal keys in one native
-operation. The index is
-released when draining starts, and taking a state pops its entry without a
-lookup. The index is rebuilt if insertion resumes into a partly consumed map.
-The traversal builds the next layer while the current one drains, leaving no
-per-state suffix histograms or separate pending-key chain.
+A layer is a native weighted map of pending states. Each distinct key has a
+positive weight. The map stores keys and values in a dense collection, with a
+hash index for accumulation. Each key is stored once, packed into bytes by an
+injective, lossless codec, and decoded when it is taken. Adding a weight merges
+equal keys in one native operation. The index is released when draining starts,
+and taking a state pops its entry without a lookup. The index is rebuilt if
+insertion resumes into a partly consumed map. The solver builds the next layer
+while the current one drains and tallies finished completions in an array
+indexed by outcome.
 
-Single-deck analysis drains a bounded group of pending states, submits their
-independent draw simulations to the native scheduler, and merges the returned
-results in the same group order. Dafny verifies the individual simulations,
-weight conservation through each group, and the conservation of complete-deal
-mass across the whole layer. The native scheduler only needs to preserve input
-order and call the verified simulation for each input. Go uses goroutines and
-Rust uses scoped threads with the translator's thread-safe runtime. Each group
-shares the immutable catalog and state values, so concurrent execution does
-not require copies of the complete frontier. Match traversal remains serial.
+The solver drains a bounded group of pending states, expands them on the native
+parallel map, and merges the returned branches in the same group order. Go uses
+goroutines and Rust uses scoped threads with the translator's thread-safe
+runtime. Each group shares the immutable rules and state values, so concurrent
+execution does not require copies of the complete layer.
 
-The size of each draw layer depends on the number of distinct reachable
+The size of each layer depends on the number of distinct reachable
 states. Runtime work grows with the number of those states and the number of
 card types checked per transition, rather than directly with the number of
 physical deals. Deal weights and their products still grow in bit width with
 deck size. The binomial table stores rows through `N` and columns through
 `h`, and the factorial table stores the factorials through `N - h`.
 
-The Dafny proof checks exact weight accumulation and removal, consistency
-of turn and remaining counts within a layer,
-the weight added by each draw branch, conservation of factorial-weighted
-completion mass, and agreement between the bucket sum and the total number
-of physical deals. Card and turn contracts verify state-shape, indexing, and
-progress obligations. Opaque ghost predicates and helper lemmas expose specific
-proof facts where needed, which keeps the verifier from having to unfold the
-whole frontier model for every arithmetic obligation.
+The Dafny proof checks that for every valuation of outcomes, the tally plus the
+reference value of the pending states stays equal to that of the seeds. Valuing
+one outcome as one gives each reported bucket, and valuing every outcome as one
+gives the total mass.
 
-The native maps are trusted boundaries. `NativeMap.dfy` declares ghost maps
-and specifies weight accumulation and
-consumption for the forward frontiers. Both targets compare the packed key
-bytes, so the codec is part of this boundary.
-Dafny owns the keys, computes the weights, selects branches, and proves mass
-conservation under those contracts. The native adapter tests cover exact
-equality, codec round trips, accumulation of large weights, and
-consumption.
-The forward solvers also prove that every resolved outcome plus its pending
-reference continuation weight is conserved. The unmerged reference recurrence
-specifies exact turn buckets and winner counts. The parallel scheduler
-contract requires coordinate equality with sequential turns, and the compact
-match keys are lossless on reachable states. Exact integer E2E fixtures
-provide independent regression evidence. See [performance equivalence](PERFORMANCE_EQUIVALENCE.md).
+The native boundaries are trusted. `NativeMap.dfy` declares a ghost map and
+specifies weight accumulation and consumption. Both targets compare the packed
+key bytes, so each game's codec is part of this boundary. `ParallelMap.dfy`
+specifies that each result equals the function applied to the input at the same
+position. The native adapter tests cover codec round trips, accumulation of
+large weights, consumption and result order. Exact integer E2E fixtures
+provide independent regression evidence. See
+[performance equivalence](PERFORMANCE_EQUIVALENCE.md).
 
 ## Build and verification workflow
 
@@ -483,7 +486,7 @@ counted by hand.
 
 For a rule or effect that requires new state, update the shared state and
 turn contracts before introducing the new behavior. Any state that can change
-future play or draws must be represented in the frontier key or be fixed for
+future play or draws must be represented in the game state or be fixed for
 the entire solve. Changes that allow multiple draws in a turn, put cards back
 into the library, or change the opening-hand model also require reviewing the
 layer invariant and exact weighting model. A policy that explores multiple

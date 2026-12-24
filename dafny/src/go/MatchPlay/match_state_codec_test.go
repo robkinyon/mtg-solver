@@ -14,12 +14,15 @@ func TestPackedMatchKeysRoundTripAndStayDistinct(t *testing.T) {
 	}
 	source := Mana.Companion_TapSource_.Create_TapSource_(dafny.One,
 		dafny.SeqOf(Mana.Companion_Color_.Create_Green_()), dafny.IntOfInt(300))
-	key := func(handCount int64, sources dafny.Sequence) MatchKey {
+	key := func(handCount int64, sources dafny.Sequence, active Side, skipDraw bool) MatchKey {
 		return Companion_MatchKey_.Create_MatchKey_(
 			Companion_ActivePosition_.Create_ActivePosition_(counts(handCount), counts(2), counts(3), dafny.IntOfInt(4), dafny.IntOfInt(5)),
-			Companion_Player_.Create_Player_(counts(6), counts(7), counts(8), dafny.IntOfInt(9), dafny.IntOfInt(10), counts(11), sources))
+			Companion_Player_.Create_Player_(counts(6), counts(7), counts(8), dafny.IntOfInt(9), dafny.IntOfInt(10), counts(11), sources),
+			active, skipDraw)
 	}
-	keys := []MatchKey{key(1, dafny.SeqOf()), key(1, dafny.SeqOf(source)), key(255, dafny.SeqOf(source))}
+	a, b := Companion_Side_.Create_A_(), Companion_Side_.Create_B_()
+	keys := []MatchKey{key(1, dafny.SeqOf(), a, false), key(1, dafny.SeqOf(source), a, false),
+		key(255, dafny.SeqOf(source), a, false), key(1, dafny.SeqOf(), b, false), key(1, dafny.SeqOf(), a, true)}
 	seen := map[string]bool{}
 	for _, original := range keys {
 		encoding := string(original.Pack(nil))

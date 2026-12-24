@@ -7,10 +7,4 @@ module Progress {
     method Credit(deals: nat)
     method Report(seating: Seating, turn: nat, completed: nat, total: nat)
   }
-
-  // Convert a prefix weight to physical deals while isolating the multiplication proof.
-  opaque function WeightedDeals(prefix: nat, suffix: nat): nat
-  {
-    prefix * suffix
-  }
 }

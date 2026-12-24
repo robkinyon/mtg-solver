@@ -8,14 +8,13 @@ module OpeningTurn {
   import opened Lookahead
   import Utilities
 
-  function OpeningState(deck: Deck, hand: Hand, cards: seq<EngineCard>, strategy: Strategy, life: nat, lookahead: nat): (after: GameState)
-    requires |hand.counts| == |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: hand.counts[i] <= deck.counts[i]
+  // Turn one for a dealt hand, without a normal draw, from an empty battlefield.
+  function OpeningState(hand: seq<nat>, library: Deck, cards: seq<EngineCard>, strategy: Strategy, life: nat, lookahead: nat): (after: GameState)
+    requires |hand| == |cards|
     ensures |after.hand| == |after.permanents| == |cards| && after.turn == 1 && after.life <= life
   {
-    var remaining := RemoveOpeningHand(deck,hand);
-    var initial := GameState(hand.counts,ZeroCounts(|cards|),EmptyMana,life,0,0,SpellPhase);
-    RunPlannedTurn(initial,cards,strategy,Utilities.Min(lookahead,DeckSize(remaining)) as nat)
+    var initial := GameState(hand,ZeroCounts(|cards|),EmptyMana,life,0,0,SpellPhase);
+    RunPlannedTurn(initial,cards,strategy,Utilities.Min(lookahead,DeckSize(library)) as nat)
   }
 
   // Remove the opening hand from the deck, then resolve turn one without a normal draw. Start with
@@ -28,14 +27,14 @@ module OpeningTurn {
     ensures |remaining.counts| == |deck.counts|
     ensures forall i | 0 <= i < |deck.counts| ::
       remaining.counts[i] + hand.counts[i] == deck.counts[i]
-    ensures remaining == RemoveOpeningHand(deck,hand) && afterTurn == OpeningState(deck,hand,cards,strategy,life,lookahead)
+    ensures remaining == RemoveOpeningHand(deck,hand) && afterTurn == OpeningState(hand.counts,remaining,cards,strategy,life,lookahead)
     ensures afterTurn.life <= life
     ensures afterTurn.turn == 1
     ensures |afterTurn.hand| == |hand.counts|
     ensures |afterTurn.permanents| == |hand.counts|
   {
     remaining := RemoveOpeningHand(deck,hand);
-    afterTurn := OpeningState(deck,hand,cards,strategy,life,lookahead);
+    afterTurn := OpeningState(hand.counts,remaining,cards,strategy,life,lookahead);
   }
 
 }

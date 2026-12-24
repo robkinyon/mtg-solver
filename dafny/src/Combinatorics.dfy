@@ -20,36 +20,12 @@ module Combinatorics {
       Binomial(n - 1, k - 1) + Binomial(n - 1, k)
   }
 
-  // Relate every stored entry to the factorial definition while hiding the quantifier from ordinary
-  // callers.
-  opaque predicate FactorialTableIsExact(table: seq<nat>)
-  {
-    forall n | 0 <= n < |table| :: table[n] == Factorial(n)
-  }
-
-  // Build exact prefix products once for all draw suffix sizes.
-  method BuildFactorialTable(maximum: nat) returns (table: seq<nat>)
+  // Factorials from zero through maximum, computed once per analysis.
+  function Factorials(maximum: nat): (table: seq<nat>)
     ensures |table| == maximum + 1
-    ensures FactorialTableIsExact(table)
+    ensures forall n | 0 <= n <= maximum :: table[n] == Factorial(n)
   {
-    var values := new nat[maximum + 1](i => 0);
-    values[0] := 1;
-    for n: nat := 1 to maximum + 1
-      invariant forall i | 0 <= i < n :: values[i] == Factorial(i)
-    {
-      values[n] := n * values[n - 1];
-    }
-    table := values[..];
-    reveal FactorialTableIsExact();
-  }
-
-  // Expose the exact meaning of one in-range factorial table entry to the verifier.
-  lemma FactorialTableAt(table: seq<nat>, n: nat)
-    requires n < |table|
-    requires FactorialTableIsExact(table)
-    ensures table[n] == Factorial(n)
-  {
-    reveal FactorialTableIsExact();
+    seq(maximum + 1, n requires 0 <= n => Factorial(n))
   }
 
   // Describe the valid entries of a bounded Pascal row. Columns greater than n have no
@@ -127,46 +103,6 @@ module Combinatorics {
       BinomialPositive(n - 1, k - 1);
       BinomialPositive(n - 1, k);
     }
-  }
-
-  // Preserve the pending and finalized mass after consuming a weighted entry.
-  lemma PreserveMass(previous: nat, updated: nat, scale: nat, before: nat,
-      consumed: nat, after: nat, initial: nat)
-    requires before == consumed + after
-    requires updated == previous + consumed * scale
-    requires previous + before * scale == initial
-    ensures updated + after * scale == initial
-  {
-    WeightedSum(previous, scale, consumed, after);
-  }
-
-  // Transfer one weighted branch from the unresolved recurrence into the result.
-  lemma PreserveBranch(previous: nat, updated: nat, weight: nat, copies: nat,
-      continuation: nat, remaining: nat, branches: nat, total: nat)
-    requires branches == copies * continuation + remaining
-    requires updated == previous + weight * copies * continuation
-    requires previous + weight * branches == total
-    ensures updated + weight * remaining == total
-  {
-    AssociateWeights(weight, copies, continuation);
-    WeightedSum(previous, weight, copies * continuation, remaining);
-  }
-
-  // Combine the contributions of two partitions of the same outcomes.
-  lemma SumPartitions(leftA: nat, leftB: nat, rightA: nat, rightB: nat, left: nat, right: nat)
-    requires leftA + leftB == left
-    requires rightA + rightB == right
-    ensures (leftA + rightA) + (leftB + rightB) == left + right
-  {}
-
-  // Distribute a common product of two factors over two weights.
-  lemma ProductSum(first: nat, second: nat, scale: nat, unit: nat)
-    ensures first * scale * unit + second * scale * unit == (first + second) * scale * unit
-  {
-    AssociateWeights(first, scale, unit);
-    AssociateWeights(second, scale, unit);
-    AssociateWeights(first + second, scale, unit);
-    WeightedSum(0, scale * unit, first, second);
   }
 
   // Reassociate the three factors when matching the enumerator contract with the sum specification.
