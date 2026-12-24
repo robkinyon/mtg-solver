@@ -388,6 +388,69 @@ pub mod NativeMap {
         }
 
         #[test]
+        fn every_color_round_trips_with_its_own_byte() {
+            round_trips(&[
+                Color::White {},
+                Color::Blue {},
+                Color::Black {},
+                Color::Red {},
+                Color::Green {},
+                Color::Colorless {},
+            ]);
+        }
+
+        // A key that does not describe a value must stop the program, not decode to another one.
+        #[test]
+        fn corrupt_keys_stop_the_program() {
+            fn message<T>(run: impl FnOnce() -> T + std::panic::UnwindSafe) -> String {
+                let panic = std::panic::catch_unwind(run)
+                    .err()
+                    .expect("the corrupt key was accepted");
+                panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .unwrap_or_else(|| (*panic.downcast_ref::<&str>().unwrap()).to_owned())
+            }
+            fn decode<T: PackedKey>(mut input: &[u8]) -> T {
+                T::unpack(&mut input)
+            }
+            for (got, expected) in [
+                (message(|| decode::<Color>(&[6])), "unknown color 6"),
+                (message(|| decode::<PlayPhase>(&[2])), "unknown phase 2"),
+                (message(|| decode::<Side>(&[2])), "unknown side 2"),
+                (message(|| decode::<bool>(&[2])), "unknown flag 2"),
+                (message(|| decode::<bool>(&[])), "truncated packed key"),
+                (
+                    message(|| number("-1").pack(&mut Vec::new())),
+                    "negative natural",
+                ),
+                (
+                    message(|| {
+                        let store = WeightMap::_allocate_object();
+                        store.as_ref().AddWeight(&Short, &number("1"));
+                        store.as_ref().TakeWeight()
+                    }),
+                    "packed key has unread bytes",
+                ),
+            ] {
+                assert!(got.contains(expected), "{got:?} lacks {expected:?}");
+            }
+        }
+
+        /// A key that packs a byte it never reads back.
+        struct Short;
+
+        impl PackedKey for Short {
+            fn pack(&self, out: &mut Vec<u8>) {
+                out.push(0);
+            }
+
+            fn unpack(_: &mut &[u8]) -> Self {
+                Short
+            }
+        }
+
+        #[test]
         fn packed_states_round_trip_and_stay_distinct() {
             let large =
                 seq(&["0", "254", "255", "340282366920938463463374607431768211456"].map(number));

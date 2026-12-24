@@ -64,6 +64,9 @@ func terminalOutput(stderr io.Writer) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
+// The longest silence between progress lines.
+var heartbeat = 5 * time.Second
+
 // Report layer boundaries and send a heartbeat during long layers.
 func startProgress(stderr io.Writer, enabled, matchMode bool) (Progress.AnalysisProgress, func()) {
 	if !enabled {
@@ -78,7 +81,7 @@ func startProgress(stderr io.Writer, enabled, matchMode bool) (Progress.Analysis
 	go func() {
 		defer close(stopped)
 		start := time.Now()
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(heartbeat)
 		defer ticker.Stop()
 		var current *progressUpdate
 		for {

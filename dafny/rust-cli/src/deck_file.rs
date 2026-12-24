@@ -47,3 +47,51 @@ pub fn read_deck_file(path: &str, card_names: &[String]) -> Result<Vec<usize>, S
     }
     Ok(counts)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::read_deck_file;
+
+    fn read(name: &str, contents: &str) -> Result<Vec<usize>, String> {
+        let path = std::env::temp_dir().join(format!("mtg-deck-{}-{name}", std::process::id()));
+        std::fs::write(&path, contents).unwrap();
+        let names = ["Jackal Pup".to_owned(), "Mountain".to_owned()];
+        let counts = read_deck_file(path.to_str().unwrap(), &names);
+        std::fs::remove_file(path).unwrap();
+        counts
+    }
+
+    #[test]
+    fn counts_the_main_deck_by_normalized_name() {
+        assert_eq!(
+            read(
+                "counts",
+                "\u{feff}Deck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n3 mountain\n\
+                 Sideboard\n9 Mountain\n"
+            ),
+            Ok(vec![2, 4])
+        );
+    }
+
+    #[test]
+    fn rejects_bad_lines_with_their_position() {
+        let overflow = format!("{} Mountain\n1 Mountain\n", usize::MAX);
+        for (contents, diagnostic) in [
+            ("Mountain\n", ":1: expected a card count and name"),
+            ("\nx Mountain\n", ":2: card count"),
+            ("1 Island\n", ":1: unsupported card \"Island\""),
+            // An Arena suffix needs a set code and one collector number.
+            ("1 Mountain () 183\n", ":1: unsupported card"),
+            ("1 Mountain (TMP) 1 2\n", ":1: unsupported card"),
+            (&overflow, ":2: The deck size is too large."),
+        ] {
+            let error = read("bad", contents).unwrap_err();
+            assert!(error.contains(diagnostic), "{contents:?}: {error}");
+        }
+        let absent = read_deck_file("absent.txt", &[]).unwrap_err();
+        assert!(
+            absent.starts_with("read deck file \"absent.txt\""),
+            "{absent}"
+        );
+    }
+}

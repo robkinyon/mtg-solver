@@ -52,4 +52,38 @@ pub mod ParallelMap {
             Sequence::from_array_owned(results)
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::_default;
+        use dafny_runtime::{DafnyInt, Sequence};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // Results keep their inputs' positions and every input is applied exactly once,
+        // with fewer, as many, and more inputs than workers.
+        #[test]
+        fn applies_each_input_once_in_order() {
+            for count in [0, 1, super::workers(), 1001] {
+                let calls = Arc::new(AtomicUsize::new(0));
+                let seen = calls.clone();
+                let square: Arc<dyn Fn(&usize) -> usize + Send + Sync> = Arc::new(move |value| {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                    value * value
+                });
+                let inputs = Sequence::from_array_owned((0..count).collect());
+                let outputs = _default::Map(&square, &inputs);
+                assert_eq!(
+                    outputs.to_array().to_vec(),
+                    (0..count).map(|i| i * i).collect::<Vec<_>>()
+                );
+                assert_eq!(calls.load(Ordering::Relaxed), count);
+            }
+        }
+
+        #[test]
+        fn batch_size_keeps_every_worker_busy() {
+            assert!(_default::BatchSize() >= DafnyInt::from(super::workers().max(256)));
+        }
+    }
 }

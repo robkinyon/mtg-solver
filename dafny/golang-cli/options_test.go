@@ -1,0 +1,252 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"DealAnalysis"
+	"MatchAnalysis"
+	"Progress"
+	"TurnEngine"
+	"dafny"
+)
+
+// Run a command that must succeed quietly and return what it printed.
+func output(t *testing.T, arguments ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := runCLI(arguments, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("args %q: exit %d, stderr %q", arguments, code, &stderr)
+	}
+	return stdout.String()
+}
+
+func decodeJSON(t *testing.T, text string) (result map[string]any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("%v: %q", err, text)
+	}
+	return
+}
+
+func TestRejectedOptions(t *testing.T) {
+	deck := writeDeck(t, "8 Mountain\n")
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, test := range []struct {
+		args       []string
+		diagnostic string
+	}{
+		{[]string{"decklist"}, "Usage: dafny-cli decklist"},
+		{[]string{"decklist", deck, deck}, "Usage: dafny-cli decklist"},
+		{[]string{"decklist", missing}, "read deck file"},
+		{[]string{missing}, "read deck file"},
+		{[]string{t.TempDir()}, "read deck file"},
+		{[]string{writeDeck(t, "1 Mountain () 183\n")}, "unsupported card"},
+		{[]string{"--json", "--json"}, "'--json' was specified more than once"},
+		{[]string{"--check-reference", "--check-reference"}, "'--check-reference' was specified more than once"},
+		{[]string{"--strategy"}, "--strategy requires one file"},
+		{[]string{"--strategy", "", deck}, "--strategy requires one file"},
+		{[]string{"--strategy", deck, "--strategy", deck}, "--strategy requires one file"},
+		{[]string{"--strategy", missing, deck}, "missing"},
+		{[]string{"experiment-match", "joint", "101", "1", deck, deck}, "invalid experimental method"},
+		{[]string{"experiment-match", "joint"}, "METHOD VALUE SEED"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := runCLI(test.args, &stdout, &stderr)
+		if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), test.diagnostic) {
+			t.Errorf("args %q: exit %d, stdout %q, stderr %q, want %q", test.args, code, &stdout, &stderr, test.diagnostic)
+		}
+	}
+}
+
+func TestMissingCardCatalog(t *testing.T) {
+	t.Setenv("MTG_CARD_CATALOG", filepath.Join(t.TempDir(), "absent.tsv"))
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"--help"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "absent.tsv") {
+		t.Errorf("exit %d, stderr %q", code, &stderr)
+	}
+}
+
+func TestSubcommandHelp(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"match", "--help"}, "DECK_A.txt DECK_B.txt"},
+		{[]string{"match", "-h"}, "DECK_A.txt DECK_B.txt"},
+		{[]string{"decklist", "--help"}, "Usage: dafny-cli decklist DECK.txt"},
+		{[]string{"decklist", "-h"}, "Usage: dafny-cli decklist DECK.txt"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runCLI(test.args, &stdout, &stderr); code != 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), test.want) {
+			t.Errorf("args %q: exit %d, stdout %q, stderr %q", test.args, code, &stdout, &stderr)
+		}
+	}
+}
+
+type closedPipe struct{}
+
+func (closedPipe) Write([]byte) (int, error) { return 0, errors.New("closed pipe") }
+
+func TestDecklistNormalizesNamesAndReportsWriteFailures(t *testing.T) {
+	deck := writeDeck(t, "\uFEFFDeck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n9 Mountain\n")
+	got := output(t, "decklist", deck)
+	lines := strings.Split(strings.TrimSpace(got), "\n")
+	if len(lines) != 2 || !strings.Contains(got, "4 Mountain\n") || !strings.Contains(got, "2 Jackal Pup\n") {
+		t.Errorf("decklist = %q", got)
+	}
+	var stderr bytes.Buffer
+	if code := runCLI([]string{"decklist", deck}, closedPipe{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "closed pipe") {
+		t.Errorf("exit %d, stderr %q", code, &stderr)
+	}
+}
+
+// The exact counts agree with the reports, the reference solvers, and each other.
+func TestJSONAndReferenceChecks(t *testing.T) {
+	pups := writeDeck(t, "4 Mountain\n4 Jackal Pup\n")
+	goldfish := decodeJSON(t, output(t, "--json", "--check-reference", pups))
+	if !reflect.DeepEqual(goldfish, decodeJSON(t, output(t, "--json", pups))) {
+		t.Errorf("--check-reference changed the counts: %v", goldfish)
+	}
+	total := 0
+	for _, turns := range goldfish["turns"].([]any) {
+		count, _ := strconv.Atoi(turns.(string))
+		total += count
+	}
+	exhausted, _ := strconv.Atoi(goldfish["exhausted"].(string))
+	if deals := strconv.Itoa(total + exhausted); deals != goldfish["deals"] {
+		t.Errorf("buckets sum to %s, deals %v", deals, goldfish["deals"])
+	}
+	match := decodeJSON(t, output(t, "match", "--json", "--check-reference", "--lookahead", "0", pups, pups))
+	for _, seating := range []string{"a_on_play", "b_on_play"} {
+		wins := match[seating].(map[string]any)
+		a, _ := strconv.Atoi(wins["a_wins"].(string))
+		b, _ := strconv.Atoi(wins["b_wins"].(string))
+		if strconv.Itoa(a+b) != match["deals_per_seating"] {
+			t.Errorf("%s wins %v do not cover %v deals", seating, wins, match["deals_per_seating"])
+		}
+	}
+}
+
+// A reference solver that disagrees must fail the run without printing a report.
+func TestReferenceMismatchFails(t *testing.T) {
+	defer func() {
+		matchReference = MatchAnalysis.Companion_Default___.AnalyzeDeckMatchReference
+		goldfishReference = DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference
+	}()
+	matchReference = func(_, _ dafny.Sequence, _, _ dafny.Int, _ dafny.Sequence, _ TurnEngine.Strategy, _ dafny.Int) MatchAnalysis.Matchup {
+		none := MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.Zero, dafny.Zero)
+		return MatchAnalysis.Companion_Matchup_.Create_Matchup_(none, none)
+	}
+	goldfishReference = func(_ dafny.Sequence, _, _ dafny.Int, _ dafny.Sequence, _ TurnEngine.Strategy, _ dafny.Int) DealAnalysis.OutcomeCounts {
+		return DealAnalysis.Companion_OutcomeCounts_.Create_OutcomeCounts_(dafny.SeqOf(), dafny.Zero, dafny.Zero)
+	}
+	deck := writeDeck(t, "8 Mountain\n")
+	for _, args := range [][]string{{"--check-reference", deck}, {"match", "--check-reference", deck, deck}} {
+		var stdout, stderr bytes.Buffer
+		if code := runCLI(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "counts differ") {
+			t.Errorf("args %q: exit %d, stdout %q, stderr %q", args, code, &stdout, &stderr)
+		}
+	}
+}
+
+func TestStrategyFromEnvironment(t *testing.T) {
+	t.Setenv("MTG_STRATEGY", filepath.Join(t.TempDir(), "absent.toml"))
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{writeDeck(t, "8 Mountain\n")}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "absent.toml") {
+		t.Errorf("exit %d, stderr %q", code, &stderr)
+	}
+}
+
+func TestProgressOnlyOnRequestOrTerminal(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	// A character device counts as a terminal; a file, a buffer, or a closed handle does not.
+	for name, test := range map[string]struct {
+		writer io.Writer
+		want   bool
+	}{"device": {null, true}, "file": {file, false}, "buffer": {&bytes.Buffer{}, false}, "nil": {(*os.File)(nil), false}} {
+		if got := terminalOutput(test.writer); got != test.want {
+			t.Errorf("%s: terminalOutput = %v", name, got)
+		}
+	}
+	if reporter, stop := startProgress(&bytes.Buffer{}, false, true); reporter != nil {
+		t.Error("disabled progress must not report")
+	} else {
+		stop()
+	}
+}
+
+type lines chan string
+
+func (l lines) Write(text []byte) (int, error) {
+	select {
+	case l <- string(text):
+	default:
+	}
+	return len(text), nil
+}
+
+// A silent layer still produces heartbeats, before and after its first report.
+func TestProgressHeartbeat(t *testing.T) {
+	defer func(interval time.Duration) { heartbeat = interval }(heartbeat)
+	heartbeat = time.Millisecond
+	written := make(lines)
+	reporter, stop := startProgress(written, true, false)
+	defer stop()
+	if got := <-written; !strings.HasPrefix(got, "Goldfish progress: preparing opening hands") {
+		t.Errorf("before any report: %q", got)
+	}
+	reporter.Start(dafny.IntOfInt(10))
+	reporter.Credit(dafny.IntOfInt(5))
+	reporter.Report(Progress.Companion_Seating_.Create_SingleDeck_(), dafny.One, dafny.Zero, dafny.IntOfInt(3))
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case got := <-written:
+			if strings.Contains(got, "turn 1, 0/3 states, 50.00% of weighted deals") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("no heartbeat for the layer")
+		}
+	}
+}
+
+func TestProgressNamesTheSeating(t *testing.T) {
+	for seating, want := range map[*Progress.Seating]string{
+		ptr(Progress.Companion_Seating_.Create_SingleDeck_()): "progress: turn 1",
+		ptr(Progress.Companion_Seating_.Create_AOnPlay_()):    "progress: A on the play, turn 1",
+		ptr(Progress.Companion_Seating_.Create_BOnPlay_()):    "progress: B on the play, turn 1",
+	} {
+		var stderr bytes.Buffer
+		update := progressUpdate{seating: *seating, turn: dafny.One, completed: dafny.Zero, states: dafny.One,
+			deals: dafny.Zero, totalDeals: dafny.One}
+		printProgress(&stderr, &update, time.Now(), time.Now(), "Match")
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("got %q, want %q", &stderr, want)
+		}
+	}
+	if got := (&progressReporter{}).String(); got != "analysis progress" {
+		t.Errorf("String() = %q", got)
+	}
+}
+
+func ptr[T any](value T) *T { return &value }

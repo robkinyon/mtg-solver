@@ -219,3 +219,70 @@ fn lookahead_finds_turn_three_creature_kills() {
         );
     }
 }
+
+/// Run a command that must succeed quietly and return its report.
+fn report(arguments: &[&str], decks: &[&str]) -> String {
+    let output = cli_decks(arguments, decks);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn subcommands_explain_their_usage() {
+    for (arguments, usage) in [
+        (["match", "--help"], "DECK_A.txt DECK_B.txt"),
+        (["match", "-h"], "DECK_A.txt DECK_B.txt"),
+        (["decklist", "--help"], "Usage: dafny-cli decklist DECK.txt"),
+        (["decklist", "-h"], "Usage: dafny-cli decklist DECK.txt"),
+    ] {
+        let output = cli(&arguments);
+        assert!(output.status.success() && output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(usage));
+    }
+}
+
+#[test]
+fn decklist_normalizes_names_and_merges_counts() {
+    let normalized = report(
+        &["decklist"],
+        &["\u{feff}Deck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n9 Mountain\n"],
+    );
+    let mut lines: Vec<_> = normalized.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["2 Jackal Pup", "4 Mountain"]);
+}
+
+#[test]
+fn exact_counts_agree_with_the_reference_solvers() {
+    let pups = "4 Mountain\n4 Jackal Pup\n";
+    let goldfish = report(&["--json", "--check-reference"], &[pups]);
+    assert_eq!(goldfish, report(&["--json"], &[pups]));
+    // deals, then one count per turn, then exhaustion.
+    let counts: Vec<u64> = goldfish
+        .split('"')
+        .filter_map(|field| field.parse().ok())
+        .collect();
+    assert_eq!(counts[0], counts[1..].iter().sum::<u64>(), "{goldfish}");
+
+    let options = ["match", "--lookahead", "0", "--check-reference"];
+    let json = report(&[&options[..], &["--json"]].concat(), &[pups, pups]);
+    // deals per seating, then each seating's wins for A and B.
+    let counts: Vec<u64> = json
+        .split('"')
+        .filter_map(|field| field.parse().ok())
+        .collect();
+    assert_eq!(counts.len(), 5, "{json}");
+    assert_eq!(counts[1] + counts[2], counts[0]);
+    assert_eq!(counts[3] + counts[4], counts[0]);
+    assert!(report(&options, &[pups, pups])
+        .starts_with(&format!("Complete deal pairs per seating: {}\n", counts[0])));
+    let strategy = concat!(env!("CARGO_MANIFEST_DIR"), "/../strategies/aggro.toml");
+    assert_eq!(
+        report(&["--strategy", strategy], &[pups]),
+        report(&[], &[pups])
+    );
+}

@@ -15,6 +15,12 @@ import (
 	"dafny"
 )
 
+// The depth-first solvers behind --check-reference. Tests replace them to force a mismatch.
+var (
+	matchReference    = MatchAnalysis.Companion_Default___.AnalyzeDeckMatchReference
+	goldfishReference = DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference
+)
+
 // Read process arguments and return a nonzero exit status for invalid input.
 func main() {
 	os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
@@ -188,7 +194,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		)
 		stop()
 		if checkReference {
-			reference := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchReference(
+			reference := matchReference(
 				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead,
 			)
 			if !result.Equals(reference) {
@@ -217,7 +223,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	distribution := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsWithProgress(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead, reporter)
 	stop()
 	if checkReference {
-		reference := DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead)
+		reference := goldfishReference(deck, openingDraw, dafny.IntOfInt(20), cards, policy, lookahead)
 		if !distribution.Equals(reference) {
 			return fmt.Errorf("Exact goldfish counts differ between forward and reference solvers")
 		}

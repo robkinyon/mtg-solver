@@ -49,14 +49,7 @@ case "$target" in
     ;;
   go|golang)
     target=go
-    native_sources=(
-      src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
-      src/go/GoldfishGame/state_codec.go src/go/GoldfishGame/state_codec_test.go
-      src/go/MatchPlay/match_state_codec.go src/go/MatchPlay/match_state_codec_test.go
-      src/go/NativeMap/source_codec.go
-      src/go/Deal/opening_codec.go src/go/Deal/opening_codec_test.go
-      src/go/ParallelMap/parallel_map.go
-    )
+    native_sources=(src/go/*/*.go)
     translation_inputs=(go dfyconfig.toml)
     translation_output="$BUILD_DIR/DealAnalysis.go"
     go_workspace="$ROOT_DIR/$BUILD_DIR/DealAnalysis-go"
@@ -204,15 +197,74 @@ verify_and_build() {
   verify && build "$verified_key"
 }
 
+go_test_packages=(NativeMap Deal GoldfishGame MatchPlay ParallelMap ./golang-cli)
+
 # Exercise the selected handwritten CLI and native map against the generated solver.
 test_target() {
   translate
   if [[ "$target" == go ]]; then
-    go_in_workspace test NativeMap Deal GoldfishGame MatchPlay ./golang-cli
+    go_in_workspace test "${go_test_packages[@]}"
   else
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
       cargo test --locked --manifest-path rust-cli/Cargo.toml
   fi
+}
+
+# Measure the handwritten native code and fail when any of it goes unexecuted.
+coverage() {
+  translate
+  local out="$ROOT_DIR/$BUILD_DIR/coverage-$target"
+  rm -rf "$out/profiles"
+  mkdir -p "$out/profiles"
+  "coverage_$target" "$out"
+}
+
+# Unit tests run in process. Only the program entry point needs a built binary.
+coverage_go() {
+  local out=$1 packages
+  packages=$(IFS=,; printf '%s' "${go_test_packages[*]}")
+  go_in_workspace test -coverpkg="$packages" -coverprofile="$out/unit.out" "${go_test_packages[@]}"
+  go_in_workspace build -cover -coverpkg="$packages" -o "$out/dafny-cli" ./golang-cli
+  GOCOVERDIR="$out/profiles" python3 tests/e2e.py "$out/dafny-cli" --case empty
+  go_in_workspace tool covdata textfmt -i="$out/profiles" -o "$out/e2e.out"
+  { cat "$out/unit.out"; tail -n +2 "$out/e2e.out"; } > "$out/all.out"
+  python3 tests/coverage_report.py go "$out/unit.out" "$out/all.out"
+}
+
+# tests/parsing.rs runs in process. The other tests under rust-cli/tests spawn the
+# binary, so they count as end-to-end.
+coverage_rust() {
+  local out=$1 tools
+  tools=${LLVM_TOOLS_DIR:-$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin}
+  if [[ ! -x "$tools/llvm-cov" || ! -x "$tools/llvm-profdata" ]]; then
+    echo "Coverage needs llvm-cov and llvm-profdata matching rustc: add the llvm-tools rustup component or set LLVM_TOOLS_DIR." >&2
+    return 1
+  fi
+  local cargo_test=(cargo test --release --locked --manifest-path rust-cli/Cargo.toml)
+  local -x CARGO_TARGET_DIR="$out/target" RUSTFLAGS="-C instrument-coverage"
+  local -x LLVM_PROFILE_FILE="$out/profiles/%m-%p.profraw"
+
+  local objects=() executable
+  while IFS= read -r executable; do
+    objects+=(-object "$executable")
+  done < <("${cargo_test[@]}" --no-run --message-format=json | python3 -c '
+import json, sys
+for line in sys.stdin:
+    executable = json.loads(line).get("executable")
+    if executable:
+        print(executable)')
+  # Build scripts are instrumented too and have already written profiles.
+  rm -f "$out"/profiles/*
+
+  export_coverage() {
+    "$tools/llvm-profdata" merge -sparse "$out"/profiles/*.profraw -o "$out/$1.profdata"
+    "$tools/llvm-cov" export -format=lcov -instr-profile="$out/$1.profdata" "${objects[@]}" > "$out/$1.lcov"
+  }
+  "${cargo_test[@]}" --lib --bins --test parsing
+  export_coverage unit
+  "${cargo_test[@]}" --test '*'
+  export_coverage all
+  python3 tests/coverage_report.py rust "$out/unit.lcov" "$out/all.lcov"
 }
 
 # Remove both targets' generated code and build outputs.
@@ -224,9 +276,12 @@ case "${1:-all}" in
   verify) shift; verify "$@" ;;
   build) build ;;
   test) test_target ;;
+  coverage) coverage ;;
   run) shift; run "$@" ;;
   translate) translate ;;
   clean) clean ;;
+  mutdafny) shift; Z3_PATH=$Z3_PATH exec tools/mutdafny.sh "$@" ;;
+  ironspec) shift; Z3_PATH=$Z3_PATH exec tools/ironspec.sh "$@" ;;
   all) verify_and_build ;;
   *) run "$@" ;;
 esac
