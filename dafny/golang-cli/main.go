@@ -37,6 +37,9 @@ func runCLI(arguments []string, stdout, stderr io.Writer) int {
 
 // Read decklists, call the generated Dafny solver, and report each outcome bucket.
 func run(arguments []string, stdout, stderr io.Writer) error {
+	if len(arguments) > 0 && arguments[0] == "strategy" {
+		return showStrategy(arguments[1:], stdout, stderr)
+	}
 	definitions, err := loadDefinitions()
 	if err != nil {
 		return err
@@ -265,6 +268,28 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	return reportGoldfish(stdout, verified, header, distribution, unknown, budget, jsonOutput, deckSize-openingDrawCount+1)
 }
 
+// Print what the strategy in a file, or the default one, tells a player to do.
+func showStrategy(arguments []string, stdout, stderr io.Writer) error {
+	const usage = "Usage: dafny-cli strategy [FILE]"
+	if len(arguments) > 1 {
+		return fmt.Errorf(usage)
+	}
+	path := ""
+	if len(arguments) == 1 {
+		if arguments[0] == "--help" || arguments[0] == "-h" {
+			fmt.Fprintln(stderr, usage)
+			return nil
+		}
+		path = arguments[0]
+	}
+	policy, err := loadStrategy(path)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, describeStrategy(policy))
+	return err
+}
+
 // Print the goldfish report, unless its comparison with the reference failed.
 func reportGoldfish(stdout io.Writer, verified error, header string, distribution DealAnalysis.OutcomeCounts,
 	unknown, budget dafny.Int, jsonOutput bool, finalTurn uint) error {
@@ -375,6 +400,7 @@ func printUsage(stderr io.Writer, matchMode bool) {
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")
 		fmt.Fprintln(stderr, "Use dafny-cli decklist DECK.txt to validate and normalize a decklist.")
+		fmt.Fprintln(stderr, "Use dafny-cli strategy [FILE] to read a strategy in plain language.")
 	}
 	fmt.Fprintf(stderr, "Lookahead defaults to %s future turns. Use 0 for the default card policy without forecasts.\n",
 		Lookahead.Companion_Default___.DefaultHorizon())

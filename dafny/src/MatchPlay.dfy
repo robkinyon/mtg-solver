@@ -121,16 +121,22 @@ module MatchPlay {
       (response,RemoveTarget(threat,target).permanents)
       else (defender,land.permanents);
     if replies && defender.game.life == 0 then Won(Opponent(state.active)) else
-    var ready := AttackReady(turn,cards,strategy);
+    var untappedDefenders := seq(|cards|, i requires 0 <= i < |cards| => Difference(defender.game.permanents[i],defender.tapped[i]));
+    var available := AttackReady(turn,cards,strategy);
+    // An opponent low enough to go for the face is attacked with everything.
+    var ready := if defender.game.life <= strategy.goFaceAtLife then available
+      else WillingAttackers(available,cards,strategy.attack,untappedDefenders);
     var readyPresent := seq(|cards|, i requires 0 <= i < |cards| => Minimum(ready[i],battlefield[i]));
     var attackers := CombatParticipants(readyPresent,cards,true);
     var beforeCombat := TapAttackers(ReconcilePermanents(land,battlefield),attackers,cards,0);
     var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,strategy,BoostTarget(attackers,cards,0),0,0);
-    var untappedDefenders := seq(|cards|, i requires 0 <= i < |cards| => Difference(defender.game.permanents[i],defender.tapped[i]));
-    var blockers := if strategy.block then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
+    // A defender who would otherwise die blocks with everything, unless they never block.
+    var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+attackBoost.amount >= defender.game.life;
+    var blocking := if lethal && strategy.block != NeverFight then strategy.(block := AlwaysFight) else strategy;
+    var blockers := if strategy.block != NeverFight then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
     var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,strategy,
       if TurnEngine.SumCounts(attackers)>0 then BoostTarget(blockers,cards,0) else |cards|,0,0);
-    var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,strategy,attackBoost,defenseBoost);
+    var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,blocking,attackBoost,defenseBoost);
     var defender := AfterMove(defender,PhaseMove(defenseState,Cast(0)));
     var spells := ReconcilePermanents(attackState,combat.attacking).(
       life := Utilities.Max(0,land.life-combat.damage-combat.defendingControllerDamage) as nat,phase := SpellPhase,mana := EmptyMana);

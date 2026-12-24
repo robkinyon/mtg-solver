@@ -159,6 +159,24 @@ func TestReferenceMismatchFails(t *testing.T) {
 	}
 }
 
+func TestStrategyCommand(t *testing.T) {
+	for _, test := range []struct {
+		arguments []string
+		status    int
+		output    string
+	}{
+		{[]string{"strategy"}, 0, "Attacks with every creature that can."},
+		{[]string{"strategy", "--help"}, 0, "Usage: dafny-cli strategy [FILE]"},
+		{[]string{"strategy", "a", "b"}, 2, "Usage: dafny-cli strategy [FILE]"},
+		{[]string{"strategy", "absent.toml"}, 2, "absent.toml"},
+	} {
+		var output strings.Builder
+		if status := runCLI(test.arguments, &output, &output); status != test.status || !strings.Contains(output.String(), test.output) {
+			t.Errorf("%v: status %d, output %q", test.arguments, status, output.String())
+		}
+	}
+}
+
 func TestStrategyFromEnvironment(t *testing.T) {
 	t.Setenv("MTG_STRATEGY", filepath.Join(t.TempDir(), "absent.toml"))
 	var stdout, stderr bytes.Buffer

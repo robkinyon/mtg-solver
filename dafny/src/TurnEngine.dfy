@@ -13,13 +13,27 @@ module TurnEngine {
   datatype PhaseMove = PhaseMove(next: GameState, action: PolicyAction)
   datatype CardType = Land | Instant | Artifact | Creature
 
-  // Immutable policy parameters, shared by all cards in an analysis.
+  // What a creature is willing to lose when attacking or blocking.
+  datatype CombatStyle = AlwaysFight | TradeOrBetter | SurviveOnly | NeverFight
+
+  // Whether a creature will fight another: at any cost, only if it survives or
+  // takes the other with it, only if it survives, or not at all.
+  predicate WillFight(style: CombatStyle, power: nat, toughness: nat, otherPower: nat, otherToughness: nat)
+  {
+    match style
+    case AlwaysFight => true
+    case TradeOrBetter => otherPower < toughness || power >= otherToughness
+    case SurviveOnly => otherPower < toughness
+    case NeverFight => false
+  }
+
+  // Immutable policy parameters of one player.
   datatype Strategy = Strategy(lookahead: nat, preferCreatures: bool,
     preferAffordableLands: bool, reserveManaCreatures: bool, conserveSacrificeMana: bool,
-    attack: bool, block: bool, pumpCombat: bool, preferStrongestTarget: bool,
-    redirectDamage: bool, defensiveReplies: bool)
+    attack: CombatStyle, block: CombatStyle, pumpCombat: bool, preferStrongestTarget: bool,
+    redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0)
 
-  const DefaultStrategy := Strategy(2, true, true, true, true, true, true, true, true, true, true)
+  const DefaultStrategy := Strategy(2, true, true, true, true, AlwaysFight, AlwaysFight, true, true, true, true)
 
   datatype GameState = GameState(
     hand: seq<nat>,
@@ -317,8 +331,20 @@ module TurnEngine {
   function AttackReady(state: GameState, cards: seq<EngineCard>, strategy: Strategy): seq<nat>
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
-      if !strategy.attack || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
+      if strategy.attack == NeverFight || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
       else CountAt(state.permanents, i))
+  }
+
+  // Hold back each creature that will not fight one of the possible blockers,
+  // judged by printed power and toughness.
+  function WillingAttackers(ready: seq<nat>, cards: seq<EngineCard>, style: CombatStyle, blockers: seq<nat>): (willing: seq<nat>)
+    requires |ready| == |blockers| == |cards|
+    ensures |willing| == |cards|
+  {
+    seq(|cards|, i requires 0 <= i < |cards| =>
+      if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature ==>
+        WillFight(style, cards[i].power, cards[i].toughness, cards[j].power, cards[j].toughness)
+      then ready[i] else 0)
   }
 
   function TapAttackers(state: GameState, attackers: seq<nat>, cards: seq<EngineCard>, i: nat): (next: GameState)

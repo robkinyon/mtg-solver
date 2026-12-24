@@ -3,7 +3,8 @@
 mod card_catalog;
 
 use card_catalog::{
-    find_data_file, load_definitions, load_strategy, parse_catalog, parse_strategy, text,
+    describe_strategy, find_data_file, load_definitions, load_strategy, parse_catalog,
+    parse_strategy, text,
 };
 use dafny_generated::CardCatalog::CardDefinition;
 use dafny_generated::Mana::{self, Color, ManaPool};
@@ -123,26 +124,23 @@ fn reports_catalog_errors() {
     }
 }
 
+// The plain-language reading shows every parsed value.
 #[test]
 fn parses_strategy() {
-    let s = parse_strategy(&parsing_file("strategy.toml")).unwrap();
-    let flags = [
-        ("prefer_creatures", s.preferCreatures()),
-        ("prefer_affordable_lands", s.preferAffordableLands()),
-        ("reserve_mana_creatures", s.reserveManaCreatures()),
-        ("conserve_sacrifice_mana", s.conserveSacrificeMana()),
-        ("attack", s.attack()),
-        ("block", s.block()),
-        ("pump_combat", s.pumpCombat()),
-        ("prefer_strongest_target", s.preferStrongestTarget()),
-        ("redirect_damage", s.redirectDamage()),
-        ("defensive_replies", s.defensiveReplies()),
-    ];
-    let mut got = format!("lookahead = {:?}\n", s.lookahead());
-    for (key, value) in flags {
-        got += &format!("{key} = {value}\n");
+    for (contents, expected) in [
+        (parsing_file("strategy.toml"), parsing_file("strategy.out")),
+        (
+            "lookahead = 0\nattack = false\nblock = \"safe\"".to_owned(),
+            "without looking ahead.\nNever attacks.\nBlocks when its blocker survives,".to_owned(),
+        ),
+        (
+            "attack = \"trade\"\nblock = true".to_owned(),
+            "block, kill and survive.\nBlocks every attacker".to_owned(),
+        ),
+    ] {
+        let described = describe_strategy(&parse_strategy(&contents).unwrap());
+        assert!(described.contains(&expected), "{described}");
     }
-    assert_eq!(got, parsing_file("strategy.out"));
 }
 
 #[test]

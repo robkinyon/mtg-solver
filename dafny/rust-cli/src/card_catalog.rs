@@ -1,6 +1,6 @@
 use dafny_generated::CardCatalog::{self, CardDefinition, LoadedCatalog};
 use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
-use dafny_generated::TurnEngine::{self, Activation, CardType, Strategy};
+use dafny_generated::TurnEngine::{self, Activation, CardType, CombatStyle, Strategy};
 use dafny_runtime::{
     dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, DafnyInt, Rc, Sequence,
 };
@@ -241,28 +241,49 @@ fn parse_cost(text: &str) -> Option<ManaCost> {
     (!text.is_empty()).then_some(ManaCost::ManaCost { generic, colored })
 }
 
-/// Parse the flat TOML subset used by strategies: one integer and several boolean
-/// keys, with comments and whitespace. Unset keys keep their defaults. Errors read
-/// "line: reason".
+/// Every strategy key, in the order the documentation lists them.
+const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
+
+/// The written form of a combat style. The booleans that attack and block once took
+/// still read as "always" and "never".
+fn parse_style(text: &str) -> Option<Rc<CombatStyle>> {
+    Some(Rc::new(match text {
+        "\"always\"" | "true" => CombatStyle::AlwaysFight {},
+        "\"trade\"" => CombatStyle::TradeOrBetter {},
+        "\"safe\"" => CombatStyle::SurviveOnly {},
+        "\"never\"" | "false" => CombatStyle::NeverFight {},
+        _ => return None,
+    }))
+}
+
+/// Parse the flat TOML subset used by strategies: natural numbers, booleans and the
+/// quoted combat styles, with comments and whitespace. Unset keys keep their
+/// defaults. Errors read "line: reason".
 pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
     let defaults = TurnEngine::_default::DefaultStrategy();
-    let mut lookahead = defaults.lookahead().clone();
+    let mut numbers = HashMap::from([
+        ("lookahead", defaults.lookahead().clone()),
+        ("go_face_at_life", defaults.goFaceAtLife().clone()),
+        ("kill_min_power", defaults.killMinPower().clone()),
+    ]);
+    let mut styles = HashMap::from([
+        ("attack", defaults.attack().clone()),
+        ("block", defaults.block().clone()),
+    ]);
     let mut flags = HashMap::from([
         ("prefer_creatures", *defaults.preferCreatures()),
         ("prefer_affordable_lands", *defaults.preferAffordableLands()),
         ("reserve_mana_creatures", *defaults.reserveManaCreatures()),
         ("conserve_sacrifice_mana", *defaults.conserveSacrificeMana()),
-        ("attack", *defaults.attack()),
-        ("block", *defaults.block()),
         ("pump_combat", *defaults.pumpCombat()),
         ("prefer_strongest_target", *defaults.preferStrongestTarget()),
         ("redirect_damage", *defaults.redirectDamage()),
         ("defensive_replies", *defaults.defensiveReplies()),
     ]);
-    let mut seen = HashSet::new();
+    let mut seen = HashMap::new();
     let space = [' ', '\t', '\r'];
     for (number, line) in (1..).zip(content.split('\n')) {
-        let fail = |reason: &str| format!("{number}: {reason}");
+        let fail = |reason: String| format!("{number}: {reason}");
         let line = line
             .split('#')
             .next()
@@ -274,34 +295,154 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         let (key, value) = line
             .split_once('=')
             .filter(|(_, value)| !value.contains('='))
-            .ok_or_else(|| fail("expected key = value"))?;
+            .ok_or_else(|| fail("expected key = value".to_owned()))?;
         let (key, value) = (key.trim_matches(space), value.trim_matches(space));
-        if !seen.insert(key) {
-            return Err(fail("duplicate strategy key"));
+        if let Some(first) = seen.insert(key, number) {
+            return Err(fail(format!(
+                "duplicate strategy key {key}, first set on line {first}"
+            )));
         }
-        if key == "lookahead" {
-            lookahead =
-                parse_number(value).ok_or_else(|| fail("lookahead must be a natural number"))?;
-            continue;
+        if let Some(slot) = numbers.get_mut(key) {
+            *slot = parse_number(value)
+                .ok_or_else(|| fail(format!("{key} must be a natural number, got {value}")))?;
+        } else if let Some(slot) = styles.get_mut(key) {
+            *slot = parse_style(value).ok_or_else(|| {
+                fail(format!(
+                    "{key} must be \"always\", \"trade\", \"safe\" or \"never\", got {value}"
+                ))
+            })?;
+        } else if let Some(slot) = flags.get_mut(key) {
+            if value != "true" && value != "false" {
+                return Err(fail(format!("{key} must be true or false, got {value}")));
+            }
+            *slot = value == "true";
+        } else {
+            return Err(fail(format!(
+                "unknown strategy key {key}; the keys are {STRATEGY_KEYS}"
+            )));
         }
-        if value != "true" && value != "false" {
-            return Err(fail("expected boolean"));
-        }
-        *flags
-            .get_mut(key)
-            .ok_or_else(|| fail("unknown strategy key"))? = value == "true";
     }
     Ok(Rc::new(Strategy::Strategy {
-        lookahead,
+        lookahead: numbers["lookahead"].clone(),
         preferCreatures: flags["prefer_creatures"],
         preferAffordableLands: flags["prefer_affordable_lands"],
         reserveManaCreatures: flags["reserve_mana_creatures"],
         conserveSacrificeMana: flags["conserve_sacrifice_mana"],
-        attack: flags["attack"],
-        block: flags["block"],
+        attack: styles["attack"].clone(),
+        block: styles["block"].clone(),
         pumpCombat: flags["pump_combat"],
         preferStrongestTarget: flags["prefer_strongest_target"],
         redirectDamage: flags["redirect_damage"],
         defensiveReplies: flags["defensive_replies"],
+        goFaceAtLife: numbers["go_face_at_life"].clone(),
+        killMinPower: numbers["kill_min_power"].clone(),
     }))
+}
+
+/// Say in plain language what a player with this strategy does, one setting a line.
+pub fn describe_strategy(s: &Strategy) -> String {
+    let choose = |flag: &bool, yes: &str, no: &str| if *flag { yes } else { no }.to_owned();
+    let style = |style: &CombatStyle, [always, trade, safe, never]: [&str; 4]| {
+        match style {
+            CombatStyle::AlwaysFight {} => always,
+            CombatStyle::TradeOrBetter {} => trade,
+            CombatStyle::SurviveOnly {} => safe,
+            CombatStyle::NeverFight {} => never,
+        }
+        .to_owned()
+    };
+    let zero = DafnyInt::from(0_usize);
+    let unless_zero = |value: &DafnyInt, unset: &str, set: String| {
+        if *value == zero {
+            unset.to_owned()
+        } else {
+            set
+        }
+    };
+    [
+        unless_zero(
+            s.lookahead(),
+            "Plays each turn by fixed card priorities, without looking ahead.",
+            format!(
+                "Looks {:?} turn(s) ahead for the play that wins soonest.",
+                s.lookahead()
+            ),
+        ),
+        style(
+            s.attack(),
+            [
+                "Attacks with every creature that can.",
+                "Attacks, but holds back any creature an untapped defender could block, kill and survive.",
+                "Attacks only with creatures that no untapped defender could kill.",
+                "Never attacks.",
+            ],
+        ),
+        style(
+            s.block(),
+            [
+                "Blocks every attacker it can, chump blocks included.",
+                "Blocks when its blocker survives or trades, and with everything when it would otherwise die.",
+                "Blocks when its blocker survives, and with everything when it would otherwise die.",
+                "Never blocks.",
+            ],
+        ),
+        unless_zero(
+            s.goFaceAtLife(),
+            "Never abandons its attack and targeting choices to race.",
+            format!(
+                "Once the opponent is at {:?} life or less, goes for the face: burn hits the player and no attacker is held back.",
+                s.goFaceAtLife()
+            ),
+        ),
+        unless_zero(
+            s.killMinPower(),
+            "Spends a kill on a creature of any size.",
+            format!(
+                "Spends burn, removal and abilities only on creatures with power {:?} or more.",
+                s.killMinPower()
+            ),
+        ),
+        choose(
+            s.redirectDamage(),
+            "On its own turn, turns burn on a creature it can kill, otherwise on the opponent.",
+            "On its own turn, sends all burn to the opponent's face.",
+        ),
+        choose(
+            s.preferStrongestTarget(),
+            "Aims kills at the strongest creature it can.",
+            "Aims kills at the first creature it can, strongest or not.",
+        ),
+        choose(
+            s.pumpCombat(),
+            "Casts pump spells on a creature in combat.",
+            "Never casts pump spells.",
+        ),
+        choose(
+            s.defensiveReplies(),
+            "Responds on the opponent's turn with burn, removal or abilities.",
+            "Never responds on the opponent's turn.",
+        ),
+        choose(
+            s.preferCreatures(),
+            "Casts creatures before burn spells.",
+            "Weighs creatures and burn spells together by how soon each wins.",
+        ),
+        choose(
+            s.preferAffordableLands(),
+            "Plays the land that enables the most spells in hand.",
+            "Plays the first land available, whatever the hand needs.",
+        ),
+        choose(
+            s.reserveManaCreatures(),
+            "Keeps mana creatures home while it has colored spells to cast.",
+            "Attacks with mana creatures even when their mana is wanted.",
+        ),
+        choose(
+            s.conserveSacrificeMana(),
+            "Saves sacrifice-for-mana cards until the mana is useful.",
+            "Sacrifices cards for mana as soon as it can.",
+        ),
+    ]
+    .map(|line| line + "\n")
+    .concat()
 }

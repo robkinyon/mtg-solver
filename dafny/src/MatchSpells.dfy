@@ -23,10 +23,12 @@ module MatchSpells {
 
   datatype TargetChoice = TargetChoice(target: CreatureTarget, power: nat)
 
-  // Preserve catalog order when a target has equal power, or the policy prefers the first target.
+  // Ignore creatures too small to spend a kill on. Preserve catalog order when a target has
+  // equal power, or the policy prefers the first target.
   function BetterTarget(choice: TargetChoice, candidate: CreatureTarget, power: nat, cards: seq<EngineCard>, strategy: Strategy): TargetChoice
   {
-    if choice.target.index == |cards| || (strategy.preferStrongestTarget && power > choice.power)
+    if power >= strategy.killMinPower &&
+      (choice.target.index == |cards| || (strategy.preferStrongestTarget && power > choice.power))
     then TargetChoice(candidate,power) else choice
   }
 
@@ -88,7 +90,8 @@ module MatchSpells {
   }
 
   // Redirect the already-paid damage from the player to a creature when it can remove one.
-  // Immediate lethal damage on the player takes precedence.
+  // Immediate lethal damage on the player takes precedence, and a player low enough to
+  // go for the face takes all damage.
   opaque function ApplySpellTarget(before: GameState, move: PhaseMove,
       board: Defense, cards: seq<EngineCard>, strategy: Strategy): (result: (GameState,Defense))
     requires IsPhaseMove(before, move, |cards|)
@@ -99,7 +102,7 @@ module MatchSpells {
   {
     var damage := MoveDamage(move,cards);
     var destroy := move.action.Cast? && cards[move.action.index].destroy;
-    if move.next.life > 0 && ((damage > 0 && strategy.redirectDamage) || destroy) then
+    if move.next.life > 0 && ((damage > 0 && strategy.redirectDamage && before.life > strategy.goFaceAtLife) || destroy) then
       var target := TargetCreature(board,cards,strategy,damage,destroy);
       if target.index < |cards| then
         (move.next.(life := CreatureHitLife(before.life,cards[target.index],damage)),RemoveTarget(board,target))

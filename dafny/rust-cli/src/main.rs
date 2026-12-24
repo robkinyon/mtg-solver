@@ -24,6 +24,12 @@ fn main() -> ExitCode {
 /// Read decklists using the Dafny card catalog, analyze the weighted deals, and present per-turn
 /// and exhaustion results.
 fn run(arguments: Vec<String>) -> Result<(), String> {
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "strategy")
+    {
+        return show_strategy(&arguments[1..]);
+    }
     let definitions = card_catalog::load_definitions()?;
     let card_count = definitions.cardinality_usize();
     let card_names = definitions
@@ -319,6 +325,23 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     )
 }
 
+/// Print what the strategy in a file, or the default one, tells a player to do.
+fn show_strategy(arguments: &[String]) -> Result<(), String> {
+    const USAGE: &str = "Usage: dafny-cli strategy [FILE]";
+    let path = match arguments {
+        [] => None,
+        [help] if help == "--help" || help == "-h" => {
+            eprintln!("{USAGE}");
+            return Ok(());
+        }
+        [path] => Some(path.as_str()),
+        _ => return Err(USAGE.to_owned()),
+    };
+    let policy = card_catalog::load_strategy(path)?;
+    print!("{}", card_catalog::describe_strategy(&policy));
+    Ok(())
+}
+
 /// Convert CLI card counts to the shared Dafny deck format.
 fn deck_counts(counts: &[usize]) -> Rc<Decks::Deck> {
     Rc::new(Decks::Deck::Deck {
@@ -418,6 +441,7 @@ fn print_usage(match_mode: bool) {
         eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt");
         eprintln!("Use dafny-cli match --help for two-deck options.");
         eprintln!("Use dafny-cli decklist DECK.txt to validate and normalize a decklist.");
+        eprintln!("Use dafny-cli strategy [FILE] to read a strategy in plain language.");
     }
     eprintln!(
         "Lookahead defaults to {:?} future turns. Use 0 for the default card policy without forecasts.",
@@ -436,6 +460,8 @@ mod tests {
             (&["decklist", "a.txt", "b.txt"], "Usage: dafny-cli decklist"),
             (&["decklist", "absent.txt"], "absent.txt"),
             (&["absent.txt"], "absent.txt"),
+            (&["strategy", "a", "b"], "Usage: dafny-cli strategy"),
+            (&["strategy", "absent.toml"], "absent.toml"),
             (
                 &["--json", "--json"],
                 "'--json' was specified more than once",
@@ -457,6 +483,16 @@ mod tests {
         ] {
             let error = run(arguments.iter().map(|&a| a.to_owned()).collect()).unwrap_err();
             assert!(error.contains(diagnostic), "{arguments:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn reads_back_a_strategy() {
+        for arguments in [&["strategy"][..], &["strategy", "--help"]] {
+            assert_eq!(
+                run(arguments.iter().map(|&a| a.to_owned()).collect()),
+                Ok(())
+            );
         }
     }
 

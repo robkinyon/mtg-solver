@@ -90,6 +90,10 @@ deliberately reserve mana for that purpose.
 
 ## Combat and spell interaction
 
+This section describes the default player. [Strategy settings](STRATEGIES.md)
+can make attacks and blocks cautious, stop them altogether, save kills for
+larger creatures or send everything at a low opponent's face.
+
 The defender blocks as many attacking creatures as possible with eligible
 untapped creatures. Attackers and blockers are paired in card order, one
 blocker per attacker. Under this pairing policy, Mogg Flunkies can block only

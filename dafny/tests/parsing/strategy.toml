@@ -1,6 +1,10 @@
 # Unset keys keep their defaults.
 
   lookahead	=  010  # ten, not eight
-attack=false
-	redirect_damage = false
-block = true
+attack="safe"
+	block = "trade"
+redirect_damage = false
+prefer_creatures = false
+go_face_at_life = 5
+kill_min_power = 2
+pump_combat = true

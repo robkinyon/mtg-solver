@@ -136,7 +136,8 @@ Use `--strategy FILE` to select a TOML policy and `--lookahead TURNS`
 to override its forecast horizon. The default aggressive strategy uses 2. The forecast uses the known hand and battlefield and assumes no
 future draws. It can change a play, activation, or decision to pass when the
 change moves lethal damage to an earlier turn. Use `--lookahead 0` to run the
-default card policy without forecasts.
+default card policy without forecasts. `./dafny/run.sh strategy FILE` says in
+plain language what a player with that file does.
 
 Use `match` with two decklists to report win percentages with each
 starting player and the equally weighted average. The solver counts every
