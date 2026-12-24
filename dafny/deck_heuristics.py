@@ -68,7 +68,8 @@ def construction_pool(profiles: dict[str, CardProfile], size: int,
     if unknown:
         raise ValueError(f"unknown card limit: {', '.join(sorted(unknown))}")
     pool = []
-    for name, profile in profiles.items():
+    # Sorted by name so that catalog row order cannot steer the search.
+    for name, profile in sorted(profiles.items()):
         default = basic_land_max_copies if profile.land and name in BASIC_LANDS else max_copies
         limit = limits.get(name, default)
         count = size if limit is None else min(size, limit)

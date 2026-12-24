@@ -4,6 +4,7 @@ from fractions import Fraction
 import json
 import math
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,23 @@ class DeckSearchTests(unittest.TestCase):
                 sum(abs(dict(deck).get(name, 0) - dict(parent).get(name, 0)) for name in caps) == 2
                 for parent in elites
             ))
+
+    def test_catalog_order_does_not_change_candidates(self):
+        header, *rows = (ROOT / "cards.tsv").read_text(encoding="utf-8").splitlines()
+
+        def candidates(catalog):
+            profiles = read_profiles(catalog)
+            heuristic = DeckHeuristic(construction_pool(profiles, 40), 40, profiles)
+            initial = heuristic.initial(6)
+            return initial, heuristic.improve(initial[:2], set(initial), 6)
+
+        expected = candidates(ROOT / "cards.tsv")
+        with tempfile.TemporaryDirectory() as directory:
+            shuffled = Path(directory) / "cards.tsv"
+            for seed in range(5):
+                order = random.Random(seed).sample(rows, len(rows))
+                shuffled.write_text("\n".join([header, *order]) + "\n", encoding="utf-8")
+                self.assertEqual(candidates(shuffled), expected)
 
     def test_construction_limits(self):
         profiles = read_profiles(ROOT / "cards.tsv")
