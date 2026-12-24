@@ -12,13 +12,14 @@ import (
 	"strconv"
 
 	"Combinatorics"
+	"Deal"
 	"Decks"
+	"ExactFractions"
 	"MatchAnalysis"
 	"MatchGame"
 	"MatchPlay"
 	"MatchSolver"
 	"NativeMap"
-	"Openings"
 	"Progress"
 	"TurnEngine"
 	"dafny"
@@ -26,7 +27,7 @@ import (
 
 type opening struct {
 	weight dafny.Int
-	value  Openings.Opening
+	value  Deal.Opening
 }
 
 type pair struct {
@@ -56,13 +57,25 @@ func (h *pairHeap) Pop() interface{} {
 }
 
 func sortedOpenings(deck dafny.Sequence) []opening {
-	seq, _ := Openings.Companion_Default___.Enumerate(deck, dafny.IntOfInt(7))
+	seq := Deal.Companion_Default___.Hands(deck, Decks.Companion_Default___.OpeningDraw(deck, dafny.IntOfInt(7)))
 	result := make([]opening, seq.Cardinality())
 	for i := range result {
 		pair := seq.Select(uint32(i)).(dafny.Tuple)
-		result[i] = opening{(*pair.IndexInt(0)).(dafny.Int), (*pair.IndexInt(1)).(Openings.Opening)}
+		result[i] = opening{(*pair.IndexInt(0)).(dafny.Int), (*pair.IndexInt(1)).(Deal.Opening)}
 	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].weight.Cmp(result[j].weight) > 0 })
+	// Heaviest first, then by hand, so truncation does not depend on dealing order.
+	sort.Slice(result, func(i, j int) bool {
+		if c := result[i].weight.Cmp(result[j].weight); c != 0 {
+			return c > 0
+		}
+		x, y := result[i].value.Dtor_hand(), result[j].value.Dtor_hand()
+		for k := uint32(0); k < x.Cardinality(); k++ {
+			if c := x.Select(k).(dafny.Int).Cmp(y.Select(k).(dafny.Int)); c != 0 {
+				return c < 0
+			}
+		}
+		return false
+	})
 	return result
 }
 func openingWeight(openers []opening) dafny.Int {
@@ -162,6 +175,8 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 	untapped := deckCounts(make([]uint, cards.Cardinality()))
 	rules := MatchGame.Companion_Rules_.Create_Rules_(cards, strategy, lookahead, untapped, factorials)
 	suffix := factorials.Select(uint32(ar.Uint64())).(dafny.Int).Times(factorials.Select(uint32(br.Uint64())).(dafny.Int))
+	// Report counts as the exact solver does, without the orders of the opening draws.
+	orders := MatchAnalysis.Companion_Default___.OpeningOrders(a, b, dafny.IntOfInt(7))
 	// Seed and resolve one seating at a time, as the exact solver does.
 	// Enumerating highest-weight pairs with a heap avoids sorting the Cartesian product.
 	if method == "independent" {
@@ -206,13 +221,14 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 			}
 		}
 		tally := MatchSolver.Companion_Default___.Solve(rules, current, nil, seatings[i])
-		wins := MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(tally.Select(0).(dafny.Int), tally.Select(1).(dafny.Int))
-		if wins.Dtor_a().Plus(wins.Dtor_b()).Cmp(selected.Times(suffix)) != 0 {
+		if tally.Select(0).(dafny.Int).Plus(tally.Select(1).(dafny.Int)).Cmp(selected.Times(suffix)) != 0 {
 			return fmt.Errorf("selected deal mass mismatch")
 		}
-		results[i] = wins
+		counts := ExactFractions.Companion_Default___.ExactQuotients(tally, orders)
+		results[i] = MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(counts.Select(0).(dafny.Int), counts.Select(1).(dafny.Int))
 	}
-	return json.NewEncoder(stdout).Encode(map[string]interface{}{"deals_per_seating": selected.Times(suffix).String(), "full_deals_per_seating": total.Times(suffix).String(), "pairs_selected": count, "pairs_total": totalPairs, "a_on_play": map[string]string{"a_wins": results[0].Dtor_a().String(), "b_wins": results[0].Dtor_b().String()}, "b_on_play": map[string]string{"a_wins": results[1].Dtor_a().String(), "b_wins": results[1].Dtor_b().String()}})
+	deals := ExactFractions.Companion_Default___.ExactQuotients(dafny.SeqOf(selected.Times(suffix), total.Times(suffix)), orders)
+	return json.NewEncoder(stdout).Encode(map[string]interface{}{"deals_per_seating": deals.Select(0).(dafny.Int).String(), "full_deals_per_seating": deals.Select(1).(dafny.Int).String(), "pairs_selected": count, "pairs_total": totalPairs, "a_on_play": map[string]string{"a_wins": results[0].Dtor_a().String(), "b_wins": results[0].Dtor_b().String()}, "b_on_play": map[string]string{"a_wins": results[1].Dtor_a().String(), "b_wins": results[1].Dtor_b().String()}})
 }
 
 func parseExperiment(arguments []string) (string, int, int64, error) {

@@ -161,17 +161,4 @@ module Decks {
       deck.counts[i] - hand.counts[i]))
   }
 
-  // Lift pointwise conservation across the hand and remaining deck to conservation of their sizes.
-  lemma SumCountsPointwiseAdd(left: seq<nat>, right: seq<nat>, total: seq<nat>, index: nat)
-    requires |left| == |right| == |total|
-    requires index <= |left|
-    requires forall i | 0 <= i < |left| :: left[i] + right[i] == total[i]
-    ensures SumCounts(left, index) + SumCounts(right, index) == SumCounts(total, index)
-    decreases |left| - index
-  {
-    if index < |left| {
-      SumCountsPointwiseAdd(left, right, total, index + 1);
-    }
-  }
-
 }

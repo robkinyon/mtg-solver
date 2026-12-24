@@ -28,8 +28,8 @@ without a cache. The single-deck analyzer in
 [DealAnalysis.dfy](src/DealAnalysis.dfy) proves every outcome bucket equal to
 `OpeningValue`, and the match analyzer in
 [MatchAnalysis.dfy](src/MatchAnalysis.dfy) proves each winner's count for both
-seatings equal to `ReferenceWin`. Both sum `Value` over the openings listed by
-[Openings.dfy](src/Openings.dfy). Compact match keys are proved lossless for
+seatings equal to `ReferenceWin`. Both are stated as `Value` summed by
+`DealValue`, the draw-by-draw recurrence in [Deal.dfy](src/Deal.dfy). Compact match keys are proved lossless for
 reachable states: opening players start with zero taps and sources, and every
 continuing turn establishes the same canonical condition for the newly active
 player.
@@ -65,8 +65,8 @@ physical multiplicity multiplies the successor distribution:
 S(s, b) = Σc remaining(s, c) × S(step(s, c), b)
 ```
 
-The opening distribution is the sum over legal opening compositions of the
-same suffix counts multiplied by their exact hypergeometric numerators.
+The opening distribution draws the hand one card at a time with the same
+multiplicities and applies the suffix counts to each result.
 The match reference uses the same construction for independent opening
 hands and alternating draws, with the winner as its outcome bucket.
 
@@ -107,7 +107,7 @@ Specific optimization obligations include:
 
 | Optimization | Required equivalence |
 | --- | --- |
-| Opening-hand weighting and early terminal credit | Every physical deal belongs to exactly one composition or suffix contribution, with the correct outcome |
+| Opening-hand merging and early terminal credit | Every physical deal belongs to exactly one opening or suffix contribution, with the correct outcome |
 | Memoization | Each cache value equals the suffix distribution for its key |
 | State canonicalization and compressed keys | States with the same key have identical remaining outcome distributions under the fixed semantics |
 | Forward dynamic programming | Every transition preserves each outcome-specific pending and resolved contribution |

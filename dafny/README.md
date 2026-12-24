@@ -20,7 +20,7 @@ remaining physical cards, and surviving paths with no draws left count as
 exhausted. The native Rust and Go tables in `src/native_map.rs` and
 `src/go/NativeMap/` implement the trusted map contract in `src/NativeMap.dfy`.
 Dafny computes the keys and weights. The `reference/` modules contain examples and scripted or
-explicit deal enumeration used separately from the generated CLI.
+hand-specified deals used separately from the generated CLI.
 
 ## One-time installation
 

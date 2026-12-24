@@ -2,7 +2,7 @@ include "DealOutcomes.dfy"
 include "ExactFractions.dfy"
 include "CardCatalog.dfy"
 include "GoldfishGame.dfy"
-include "Openings.dfy"
+include "Deal.dfy"
 include "OpeningTurn.dfy"
 
 module DealAnalysis {
@@ -11,7 +11,7 @@ module DealAnalysis {
   import opened TurnEngine
   import opened DealOutcomes
   import opened ExactFractions
-  import opened Openings
+  import opened Deal
   import opened OpeningTurn
   import opened Weighted
   import opened GoldfishGame
@@ -175,19 +175,20 @@ module DealAnalysis {
       Factorials(DeckSize(deck) - OpeningDraw(deck, requestedOpening)))
   }
 
-  // Every opening, weighted, with the reference recurrence for one outcome.
+  // Every ordered opening with the reference recurrence for one outcome.
   ghost function OpeningValue(deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>,
       strategy: Strategy, lookahead: nat, outcome: Outcome): nat
   {
     var r := GoldfishRules(deck, requestedOpening, cards, strategy, lookahead);
-    Sum(Openings.Reference(deck, requestedOpening),
+    DealValue(Undealt(deck), OpeningDraw(deck, requestedOpening),
       GoldfishSolver.Composed(Join(r, life), GoldfishSolver.Measure(r, Only(outcome, r.lastTurn))))
   }
 
-  ghost function DeckMass(deck: Deck, requestedOpening: nat): nat
+  // The orders of an opening hand's draws. They do not affect play, so reported
+  // counts leave them out.
+  function OpeningOrders(deck: Deck, requestedOpening: nat): PositiveNat
   {
-    Binomial(DeckSize(deck), OpeningDraw(deck, requestedOpening)) *
-      Factorial(DeckSize(deck) - OpeningDraw(deck, requestedOpening))
+    Factorial(OpeningDraw(deck, requestedOpening))
   }
 
   lemma ValidOpenings(r: Rules, deck: Deck, requestedOpening: nat, openers: seq<(nat, Opening)>, life: nat)
@@ -198,19 +199,21 @@ module DealAnalysis {
       Rank(r, Join(r, life)(p.1)) == DeckSize(deck) - OpeningDraw(deck, requestedOpening))
   {}
 
-  // Count each bucket with the reference recurrence. This executable oracle uses
-  // no merging, native maps or parallel scheduling.
+  // Count each bucket with the reference recurrence. This executable oracle
+  // shares the dealt openings with the solver, but no play, merging of game
+  // states or parallel scheduling.
   method AnalyzeAllPossibleDealsReference(deck: Deck, requestedOpening: nat,
       life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat) returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
-    ensures distribution.processed == DeckMass(deck, requestedOpening)
+    ensures distribution.processed * OpeningOrders(deck, requestedOpening) == Factorial(DeckSize(deck))
     ensures forall outcome: Outcome | outcome.Exhausted? || outcome.turn < |distribution.turnCounts| ::
-      OutcomeValue(distribution,outcome) == OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome)
+      OutcomeValue(distribution,outcome) * OpeningOrders(deck, requestedOpening) ==
+        OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome)
   {
-    var openers, mass := Openings.Enumerate(deck, requestedOpening);
-    var remaining := DeckSize(deck) - OpeningDraw(deck, requestedOpening);
-    var r := Rules(cards, strategy, lookahead, DeckSize(deck) + 1, Factorials(remaining));
+    var draw := OpeningDraw(deck, requestedOpening);
+    var openers := Deal.Hands(deck, draw);
+    var r := Rules(cards, strategy, lookahead, DeckSize(deck) + 1, Factorials(DeckSize(deck) - draw));
     assert r == GoldfishRules(deck, requestedOpening, cards, strategy, lookahead);
     ValidOpenings(r, deck, requestedOpening, openers, life);
     var turns: seq<nat> := [];
@@ -225,10 +228,11 @@ module DealAnalysis {
     }
     var exhausted := GoldfishSolver.Unmerged(r, openers, Join(r, life), Only(Exhausted, r.lastTurn));
     assert exhausted == OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,Exhausted);
-    distribution := OutcomeCounts(turns, exhausted, mass * r.factorials[remaining]);
+    var counts := ExactQuotients(turns + [exhausted, Factorial(DeckSize(deck))], OpeningOrders(deck, requestedOpening));
+    distribution := OutcomeCounts(counts[..|turns|], counts[|turns|], counts[|turns| + 1]);
   }
 
-  // Analyze all physical opening subsets and all orders of the remaining cards.
+  // Analyze every opening hand and every order of the remaining cards.
   method AnalyzeAllPossibleDeals(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat := Lookahead.DefaultHorizon)
       returns (distribution: OutcomeCounts)
@@ -236,15 +240,15 @@ module DealAnalysis {
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed > 0
-    ensures distribution.processed == DeckMass(deck, requestedOpening)
-    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) ==
+    ensures distribution.processed * OpeningOrders(deck, requestedOpening) == Factorial(DeckSize(deck))
+    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) * OpeningOrders(deck, requestedOpening) ==
       OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome))
   {
     distribution := AnalyzeAllPossibleDealsWithProgress(deck, requestedOpening, life, cards, strategy, lookahead, null);
   }
 
   // Seed one turn-one layer and resolve it into exact win and exhaustion counts,
-  // reporting progress.
+  // reporting progress in ordered deals.
   method {:isolate_assertions} AnalyzeAllPossibleDealsWithProgress(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat,
       progress: Progress.AnalysisProgress?) returns (distribution: OutcomeCounts)
@@ -252,16 +256,17 @@ module DealAnalysis {
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed > 0
-    ensures distribution.processed == DeckMass(deck, requestedOpening)
-    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) ==
+    ensures distribution.processed * OpeningOrders(deck, requestedOpening) == Factorial(DeckSize(deck))
+    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) * OpeningOrders(deck, requestedOpening) ==
       OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome))
   {
-    var openers, mass := Openings.Enumerate(deck, requestedOpening);
-    var remaining := DeckSize(deck) - OpeningDraw(deck, requestedOpening);
+    var draw := OpeningDraw(deck, requestedOpening);
+    var openers := Deal.Hands(deck, draw);
+    var remaining := DeckSize(deck) - draw;
     var lastTurn := DeckSize(deck) + 1;
     var r := Rules(cards, strategy, lookahead, lastTurn, Factorials(remaining));
     if progress != null {
-      progress.Start(mass * r.factorials[remaining]);
+      progress.Start(Factorial(DeckSize(deck)));
     }
     var join := Join(r, life);
     ValidOpenings(r, deck, requestedOpening, openers, life);
@@ -273,21 +278,18 @@ module DealAnalysis {
       Empty(m);
     }
     var tally := GoldfishSolver.Solve(r, table, remaining + 1, progress, Progress.SingleDeck);
-    distribution := OutcomeCounts(tally[..lastTurn + 1], tally[lastTurn + 1], Decks.SumCounts(tally, 0));
+    SumSame(openers, GoldfishSolver.Composed(join, GoldfishSolver.Mass(r)), LibraryOrders);
+    assert Decks.SumCounts(tally, 0) == Factorial(DeckSize(deck));
 
-    var each := Factorial(remaining);
-    forall p <- openers
-      ensures GoldfishSolver.Composed(join, GoldfishSolver.Mass(r))(p.1) == each
-    {}
-    SumConstant(openers, GoldfishSolver.Composed(join, GoldfishSolver.Mass(r)), each);
-    assert distribution.processed == DeckMass(deck, requestedOpening);
-    BinomialPositive(DeckSize(deck), OpeningDraw(deck, requestedOpening));
-    Decks.SumCountsDecompose(tally, lastTurn + 1);
-    assert Decks.SumCounts(tally, lastTurn + 2) == 0;
-    Decks.EqualPrefixSum(tally, distribution.turnCounts, lastTurn + 1);
+    var orders := OpeningOrders(deck, requestedOpening);
+    var counts := ExactQuotients(tally, orders);
+    Decks.SumCountsDecompose(counts, lastTurn + 1);
+    assert Decks.SumCounts(counts, lastTurn + 2) == 0;
+    Decks.EqualPrefixSum(counts, counts[..lastTurn + 1], lastTurn + 1);
+    distribution := OutcomeCounts(counts[..lastTurn + 1], counts[lastTurn + 1], Decks.SumCounts(counts, 0));
 
     forall outcome: Outcome
-      ensures OutcomeValue(distribution,outcome) ==
+      ensures OutcomeValue(distribution,outcome) * orders ==
         OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome)
     {
       var index := if outcome.Exhausted? then lastTurn + 1
