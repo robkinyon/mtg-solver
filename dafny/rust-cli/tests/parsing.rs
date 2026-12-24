@@ -63,6 +63,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.gainLife() > DafnyInt::from(0) {
         names.push(format!("gain_life={:?}", traits.gainLife()));
     }
+    if *traits.unlessLands() > DafnyInt::from(0) {
+        names.push(format!("unless_lands={:?}", traits.unlessLands()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

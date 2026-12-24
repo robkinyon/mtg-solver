@@ -104,6 +104,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_gainLife().Sign() > 0 {
 		names = append(names, "gain_life="+traits.Dtor_gainLife().String())
 	}
+	if traits.Dtor_unlessLands().Sign() > 0 {
+		names = append(names, "unless_lands="+traits.Dtor_unlessLands().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

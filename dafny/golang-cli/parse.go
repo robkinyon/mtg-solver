@@ -134,6 +134,7 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 // and "gain_life=N" for a positive N.
 func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	entersTapped, gainLife := false, dafny.Zero
+	unlessLands := dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -146,13 +147,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				entersTapped = true
 			case name == "gain_life" && isNumber && value.Sign() > 0:
 				gainLife = value
+			case name == "unless_lands" && isNumber && value.Sign() > 0:
+				unlessLands = value
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands), true
 }
 
 // A nonnegative base-ten integer of any size.

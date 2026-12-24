@@ -128,6 +128,9 @@ class Classification:
         if gain and kind in ("Land", "Creature", "Artifact"):
             self.abilities.add(f"gain_life={gain[1]}")
             return
+        if kind == "Land" and line == "This land enters tapped unless you control two or more other lands.":
+            self.abilities |= {"enters_tapped", "unless_lands=2"}
+            return
         if kind in ("Land", "Artifact") and ENTERS_TAPPED.fullmatch(line):
             self.abilities.add("enters_tapped")
             return

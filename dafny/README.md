@@ -115,7 +115,8 @@ catalog. Data changes require no translation or rebuild.
 
 The last column, `abilities`, lists space-separated names, or `0`:
 `enters_tapped` keeps a land or artifact from providing mana until its
-controller's next turn, and `gain_life=N` gives its controller `N` life as it
+controller's next turn, `unless_lands=N` lifts that when the controller
+already has `N` other lands, and `gain_life=N` gives its controller `N` life as it
 enters.
 
 Mana sources have tap abilities. A basic land produces one mana of its color,

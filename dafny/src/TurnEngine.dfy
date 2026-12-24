@@ -91,7 +91,8 @@ module TurnEngine {
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
   // Abilities beyond the numeric effects. Each is absent by default.
-  datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0)
+  datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0,
+    unlessLands: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -258,7 +259,7 @@ module TurnEngine {
   function LandPreference(state: GameState, i: nat, cards: seq<EngineCard>): nat
     requires i < |cards|
   {
-    var tapped := cards[i].traits.entersTapped;
+    var tapped := EntersTapped(cards[i], state.permanents, cards);
     var candidate := if tapped then state else state.(sources := AddSource(state.sources, i, cards[i].tap));
     // On equal mana now, play the land that enters tapped while that costs nothing.
     2 * ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0)) + (if tapped then 1 else 0)
@@ -441,7 +442,7 @@ module TurnEngine {
     if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
       var moved := MoveToPermanents(paid, i);
-      if card.kind == Creature || card.traits.entersTapped then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
+      if card.kind == Creature || EntersTapped(card, state.permanents, cards) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
   // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.
@@ -535,6 +536,21 @@ module TurnEngine {
   {
     if i == |cards| then 0 else
       ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
+  }
+
+  // The lands among a controller's permanents.
+  function LandCount(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): nat
+    decreases |cards| - i
+  {
+    if i >= |cards| then 0 else
+      (if cards[i].kind == Land then CountAt(permanents, i) else 0) + LandCount(permanents, cards, i+1)
+  }
+
+  // Whether a card would enter tapped beside the permanents already there.
+  predicate EntersTapped(card: EngineCard, permanents: seq<nat>, cards: seq<EngineCard>)
+  {
+    card.traits.entersTapped &&
+      (card.traits.unlessLands == 0 || LandCount(permanents, cards, 0) < card.traits.unlessLands)
   }
 
   // Stands for a board that cannot attack. It is the same at every life total, so

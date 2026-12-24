@@ -1401,7 +1401,7 @@
       "decks/mountain-4-healer-8.txt",
       "decks/mountain-4-pup-8.txt"
     ],
-    "catalog": "catalogs/lifegain.tsv",
+    "catalog": "catalogs/abilities.tsv",
     "expected": [
       "Complete deal pairs per seating: 9032601600",
       "A on the play: A 100.00%, B 0.00%",

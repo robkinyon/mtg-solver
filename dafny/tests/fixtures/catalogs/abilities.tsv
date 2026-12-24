@@ -2,3 +2,6 @@ name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	b
 Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	0
 Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R	0
 Test Healer	Creature	R	0	0	0	0	0	1	0	0	0	0	0	R	gain_life=20
+Golgari Guildgate	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Deathcap Glade	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Test Giant	Creature	2G	0	0	0	0	20	1	0	0	0	0	0	G	0
