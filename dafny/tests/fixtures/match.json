@@ -1496,5 +1496,30 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "creature_only_kill_vs_pups",
+    "args": [
+      "match",
+      "decks/swamp-gasp-corpse-12.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 93.43%, B 6.57%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 46.71%, B 53.29%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8438722560",
+        "b_wins": "593879040"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]

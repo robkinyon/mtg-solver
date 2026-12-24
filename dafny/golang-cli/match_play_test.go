@@ -533,13 +533,13 @@ func TestPumpAndTerrorTargets(t *testing.T) {
 	}
 	onePup := counts(map[int]uint{pup: 1})
 	boostedBoard := MatchSpells.Companion_Defense_.Create_Defense_(onePup, onePup, result.Dtor_attackingModifiers())
-	if target := MatchSpells.Companion_Default___.TargetCreature(boostedBoard, cards, defaultStrategy(), dafny.IntOfInt(3), false); target.Dtor_index().Int() != int(cards.Cardinality()) {
+	if target := MatchSpells.Companion_Default___.TargetCreature(boostedBoard, cards, defaultStrategy(), dafny.IntOfInt(3), false, TurnEngine.Companion_Default___.NoTraits()); target.Dtor_index().Int() != int(cards.Cardinality()) {
 		t.Fatal("the surviving boosted Pup must retain its extra toughness through the spell phase")
 	}
 
 	defenders := counts(map[int]uint{tusker: 1, crocodile: 1})
 	board := MatchSpells.Companion_Defense_.Create_Defense_(defenders, empty, dafny.SeqOf())
-	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true)
+	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true, TurnEngine.Companion_Default___.NoTraits())
 	if target.Dtor_index().Int() != tusker {
 		t.Fatalf("Terror should select the nonblack Tusker, got %v", target)
 	}
@@ -587,7 +587,7 @@ func TestCatalogAllowsIndependentCardProperties(t *testing.T) {
 	counts := make([]uint, cards.Cardinality())
 	counts[artifact], counts[black], counts[vanilla] = 1, 1, 1
 	board := MatchSpells.Companion_Defense_.Create_Defense_(deckCounts(counts), testCounts(t, cards), dafny.SeqOf())
-	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true)
+	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true, TurnEngine.Companion_Default___.NoTraits())
 	if target.Dtor_index().Int() != vanilla {
 		t.Fatalf("Terror must skip both the artifact creature and the black creature: %v", target)
 	}

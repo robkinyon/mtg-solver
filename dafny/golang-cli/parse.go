@@ -139,6 +139,8 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	flying := false
 	reach := false
 	discard := false
+	destroyCreature := false
+	maxToughness := dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -161,13 +163,17 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				reach = true
 			case name == "opponent_discards" && !hasAmount:
 				discard = true
+			case name == "destroy_creature" && !hasAmount:
+				destroyCreature = true
+			case name == "kill_toughness" && isNumber && value.Sign() > 0:
+				maxToughness = value
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness), true
 }
 
 // A nonnegative base-ten integer of any size.

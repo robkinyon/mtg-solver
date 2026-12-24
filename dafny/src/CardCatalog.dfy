@@ -43,7 +43,9 @@ module CardCatalog {
       Flag(traits.legendary),
       Flag(traits.flying),
       Flag(traits.reach),
-      Flag(traits.discard)] }
+      Flag(traits.discard),
+      Flag(traits.destroyCreature),
+      -(traits.maxToughness as int)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make
@@ -135,7 +137,8 @@ module CardCatalog {
   function Compile(card: CardDefinition): EngineCard
   {
     EngineCard(card.kind, card.cost, card.tap, card.castDamage, card.ability, card.attack, card.defense,
-      card.cry, card.companion, card.reflect, card.pump, card.destroy,
+      card.cry, card.companion, card.reflect, card.pump,
+      card.destroy || card.traits.destroyCreature || card.traits.maxToughness > 0,
       Black !in card.colors && card.kind != Artifact && !card.artifactCreature,
       card.traits)
   }

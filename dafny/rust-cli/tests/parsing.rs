@@ -78,6 +78,12 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.discard() {
         names.push("opponent_discards".to_owned());
     }
+    if *traits.destroyCreature() {
+        names.push("destroy_creature".to_owned());
+    }
+    if *traits.maxToughness() > DafnyInt::from(0) {
+        names.push(format!("kill_toughness={:?}", traits.maxToughness()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

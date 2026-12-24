@@ -120,7 +120,8 @@ already has `N` other lands, `gain_life=N` gives its controller `N` life as it
 enters, and `legendary` keeps its controller from casting a second copy while
 one remains. `flying` creatures can be blocked only by creatures with `flying`
 or `reach`. `opponent_discards` makes the opponent discard a card as the
-creature enters.
+creature enters. `destroy_creature` destroys any creature, and
+`kill_toughness=N` kills only a creature of toughness `N` or less.
 
 Mana sources have tap abilities. A basic land produces one mana of its color,
 and the ten original dual lands each offer a choice of two colors. Llanowar

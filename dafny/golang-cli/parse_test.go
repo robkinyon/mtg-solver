@@ -119,6 +119,12 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_discard() {
 		names = append(names, "opponent_discards")
 	}
+	if traits.Dtor_destroyCreature() {
+		names = append(names, "destroy_creature")
+	}
+	if traits.Dtor_maxToughness().Sign() > 0 {
+		names = append(names, "kill_toughness="+traits.Dtor_maxToughness().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

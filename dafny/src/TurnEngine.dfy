@@ -96,7 +96,9 @@ module TurnEngine {
     legendary: bool := false,
     flying: bool := false,
     reach: bool := false,
-    discard: bool := false)
+    discard: bool := false,
+    destroyCreature: bool := false,
+    maxToughness: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -547,6 +549,15 @@ module TurnEngine {
   // Only flying and reach stop a flying creature.
   predicate CanBlock(blocker: EngineCard, attacker: EngineCard)
   { !attacker.traits.flying || blocker.traits.flying || blocker.traits.reach }
+
+  // Whether a removal or damage effect may kill a creature of this current toughness.
+  // A removal spell spares black and artifact creatures unless it says otherwise.
+  predicate Kills(spell: Traits, destroy: bool, damage: nat, creature: EngineCard, toughness: nat)
+  {
+    (destroy || 0 < toughness <= damage) &&
+    (spell.maxToughness == 0 || toughness <= spell.maxToughness) &&
+    (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)
+  }
 
   // The lands among a controller's permanents.
   function LandCount(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): nat

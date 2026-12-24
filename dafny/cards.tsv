@@ -151,3 +151,11 @@ Virus Beetle	Artifact Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
 Stony-Voiced Goblins	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
 Rank Rat	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
 Fugitive Listener	Creature	2B	0	0	0	0	3	1	0	0	0	0	0	B	opponent_discards
+Stab	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=2
+Overkill	Instant	2B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=9999
+Bombard	Instant	2R	0	0	0	0	0	0	0	0	0	0	0	R	kill_toughness=4
+Scorpion's Sting	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=3
+Sear	Instant	1R	0	0	0	0	0	0	0	0	0	0	0	R	kill_toughness=4
+Last Gasp	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=3
+Dark Deed	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=4
+Bilbo's Deadly Slice	Instant	1BB	0	0	0	0	0	0	0	0	0	0	0	B	destroy_creature

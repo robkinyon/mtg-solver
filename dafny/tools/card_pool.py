@@ -138,6 +138,18 @@ class Classification:
             self.abilities.add("enters_tapped")
             return
         if kind == "Instant":
+            if line == "Destroy target creature.":
+                self.abilities.add("destroy_creature")
+                return
+            burn = re.fullmatch(r".* deals ([1-9]\d*) damage to target creature(?: or planeswalker)?\.", line)
+            if burn and line.startswith(self.name + " "):
+                # Not the damage column: that damage may also be dealt to a player.
+                self.abilities.add(f"kill_toughness={burn[1]}")
+                return
+            shrink = re.fullmatch(r"Target creature gets -\d+/-([1-9]\d*) until end of turn\.", line)
+            if shrink:
+                self.abilities.add(f"kill_toughness={shrink[1]}")
+                return
             damage = re.fullmatch(r".* deals (\d+) damage to any target\.", line)
             if damage and line.startswith(self.name + " "):
                 self.row["damage"] = damage[1]

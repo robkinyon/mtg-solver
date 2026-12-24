@@ -201,6 +201,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut flying = false;
     let mut reach = false;
     let mut discard = false;
+    let mut destroy_creature = false;
+    let mut max_toughness = DafnyInt::from(0);
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -218,6 +220,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("flying", None) => flying = true,
             ("reach", None) => reach = true,
             ("opponent_discards", None) => discard = true,
+            ("destroy_creature", None) => destroy_creature = true,
+            ("kill_toughness", Some(Some(value))) if value > DafnyInt::from(0) => max_toughness = value,
             _ => return None,
         }
     }
@@ -229,6 +233,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         flying: flying,
         reach: reach,
         discard: discard,
+        destroyCreature: destroy_creature,
+        maxToughness: max_toughness,
     })
 }
 
