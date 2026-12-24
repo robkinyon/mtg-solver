@@ -170,8 +170,7 @@ per decision.
 flowchart TD
     A["run.sh selects the target and applies optional resource limits"] --> B["Load catalog and parse deck input"]
     B --> C["AnalyzeAllPossibleDeals"]
-    C --> D["Build binomial and factorial tables"]
-    D --> E["Enumerate and weight opening hand vectors"]
+    C --> E["Deal each opening hand one card at a time, merging equal hands"]
     E --> F["Resolve turn 1 and seed the first layer"]
     F --> M{"Any unprocessed states in this layer?"}
     M -->|"Yes"| S["Remove a bounded batch of weighted states"]
@@ -213,7 +212,8 @@ It never names cards, turns or players. [GoldfishGame.dfy](src/GoldfishGame.dfy)
 and [MatchGame.dfy](src/MatchGame.dfy) are the two instances. Another game
 needs those members, a Go and a Rust packed codec for its state, and a
 refinement such as `module Solver refines WeightedGame { import G = MyGame }`.
-[Deal.dfy](src/Deal.dfy) proves conservation for drawing without replacement.
+[Deal.dfy](src/Deal.dfy) specifies drawing without replacement, deals opening
+hands, and proves that draws conserve completions.
 
 ## Source map
 
@@ -226,20 +226,18 @@ refinement such as `module Solver refines WeightedGame { import G = MyGame }`.
 | [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
 | [WeightedGame.dfy](src/WeightedGame.dfy), [Weighted.dfy](src/Weighted.dfy) | The game contract, reference recurrence, layered solver, and weighted-sum lemmas. |
 | [GoldfishGame.dfy](src/GoldfishGame.dfy), [MatchGame.dfy](src/MatchGame.dfy) | Single-deck and two-deck instances of the game contract. |
-| [Deal.dfy](src/Deal.dfy) | Conservation of completions when drawing a card without replacement. |
-| [Openings.dfy](src/Openings.dfy) | Enumerate a deck's weighted opening compositions. |
+| [Deal.dfy](src/Deal.dfy) | The draw-by-draw deal specification, merged opening hands, and conservation of completions. |
 | [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Seed both seatings from opening pairs and report winner counts. |
 | [CardCatalog.dfy](src/CardCatalog.dfy), [cards.tsv](cards.tsv) | Typed card definitions, validation, data, and shared behavior. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
-| [Combinatorics.dfy](src/Combinatorics.dfy) | Factorial and binomial specifications, proved exact lookup tables, and supporting lemmas. |
-| [OpeningHandWeights.dfy](src/OpeningHandWeights.dfy) | Opening-hand weight specifications and proofs. |
+| [Combinatorics.dfy](src/Combinatorics.dfy) | Factorials and their lookup table. |
 | [Progress.dfy](src/Progress.dfy) | Shared progress callbacks and exact weighted-deal totals for both analysis modes. |
 | [ParallelMap.dfy](src/ParallelMap.dfy), [parallel_map.rs](src/parallel_map.rs), and [Go parallel map](src/go/ParallelMap/) | Order-preserving evaluation of a pure function, and its Rust and Go implementations. |
-| [ExactFractions.dfy](src/ExactFractions.dfy) | Exact fractions with positive denominators. |
+| [ExactFractions.dfy](src/ExactFractions.dfy) | Exact fractions with positive denominators, and checked exact division of counts. |
 | [DealAnalysis.dfy](src/DealAnalysis.dfy) | Production entry point, seeding from openings, exact outcome buckets, and normalization. |
 | [NativeMap.dfy](src/NativeMap.dfy), [native_map.rs](src/native_map.rs), and [Go native map](src/go/NativeMap/) | Weight-map contract and its Rust and Go implementations. |
-| [reference/](reference/) | Verification examples, explicit enumeration, [opening hand probabilities](reference/OpeningHandProbabilities.dfy), and scripted deals. |
+| [reference/](reference/) | Verification examples and scripted deals. |
 | [rust-cli/src/main.rs](rust-cli/src/main.rs), [golang-cli/main.go](golang-cli/main.go), and [run.sh](run.sh) | CLI input and output, verification, target selection, translation, and build orchestration. |
 
 `DealAnalysis.dfy` is the translation entry point. It includes the catalog to
@@ -330,9 +328,9 @@ an attempt to draw from an empty library loses, and drawing the last card
 still allows the player to finish the turn. `AnalyzeMatch` evaluates the
 reference recurrence for one turn-boundary state. It weights each draw by its
 remaining copy count.
-`AnalyzeDeckMatch` enumerates all opening compositions for each deck, weights
-each pair by the product of its opening multiplicities, and counts both seating
-assignments. Both assignments have the same total number of physical deals.
+`AnalyzeDeckMatch` deals each deck's opening hands, weights each pair by the
+product of the two hand weights, and counts both seating assignments. Both
+assignments have the same total number of physical deals.
 For each seating, the counter seeds one layer with all weighted opening
 pairs and solves it with the shared kernel, weighting each draw by its
 remaining copies. A win is credited with every order of both unused libraries,
@@ -365,21 +363,22 @@ spell. Temporary mana expires when the phase ends.
 ## Exact deal counting
 
 Let `d[i]` be the number of physical copies at card index `i`, let
-`N = sum(d)`, and let `h = min(requested opening size, N)`. A complete deal
-consists of an unordered subset of `h` distinguishable physical cards and
-an ordered list of the remaining physical cards. This makes the common
-denominator `choose(N, h) * (N - h)!`. The empty deck still has one complete
-deal since `choose(0, 0) = 0! = 1`.
+`N = sum(d)`, and let `h = min(requested opening size, N)`. A deal is an order
+of the whole library, and its first `h` cards are the opening hand. There are
+`N!` of them.
 
-The solver enumerates count vectors `a` such that each `a[i] <= d[i]` and
-`sum(a) = h`. The number of physical opening subsets represented by `a` is
-the product of `choose(d[i], a[i])` across the catalog. The sum of these
-weights is `choose(N, h)`, proved in Dafny using a vector generalization of
-Vandermonde's identity. Executable counting reads from exact precomputed
-tables. The recursive factorial and binomial definitions specify those
-tables.
+[Deal.dfy](src/Deal.dfy) specifies the opening as `h` draws taken one at a time.
+Each draw branches once per card type, weighted by its remaining copies.
+`Hands` performs those draws layer by layer and merges equal states, so a
+hand's weight is the number of ordered draws that produce it.
 
-Each vector is simulated through turn 1 and added to a shared layer.
+The order of the opening draws does not affect play, so every outcome count is
+a multiple of `h!`. Reported counts divide it out, leaving `N! / h!` deals for
+one deck and the product of both decks' values for a matchup. The division is
+checked when it happens, and a remainder stops the program. Progress totals are
+in ordered deals.
+
+Each hand is simulated through turn 1 and added to a shared layer.
 A layer key contains the full game state **and** the remaining card count
 vector. The value is the number of physical deal prefixes reaching that key.
 Equal keys have the same continuations under the deterministic policy, so
@@ -404,7 +403,7 @@ solver to stop playing a won deal without losing the weight of its undrawn
 suffix.
 
 For example, with two Mountains, one Lightning Bolt, a one-card opening hand,
-and three opposing life, there are `choose(3, 1) * 2! = 6` deals. Opening one
+and three opposing life, there are `3! = 6` deals. Opening one
 of the two Mountains has weight 2. Following that opening with Bolt wins on
 turn 2 and contributes two deals. Following it with the other Mountain
 delays Bolt until turn 3 and contributes two deals. Opening Bolt and then
@@ -439,8 +438,7 @@ The size of each layer depends on the number of distinct reachable
 states. Runtime work grows with the number of those states and the number of
 card types checked per transition, rather than directly with the number of
 physical deals. Deal weights and their products still grow in bit width with
-deck size. The binomial table stores rows through `N` and columns through
-`h`, and the factorial table stores the factorials through `N - h`.
+deck size. The factorial table stores the factorials through `N - h`.
 
 The Dafny proof checks that for every valuation of outcomes, the tally plus the
 reference value of the pending states stays equal to that of the seeds. Valuing

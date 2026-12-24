@@ -54,6 +54,7 @@ case "$target" in
       src/go/GoldfishGame/state_codec.go src/go/GoldfishGame/state_codec_test.go
       src/go/MatchPlay/match_state_codec.go src/go/MatchPlay/match_state_codec_test.go
       src/go/NativeMap/source_codec.go
+      src/go/Deal/opening_codec.go src/go/Deal/opening_codec_test.go
       src/go/ParallelMap/parallel_map.go
     )
     translation_inputs=(go dfyconfig.toml)
@@ -207,7 +208,7 @@ verify_and_build() {
 test_target() {
   translate
   if [[ "$target" == go ]]; then
-    go_in_workspace test NativeMap GoldfishGame MatchPlay ./golang-cli
+    go_in_workspace test NativeMap Deal GoldfishGame MatchPlay ./golang-cli
   else
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
       cargo test --locked --manifest-path rust-cli/Cargo.toml

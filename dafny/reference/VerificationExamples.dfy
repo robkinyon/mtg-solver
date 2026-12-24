@@ -1,5 +1,4 @@
 include "../src/DealAnalysis.dfy"
-include "OpeningHandProbabilities.dfy"
 include "ScriptedDeals.dfy"
 
 module VerificationExamples {
@@ -7,25 +6,8 @@ module VerificationExamples {
   import opened Combinatorics
   import opened Decks
   import opened DealOutcomes
-  import opened OpeningHandProbabilities
-  import opened DeckEnumeration
-
-  // Check that an oversized request draws the whole two-card deck.
-  method TwoCardDeckTest()
-  {
-    var deck := Deck([1, 1]);
-    var hands := StartingHands(deck, 7);
-    assert OpeningDraw(deck, 7) == 2;
-    assert forall hand <- hands :: SumCounts(hand.counts, 0) == 2;
-  }
-
-  // Check that a deck with repeated copies produces unique opening compositions.
-  method TwoCategoryDeckTest()
-  {
-    var deck := Deck([2, 1]);
-    var hands := StartingHands(deck, 2);
-    assert UniqueHands(hands);
-  }
+  import opened Deal
+  import opened Weighted
 
   // Check coordinate-wise removal on a hand containing both card types.
   method OpeningHandRemovalTest()
@@ -45,24 +27,11 @@ module VerificationExamples {
     assert remaining.counts[1] == deck.counts[1];
   }
 
-  // Check that the two possible one-card openers each have probability one half.
-  method {:isolate_assertions} OpeningHandNormalizationTest()
+  // Check that the two cards of a two-card deck are dealt in two orders.
+  method TwoCardDealTest()
   {
-    var deck := Deck([1, 1]);
-    var firstTypeHand := Hand([1, 0]);
-    var secondTypeHand := Hand([0, 1]);
-
-    assert DeckSize(deck) == 2;
-    assert OpeningDraw(deck, 1) == 1;
-    assert SumCounts(firstTypeHand.counts, 0) == 1;
-    assert SumCounts(secondTypeHand.counts, 0) == 1;
-    var firstTypeWeight := OpeningHandProbability(deck, firstTypeHand, 1);
-    var secondTypeWeight := OpeningHandProbability(deck, secondTypeHand, 1);
-
-    assert firstTypeWeight.numerator == 1;
-    assert firstTypeWeight.denominator == 2;
-    assert secondTypeWeight.numerator == 1;
-    assert secondTypeWeight.denominator == 2;
+    var openers := Hands(Deck([1, 1]), 2);
+    assert Sum(openers, LibraryOrders) == Factorial(2) == 2;
   }
 
   // Verify a small histogram with one win and one exhaustion, including exact bucket probabilities.
@@ -88,47 +57,11 @@ module VerificationExamples {
     assert exhaustedProbability.denominator == 2;
   }
 
-  // Illustrate physical multiplicities for both a mixed remaining draw order and identical copies.
-  method SmallDeckWeightingExample()
-  {
-    var deck := Deck([2, 1]);
-    var openingTypeAMultiplicity := Binomial(2, 1) * Binomial(1, 0);
-    var openingTypeBMultiplicity := Binomial(2, 0) * Binomial(1, 1);
-    var mixedDrawOrderMultiplicity := Factorial(1) * Factorial(1);
-    var typeADrawOrderMultiplicity := Factorial(2) * Factorial(0);
-    assert openingTypeAMultiplicity == 2;
-    assert openingTypeBMultiplicity == 1;
-    assert mixedDrawOrderMultiplicity == 1;
-    assert typeADrawOrderMultiplicity == 2;
-
-    var distribution := EmptyOutcomeCounts(DeckSize(deck) + 1);
-    distribution := AddWeightedOutcome(
-      distribution, Exhausted, openingTypeAMultiplicity * mixedDrawOrderMultiplicity
-    );
-    distribution := AddWeightedOutcome(
-      distribution, Exhausted, openingTypeAMultiplicity * mixedDrawOrderMultiplicity
-    );
-    distribution := AddWeightedOutcome(
-      distribution, Exhausted, openingTypeBMultiplicity * typeADrawOrderMultiplicity
-    );
-
-    assert distribution.processed == Binomial(3, 1) * Factorial(2);
-    assert distribution.processed == 6;
-    assert distribution.exhausted == 6;
-  }
-
   // Check the empty product and a small permutation count.
   method FactorialTest()
   {
     assert Factorial(0) == 1;
     assert Factorial(5) == 120;
-  }
-
-  // Check two small Pascal coefficients.
-  method BinomialTest()
-  {
-    assert Binomial(5, 2) == 10;
-    assert Binomial(6, 3) == 20;
   }
 }
 

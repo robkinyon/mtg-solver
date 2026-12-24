@@ -1,4 +1,5 @@
 pub mod NativeMap {
+    use crate::Deal::Opening;
     use crate::Decks::Deck;
     use crate::GoldfishGame::State;
     use crate::Mana::{Color, ManaPool, TapSource};
@@ -202,6 +203,7 @@ pub mod NativeMap {
     }
 
     packed_record!(Deck { counts });
+    packed_record!(Opening { hand, library });
     packed_record!(ManaPool {
         white,
         blue,
@@ -327,6 +329,7 @@ pub mod NativeMap {
     #[cfg(test)]
     mod tests {
         use super::{PackedKey, WeightMap};
+        use crate::Deal::Opening;
         use crate::GoldfishGame::State;
         use crate::Mana::{Color, ManaPool, TapSource};
         use crate::MatchPlay::{ActivePosition, MatchKey, Player, Side};
@@ -468,6 +471,19 @@ pub mod NativeMap {
                     skipDraw,
                 })
             };
+            let opening = |hand: &Sequence<DafnyInt>, counts: &Sequence<DafnyInt>| {
+                Arc::new(Opening::Opening {
+                    hand: hand.clone(),
+                    library: Arc::new(crate::Decks::Deck::Deck {
+                        counts: counts.clone(),
+                    }),
+                })
+            };
+            round_trips(&[
+                opening(&empty, &empty),
+                opening(&large, &many),
+                opening(&many, &large),
+            ]);
             round_trips(&[
                 key(&empty, &empty, Side::A {}, false),
                 key(&empty, &large, Side::A {}, false),
@@ -475,6 +491,18 @@ pub mod NativeMap {
                 key(&empty, &empty, Side::B {}, false),
                 key(&empty, &empty, Side::A {}, true),
             ]);
+        }
+
+        /// Test threads have small stacks, so a deeply nested opening list overflows.
+        #[test]
+        fn dealing_a_large_deck_keeps_the_stack_shallow() {
+            let counts = [12, 12, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+                .map(|count: usize| DafnyInt::from(count));
+            let deck = Arc::new(crate::Decks::Deck::Deck {
+                counts: seq(&counts),
+            });
+            let openers = crate::Deal::_default::Hands(&deck, &DafnyInt::from(7_usize));
+            assert_eq!(openers.cardinality_usize(), 70800);
         }
 
         #[test]

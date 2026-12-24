@@ -29,7 +29,8 @@ individual named cases with repeatable `--case` options. Each case has a
 results to frozen pre-refactoring counts. Use `--check-reference` on selected
 small match cases or `--check-goldfish-reference` on selected small goldfish
 cases to compare the independent depth-first recurrence. The reference
-solver has no memoization or state merging, so these checks are deliberately
+solver shares the merged opening deal with the production solver but has no
+memoization or merging of game states, so these checks are deliberately
 bounded. See [performance equivalence](../PERFORMANCE_EQUIVALENCE.md) for the
 proof contracts and baseline identity.
 Use `--progress` to verify progress reporting for single-deck and match cases.
