@@ -116,4 +116,6 @@ jobs:
           python3 dafny/tests/history_test.py
 
       - name: Report proof dependencies
+        # Advisory only: the analysis can crash inside Dafny after every proof has passed.
+        continue-on-error: true
         run: ./dafny/run.sh verify --analyze-proofs --allow-warnings --log-format text
