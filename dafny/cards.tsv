@@ -142,3 +142,6 @@ Terrian, World Tyrant	Creature	2GGG	0	0	0	0	9	7	0	0	0	0	0	G	legendary
 Tyrox, Saurid Tyrant	Creature	1R	0	0	0	0	4	1	0	0	0	0	0	R	legendary
 Yargle, Glutton of Urborg	Creature	4B	0	0	0	0	9	3	0	0	0	0	0	B	legendary
 Yargle, Goliath of Otaria	Creature	4U	0	0	0	0	3	9	0	0	0	0	0	U	legendary
+Leonin Skyhunter	Creature	WW	0	0	0	0	2	2	0	0	0	0	0	W	flying
+Magnigoth Sentry	Creature	3G	0	0	0	0	4	4	0	0	0	0	0	G	reach
+Skyraker Giant	Creature	2RR	0	0	0	0	4	3	0	0	0	0	0	R	reach

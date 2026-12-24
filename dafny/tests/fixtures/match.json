@@ -1419,5 +1419,57 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "flying_drake_vs_pup",
+    "args": [
+      "match",
+      "decks/mountain-4-drake-8.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 6.56%, B 93.44%",
+      "Average: A 53.28%, B 46.72%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "592736256",
+        "b_wins": "8439865344"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "flying_drake_vs_spider",
+    "args": [
+      "match",
+      "decks/mountain-4-drake-8.txt",
+      "decks/mountain-4-spider-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]

@@ -69,6 +69,12 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.legendary() {
         names.push("legendary".to_owned());
     }
+    if *traits.flying() {
+        names.push("flying".to_owned());
+    }
+    if *traits.reach() {
+        names.push("reach".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

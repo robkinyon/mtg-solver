@@ -118,7 +118,8 @@ The last column, `abilities`, lists space-separated names, or `0`:
 controller's next turn, `unless_lands=N` lifts that when the controller
 already has `N` other lands, `gain_life=N` gives its controller `N` life as it
 enters, and `legendary` keeps its controller from casting a second copy while
-one remains.
+one remains. `flying` creatures can be blocked only by creatures with `flying`
+or `reach`.
 
 Mana sources have tap abilities. A basic land produces one mana of its color,
 and the ten original dual lands each offer a choice of two colors. Llanowar

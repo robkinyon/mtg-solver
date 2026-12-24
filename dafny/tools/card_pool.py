@@ -143,7 +143,12 @@ class Classification:
             if pump and pump[1] == pump[2]:
                 self.row["pump"] = pump[1]
                 return
-        self.missing.update(self._requirements(line))
+        for requirement in self._requirements(line):
+            keyword = requirement.removeprefix("keyword: ")
+            if keyword in SUPPORTED_KEYWORDS and kind == "Creature":
+                self.abilities.add(keyword.replace(" ", "_"))
+            else:
+                self.missing.add(requirement)
 
     def _requirements(self, line):
         """Name what a line of rules text needs: its keywords, or its wording."""
@@ -162,6 +167,8 @@ ENTERS_TAPPED = re.compile(r"This (?:land|artifact) enters tapped"
 
 KEYWORDS = ("flying", "reach", "trample", "vigilance", "haste", "deathtouch", "lifelink", "menace", "defender",
             "flash", "hexproof", "indestructible", "prowess", "first strike", "double strike")
+
+SUPPORTED_KEYWORDS = ("flying", "reach")
 
 COLUMNS = ("name", "type", "cost", "tap_mana", "damage", "sacrifice_mana", "sacrifice_damage", "power", "toughness",
            "battle_cry", "requires_companion", "reflect_damage", "pump", "destroy_nonblack", "colors", "abilities")

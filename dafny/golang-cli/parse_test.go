@@ -110,6 +110,12 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_legendary() {
 		names = append(names, "legendary")
 	}
+	if traits.Dtor_flying() {
+		names = append(names, "flying")
+	}
+	if traits.Dtor_reach() {
+		names = append(names, "reach")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

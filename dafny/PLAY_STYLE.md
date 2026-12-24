@@ -98,6 +98,9 @@ deliberately reserve mana for that purpose.
 
 ## Combat and spell interaction
 
+A creature with flying can be blocked only by one with flying or reach. Pump
+spells on defense go to a creature that can block some attacker.
+
 This section describes the default player. [Strategy settings](STRATEGIES.md)
 can make attacks and blocks cautious, stop them altogether, save kills for
 larger creatures or send everything at a low opponent's face.

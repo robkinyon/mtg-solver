@@ -93,7 +93,9 @@ module TurnEngine {
   // Abilities beyond the numeric effects. Each is absent by default.
   datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0,
     unlessLands: nat := 0,
-    legendary: bool := false)
+    legendary: bool := false,
+    flying: bool := false,
+    reach: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -351,7 +353,7 @@ module TurnEngine {
     ensures |willing| == |cards|
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
-      if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature ==>
+      if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature && CanBlock(cards[j], cards[i]) ==>
         WillFight(style, cards[i].power, cards[i].toughness, cards[j].power, cards[j].toughness)
       then ready[i] else 0)
   }
@@ -540,6 +542,10 @@ module TurnEngine {
     if i == |cards| then 0 else
       ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
   }
+
+  // Only flying and reach stop a flying creature.
+  predicate CanBlock(blocker: EngineCard, attacker: EngineCard)
+  { !attacker.traits.flying || blocker.traits.flying || blocker.traits.reach }
 
   // The lands among a controller's permanents.
   function LandCount(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): nat

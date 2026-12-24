@@ -44,7 +44,8 @@ module MatchCombat {
     var blocker := cards[j/stride];
     var boost := if stride == 2 && j%2 == 1 then defenseBoost.amount else 0;
     var blockerPower := blocker.power+boost;
-    var paired := if WillFight(style,blockerPower,blocker.toughness+boost,power,attacker.toughness+attackerBoost)
+    var paired := if CanBlock(blocker,attacker) &&
+        WillFight(style,blockerPower,blocker.toughness+boost,power,attacker.toughness+attackerBoost)
       then Utilities.Min(current.unblocked,current.available[j]) as nat else 0;
     var next := if paired == 0 then current else current.(
       unblocked := current.unblocked-paired,

@@ -144,8 +144,11 @@ module MatchPlay {
     var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+attackBoost.amount >= defender.game.life;
     var blocking := if lethal && opposing.block != NeverFight then opposing.(block := AlwaysFight) else opposing;
     var blockers := if opposing.block != NeverFight then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
+    // Pumps go to a creature that has some attacker to block.
+    var useful := seq(|cards|, i requires 0 <= i < |cards| =>
+      if exists a | 0 <= a < |cards| :: attackers[a] > 0 && CanBlock(cards[i],cards[a]) then blockers[i] else 0);
     var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,opposing,
-      if TurnEngine.SumCounts(attackers)>0 then BoostTarget(blockers,cards,0) else |cards|,0,0);
+      if TurnEngine.SumCounts(attackers)>0 then BoostTarget(useful,cards,0) else |cards|,0,0);
     var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,blocking,attackBoost,defenseBoost);
     var defender := AfterMove(defender,PhaseMove(defenseState,Cast(0)));
     var spells := ReconcilePermanents(attackState,combat.attacking).(
