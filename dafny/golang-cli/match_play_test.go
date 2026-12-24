@@ -9,7 +9,6 @@ import (
 	"MatchCombat"
 	"MatchPlay"
 	"MatchSpells"
-	"NativeMap"
 	"Progress"
 	"TurnEngine"
 	"dafny"
@@ -376,21 +375,6 @@ func TestDefensiveLotusManaExpiresAfterCombat(t *testing.T) {
 	if next.Dtor_a().Dtor_permanents().Select(4).(dafny.Int).Int() != 1 ||
 		!dafny.AreEqual(next.Dtor_b().Dtor_hand(), bolts(1)) {
 		t.Errorf("unused Lotus mana should not fund a reply after combat: %v", next)
-	}
-}
-
-func TestEqualMatchStatesShareACacheEntry(t *testing.T) {
-	first := dafny.SeqOf(dafny.One, dafny.Zero)
-	second := dafny.Companion_Sequence_.Concatenate(dafny.SeqOf(dafny.One), dafny.SeqOf(dafny.Zero))
-	makeKey := func(counts dafny.Sequence) MatchPlay.MatchState {
-		player := testPlayer(counts, counts, counts, dafny.IntOfInt(20), dafny.One, counts, dafny.Zero)
-		return MatchPlay.Companion_MatchState_.Create_MatchState_(player, player, MatchPlay.Companion_Side_.Create_A_(), false)
-	}
-	cache := NativeMap.New_MutableMap_()
-	cache.Put(makeKey(first), dafny.One)
-	found, value := cache.Get(makeKey(second), dafny.Zero)
-	if !found || !dafny.AreEqual(value, dafny.One) {
-		t.Errorf("lookup of equal state = (%v, %v), want (true, 1)", found, value)
 	}
 }
 

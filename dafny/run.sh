@@ -51,8 +51,9 @@ case "$target" in
     target=go
     native_sources=(
       src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
-      src/go/DrawFrontier/draw_state_hash.go src/go/DrawFrontier/draw_state_hash_test.go
-      src/go/MatchPlay/match_state_hash.go src/go/MatchPlay/match_state_hash_test.go
+      src/go/DrawFrontier/draw_state_codec.go src/go/DrawFrontier/draw_state_codec_test.go
+      src/go/MatchPlay/match_state_codec.go src/go/MatchPlay/match_state_codec_test.go
+      src/go/NativeMap/source_codec.go
       src/go/CardCatalog/catalog_key_hash.go
       src/go/ParallelTurns/parallel_turns.go
     )
