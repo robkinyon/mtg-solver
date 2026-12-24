@@ -27,7 +27,8 @@ explicit deal enumeration used separately from the generated CLI.
 These commands install the tools needed for every `run.sh` mode on a new
 x86-64 Ubuntu 22.04 or compatible Linux host. The versions match the CI
 toolchains (Dafny 4.11.0, Z3 4.12.1, Rust 1.93.1 and Go 1.26).
-Python 3 is used by the end-to-end tests and optional resource limits. On another architecture or Linux
+Python 3 is used to run the solver under its memory limit and by the end-to-end
+tests. On another architecture or Linux
 distribution, use its corresponding release archives and system packages.
 
 Install system utilities and the native linker and compiler toolchain.
@@ -183,7 +184,10 @@ of workers follows the process's available CPUs automatically.
 
 On Linux, `--num-cpus` limits the solver's CPU affinity to the requested number
 of available CPUs. The count must be positive and cannot exceed the process's
-available CPUs. `--max-ram` sets a hard virtual-memory limit, which also bounds
+available CPUs. The solver always runs under a memory limit. Without `--max-ram`,
+it is the smaller of three quarters of physical memory and the memory free at
+start, so an oversized analysis fails instead of exhausting the machine.
+`--max-ram` sets a hard virtual-memory limit, which also bounds
 physical memory use. Plain integers denote GiB, and explicit `K`, `M`, `G`, `T`
 or `B` units are accepted. The requested size must be positive and cannot exceed
 physical memory or an inherited address-space or cgroup memory limit.
@@ -349,6 +353,7 @@ whole opening class may increase coverage. Sample intervals are approximate
 confidence intervals. Exact reference runs that time out are recorded without
 attempting to measure error against an unknown result.
 
-`--num-cpus`, `--max-ram`, and `--timeout` bound individual solver runs. Use a
-fresh output directory for each experiment. Experimental match commands are
+`--num-cpus`, `--max-ram`, and `--timeout` bound individual solver runs. A case
+that exceeds the memory limit is recorded as failed and the remaining cases run.
+Use a fresh output directory for each experiment. Experimental match commands are
 Go-only and the normal `match` command continues to compute exact results.
