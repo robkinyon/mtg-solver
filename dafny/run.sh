@@ -34,13 +34,14 @@ esac
 case "$target" in
   rust|rs)
     target=rust
-    native_sources=(src/native_map.rs src/parallel_map.rs)
+    native_sources=(src/native_map.rs src/parallel_map.rs src/shuffle.rs)
     translation_inputs=(rs --rust-sync dfyconfig.toml "${native_sources[@]}")
     translation_output="$BUILD_DIR/DealAnalysis.rs"
     generated_files=(
       "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs"
       "$BUILD_DIR/DealAnalysis-rust/src/native_map.rs"
       "$BUILD_DIR/DealAnalysis-rust/src/parallel_map.rs"
+      "$BUILD_DIR/DealAnalysis-rust/src/shuffle.rs"
       "$BUILD_DIR/DealAnalysis-rust/runtime/Cargo.toml"
       "$BUILD_DIR/DealAnalysis-rust/runtime/src/lib.rs"
       "$BUILD_DIR/DealAnalysis-rust/runtime/src/big_int.rs"
@@ -197,7 +198,7 @@ verify_and_build() {
   verify && build "$verified_key"
 }
 
-go_test_packages=(NativeMap Deal GoldfishGame MatchPlay ParallelMap ./golang-cli)
+go_test_packages=(NativeMap Deal GoldfishGame MatchPlay ParallelMap Shuffle ./golang-cli)
 
 # Exercise the selected handwritten CLI and native map against the generated solver.
 test_target() {

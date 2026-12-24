@@ -1,6 +1,7 @@
 mod bounds;
 mod card_catalog;
 mod deck_file;
+mod monte_carlo;
 mod progress;
 
 use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis};
@@ -66,6 +67,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut lookahead = None;
     let mut strategy_path = None;
     let mut max_states = None;
+    let [mut half_width, mut confidence, mut seed] = [None; 3];
     let mut progress_requested = false;
     let mut check_reference = false;
     let mut json_output = false;
@@ -121,6 +123,20 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             index += 2;
             continue;
         }
+        if let Some(target) = match option.as_str() {
+            "--monte-carlo" => Some(&mut half_width),
+            "--confidence" => Some(&mut confidence),
+            "--seed" => Some(&mut seed),
+            _ => None,
+        } {
+            let value = arguments
+                .get(index + 1)
+                .filter(|value| !value.is_empty() && target.is_none())
+                .ok_or_else(|| format!("{option} requires one value"))?;
+            *target = Some(value.as_str());
+            index += 2;
+            continue;
+        }
         if option != "--lookahead" {
             print_usage(match_mode);
             return Err(format!("Unknown option '{option}'."));
@@ -141,6 +157,21 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             deck_files.len()
         ));
     }
+    let sample = match half_width {
+        Some(half_width) => {
+            if !match_mode || check_reference || max_states.is_some() {
+                return Err(
+                    "--monte-carlo requires match, without --check-reference or --max-states."
+                        .to_owned(),
+                );
+            }
+            Some(monte_carlo::Sampling::parse(half_width, confidence, seed)?)
+        }
+        None if confidence.is_some() || seed.is_some() => {
+            return Err("--confidence and --seed require --monte-carlo.".to_owned());
+        }
+        None => None,
+    };
     for (seat, path) in deck_files.into_iter().enumerate() {
         let loaded = deck_file::read_deck_file(path, &card_names)?;
         let start = seat * card_count;
@@ -174,6 +205,19 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let lookahead = lookahead
         .map(DafnyInt::from)
         .unwrap_or_else(|| policy.lookahead().clone());
+    if let Some(sample) = sample {
+        monte_carlo::run_sample(
+            &sample,
+            progress_requested || io::stderr().is_terminal(),
+            json_output,
+            &deck_counts(&active_counts[0]),
+            &deck_counts(&active_counts[1]),
+            &cards,
+            &policy,
+            &lookahead,
+        );
+        return Ok(());
+    }
     let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
         let (reporter, worker) = progress::start(match_mode);
         (reporter, Some(worker))
@@ -369,6 +413,7 @@ fn parse_count(value: &str, name: &str) -> Result<usize, String> {
 fn print_usage(match_mode: bool) {
     if match_mode {
         eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt");
+        eprintln!("To estimate by sampling instead: dafny-cli match --monte-carlo HALF_WIDTH_POINTS [--confidence PERCENT] [--seed N] DECK_A.txt DECK_B.txt");
     } else {
         eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt");
         eprintln!("Use dafny-cli match --help for two-deck options.");

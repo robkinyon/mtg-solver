@@ -388,3 +388,132 @@ fn rejects_invalid_budgets() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+// A seed reproduces the report whatever the CPU count and catalog row order, and
+// the intervals hold the exact rates.
+#[test]
+fn sampled_report_depends_only_on_the_seed() {
+    let decks = [
+        "3 Black Lotus\n9 Jackal Pup\n",
+        "3 Black Lotus\n9 Lightning Bolt\n",
+    ];
+    let sampled = [
+        "match",
+        "--monte-carlo",
+        "10",
+        "--seed",
+        "4",
+        "--progress",
+        "--lookahead",
+        "0",
+    ];
+    let first = cli_decks(&sampled, &decks);
+    assert!(first.status.success());
+    let log = String::from_utf8(first.stderr).unwrap();
+    assert!(log.contains("Estimated time: ") && log.contains("games, 0s left\n"));
+    let report = String::from_utf8(first.stdout).unwrap();
+    assert!(
+        report.starts_with("Sampled games per seating: "),
+        "{report}"
+    );
+
+    let path = std::env::temp_dir().join(format!("mtg-catalog-{}.tsv", std::process::id()));
+    let catalog =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../cards.tsv")).unwrap();
+    let mut rows: Vec<_> = catalog.trim_end().lines().collect();
+    rows[1..].reverse();
+    std::fs::write(&path, rows.join("\n") + "\n").unwrap();
+    let files: Vec<_> = decks
+        .iter()
+        .enumerate()
+        .map(|(index, deck)| {
+            let file = path.with_extension(format!("{index}.txt"));
+            std::fs::write(&file, deck).unwrap();
+            file
+        })
+        .collect();
+    let reordered = Command::new("taskset")
+        .args(["--cpu-list", &first_cpu(), env!("CARGO_BIN_EXE_dafny-cli")])
+        .args(sampled)
+        .args(&files)
+        .env("MTG_CARD_CATALOG", &path)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(reordered.stdout).unwrap(), report);
+    files
+        .into_iter()
+        .chain([path])
+        .for_each(|file| std::fs::remove_file(file).unwrap());
+
+    let json = |arguments: &[&str]| {
+        let output = cli_decks(arguments, &decks);
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let exact = json(&["match", "--json", "--lookahead", "0"]);
+    let estimate = json(&[&sampled[..], &["--json"]].concat());
+    // The first number after each label, in either report.
+    let numbers = |text: &str, label: &str, count: usize| -> Vec<f64> {
+        text.split(label)
+            .nth(1)
+            .unwrap()
+            .split(|c: char| !c.is_ascii_digit() && c != '.')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .take(count)
+            .map(|part| part.parse().unwrap())
+            .collect()
+    };
+    let total = numbers(&exact, "\"deals_per_seating\"", 1)[0];
+    for seating in ["\"a_on_play\"", "\"b_on_play\""] {
+        let start = estimate.split(seating).nth(1).unwrap();
+        let limits = numbers(start, "\"a_interval\"", 2);
+        let part = exact.split(seating).nth(1).unwrap();
+        let rate = 100.0 * numbers(part, "\"a_wins\"", 1)[0] / total;
+        assert!((limits[0]..=limits[1]).contains(&rate), "{rate} {limits:?}");
+    }
+}
+
+// The lowest CPU this process may use.
+fn first_cpu() -> String {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let list = status.split("Cpus_allowed_list:").nth(1).unwrap().trim();
+    list.split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn rejects_sampling_where_it_does_not_apply() {
+    for (arguments, diagnostic) in [
+        (
+            &["--monte-carlo", "1", "Cargo.toml"][..],
+            "--monte-carlo requires match",
+        ),
+        (
+            &["match", "--monte-carlo", "1", "--check-reference", "a", "b"],
+            "--monte-carlo requires match",
+        ),
+        (
+            &["match", "--monte-carlo", "1", "--max-states", "5", "a", "b"],
+            "--monte-carlo requires match",
+        ),
+        (
+            &["match", "--seed", "1", "--seed", "2"],
+            "--seed requires one value",
+        ),
+        (
+            &["match", "--monte-carlo"],
+            "--monte-carlo requires one value",
+        ),
+        (
+            &["match", "--confidence", "9", "a", "b"],
+            "require --monte-carlo",
+        ),
+    ] {
+        let output = cli(arguments);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(diagnostic), "{arguments:?}: {error}");
+    }
+}

@@ -92,6 +92,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	progressRequested, checkReference, jsonOutput := false, false, false
 	var deckFiles []string
 	strategyPath, maxStates := "", ""
+	var halfWidth, confidence, seed string
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
 		if !strings.HasPrefix(option, "-") {
@@ -130,6 +131,14 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			index += 2
 			continue
 		}
+		if target := map[string]*string{"--monte-carlo": &halfWidth, "--confidence": &confidence, "--seed": &seed}[option]; target != nil {
+			if *target != "" || index+1 == len(arguments) || arguments[index+1] == "" {
+				return fmt.Errorf("%s requires one value", option)
+			}
+			*target = arguments[index+1]
+			index += 2
+			continue
+		}
 		if option != "--lookahead" {
 			printUsage(stderr, matchMode)
 			return fmt.Errorf("Unknown option '%s'.", option)
@@ -149,6 +158,19 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	}
 	if len(deckFiles) != seats {
 		return fmt.Errorf("Expected %d deck file(s), got %d.", seats, len(deckFiles))
+	}
+	var sample *sampling
+	if halfWidth != "" {
+		if !matchMode || checkReference || maxStates != "" {
+			return fmt.Errorf("--monte-carlo requires match, without --check-reference or --max-states.")
+		}
+		parsed, err := parseSampling(halfWidth, confidence, seed)
+		if err != nil {
+			return err
+		}
+		sample = &parsed
+	} else if confidence != "" || seed != "" {
+		return fmt.Errorf("--confidence and --seed require --monte-carlo.")
 	}
 	for seat, path := range deckFiles {
 		loaded, err := readDeckFile(path, cardNames)
@@ -196,6 +218,10 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	cards := CardCatalog.Companion_Default___.BuildCatalog(dafny.SeqOf(activeDefinitions...))
 	if experimentMethod != "" {
 		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, policy, lookahead, experimentMethod, experimentValue, experimentSeed)
+	}
+	if sample != nil {
+		return runSample(stdout, stderr, *sample, progressRequested || terminalOutput(stderr), jsonOutput,
+			deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, policy, lookahead)
 	}
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
@@ -344,6 +370,7 @@ func parseCount(value, option string) (uint, error) {
 func printUsage(stderr io.Writer, matchMode bool) {
 	if matchMode {
 		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt")
+		fmt.Fprintln(stderr, "To estimate by sampling instead: dafny-cli match --monte-carlo HALF_WIDTH_POINTS [--confidence PERCENT] [--seed N] DECK_A.txt DECK_B.txt")
 	} else {
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")

@@ -227,6 +227,36 @@ The Go garbage collector is given a lower memory
 target to leave headroom within the limit. Both options apply to the compiled
 solver process after the build. Match analysis currently evaluates states serially.
 
+## Sampled estimates
+
+For matchups too large to solve exactly, `match --monte-carlo POINTS` estimates
+the win rates from sampled games. `POINTS` is the half-width wanted for each
+interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50 to
+99.9999, default 95) is the chance that all reported intervals hold their true
+values together.
+
+```sh
+./dafny/run.sh match --monte-carlo 1 --confidence 95 decks/mountain-8-bolt-7.txt decks/mox-5-pup-9.txt
+```
+
+The number of games is fixed before any is played, from the widest case of the
+exact binomial (Clopper-Pearson) interval, so results never stop a run early.
+At ±1 point and 95% it is about 12,500 games for each starting player. The
+command prints that number, times a first batch, prints the estimated duration,
+and carries on without asking. Each seating gets its own interval at half the
+allowed failure chance. The average's limits are the means of the two seatings'
+limits, so it holds whenever they do.
+
+`--seed N` repeats a run: the same seed, decks and settings give the same report
+on both targets, with any number of CPUs and any catalog row order. Without it
+the seed comes from the clock and is printed with the report. `--json`,
+`--lookahead`, `--strategy`, `--num-cpus` and `--max-ram` apply.
+`--check-reference` and `--max-states` belong to exact solves and are rejected.
+Goldfish sampling is not supported.
+
+The intervals are statistical statements about the deterministic strategy's win
+rates, not proven bounds like those of a state budget.
+
 ## State budget and error bounds
 
 The size of the exact-state layers depends on the deck. `--max-states COUNT`

@@ -796,5 +796,140 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "sampled_bolt_vs_pup",
+    "args": [
+      "match",
+      "--monte-carlo",
+      "5",
+      "--seed",
+      "3",
+      "decks/mountain-8-bolt-7.txt",
+      "decks/mox-5-pup-9.txt"
+    ],
+    "expected": [
+      "Sampled games per seating: 520; seed 3",
+      "A on the play: A 18.46% [14.78%, 22.60%], B 81.54% [77.40%, 85.22%]",
+      "B on the play: A 51.54% [46.53%, 56.53%], B 48.46% [43.47%, 53.47%]",
+      "Average: A 35.00% [30.66%, 39.56%], B 65.00% [60.44%, 69.34%]",
+      "With at least 95% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          14.7897,
+          22.5935
+        ],
+        "a_wins": "96",
+        "b_interval": [
+          77.4065,
+          85.2103
+        ],
+        "b_wins": "424"
+      },
+      "average": {
+        "a_interval": [
+          30.6617,
+          39.5573
+        ],
+        "a_wins": "364",
+        "b_interval": [
+          60.4427,
+          69.3383
+        ],
+        "b_wins": "676"
+      },
+      "b_on_play": {
+        "a_interval": [
+          46.5336,
+          56.521
+        ],
+        "a_wins": "268",
+        "b_interval": [
+          43.479,
+          53.4664
+        ],
+        "b_wins": "252"
+      },
+      "confidence": 95,
+      "games_per_seating": "520",
+      "half_width": 5,
+      "seed": "3"
+    }
+  },
+  {
+    "name": "sampled_lotus_vs_bolt_99",
+    "args": [
+      "match",
+      "--monte-carlo",
+      "8",
+      "--confidence",
+      "99",
+      "--seed",
+      "11",
+      "--lookahead",
+      "0",
+      "decks/lotus-3-pup-9.txt",
+      "decks/lotus-3-bolt-9.txt"
+    ],
+    "expected": [
+      "Sampled games per seating: 316; seed 11",
+      "A on the play: A 14.24% [9.23%, 20.55%], B 85.76% [79.45%, 90.77%]",
+      "B on the play: A 63.29% [55.33%, 70.77%], B 36.71% [29.23%, 44.67%]",
+      "Average: A 38.77% [32.28%, 45.66%], B 61.23% [54.34%, 67.72%]",
+      "With at least 99% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          9.236,
+          20.5465
+        ],
+        "a_wins": "45",
+        "b_interval": [
+          79.4535,
+          90.764
+        ],
+        "b_wins": "271"
+      },
+      "average": {
+        "a_interval": [
+          32.2859,
+          45.6569
+        ],
+        "a_wins": "245",
+        "b_interval": [
+          54.3431,
+          67.7141
+        ],
+        "b_wins": "387"
+      },
+      "b_on_play": {
+        "a_interval": [
+          55.3358,
+          70.7673
+        ],
+        "a_wins": "200",
+        "b_interval": [
+          29.2327,
+          44.6642
+        ],
+        "b_wins": "116"
+      },
+      "confidence": 99,
+      "games_per_seating": "316",
+      "half_width": 8,
+      "seed": "11"
+    }
+  },
+  {
+    "name": "sampling_needs_a_match",
+    "args": [
+      "--monte-carlo",
+      "1",
+      "decks/mountain-8.txt"
+    ],
+    "expected_error": "--monte-carlo requires match"
   }
 ]
