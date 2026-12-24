@@ -1855,5 +1855,45 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "legend_rule_tyrox",
+    "args": [
+      "decks/mountain-6-tyrox-10.txt"
+    ],
+    "expected": [
+      "Deck: 16 cards across 2 card types (Tyrox, Saurid Tyrant: 10, Mountain: 6)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 4.15e+9",
+      "Turn 7: 94.06%",
+      "Turn 8: 3.50%",
+      "Turn 9: 1.69%",
+      "Turn 10: 0.62%",
+      "Exhausted: 0.14%"
+    ],
+    "exact_counts": {
+      "deals": "4151347200",
+      "exhausted": "5702400",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "3904588800",
+        "145152000",
+        "69984000",
+        "25920000",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

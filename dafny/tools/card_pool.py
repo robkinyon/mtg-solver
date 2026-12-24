@@ -87,7 +87,7 @@ class Classification:
         if card["layout"] != "normal":
             self.missing.add(f"layout: {card['layout'].replace('_', ' ')}")
         if "Legendary" in types:
-            self.missing.add("legend rule")
+            self.abilities.add("legendary")
         kind = next((kind for kind in ("Land", "Creature", "Instant", "Artifact") if kind in types), None)
         for other in ("Sorcery", "Enchantment", "Planeswalker", "Battle", "Kindred"):
             if other in types and (kind != "Creature" or other == "Planeswalker"):

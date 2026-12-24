@@ -135,3 +135,10 @@ Haunted Ridge	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
 Overgrown Farmland	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
 Rockfall Vale	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
 Shipwreck Marsh	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Caelorna, Coral Tyrant	Creature	1U	0	0	0	0	0	8	0	0	0	0	0	U	legendary
+Kalakscion, Hunger Tyrant	Creature	1BB	0	0	0	0	7	2	0	0	0	0	0	B	legendary
+Sundial, Dawn Tyrant	Artifact Creature	1W	0	0	0	0	3	3	0	0	0	0	0	W	legendary
+Terrian, World Tyrant	Creature	2GGG	0	0	0	0	9	7	0	0	0	0	0	G	legendary
+Tyrox, Saurid Tyrant	Creature	1R	0	0	0	0	4	1	0	0	0	0	0	R	legendary
+Yargle, Glutton of Urborg	Creature	4B	0	0	0	0	9	3	0	0	0	0	0	B	legendary
+Yargle, Goliath of Otaria	Creature	4U	0	0	0	0	3	9	0	0	0	0	0	U	legendary

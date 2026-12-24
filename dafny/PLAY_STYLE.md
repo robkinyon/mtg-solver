@@ -29,6 +29,9 @@ once. Forecasts ignore life gain, which cannot change a passive opponent's life.
 
 ## Choosing cards to play
 
+The legend rule would keep only one of two copies of a legendary permanent, so
+a player never plays a second while the first remains.
+
 The solver ranks cards itself, so the row order of the catalog has no effect.
 Where two plays are otherwise equal, the card with the higher mana cost comes
 first, then higher power, then higher toughness, with fixed rules for the

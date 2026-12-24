@@ -92,7 +92,8 @@ module TurnEngine {
 
   // Abilities beyond the numeric effects. Each is absent by default.
   datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0,
-    unlessLands: nat := 0)
+    unlessLands: nat := 0,
+    legendary: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -423,7 +424,9 @@ module TurnEngine {
     requires i < |cards|
   {
     var card := cards[i];
-    card.pump == 0 && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost)
+    card.pump == 0 && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost) &&
+    // The legend rule would leave one copy, so a second is never cast.
+    !(card.traits.legendary && state.permanents[i] > 0)
   }
 
   // Play a legal card: pay by tapping sources, make new noncreature mana sources available

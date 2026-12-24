@@ -66,6 +66,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.unlessLands() > DafnyInt::from(0) {
         names.push(format!("unless_lands={:?}", traits.unlessLands()));
     }
+    if *traits.legendary() {
+        names.push("legendary".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

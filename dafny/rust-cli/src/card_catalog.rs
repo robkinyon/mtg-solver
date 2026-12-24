@@ -197,6 +197,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let abilities = (text != "0").then(|| text.split(' '));
     let (mut enters_tapped, mut gain_life) = (false, DafnyInt::from(0));
     let mut unless_lands = DafnyInt::from(0);
+    let mut legendary = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -210,6 +211,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("enters_tapped", None) => enters_tapped = true,
             ("gain_life", Some(Some(value))) if value > DafnyInt::from(0) => gain_life = value,
             ("unless_lands", Some(Some(value))) if value > DafnyInt::from(0) => unless_lands = value,
+            ("legendary", None) => legendary = true,
             _ => return None,
         }
     }
@@ -217,6 +219,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         entersTapped: enters_tapped,
         gainLife: gain_life,
         unlessLands: unless_lands,
+        legendary: legendary,
     })
 }
 
