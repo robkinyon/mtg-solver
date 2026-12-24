@@ -64,7 +64,9 @@ When several lands are available, the default policy chooses the land that
 makes the most copies of spells in hand individually affordable. For ties,
 it chooses the land that covers more of the hand's colored mana requirements.
 Remaining ties follow the card order above. Lookahead can select a different
-legal land if the resulting forecast wins earlier.
+legal land if the resulting forecast wins earlier. A land that enters tapped
+adds no mana this turn, so it is preferred only when an untapped land would
+enable nothing more now.
 
 | Card | Default behavior |
 | --- | --- |

@@ -90,11 +90,16 @@ module TurnEngine {
 
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
+  // Abilities beyond the numeric effects. Each is absent by default.
+  datatype Traits = Traits(entersTapped: bool := false)
+  const NoTraits: Traits := Traits()
+
   // Everything the rules read about a card. A card's position in the catalog is its
   // coordinate in deck, hand, and permanent counts.
   datatype EngineCard = EngineCard(kind: CardType, cost: ManaCost, tap: seq<Color>, castDamage: nat,
     ability: Activation, power: nat, toughness: nat, battleCry: nat, requiresCompanion: bool, reflect: bool,
-    pump: nat := 0, destroy: bool := false, destroyable: bool := true)
+    pump: nat := 0, destroy: bool := false, destroyable: bool := true,
+    traits: Traits := NoTraits)
   {
     function ActivationDamage(): nat
     { if ability.SacrificeForDamage? then ability.amount else 0 }
@@ -253,8 +258,10 @@ module TurnEngine {
   function LandPreference(state: GameState, i: nat, cards: seq<EngineCard>): nat
     requires i < |cards|
   {
-    var candidate := state.(sources := AddSource(state.sources, i, cards[i].tap));
-    ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0))
+    var tapped := cards[i].traits.entersTapped;
+    var candidate := if tapped then state else state.(sources := AddSource(state.sources, i, cards[i].tap));
+    // On equal mana now, play the land that enters tapped while that costs nothing.
+    2 * ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0)) + (if tapped then 1 else 0)
   }
 
   // Find the preferred color for an ability that produces mana of any one color.
@@ -419,7 +426,7 @@ module TurnEngine {
   }
 
   // Play a legal card: pay by tapping sources, make new noncreature mana sources available
-  // immediately, and account for its use of the shared land allowance.
+  // immediately unless they enter tapped, and account for its use of the shared land allowance.
   function PlayCard(cards: seq<EngineCard>, i: nat, state: GameState): (next: GameState)
     requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
     ensures next.turn == state.turn && next.phase == state.phase
@@ -434,7 +441,7 @@ module TurnEngine {
     if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
       var moved := MoveToPermanents(paid, i);
-      if card.kind == Creature then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
+      if card.kind == Creature || card.traits.entersTapped then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
   // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.

@@ -80,7 +80,7 @@ pub fn load_strategy(path: Option<&str>) -> Result<Rc<Strategy>, String> {
 // imposes the catalog order. The Go reader in golang-cli/parse.go accepts the same
 // files with the same diagnostics, and both are tested against tests/parsing.
 
-const CATALOG_HEADER: &str = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors";
+const CATALOG_HEADER: &str = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors\tabilities";
 
 /// Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
 pub fn parse_catalog(content: &str) -> Result<Sequence<Rc<CardDefinition>>, String> {
@@ -122,8 +122,8 @@ pub fn parse_catalog(content: &str) -> Result<Sequence<Rc<CardDefinition>>, Stri
 }
 
 fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
-    if fields.len() != 15 {
-        return Err("expected 15 tab-separated fields");
+    if fields.len() != 16 {
+        return Err("expected 16 tab-separated fields");
     }
     let kind = match fields[1] {
         "Land" => CardType::Land {},
@@ -146,6 +146,7 @@ fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
     };
     let flexible = amount.unwrap_or_else(|| DafnyInt::from(0));
     let colors = parse_colors(fields[14]).ok_or("invalid card colors")?;
+    let traits = parse_abilities(fields[15]).ok_or("invalid card abilities")?;
     let number = |index: usize| {
         parse_number(fields[index])
             .ok_or("expected a nonnegative integer for card effect or statistic")
@@ -186,7 +187,20 @@ fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
         destroy: destroy > zero,
         colors,
         artifactCreature: fields[1] == "Artifact Creature",
+        traits,
     })
+}
+
+/// Space-separated ability names without repeats, with "0" for none.
+fn parse_abilities(text: &str) -> Option<bool> {
+    let names = if text == "0" { None } else { Some(text) };
+    let mut seen = HashSet::new();
+    for name in names.iter().flat_map(|names| names.split(' ')) {
+        if name != "enters_tapped" || !seen.insert(name) {
+            return None;
+        }
+    }
+    Some(seen.contains("enters_tapped"))
 }
 
 /// A nonnegative base-ten integer of any size.

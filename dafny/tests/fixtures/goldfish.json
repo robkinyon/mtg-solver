@@ -1718,5 +1718,74 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "guildgate_lions",
+    "args": [
+      "decks/guildgate-4-lions-8.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 8, Boros Guildgate: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 5: 76.36%",
+      "Turn 6: 23.03%",
+      "Exhausted: 0.61%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "576",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "72576",
+        "21888",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "plains_lions",
+    "args": [
+      "decks/plains-4-lions-8.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 8, Plains: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 50.91%",
+      "Turn 5: 48.48%",
+      "Turn 6: 0.61%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "48384",
+        "46080",
+        "576",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

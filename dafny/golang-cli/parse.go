@@ -17,7 +17,7 @@ import (
 	"dafny"
 )
 
-const catalogHeader = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors"
+const catalogHeader = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors\tabilities"
 
 // Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
 func parseCatalog(text string) (dafny.Sequence, error) {
@@ -55,8 +55,8 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 	fail := func(reason string) (CardCatalog.CardDefinition, error) {
 		return CardCatalog.CardDefinition{}, errors.New(reason)
 	}
-	if len(fields) != 15 {
-		return fail("expected 15 tab-separated fields")
+	if len(fields) != 16 {
+		return fail("expected 16 tab-separated fields")
 	}
 	types := TurnEngine.Companion_CardType_
 	var kind TurnEngine.CardType
@@ -94,6 +94,10 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 	if !ok {
 		return fail("invalid card colors")
 	}
+	traits, ok := parseAbilities(fields[15])
+	if !ok {
+		return fail("invalid card abilities")
+	}
 	var values [15]dafny.Int
 	values[5] = flexible
 	for _, i := range []int{4, 6, 7, 8, 9, 10, 11, 12, 13} {
@@ -123,7 +127,21 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 	return CardCatalog.Companion_CardDefinition_.Create_CardDefinition_(
 		dafny.UnicodeSeqOfUtf8Bytes(fields[0]), kind, cost, tap, values[4], ability,
 		values[7], values[8], values[9], values[10].Sign() > 0, values[11].Sign() > 0,
-		values[12], values[13].Sign() > 0, colors, fields[1] == "Artifact Creature"), nil
+		values[12], values[13].Sign() > 0, colors, fields[1] == "Artifact Creature", traits), nil
+}
+
+// Space-separated ability names without repeats, with "0" for none.
+func parseAbilities(text string) (bool, bool) {
+	seen := make(map[string]bool)
+	if text != "0" {
+		for _, name := range strings.Split(text, " ") {
+			if name != "enters_tapped" || seen[name] {
+				return false, false
+			}
+			seen[name] = true
+		}
+	}
+	return seen["enters_tapped"], true
 }
 
 // A nonnegative base-ten integer of any size.

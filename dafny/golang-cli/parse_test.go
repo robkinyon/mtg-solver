@@ -89,9 +89,17 @@ func renderCatalog(definitions dafny.Sequence) string {
 			card.Dtor_castDamage().String(), mana, damage, card.Dtor_attack().String(), card.Dtor_defense().String(),
 			card.Dtor_cry().String(), flag[card.Dtor_companion()], flag[card.Dtor_reflect()],
 			card.Dtor_pump().String(), flag[card.Dtor_destroy()], colorSymbols(card.Dtor_colors()),
+			abilityNames(card.Dtor_traits()),
 		}, "\t") + "\n")
 	}
 	return text.String()
+}
+
+func abilityNames(entersTapped bool) string {
+	if entersTapped {
+		return "enters_tapped"
+	}
+	return "0"
 }
 
 // Row order in the file never affects the parsed catalog.
@@ -165,7 +173,7 @@ func wantError(t *testing.T, err error, fragment string) {
 
 func TestLoadDefinitionsFailures(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	row := "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"
+	row := "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"
 	for _, test := range []struct{ path, diagnostic string }{
 		{missing, "read card catalog"},
 		{dataFile(t, "name"), ":1: invalid card catalog header"},

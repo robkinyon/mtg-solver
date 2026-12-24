@@ -9,7 +9,7 @@ module CardCatalog {
   // The supported card mechanics are parameters of one verified implementation.
   datatype CardDefinition = CardDefinition(name: string, kind: CardType,
     cost: ManaCost, tap: seq<Color>, castDamage: nat, ability: Activation, attack: nat, defense: nat,
-    cry: nat, companion: bool, reflect: bool, pump: nat := 0, destroy: bool := false, colors: seq<Color> := [], artifactCreature: bool := false)
+    cry: nat, companion: bool, reflect: bool, pump: nat := 0, destroy: bool := false, colors: seq<Color> := [], artifactCreature: bool := false, traits: Traits := NoTraits)
 
   // Catalog identity is a nonempty, unique printed name. Card mechanics may combine
   // independently; type-specific rules belong in the simulator.
@@ -37,6 +37,9 @@ module CardCatalog {
   function PoolKey(pool: ManaPool): seq<int>
   { [pool.white, pool.blue, pool.black, pool.red, pool.green, pool.colorless] }
 
+  function TraitKey(traits: Traits): seq<int>
+  { [Flag(traits.entersTapped)] }
+
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make
   // the order total. The name separates cards with identical mechanics and nothing else.
@@ -52,7 +55,7 @@ module CardCatalog {
       case SacrificeForFixedMana(fixed) => [2, 0] + PoolKey(fixed)
       case SacrificeForDamage(amount) => [3, -(amount as int)] + PoolKey(EmptyMana)) +
     [-(card.cry as int), Flag(card.companion), Flag(card.reflect), -(card.pump as int), Flag(card.destroy)] +
-    ColorKey(card.colors) + [Flag(card.artifactCreature)] +
+    ColorKey(card.colors) + [Flag(card.artifactCreature)] + TraitKey(card.traits) +
     seq(|card.name|, i requires 0 <= i < |card.name| => card.name[i] as int)
   }
 
@@ -128,7 +131,8 @@ module CardCatalog {
   {
     EngineCard(card.kind, card.cost, card.tap, card.castDamage, card.ability, card.attack, card.defense,
       card.cry, card.companion, card.reflect, card.pump, card.destroy,
-      Black !in card.colors && card.kind != Artifact && !card.artifactCreature)
+      Black !in card.colors && card.kind != Artifact && !card.artifactCreature,
+      card.traits)
   }
 
   // Compile the selected definitions for the rules engine; their order is the deck order.

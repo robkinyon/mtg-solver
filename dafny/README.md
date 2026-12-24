@@ -113,6 +113,10 @@ effect fields; game rules determine when each effect applies. Add rows for
 cards using the existing mechanics. Set `MTG_CARD_CATALOG` to use a different
 catalog. Data changes require no translation or rebuild.
 
+The last column, `abilities`, lists space-separated names, or `0`:
+`enters_tapped` keeps a land or artifact from providing mana until its
+controller's next turn.
+
 Mana sources have tap abilities. A basic land produces one mana of its color,
 and the ten original dual lands each offer a choice of two colors. Llanowar
 Elves can tap for green after its summoning sickness ends. Giant Growth adds

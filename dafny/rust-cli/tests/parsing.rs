@@ -93,6 +93,7 @@ fn render(card: &CardDefinition) -> String {
         format!("{:?}", card.pump()),
         flag(card.destroy()),
         color_symbols(card.colors()),
+        if *card.traits() { "enters_tapped" } else { "0" }.to_owned(),
     ]
     .join("\t")
         + "\n"
@@ -171,7 +172,7 @@ fn assert_error<T>(result: Result<T, String>, fragment: &str) {
 fn loads_files_named_by_the_environment_or_found_nearby() {
     let header = parsing_file("catalog.tsv");
     let header = header.lines().next().unwrap();
-    let row = "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    let row = "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
     std::env::remove_var("MTG_CARD_CATALOG");
     std::env::remove_var("MTG_STRATEGY");
     assert!(load_definitions().is_ok());

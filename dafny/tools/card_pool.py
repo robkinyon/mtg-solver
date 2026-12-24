@@ -77,6 +77,7 @@ class Classification:
         self.row = {"name": self.name, "damage": "0", "sacrifice_mana": "0", "sacrifice_damage": "0",
                     "power": "0", "toughness": "0", "battle_cry": "0", "requires_companion": "0",
                     "reflect_damage": "0", "pump": "0", "destroy_nonblack": "0"}
+        self.abilities = set()
         self._classify(card)
 
     def _classify(self, card):
@@ -114,6 +115,7 @@ class Classification:
             self.tap |= {BASIC_TYPES[subtype] for subtype in subtypes if subtype in BASIC_TYPES}
         for line in text_lines(card):
             self._line(line, kind)
+        self.row["abilities"] = " ".join(sorted(self.abilities)) or "0"
         self.row["tap_mana"] = "".join(color for color in "WUBRGC" if color in self.tap) or "0"
 
     def _line(self, line, kind):
@@ -121,6 +123,9 @@ class Classification:
         mana = re.fullmatch(rf"\{{T\}}: Add ({symbol}(?:(?:, {symbol})*,? or {symbol})?|one mana of any color)\.", line)
         if mana and kind in ("Land", "Creature", "Artifact"):
             self.tap |= set("WUBRG" if "any color" in mana[1] else re.findall(r"[WUBRGC]", mana[1]))
+            return
+        if kind in ("Land", "Artifact") and ENTERS_TAPPED.fullmatch(line):
+            self.abilities.add("enters_tapped")
             return
         if kind == "Instant":
             damage = re.fullmatch(r".* deals (\d+) damage to any target\.", line)
@@ -142,11 +147,17 @@ class Classification:
         return {"text: " + re.sub(r"\d+", "N", wording)}
 
 
+# Permanents that no supported card can provide, so "unless you control" them never holds.
+# Planeswalkers, Mounts and Vehicles are unsupported; update() checks that they stay so.
+UNCONTROLLABLE = ("Planeswalker", "Mount", "Vehicle")
+ENTERS_TAPPED = re.compile(r"This (?:land|artifact) enters tapped"
+                           r"(?: unless you control a (?:planeswalker|Mount or Vehicle))?\.")
+
 KEYWORDS = ("flying", "reach", "trample", "vigilance", "haste", "deathtouch", "lifelink", "menace", "defender",
             "flash", "hexproof", "indestructible", "prowess", "first strike", "double strike")
 
 COLUMNS = ("name", "type", "cost", "tap_mana", "damage", "sacrifice_mana", "sacrifice_damage", "power", "toughness",
-           "battle_cry", "requires_companion", "reflect_damage", "pump", "destroy_nonblack", "colors")
+           "battle_cry", "requires_companion", "reflect_damage", "pump", "destroy_nonblack", "colors", "abilities")
 
 
 def greedy_order(needs):
@@ -238,6 +249,10 @@ def update(directory, catalog, document):
         elif existing[name].split("\t") != row.split("\t"):
             rows[rows.index(existing[name])] = row
     needs = {name: card.missing for name, card in classified.items() if card.missing}
+    controllable = sorted(name for name, card in classified.items() if not card.missing
+                          and any(kind in pool[name]["type_line"].split() for kind in UNCONTROLLABLE))
+    if controllable:
+        raise SystemExit(f"UNCONTROLLABLE is out of date: {', '.join(controllable)}")
     stale = sorted(needs.keys() & existing.keys())
     if stale:
         raise SystemExit(f"cards.tsv holds cards this tool cannot model: {', '.join(stale)}")

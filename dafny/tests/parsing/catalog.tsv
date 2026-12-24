@@ -1,12 +1,12 @@
-name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors
-Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0
+name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
+Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	0
 
-Dual Land	Land	0	GW	0	0	0	0	0	0	0	0	0	0	0
-Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0
-Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B
-Ritual Pet	Creature	1	0	0	RBB	0	1	1	0	0	0	0	0	RB
-Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R
-Golem	Artifact Creature	12	0	0	0	0	0010	123456789012345678901234567890	1	1	1	2	1	0
-Blaze	Instant	2RR	0	007	0	0	0	0	0	0	0	0	0	R
-Mixed	Creature	1CG	0	0	0	0	2	2	0	0	0	0	0	CGRBUW
+Dual Land	Land	0	GW	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0
+Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B	0
+Ritual Pet	Creature	1	0	0	RBB	0	1	1	0	0	0	0	0	RB	0
+Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R	0
+Golem	Artifact Creature	12	0	0	0	0	0010	123456789012345678901234567890	1	1	1	2	1	0	0
+Blaze	Instant	2RR	0	007	0	0	0	0	0	0	0	0	0	R	0
+Mixed	Creature	1CG	0	0	0	0	2	2	0	0	0	0	0	CGRBUW	0
 
