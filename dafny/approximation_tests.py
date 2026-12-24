@@ -78,13 +78,12 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     subprocess.run([str(ROOT/'run.sh'), '--target', 'go', 'build'], check=True)
     binary = ROOT/'build/dafny-cli-go'
-    launcher = [str(binary)]
-    if args.num_cpus or args.max_ram:
-        launcher = [sys.executable, str(ROOT/'resource_limits.py'), str(binary)]
-        if args.num_cpus:
-            launcher += ['--num-cpus', str(args.num_cpus)]
-        if args.max_ram:
-            launcher += ['--max-ram', f'{args.max_ram}B']
+    # The wrapper limits memory, so an oversized case fails alone instead of ending the whole run.
+    launcher = [sys.executable, str(ROOT/'resource_limits.py'), str(binary)]
+    if args.max_ram:
+        launcher += ['--max-ram', f'{args.max_ram}B']
+    if args.num_cpus:
+        launcher += ['--num-cpus', str(args.num_cpus)]
     report = ['# Match approximation experiments', '', 'All rates and errors are percentage points. Speedup is exact elapsed / experimental elapsed. Deterministic intervals bound the exact result. Sample intervals are approximate 95% confidence intervals.', '', '| Case | Method | Value | Seed | Coverage | Pairs | Exact A | Est. A | Signed error | Favored exact/est. | Interval A | Seconds | Speedup |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|']
     with (args.output/'results.jsonl').open('w') as log:
         def record(row):

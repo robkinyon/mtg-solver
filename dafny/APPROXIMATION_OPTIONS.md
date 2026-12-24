@@ -52,6 +52,48 @@ selection would give a midpoint error bound of 10.10 percentage points. This is 
 It does not establish the relative cost of processing the remaining draw and
 interaction states. The exact regression decklists are in [decks/](../decks/).
 
+## Results from the 25-matchup offline experiment
+
+The December 2026 experiment on `tests/fixtures/match.json` completed 25
+exact references and 375 approximations. The separate one- and three-case
+runs overlap these fixtures and are excluded from the aggregate. Errors are
+absolute differences in average win probability across both seatings,
+measured in percentage points. Speedups are medians across runs.
+
+| Method | Mean error (pp) | Worst error (pp) | Median speedup |
+| --- | ---: | ---: | ---: |
+| Top 20% of opening pairs | 2.37 | 23.75 | 2.46× |
+| Joint 64% probability mass | 2.07 | 9.17 | 2.36× |
+| Joint 80% probability mass | 1.70 | 9.17 | 1.80× |
+| Joint 95% probability mass | 0.51 | 1.51 | 1.34× |
+| Independent 80% per deck | 1.63 | 9.17 | 1.88× |
+| Monte Carlo, 1,000 samples per seating | 0.49 | 2.77 | 0.20× |
+| Monte Carlo, 10,000 samples per seating | 0.10 | 0.66 | 0.02× |
+
+Top-20% selection retained 72.8% mean mass and reached 80% mass in six
+of the 25 matchups. It had an error within five points in 21 matchups and
+within ten points in 24. The largest error came from the empty-deck
+matchup, where the exact losing side had a 0% chance and the midpoint
+estimate gave it 23.75%. Lower-coverage deterministic estimates identified
+the correct favored side or exact tie in 21 of 25 cases, with four
+non-tied cases estimated as ties. No estimate reversed the favored side.
+The deterministic intervals contained both exact seating results throughout.
+
+Monte Carlo was slower than exact evaluation on most small fixtures.
+On the 46.2-second `all_cards` matchup, the first random seed yielded
+a 25.1× speedup at 0.44 points of error with 1,000 samples per seating,
+and 2.51× at 0.01 points with 10,000 samples. Only seven exact fixtures
+took at least one second, so the timing distribution is too heavily
+weighted toward small decks to establish typical speedups on larger pools.
+
+The extended [offline fixture suite](tests/approximation-performance.json)
+covers 40-card mana-starved and mana-flooded decks, a close 40-card
+matchup with all three lookahead settings, diverse 20-card decks,
+a 40-card mixed mirror, and a 60-card Lotus matchup. These workloads
+are needed to establish where the observed speed and accuracy tradeoff
+persists. The [README](README.md#offline-approximation-experiments)
+contains the invocation.
+
 ## Option 1. Deterministic weighted partial enumeration
 
 Prioritize opening pairs and subsequent states by their exact outstanding

@@ -145,19 +145,21 @@ module CardCatalog {
   // Construct indexed behavior objects from the selected definitions; their order is the deck order.
   method BuildCatalog(definitions: seq<CardDefinition>) returns (cards: seq<CardBehavior>)
     ensures |cards| == |definitions|
-    ensures forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    ensures IndexedCatalog(cards)
   {
     cards := BuildCatalogWithStrategy(definitions, DefaultStrategy);
   }
 
   method BuildCatalogWithStrategy(definitions: seq<CardDefinition>, policy: Strategy) returns (cards: seq<CardBehavior>)
     ensures |cards| == |definitions|
-    ensures forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i && cards[i].strategy() == policy
+    ensures IndexedCatalog(cards)
+    ensures forall i | 0 <= i < |cards| :: cards[i].strategy() == policy
   {
     cards := [];
     for i: nat := 0 to |definitions|
       invariant |cards| == i
-      invariant forall j | 0 <= j < |cards| :: cards[j].cardIndex() == j && cards[j].strategy() == policy
+      invariant IndexedCatalog(cards)
+      invariant forall j | 0 <= j < |cards| :: cards[j].strategy() == policy
     {
       var card: CardBehavior := new DefinedCard(definitions[i], i, policy);
       cards := cards + [card];
@@ -391,7 +393,6 @@ module CardCatalog {
         ghost var prior := definitions[..count];
         definitions[count] := card;
         count := count + 1;
-        assert definitions[..count] == prior + [card];
         names.Put(nameKey, true);
       }
     }

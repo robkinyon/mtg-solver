@@ -1,4 +1,4 @@
-"""Apply optional Linux resource limits before starting a compiled solver."""
+"""Apply Linux resource limits before starting a compiled solver. Memory is always limited."""
 
 import argparse
 import os
@@ -49,6 +49,13 @@ def memory_capacity():
     return min(limits)
 
 
+def default_memory_limit():
+    """Leave a quarter of the capacity, and whatever other processes are using, to the system."""
+    meminfo = Path("/proc/meminfo").read_text()
+    available = int(re.search(r"^MemAvailable:\s+(\d+) kB$", meminfo, re.MULTILINE).group(1)) * 1024
+    return min(memory_capacity() * 3 // 4, available)
+
+
 def main():
     binary, *arguments = sys.argv[1:]
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
@@ -64,14 +71,14 @@ def main():
             selected = available[:options.num_cpus]
             os.sched_setaffinity(0, selected)
             os.environ["GOMAXPROCS"] = str(len(selected))
-        if options.max_ram is not None:
-            limit = options.max_ram
-            capacity = memory_capacity()
-            if limit > capacity:
-                parser.error(f"--max-ram requests {limit:,} bytes, exceeding the available limit of {capacity:,} bytes ({capacity / 1024**3:.2f} GiB)")
-            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-            # Give the Go garbage collector a target below the hard address-space limit.
-            os.environ["GOMEMLIMIT"] = f"{limit * 3 // 4}B"
+        limit = options.max_ram
+        if limit is None:
+            limit = default_memory_limit()
+        elif limit > (capacity := memory_capacity()):
+            parser.error(f"--max-ram requests {limit:,} bytes, exceeding the available limit of {capacity:,} bytes ({capacity / 1024**3:.2f} GiB)")
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        # Give the Go garbage collector a target below the hard address-space limit.
+        os.environ["GOMEMLIMIT"] = f"{limit * 3 // 4}B"
     except (OSError, ValueError, OverflowError) as error:
         parser.error(f"could not apply resource limits: {error}")
 

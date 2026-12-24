@@ -1,6 +1,9 @@
+include "WeightedMapProofs.dfy"
+
 // Trusted storage interface. Dafny owns the keys and computes every value.
 // The target-language adapters must implement these exact finite-map semantics.
 module {:extern "NativeMap"} NativeMap {
+  import WeightedMapProofs
   class {:extern} MutableMap<K(==), V> {
     ghost var entries: map<K, V>
 
@@ -21,18 +24,24 @@ module {:extern "NativeMap"} NativeMap {
       ensures entries == old(entries)[key := value]
   }
   // Store positive exact weights, merge equal keys, and remove one entry at a time.
-  // The total is a ghost model of the sum of the pending weights.
-  class {:extern} WeightMap<K(==)> {
+  // The total is derived from the entries, with no separate ghost state.
+  class {:extern} WeightMap<K(==, !new)> {
     ghost var entries: map<K, nat>
-    ghost var total: nat
+
+    ghost function Total(): nat
+      reads this
+      ensures entries == map[] ==> Total() == 0
+    {
+      WeightedMapProofs.Empty((_: K) => 1);
+      WeightedMapProofs.Value(entries, (_: K) => 1)
+    }
 
     constructor {:extern} {:axiom}()
-      ensures entries == map[] && total == 0
+      ensures entries == map[]
 
     function {:extern} {:axiom} Empty(): (empty: bool)
       reads this
       ensures empty <==> entries == map[]
-      ensures empty ==> total == 0
 
     function {:extern} {:axiom} Size(): (size: nat)
       reads this
@@ -42,13 +51,11 @@ module {:extern "NativeMap"} NativeMap {
       requires amount > 0
       modifies this
       ensures entries == old(entries)[key := (if key in old(entries) then old(entries)[key] else 0) + amount]
-      ensures total == old(total) + amount
 
     method {:extern} {:axiom} TakeWeight() returns (key: K, weight: nat)
       requires |entries| > 0
       modifies this
       ensures key in old(entries) && weight == old(entries)[key]
       ensures entries == old(entries) - {key}
-      ensures old(total) == total + weight
   }
 }

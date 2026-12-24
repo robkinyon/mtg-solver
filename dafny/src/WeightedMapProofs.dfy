@@ -19,7 +19,7 @@ module WeightedMapProofs {
   { reveal Value(); }
 
   // Any entry can be peeled off the sum, independent of the chosen iteration order.
-  lemma {:isolate_assertions} Remove<K(!new)>(entries: map<K,nat>, key: K, measure: K -> nat)
+  lemma Remove<K(!new)>(entries: map<K,nat>, key: K, measure: K -> nat)
     requires key in entries
     ensures Value(entries,measure) == entries[key]*measure(key) + Value(entries-{key},measure)
     decreases entries.Keys
@@ -47,7 +47,7 @@ module WeightedMapProofs {
     }
   }
 
-  lemma {:isolate_assertions} Add<K(!new)>(entries: map<K,nat>, key: K, amount: nat, measure: K -> nat)
+  lemma Add<K(!new)>(entries: map<K,nat>, key: K, amount: nat, measure: K -> nat)
     ensures Value(entries[key := (if key in entries then entries[key] else 0) + amount],measure) ==
       Value(entries,measure) + amount*measure(key)
   {

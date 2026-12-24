@@ -10,7 +10,8 @@ module OpeningTurn {
 
   function OpeningState(deck: Deck, hand: Hand, cards: seq<CardBehavior>, life: nat, lookahead: nat): (after: GameState)
     requires |hand.counts| == |deck.counts| == |cards|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i && hand.counts[i] <= deck.counts[i]
+    requires IndexedCatalog(cards)
+    requires forall i | 0 <= i < |cards| :: hand.counts[i] <= deck.counts[i]
     ensures |after.hand| == |after.permanents| == |cards| && after.turn == 1 && after.life <= life
   {
     var remaining := RemoveOpeningHand(deck,hand);
@@ -24,7 +25,7 @@ module OpeningTurn {
       returns (remaining: Deck, afterTurn: GameState)
     requires |hand.counts| == |deck.counts|
     requires |cards| == |deck.counts|
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
     ensures |remaining.counts| == |deck.counts|
     ensures forall i | 0 <= i < |deck.counts| ::

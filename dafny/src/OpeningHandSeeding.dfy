@@ -13,39 +13,15 @@ module OpeningHandSeeding {
   import opened DealOutcomes
   import WeightedMapProofs
 
-  // Lift pointwise conservation across the hand and remaining deck to conservation of their sizes.
-  lemma SumCountsPointwiseAdd(left: seq<nat>, right: seq<nat>, total: seq<nat>, index: nat)
-    requires |left| == |right| == |total|
-    requires index <= |left|
-    requires forall i | 0 <= i < |left| :: left[i] + right[i] == total[i]
-    ensures Decks.SumCounts(left, index) + Decks.SumCounts(right, index) == Decks.SumCounts(total, index)
-    decreases |left| - index
-  {
-    if index < |left| {
-      SumCountsPointwiseAdd(left, right, total, index + 1);
-    }
-  }
-
   // Check shared catalog, draw bound, and exact table for an opening enumeration.
   ghost predicate OpeningContext(deck: Deck, drawCount: nat, cards: seq<CardBehavior>,
                                  binomials: seq<seq<nat>>)
   {
     |cards| == |deck.counts| &&
-    (forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i) &&
+    IndexedCatalog(cards) &&
     drawCount <= DeckSize(deck) &&
     DeckSize(deck) < |binomials| &&
     BinomialTableIsExact(binomials, drawCount)
-  }
-
-  // The processed prefix fits the deck and the unfilled suffix starts at zero.
-  ghost predicate PartialHand(deck: Deck, drawCount: nat, index: nat, cardsLeft: nat,
-                              handCounts: seq<nat>)
-  {
-    |handCounts| == |deck.counts| &&
-    index <= |deck.counts| &&
-    (forall i | 0 <= i < index :: handCounts[i] <= deck.counts[i]) &&
-    (forall i | index <= i < |deck.counts| :: handCounts[i] == 0) &&
-    Decks.SumCounts(handCounts, 0) + cardsLeft == drawCount
   }
 
   // Reference opening contribution, summing physical subset multiplicities and
@@ -53,7 +29,7 @@ module OpeningHandSeeding {
   function OpeningValue(deck: Deck, draw: nat, life: nat, cards: seq<CardBehavior>,
       index: nat, left: nat, hand: seq<nat>, lookahead: nat, outcome: Outcome): nat
     requires |deck.counts| == |cards| && PartialHand(deck,draw,index,left,hand)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     decreases |deck.counts|-index, 1, 0
   {
     if index == |deck.counts| then
@@ -68,7 +44,7 @@ module OpeningHandSeeding {
   function OpeningRange(deck: Deck, draw: nat, life: nat, cards: seq<CardBehavior>, index: nat,
       left: nat, hand: seq<nat>, start: nat, end: nat, lookahead: nat, outcome: Outcome): nat
     requires |deck.counts| == |cards| && PartialHand(deck,draw,index,left,hand)
-    requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+    requires IndexedCatalog(cards)
     requires index < |cards| && start <= end <= deck.counts[index]+1 && end <= left+1
     decreases |deck.counts|-index, 0, end-start
   {

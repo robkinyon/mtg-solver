@@ -52,7 +52,7 @@ case "$target" in
     native_sources=(
       src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
       src/go/DrawFrontier/draw_state_hash.go src/go/DrawFrontier/draw_state_hash_test.go
-      src/go/MatchPlay/match_state_hash.go
+      src/go/MatchPlay/match_state_hash.go src/go/MatchPlay/match_state_hash_test.go
       src/go/CardCatalog/catalog_key_hash.go
       src/go/ParallelTurns/parallel_turns.go
     )
@@ -185,15 +185,7 @@ run() {
         ( "${1:-}" == match && ( "${2:-}" == --help || "${2:-}" == -h ) ) ]]; then
     printf 'run.sh resource options: --num-cpus COUNT --max-ram SIZE (GiB by default, e.g. 8G).\n' >&2
   fi
-  local argument
-  for argument in "$@"; do
-    case "$argument" in
-      --num-cpus|--num-cpus=*|--max-ram|--max-ram=*)
-        exec python3 "$ROOT_DIR/resource_limits.py" "$cli" "$@"
-        ;;
-    esac
-  done
-  exec "$cli" "$@"
+  exec python3 "$ROOT_DIR/resource_limits.py" "$cli" "$@"
 }
 
 # Translate when needed, then compile the selected CLI and its generated library.
@@ -218,7 +210,7 @@ verify_and_build() {
 test_target() {
   translate
   if [[ "$target" == go ]]; then
-    go_in_workspace test NativeMap DrawFrontier ./golang-cli
+    go_in_workspace test NativeMap DrawFrontier MatchPlay ./golang-cli
   else
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
       cargo test --locked --manifest-path rust-cli/Cargo.toml

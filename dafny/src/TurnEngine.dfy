@@ -33,6 +33,12 @@ module TurnEngine {
     sources: seq<TapSource> := []
   )
 
+  // Every card's index is its coordinate in deck, hand, and permanent counts.
+  ghost predicate IndexedCatalog(cards: seq<CardBehavior>)
+  {
+    forall i | 0 <= i < |cards| :: cards[i].cardIndex() == i
+  }
+
   // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
   {

@@ -46,7 +46,12 @@ value, including unavailable draws and terminal states.
 [WeightedMapProofs.dfy](src/WeightedMapProofs.dfy) proves that insertion and
 removal preserve the weighted sum of any continuation measure. Both forward
 solvers instantiate this with the reference outcome count and preserve the
-resolved-plus-pending sum through every layer and opening seed.
+resolved-plus-pending sum through every layer and opening seed. The
+match reference proves that its two winner counts partition all physical
+deals. Matchup normalization follows from that theorem and outcome
+equivalence, so production match layers need only the winner-specific
+invariants. The weighted map derives its ghost total from the stored
+entries using the same weighted-sum proof, with unit continuation weight.
 
 The native map and batch interfaces remain trusted extern boundaries. The
 proofs depend on those Go and Rust implementations satisfying their contracts.

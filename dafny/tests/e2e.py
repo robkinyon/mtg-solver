@@ -26,13 +26,11 @@ def main():
     parser.add_argument("--max-ram", help="limit solver address space, e.g. 4G")
     args = parser.parse_args()
     binary = args.binary.resolve()
-    launcher = [str(binary)]
-    if args.num_cpus is not None or args.max_ram is not None:
-        launcher = [sys.executable, str(Path(__file__).resolve().parents[1] / "resource_limits.py"), str(binary)]
-        if args.num_cpus is not None:
-            launcher.extend(["--num-cpus", str(args.num_cpus)])
-        if args.max_ram is not None:
-            launcher.extend(["--max-ram", args.max_ram])
+    launcher = [sys.executable, str(Path(__file__).resolve().parents[1] / "resource_limits.py"), str(binary)]
+    if args.num_cpus is not None:
+        launcher.extend(["--num-cpus", str(args.num_cpus)])
+    if args.max_ram is not None:
+        launcher.extend(["--max-ram", args.max_ram])
     fixture_files = args.fixtures or sorted(Path(__file__).with_name("fixtures").glob("*.json"))
 
     available = {case["name"] for file in fixture_files for case in json.loads(file.read_text())}

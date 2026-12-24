@@ -433,13 +433,11 @@ def main() -> int:
             environment["MTG_CARD_CATALOG"] = str(snapshot)
             strategy_snapshot = Path(shutil.copy2(args.strategy, workspace / "strategy.toml"))
             environment["MTG_STRATEGY"] = str(strategy_snapshot)
-            prefix = [str(binary)]
-            if args.num_cpus is not None or args.max_ram is not None:
-                prefix = [sys.executable, str(ROOT / "resource_limits.py"), str(binary)]
-                if args.num_cpus is not None:
-                    prefix.extend(["--num-cpus", str(args.num_cpus)])
-                if args.max_ram is not None:
-                    prefix.extend(["--max-ram", f"{args.max_ram}B"])
+            prefix = [sys.executable, str(ROOT / "resource_limits.py"), str(binary)]
+            if args.num_cpus is not None:
+                prefix.extend(["--num-cpus", str(args.num_cpus)])
+            if args.max_ram is not None:
+                prefix.extend(["--max-ram", f"{args.max_ram}B"])
             # The same Dafny catalog loader validates the complete pool, even
             # when the search has no supplied opponent decklists.
             empty_deck = workspace / "empty.txt"

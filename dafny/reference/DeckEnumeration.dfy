@@ -19,7 +19,6 @@ module DeckEnumeration {
   {
     SumCountsDecompose(hand, index);
     SumCountsDecompose(candidate, index);
-    assert hand[..index] == candidate[..index];
     assert SumPrefix(hand, index) == SumPrefix(candidate, index) by {
       Utilities.EqualPrefixSum(hand, candidate, index);
       reveal SumPrefix();

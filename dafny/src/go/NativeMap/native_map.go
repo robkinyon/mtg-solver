@@ -77,6 +77,35 @@ func HashWord(hash, value uint64) uint64 {
 	return (hash ^ value) * 1099511628211
 }
 
+// Pool keeps one copy of each repeated part of the keys in a weight map.
+type Pool struct {
+	values map[string]any
+}
+
+// NewPool returns an empty pool.
+func NewPool() Pool {
+	return Pool{make(map[string]any)}
+}
+
+// shareableKey rebuilds a key from the pool's copies. The result must equal the key.
+type shareableKey interface {
+	DafnyShare(*Pool) any
+}
+
+// Share returns the pooled value for encoding if it is Dafny-equal to value. An
+// encoding that does not identify the value only loses sharing.
+func (p *Pool) Share(encoding []byte, value any) any {
+	found, ok := p.values[string(encoding)]
+	if !ok {
+		p.values[string(encoding)] = value
+		return value
+	}
+	if dafny.AreEqual(found, value) {
+		return found
+	}
+	return value
+}
+
 // A weight map keeps each value beside its exact key in a dense slice.
 // Bucket heads and collision links are indices. The index is discarded
 // when draining begins and rebuilt only if insertion resumes.
@@ -90,10 +119,11 @@ type weightEntry struct {
 type WeightMap struct {
 	positions map[uint64]int
 	entries   []weightEntry
+	pool      Pool
 }
 
 func New_WeightMap_() *WeightMap {
-	return &WeightMap{positions: make(map[uint64]int)}
+	return &WeightMap{positions: make(map[uint64]int), pool: NewPool()}
 }
 
 func (m *WeightMap) Empty() bool {
@@ -128,6 +158,9 @@ func (m *WeightMap) AddWeight(key any, amount dafny.Int) {
 			entry.weight = entry.weight.Plus(amount)
 			return
 		}
+	}
+	if shareable, ok := key.(shareableKey); ok {
+		key = shareable.DafnyShare(&m.pool)
 	}
 	m.positions[hash] = len(m.entries)
 	m.entries = append(m.entries, weightEntry{key, amount, hash, head})
