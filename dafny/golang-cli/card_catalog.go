@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"CardCatalog"
 	"TurnEngine"
@@ -20,12 +20,9 @@ func catalogPath() (string, error) {
 }
 
 func findDataFile(name string) (string, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
+	executable, executableErr := os.Executable()
+	cwd, cwdErr := os.Getwd()
+	if err := errors.Join(executableErr, cwdErr); err != nil {
 		return "", err
 	}
 	for _, start := range []string{filepath.Dir(executable), cwd} {
@@ -42,7 +39,7 @@ func findDataFile(name string) (string, error) {
 	return "", fmt.Errorf("data file %s not found", name)
 }
 
-// Read the external catalog and validate its records through the generated Dafny parser.
+// Read and validate the external catalog, returning its definitions in canonical order.
 func loadDefinitions() (dafny.Sequence, error) {
 	path, err := catalogPath()
 	if err != nil {
@@ -52,16 +49,10 @@ func loadDefinitions() (dafny.Sequence, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read card catalog %q: %w", path, err)
 	}
-	lines := strings.Split(string(contents), "\n")
-	rows := make([]interface{}, len(lines))
-	for i, line := range lines {
-		rows[i] = dafny.UnicodeSeqOfUtf8Bytes(line)
+	definitions, err := parseCatalog(string(contents))
+	if err != nil {
+		return nil, fmt.Errorf("%s:%w", path, err)
 	}
-	parsed := CardCatalog.Companion_Default___.ParseCatalog(dafny.SeqOf(rows...))
-	if parsed.Is_InvalidCatalog() {
-		return nil, fmt.Errorf("%s:%s: %s", path, parsed.Dtor_line(), parsed.Dtor_reason().VerbatimString(false))
-	}
-	definitions := parsed.Dtor_definitions()
 	names := make(map[string]bool, definitions.Cardinality())
 	for i := uint32(0); i < definitions.Cardinality(); i++ {
 		name := definitions.Select(i).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false)
@@ -74,7 +65,7 @@ func loadDefinitions() (dafny.Sequence, error) {
 	return definitions, nil
 }
 
-// Load the verified strategy parser from a supplied file or the repository default.
+// Load a strategy from a supplied file or the repository default.
 func loadStrategy(path string) (TurnEngine.Strategy, error) {
 	if path == "" {
 		path = os.Getenv("MTG_STRATEGY")
@@ -90,14 +81,9 @@ func loadStrategy(path string) (TurnEngine.Strategy, error) {
 	if err != nil {
 		return TurnEngine.Strategy{}, err
 	}
-	lines := strings.Split(string(contents), "\n")
-	rows := make([]interface{}, len(lines))
-	for i, line := range lines {
-		rows[i] = dafny.UnicodeSeqOfUtf8Bytes(line)
+	policy, err := parseStrategy(string(contents))
+	if err != nil {
+		return TurnEngine.Strategy{}, fmt.Errorf("%s:%w", path, err)
 	}
-	parsed := CardCatalog.Companion_Default___.ParseStrategy(dafny.SeqOf(rows...))
-	if parsed.Is_InvalidStrategy() {
-		return TurnEngine.Strategy{}, fmt.Errorf("%s:%s: %s", path, parsed.Dtor_line(), parsed.Dtor_reason().VerbatimString(false))
-	}
-	return parsed.Dtor_policy(), nil
+	return policy, nil
 }

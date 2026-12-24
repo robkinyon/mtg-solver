@@ -1,9 +1,10 @@
-use dafny_generated::CardCatalog::{self, CardDefinition, ParsedCatalog, ParsedStrategy};
-use dafny_generated::TurnEngine::Strategy;
+use dafny_generated::CardCatalog::{self, CardDefinition, LoadedCatalog};
+use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
+use dafny_generated::TurnEngine::{self, Activation, CardType, Strategy};
 use dafny_runtime::{
-    dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, Rc, Sequence,
+    dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, DafnyInt, Rc, Sequence,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Find the shared catalog beside the repository's build tree, or use the configured file.
@@ -14,9 +15,10 @@ fn catalog_path() -> Result<PathBuf, String> {
     find_data_file("cards.tsv")
 }
 
-fn find_data_file(name: &str) -> Result<PathBuf, String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+pub fn find_data_file(name: &str) -> Result<PathBuf, String> {
+    let (executable, cwd) = std::env::current_exe()
+        .and_then(|executable| Ok((executable, std::env::current_dir()?)))
+        .map_err(|error| error.to_string())?;
     executable
         .ancestors()
         .skip(1)
@@ -26,20 +28,13 @@ fn find_data_file(name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("data file {name} not found"))
 }
 
-/// Read the external catalog and validate its records through the generated Dafny parser.
+/// Read and validate the external catalog, returning its definitions in canonical order.
 pub fn load_definitions() -> Result<Sequence<Rc<CardDefinition>>, String> {
     let path = catalog_path()?;
     let content = std::fs::read_to_string(&path)
         .map_err(|error| format!("read card catalog {path:?}: {error}"))?;
-    let rows =
-        Sequence::from_array_owned(content.split('\n').map(string_to_dafny_string).collect());
-    let parsed = CardCatalog::_default::ParseCatalog(&rows);
-    let definitions = match parsed.as_ref() {
-        ParsedCatalog::Catalog { definitions } => definitions.clone(),
-        ParsedCatalog::InvalidCatalog { line, reason } => {
-            return Err(format!("{}:{line:?}: {}", path.display(), text(reason)));
-        }
-    };
+    let definitions =
+        parse_catalog(&content).map_err(|error| format!("{}:{error}", path.display()))?;
     let mut names = HashSet::new();
     for card in definitions.iter() {
         let name = text(card.name());
@@ -67,7 +62,7 @@ pub fn normalized_card_name(name: &str) -> String {
         .to_lowercase()
 }
 
-/// Load a strategy using the same Dafny parser on both native targets.
+/// Load a strategy from a supplied file or the repository default.
 pub fn load_strategy(path: Option<&str>) -> Result<Rc<Strategy>, String> {
     let path = match path
         .map(PathBuf::from)
@@ -78,12 +73,235 @@ pub fn load_strategy(path: Option<&str>) -> Result<Rc<Strategy>, String> {
     };
     let content = std::fs::read_to_string(&path)
         .map_err(|error| format!("read strategy {path:?}: {error}"))?;
-    let rows =
-        Sequence::from_array_owned(content.split('\n').map(string_to_dafny_string).collect());
-    match CardCatalog::_default::ParseStrategy(&rows).as_ref() {
-        ParsedStrategy::ValidStrategy { policy } => Ok(policy.clone()),
-        ParsedStrategy::InvalidStrategy { line, reason } => {
-            Err(format!("{}:{line:?}: {}", path.display(), text(reason)))
+    parse_strategy(&content).map_err(|error| format!("{}:{error}", path.display()))
+}
+
+// The readers below own the file syntax; the Dafny solver checks card names and
+// imposes the catalog order. The Go reader in golang-cli/parse.go accepts the same
+// files with the same diagnostics, and both are tested against tests/parsing.
+
+const CATALOG_HEADER: &str = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors";
+
+/// Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
+pub fn parse_catalog(content: &str) -> Result<Sequence<Rc<CardDefinition>>, String> {
+    let mut lines = content
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    if lines.next() != Some(CATALOG_HEADER) {
+        return Err("1: invalid card catalog header".to_owned());
+    }
+    let mut records = Vec::new();
+    let mut numbers = Vec::new();
+    let mut syntax = None;
+    for (number, line) in (2..).zip(lines) {
+        if line.is_empty() {
+            continue;
+        }
+        match parse_definition(&line.split('\t').collect::<Vec<_>>()) {
+            Ok(record) => {
+                records.push(Rc::new(record));
+                numbers.push(number);
+            }
+            Err(reason) => {
+                syntax = Some(format!("{number}: {reason}"));
+                break;
+            }
         }
     }
+    // A bad name on an earlier line is reported before a later syntax error.
+    match CardCatalog::_default::LoadCatalog(&Sequence::from_array_owned(records)).as_ref() {
+        LoadedCatalog::RejectedCatalog { index, reason } => {
+            let index: usize = index.clone().into();
+            Err(format!("{}: {}", numbers[index], text(reason)))
+        }
+        LoadedCatalog::Catalog { definitions } => match syntax {
+            Some(error) => Err(error),
+            None => Ok(definitions.clone()),
+        },
+    }
+}
+
+fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
+    if fields.len() != 15 {
+        return Err("expected 15 tab-separated fields");
+    }
+    let kind = match fields[1] {
+        "Land" => CardType::Land {},
+        "Instant" => CardType::Instant {},
+        "Artifact" => CardType::Artifact {},
+        "Creature" | "Artifact Creature" => CardType::Creature {},
+        _ => return Err("unsupported card type"),
+    };
+    let cost = parse_cost(fields[2]).ok_or("invalid mana cost")?;
+    let tap = parse_colors(fields[3]).ok_or("invalid tap mana ability")?;
+    // sacrifice_mana is either an amount of any one color or a fixed pool of symbols.
+    let amount = parse_number(fields[5]);
+    let fixed = match amount {
+        Some(_) => None,
+        None => Some(
+            parse_symbols(fields[5])
+                .filter(|_| !fields[5].is_empty())
+                .ok_or("invalid sacrifice mana production")?,
+        ),
+    };
+    let flexible = amount.unwrap_or_else(|| DafnyInt::from(0));
+    let colors = parse_colors(fields[14]).ok_or("invalid card colors")?;
+    let number = |index: usize| {
+        parse_number(fields[index])
+            .ok_or("expected a nonnegative integer for card effect or statistic")
+    };
+    let (cast_damage, damage) = (number(4)?, number(6)?);
+    let (attack, defense, cry) = (number(7)?, number(8)?, number(9)?);
+    let (companion, reflect) = (number(10)?, number(11)?);
+    let (pump, destroy) = (number(12)?, number(13)?);
+    let (zero, one) = (DafnyInt::from(0), DafnyInt::from(1));
+    if (flexible > zero || fixed.is_some()) && damage > zero {
+        return Err("only one sacrifice ability is supported");
+    }
+    if companion > one || reflect > one || destroy > one {
+        return Err("boolean fields must be 0 or 1");
+    }
+    let ability = if flexible > zero {
+        Activation::SacrificeForMana { amount: flexible }
+    } else if let Some(fixed) = fixed {
+        Activation::SacrificeForFixedMana { fixed }
+    } else if damage > zero {
+        Activation::SacrificeForDamage { amount: damage }
+    } else {
+        Activation::NoActivation {}
+    };
+    Ok(CardDefinition::CardDefinition {
+        name: string_to_dafny_string(fields[0]),
+        kind: Rc::new(kind),
+        cost: Rc::new(cost),
+        tap,
+        castDamage: cast_damage,
+        ability: Rc::new(ability),
+        attack,
+        defense,
+        cry,
+        companion: companion > zero,
+        reflect: reflect > zero,
+        pump,
+        destroy: destroy > zero,
+        colors,
+        artifactCreature: fields[1] == "Artifact Creature",
+    })
+}
+
+/// A nonnegative base-ten integer of any size.
+fn parse_number(text: &str) -> Option<DafnyInt> {
+    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| DafnyInt::parse_bytes(text.as_bytes(), 10))
+}
+
+fn parse_color(symbol: char) -> Option<Color> {
+    match symbol {
+        'W' => Some(Color::White {}),
+        'U' => Some(Color::Blue {}),
+        'B' => Some(Color::Black {}),
+        'R' => Some(Color::Red {}),
+        'G' => Some(Color::Green {}),
+        'C' => Some(Color::Colorless {}),
+        _ => None,
+    }
+}
+
+/// Distinct color symbols in the written order, with "0" for none.
+fn parse_colors(text: &str) -> Option<Sequence<Rc<Color>>> {
+    let symbols = if text == "0" { "" } else { text };
+    let mut seen = HashSet::new();
+    let colors = symbols
+        .chars()
+        .map(|symbol| {
+            parse_color(symbol)
+                .filter(|_| seen.insert(symbol))
+                .map(Rc::new)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!text.is_empty()).then(|| Sequence::from_array_owned(colors))
+}
+
+/// A pool holding one mana per symbol.
+fn parse_symbols(text: &str) -> Option<Rc<ManaPool>> {
+    text.chars()
+        .try_fold(Mana::_default::EmptyMana(), |pool, symbol| {
+            let color = Rc::new(parse_color(symbol)?);
+            let mana = Mana::_default::ManaOf(&color, &DafnyInt::from(1));
+            Some(Mana::_default::AddMana(&pool, &mana))
+        })
+}
+
+/// Optional leading generic mana followed by colored or colorless symbols.
+fn parse_cost(text: &str) -> Option<ManaCost> {
+    let symbols = text.trim_start_matches(|symbol: char| symbol.is_ascii_digit());
+    let digits = &text[..text.len() - symbols.len()];
+    let generic = parse_number(digits).unwrap_or_else(|| DafnyInt::from(0));
+    let colored = parse_symbols(symbols)?;
+    (!text.is_empty()).then_some(ManaCost::ManaCost { generic, colored })
+}
+
+/// Parse the flat TOML subset used by strategies: one integer and several boolean
+/// keys, with comments and whitespace. Unset keys keep their defaults. Errors read
+/// "line: reason".
+pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
+    let defaults = TurnEngine::_default::DefaultStrategy();
+    let mut lookahead = defaults.lookahead().clone();
+    let mut flags = HashMap::from([
+        ("prefer_creatures", *defaults.preferCreatures()),
+        ("prefer_affordable_lands", *defaults.preferAffordableLands()),
+        ("reserve_mana_creatures", *defaults.reserveManaCreatures()),
+        ("conserve_sacrifice_mana", *defaults.conserveSacrificeMana()),
+        ("attack", *defaults.attack()),
+        ("block", *defaults.block()),
+        ("pump_combat", *defaults.pumpCombat()),
+        ("prefer_strongest_target", *defaults.preferStrongestTarget()),
+        ("redirect_damage", *defaults.redirectDamage()),
+        ("defensive_replies", *defaults.defensiveReplies()),
+    ]);
+    let mut seen = HashSet::new();
+    let space = [' ', '\t', '\r'];
+    for (number, line) in (1..).zip(content.split('\n')) {
+        let fail = |reason: &str| format!("{number}: {reason}");
+        let line = line
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .trim_matches(space);
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .filter(|(_, value)| !value.contains('='))
+            .ok_or_else(|| fail("expected key = value"))?;
+        let (key, value) = (key.trim_matches(space), value.trim_matches(space));
+        if !seen.insert(key) {
+            return Err(fail("duplicate strategy key"));
+        }
+        if key == "lookahead" {
+            lookahead =
+                parse_number(value).ok_or_else(|| fail("lookahead must be a natural number"))?;
+            continue;
+        }
+        if value != "true" && value != "false" {
+            return Err(fail("expected boolean"));
+        }
+        *flags
+            .get_mut(key)
+            .ok_or_else(|| fail("unknown strategy key"))? = value == "true";
+    }
+    Ok(Rc::new(Strategy::Strategy {
+        lookahead,
+        preferCreatures: flags["prefer_creatures"],
+        preferAffordableLands: flags["prefer_affordable_lands"],
+        reserveManaCreatures: flags["reserve_mana_creatures"],
+        conserveSacrificeMana: flags["conserve_sacrifice_mana"],
+        attack: flags["attack"],
+        block: flags["block"],
+        pumpCombat: flags["pump_combat"],
+        preferStrongestTarget: flags["prefer_strongest_target"],
+        redirectDamage: flags["redirect_damage"],
+        defensiveReplies: flags["defensive_replies"],
+    }))
 }

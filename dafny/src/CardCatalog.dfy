@@ -138,235 +138,35 @@ module CardCatalog {
     seq(|definitions|, i requires 0 <= i < |definitions| => Compile(definitions[i]))
   }
 
-  datatype ParsedDefinition = Defined(card: CardDefinition) | InvalidDefinition(reason: string)
-  datatype ParsedCatalog = Catalog(definitions: seq<CardDefinition>) | InvalidCatalog(line: nat, reason: string)
+  datatype LoadedCatalog = Catalog(definitions: seq<CardDefinition>) | RejectedCatalog(index: nat, reason: string)
 
-  const CatalogHeader: string := "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors"
-
-  // Split the catalog's unquoted tab-separated records and newline-separated rows.
-  method Split(text: string, separator: char) returns (parts: seq<string>)
-    ensures |parts| > 0
+  // Records with their color lists in the fixed order.
+  function Normalized(definitions: seq<CardDefinition>): seq<CardDefinition>
   {
-    parts := [];
-    var start: nat := 0;
-    for i: nat := 0 to |text|
-      invariant start <= i
-    {
-      if text[i] == separator {
-        parts := parts + [text[start..i]];
-        start := i + 1;
-      }
-    }
-    parts := parts + [text[start..]];
+    seq(|definitions|, i requires 0 <= i < |definitions| =>
+      definitions[i].(tap := InOrder(definitions[i].tap), colors := InOrder(definitions[i].colors)))
   }
 
-  // Parse a nonnegative base-ten integer using Dafny's exact naturals.
-  method ParseNumber(text: string) returns (ok: bool, value: nat)
+  // The boundary with the native parsers, which own the file syntax: each record's fields mean
+  // what the file says. Records arrive in file order with colors as written. A rejection names
+  // the first record with a missing or repeated name.
+  method LoadCatalog(definitions: seq<CardDefinition>) returns (result: LoadedCatalog)
+    ensures result.Catalog? ==> ValidDefinitions(definitions) && ValidDefinitions(result.definitions)
+    ensures result.Catalog? ==> result.definitions == CatalogOrder.Sort(Normalized(definitions), PriorityKey)
+    ensures result.RejectedCatalog? ==> result.index < |definitions|
   {
-    value := 0;
-    if |text| == 0 { return false, 0; }
-    for i: nat := 0 to |text| {
-      var c := text[i];
-      if c < '0' || c > '9' { return false, 0; }
-      value := value * 10 + ((c as int) - ('0' as int)) as nat;
-    }
-    ok := true;
-  }
-
-  // Translate a mana symbol into its typed color, rejecting unsupported symbols.
-  method ParseSymbol(symbol: char) returns (ok: bool, color: Color)
-  {
-    if symbol == 'W' { return true, White; }
-    if symbol == 'U' { return true, Blue; }
-    if symbol == 'B' { return true, Black; }
-    if symbol == 'R' { return true, Red; }
-    if symbol == 'G' { return true, Green; }
-    if symbol == 'C' { return true, Colorless; }
-    return false, Red;
-  }
-
-  datatype ParsedStrategy = ValidStrategy(policy: Strategy) | InvalidStrategy(line: nat, reason: string)
-
-  // Trim the whitespace allowed around a strategy key or value.
-  function TrimStrategy(text: string): string
-    decreases |text|
-  {
-    if |text| == 0 then text else
-    if text[0] in [' ', '\t', '\r'] then TrimStrategy(text[1..]) else
-    if text[|text|-1] in [' ', '\t', '\r'] then TrimStrategy(text[..|text|-1]) else text
-  }
-
-  // Accept the flat TOML subset used by strategies: integer and boolean keys,
-  // comments and whitespace. Reject unknown keys, duplicates and invalid values.
-  method ParseStrategy(lines: seq<string>) returns (result: ParsedStrategy)
-  {
-    var policy := DefaultStrategy;
-    var seen: set<string> := {};
-    for i: nat := 0 to |lines| {
-      var comments := Split(lines[i], '#');
-
-      var line := TrimStrategy(comments[0]);
-      if line == "" { continue; }
-      var fields := Split(line, '=');
-      if |fields| != 2 { return InvalidStrategy(i+1, "expected key = value"); }
-      var key, value := TrimStrategy(fields[0]), TrimStrategy(fields[1]);
-      if key in seen { return InvalidStrategy(i+1, "duplicate strategy key"); }
-      seen := seen + {key};
-      if key == "lookahead" {
-        var ok, horizon := ParseNumber(value);
-        if !ok { return InvalidStrategy(i+1, "lookahead must be a natural number"); }
-        policy := policy.(lookahead := horizon);
-      } else {
-        if value != "true" && value != "false" { return InvalidStrategy(i+1, "expected boolean"); }
-        var enabled := value == "true";
-        if key == "prefer_creatures" { policy := policy.(preferCreatures := enabled); }
-        else if key == "prefer_affordable_lands" { policy := policy.(preferAffordableLands := enabled); }
-        else if key == "reserve_mana_creatures" { policy := policy.(reserveManaCreatures := enabled); }
-        else if key == "conserve_sacrifice_mana" { policy := policy.(conserveSacrificeMana := enabled); }
-        else if key == "attack" { policy := policy.(attack := enabled); }
-        else if key == "block" { policy := policy.(block := enabled); }
-        else if key == "pump_combat" { policy := policy.(pumpCombat := enabled); }
-        else if key == "prefer_strongest_target" { policy := policy.(preferStrongestTarget := enabled); }
-        else if key == "redirect_damage" { policy := policy.(redirectDamage := enabled); }
-        else if key == "defensive_replies" { policy := policy.(defensiveReplies := enabled); }
-        else { return InvalidStrategy(i+1, "unknown strategy key"); }
-      }
-    }
-    return ValidStrategy(policy);
-  }
-
-  // Parse a list of distinct colors. A tap ability chooses one; a card can possess several.
-  method ParseColors(text: string) returns (ok: bool, colors: seq<Color>)
-  {
-    colors := [];
-    if text == "0" { return true, colors; }
-    if |text| == 0 { return false, colors; }
-    for i: nat := 0 to |text| {
-      var valid, color := ParseSymbol(text[i]);
-      if !valid || color in colors { return false, []; }
-      colors := colors + [color];
-    }
-    colors := InOrder(colors);
-    ok := true;
-  }
-
-  // Parse a fixed pool of mana symbols, with zero denoting no production.
-  method ParseProduction(text: string) returns (ok: bool, pool: ManaPool)
-  {
-    pool := EmptyMana;
-    if text == "0" { return true, pool; }
-    if |text| == 0 { return false, pool; }
-    for i: nat := 0 to |text| {
-      var valid, color := ParseSymbol(text[i]);
-      if !valid { return false, EmptyMana; }
-      pool := AddMana(pool, ManaOf(color, 1));
-    }
-    ok := true;
-  }
-
-  // Parse optional leading generic mana followed by colored or colorless symbols.
-  method ParseCost(text: string) returns (ok: bool, cost: ManaCost)
-  {
-    if |text| == 0 { return false, EmptyCost; }
-    var prefix: nat := 0;
-    while prefix < |text| && '0' <= text[prefix] <= '9'
-      decreases |text| - prefix
-      invariant prefix <= |text|
-    {
-      prefix := prefix + 1;
-    }
-    var generic: nat := 0;
-    if prefix > 0 {
-      ok, generic := ParseNumber(text[..prefix]);
-      if !ok { return false, EmptyCost; }
-    }
-    var colored := EmptyMana;
-    for i: nat := prefix to |text| {
-      var valid, color := ParseSymbol(text[i]);
-      if !valid { return false, EmptyCost; }
-      colored := AddMana(colored, ManaOf(color, 1));
-    }
-    return true, ManaCost(generic, colored);
-  }
-
-  // Parse one record into a typed definition and validate the supported effect combinations.
-  method ParseDefinition(fields: seq<string>) returns (result: ParsedDefinition)
-    ensures result.Defined? ==> result.card.name != ""
-  {
-    if |fields| != 15 { return InvalidDefinition("expected 15 tab-separated fields"); }
-    var kind := if fields[1] == "Land" then Land else if fields[1] == "Instant" then Instant
-      else if fields[1] == "Artifact" then Artifact else Creature;
-    if fields[1] !in {"Land", "Instant", "Artifact", "Creature", "Artifact Creature"} {
-      return InvalidDefinition("unsupported card type");
-    }
-    var costOk, cost := ParseCost(fields[2]);
-    if !costOk { return InvalidDefinition("invalid mana cost"); }
-    var manaOk, mana := ParseColors(fields[3]);
-    if !manaOk { return InvalidDefinition("invalid tap mana ability"); }
-    var flexibleOk, flexible := ParseNumber(fields[5]);
-    var fixed := EmptyMana;
-    if !flexibleOk {
-      var fixedOk: bool;
-      fixedOk, fixed := ParseProduction(fields[5]);
-      if !fixedOk { return InvalidDefinition("invalid sacrifice mana production"); }
-    }
-    var colorsOk, colors := ParseColors(fields[14]);
-    if !colorsOk { return InvalidDefinition("invalid card colors"); }
-    var values: seq<nat> := [];
-    for i: nat := 4 to |fields| - 1
-      invariant |values| == i - 4
-    {
-      if i == 5 {
-        values := values + [flexible];
-      } else {
-        var ok, value := ParseNumber(fields[i]);
-        if !ok { return InvalidDefinition("expected a nonnegative integer for card effect or statistic"); }
-        values := values + [value];
-      }
-    }
-    if (values[1] > 0 || fixed != EmptyMana) && values[2] > 0 { return InvalidDefinition("only one sacrifice ability is supported"); }
-    if values[6] > 1 || values[7] > 1 || values[9] > 1 { return InvalidDefinition("boolean fields must be 0 or 1"); }
-    var ability := if values[1] > 0 then SacrificeForMana(values[1])
-      else if fixed != EmptyMana then SacrificeForFixedMana(fixed)
-      else if values[2] > 0 then SacrificeForDamage(values[2]) else NoActivation;
-    var card := CardDefinition(fields[0], kind, cost, mana, values[0], ability,
-      values[3], values[4], values[5], values[6] == 1, values[7] == 1, values[8], values[9] == 1, colors, fields[1] == "Artifact Creature");
-    if card.name == "" { return InvalidDefinition("missing printed card name"); }
-    return Defined(card);
-  }
-
-  // Validate every catalog record and reject duplicate printed names.
-  method ParseCatalog(lines: seq<string>) returns (result: ParsedCatalog)
-    ensures result.Catalog? ==> ValidDefinitions(result.definitions)
-  {
-    if |lines| == 0 { return InvalidCatalog(1, "missing catalog header"); }
-    var header := lines[0];
-    if |header| > 0 && header[|header|-1] == '\r' { header := header[..|header|-1]; }
-    if header != CatalogHeader { return InvalidCatalog(1, "invalid card catalog header"); }
-    var placeholder := CardDefinition("", Land, EmptyCost, [], 0, NoActivation, 0, 0, 0, false, false);
-    var definitions := new CardDefinition[|lines| - 1](i => placeholder);
-    var count: nat := 0;
     var names: set<string> := {};
-    for i: nat := 1 to |lines|
-      invariant count < i && count <= definitions.Length
-      invariant ValidDefinitions(definitions[..count])
-      invariant forall j | 0 <= j < count :: definitions[j].name in names
+    for i: nat := 0 to |definitions|
+      invariant ValidDefinitions(definitions[..i])
+      invariant forall j | 0 <= j < i :: definitions[j].name in names
     {
-      var line := lines[i];
-      if |line| > 0 && line[|line|-1] == '\r' { line := line[..|line|-1]; }
-      if line != "" {
-        var fields := Split(line, '\t');
-        var parsed := ParseDefinition(fields);
-        if parsed.InvalidDefinition? { return InvalidCatalog(i + 1, parsed.reason); }
-        var card := parsed.card;
-        if card.name in names { return InvalidCatalog(i + 1, "duplicate card name"); }
-        ghost var prior := definitions[..count];
-        definitions[count] := card;
-        count := count + 1;
-        names := names + {card.name};
-      }
+      var name := definitions[i].name;
+      if name == "" { return RejectedCatalog(i, "missing printed card name"); }
+      if name in names { return RejectedCatalog(i, "duplicate card name"); }
+      names := names + {name};
     }
-    var ordered := Canonical(definitions[..count]);
+    assert definitions[..|definitions|] == definitions;
+    var ordered := Canonical(Normalized(definitions));
     return Catalog(ordered);
   }
 }

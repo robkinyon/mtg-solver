@@ -1,0 +1,28 @@
+> 1: expected key = value
+lookahead
+> 2: expected key = value
+# comment
+attack = true = false
+> 2: duplicate strategy key
+attack = true
+ attack = maybe
+> 1: lookahead must be a natural number
+lookahead = -1
+> 1: lookahead must be a natural number
+lookahead = +2
+> 1: lookahead must be a natural number
+lookahead = 1_000
+> 1: lookahead must be a natural number
+lookahead =
+> 1: expected boolean
+attack = 1
+> 1: expected boolean
+unknown = 1
+> 1: unknown strategy key
+unknown = true
+> 1: unknown strategy key
+"attack" = true
+> 1: unknown strategy key
+= true
+> 1: expected key = value
+[strategy]
