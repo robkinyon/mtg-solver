@@ -200,6 +200,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut legendary = false;
     let mut flying = false;
     let mut reach = false;
+    let mut discard = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -216,6 +217,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("legendary", None) => legendary = true,
             ("flying", None) => flying = true,
             ("reach", None) => reach = true,
+            ("opponent_discards", None) => discard = true,
             _ => return None,
         }
     }
@@ -226,6 +228,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         legendary: legendary,
         flying: flying,
         reach: reach,
+        discard: discard,
     })
 }
 

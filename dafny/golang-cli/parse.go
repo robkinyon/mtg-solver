@@ -138,6 +138,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	legendary := false
 	flying := false
 	reach := false
+	discard := false
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -158,13 +159,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				flying = true
 			case name == "reach" && !hasAmount:
 				reach = true
+			case name == "opponent_discards" && !hasAmount:
+				discard = true
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard), true
 }
 
 // A nonnegative base-ten integer of any size.

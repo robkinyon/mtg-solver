@@ -315,6 +315,15 @@ module MatchSpells {
     if removal.action.Pass? then DamageAbilityMove(state,board,cards,strategy).0 else removal
   }
 
+  // A player told to discard gives up the last card in card order, the cheapest.
+  function DiscardLast(hand: seq<nat>, i: nat): (next: seq<nat>)
+    requires i <= |hand|
+    ensures |next| == |hand|
+  {
+    if i == 0 then hand else
+    if hand[i-1] > 0 then hand[i-1 := hand[i-1] - 1] else DiscardLast(hand, i-1)
+  }
+
   // Resolve one decision at a time, applying a defensive reply before each active cast.
   opaque function ResolveMatchSpells(priorTurn: GameState, start: SpellSide,
       defender: SpellSide, cards: seq<EngineCard>, strategy: Strategy, opposing: Strategy, horizon: nat): (result: (SpellSide,SpellSide))
@@ -344,8 +353,11 @@ module MatchSpells {
       assert SumCounts(own.permanents)<=SumCounts(played.permanents);
       after.(game := ReconcilePermanents(played,own.permanents),tapped := own.tapped,modifiers := own.modifiers)
       else after;
-    var gain := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits.gainLife else 0;
-    var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
+    // Abilities of a permanent as it enters.
+    var entered := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits else NoTraits;
+    var defense := if entered.gainLife > 0 then defense.(game := defense.game.(life := defense.game.life + entered.gainLife)) else defense;
+    var defense := if entered.discard then
+      defense.(game := defense.game.(hand := DiscardLast(defense.game.hand,|defense.game.hand|))) else defense;
     ResolveMatchSpells(priorTurn,next,defense,cards,strategy,opposing,horizon)
   }
 }

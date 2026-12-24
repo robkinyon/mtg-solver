@@ -116,6 +116,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_reach() {
 		names = append(names, "reach")
 	}
+	if traits.Dtor_discard() {
+		names = append(names, "opponent_discards")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

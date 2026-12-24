@@ -75,6 +75,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.reach() {
         names.push("reach".to_owned());
     }
+    if *traits.discard() {
+        names.push("opponent_discards".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

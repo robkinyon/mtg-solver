@@ -95,7 +95,8 @@ module TurnEngine {
     unlessLands: nat := 0,
     legendary: bool := false,
     flying: bool := false,
-    reach: bool := false)
+    reach: bool := false,
+    discard: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its

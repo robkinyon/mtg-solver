@@ -98,6 +98,9 @@ deliberately reserve mana for that purpose.
 
 ## Combat and spell interaction
 
+A player who must discard a card gives up the last in card order, which is the
+cheapest one held.
+
 A creature with flying can be blocked only by one with flying or reach. Pump
 spells on defense go to a creature that can block some attacker.
 

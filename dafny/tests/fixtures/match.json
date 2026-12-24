@@ -1471,5 +1471,30 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "etb_discard_vs_pups",
+    "args": [
+      "match",
+      "decks/swamp-4-rat-8.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 94.99%, B 5.01%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 47.50%, B 52.50%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8580280320",
+        "b_wins": "452321280"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]
