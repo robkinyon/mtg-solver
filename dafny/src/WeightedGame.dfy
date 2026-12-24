@@ -24,6 +24,11 @@ abstract module Game {
   ghost function Completions(r: Rules, s: State): nat
   function Outcomes(r: Rules): nat
 
+  // Equal rules in values no other thread holds. Rust counts references with
+  // atomics, so workers that read the same card values contend for them.
+  function Unshared(r: Rules): (copy: Rules)
+    ensures copy == r
+
   ghost predicate Follows(r: Rules, s: State, step: Step)
   {
     match step
@@ -769,7 +774,7 @@ abstract module WeightedGame {
       old(MapSum(next.entries, Measure(r, f)) + Tally(counts[..], f)) + Sum(batch, Measure(r, f)))
   {
     var states := seq(|batch|, i requires 0 <= i < |batch| => batch[i].1);
-    var expanded := ParallelMap.Map(s requires G.Valid(r, s) => G.Expand(r, s), states);
+    var expanded := ParallelMap.Map(s requires G.Valid(r, s) => G.Expand(G.Unshared(r), s), states);
     credit, unknown, lost := 0, 0, [];
     for i := 0 to |batch|
       invariant Below(r, next.entries, bound) && SetAside(r, lost, unknown)
