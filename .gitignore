@@ -56,5 +56,6 @@ build-iPhoneSimulator/
 # .rubocop-https?--*
 node_modules/
 
-# User-downloaded historical card pools and format data.
-/historical-data/
+# Only the compact tournament records are committed; other downloads stay local.
+/historical-data/*
+!/historical-data/tournaments/
