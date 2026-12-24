@@ -112,9 +112,10 @@ module MatchPlay {
     var started := StartTurn(turn,cards);
     var land := if horizon == 0 then ResolveCardBehaviors(started,cards,strategy) else PlannedPhase(turn,started,cards,strategy,horizon).end;
     if land.life == 0 then Won(state.active) else
+    var life := active.life + EnterLifeGain(turn.permanents,land.permanents,cards,0);
     var (land,damagedBoard) := ResolveDamageAbilities(land,Defense(defending.permanents,defending.tapped),cards,strategy);
     if land.life == 0 then Won(state.active) else
-    var reply := GameState(defending.hand,damagedBoard.permanents,EmptyMana,active.life,defending.turn,0,SpellPhase,
+    var reply := GameState(defending.hand,damagedBoard.permanents,EmptyMana,life,defending.turn,0,SpellPhase,
       RemovedSources(defending.readySources,defending.permanents,damagedBoard.permanents,0));
     var defender := SpellSide(reply,damagedBoard.tapped);
     var beforeRemoval := land;

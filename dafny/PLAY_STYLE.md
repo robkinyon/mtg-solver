@@ -24,6 +24,9 @@ each player, and evaluates each deck both on the play and on the draw.
    sources remain available to pay for replies during the opponent's turn.
    Surviving attackers stay tapped until their controller's next turn.
 
+A permanent that gains life as it enters adds it to its controller's total at
+once. Forecasts ignore life gain, which cannot change a passive opponent's life.
+
 ## Choosing cards to play
 
 The solver ranks cards itself, so the row order of the catalog has no effect.

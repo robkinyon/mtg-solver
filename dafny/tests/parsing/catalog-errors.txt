@@ -107,3 +107,18 @@ A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	enters_tapped enters_tapped
 > 2: invalid card abilities
 HEADER
 A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	enters_tapped 
+> 2: invalid card abilities
+HEADER
+A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	gain_life
+> 2: invalid card abilities
+HEADER
+A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	gain_life=0
+> 2: invalid card abilities
+HEADER
+A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	gain_life=x
+> 2: invalid card abilities
+HEADER
+A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	enters_tapped=1
+> 2: invalid card abilities
+HEADER
+A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	gain_life=1 gain_life=2

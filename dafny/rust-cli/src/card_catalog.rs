@@ -1,6 +1,6 @@
 use dafny_generated::CardCatalog::{self, CardDefinition, LoadedCatalog};
 use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
-use dafny_generated::TurnEngine::{self, Activation, CardType, CombatStyle, Strategy};
+use dafny_generated::TurnEngine::{self, Activation, CardType, CombatStyle, Strategy, Traits};
 use dafny_runtime::{
     dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, DafnyInt, Rc, Sequence,
 };
@@ -187,20 +187,34 @@ fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
         destroy: destroy > zero,
         colors,
         artifactCreature: fields[1] == "Artifact Creature",
-        traits,
+        traits: Rc::new(traits),
     })
 }
 
-/// Space-separated ability names without repeats, with "0" for none.
-fn parse_abilities(text: &str) -> Option<bool> {
-    let names = if text == "0" { None } else { Some(text) };
+/// Space-separated abilities without repeats, with "0" for none: "enters_tapped"
+/// and "gain_life=N" for a positive N.
+fn parse_abilities(text: &str) -> Option<Traits> {
+    let abilities = (text != "0").then(|| text.split(' '));
+    let (mut enters_tapped, mut gain_life) = (false, DafnyInt::from(0));
     let mut seen = HashSet::new();
-    for name in names.iter().flat_map(|names| names.split(' ')) {
-        if name != "enters_tapped" || !seen.insert(name) {
+    for ability in abilities.into_iter().flatten() {
+        let (name, amount) = match ability.split_once('=') {
+            Some((name, amount)) => (name, Some(amount)),
+            None => (ability, None),
+        };
+        if !seen.insert(name) {
             return None;
         }
+        match (name, amount.map(parse_number)) {
+            ("enters_tapped", None) => enters_tapped = true,
+            ("gain_life", Some(Some(value))) if value > DafnyInt::from(0) => gain_life = value,
+            _ => return None,
+        }
     }
-    Some(seen.contains("enters_tapped"))
+    Some(Traits::Traits {
+        entersTapped: enters_tapped,
+        gainLife: gain_life,
+    })
 }
 
 /// A nonnegative base-ten integer of any size.

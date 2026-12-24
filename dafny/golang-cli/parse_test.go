@@ -9,6 +9,7 @@ import (
 
 	"CardCatalog"
 	"Mana"
+	"TurnEngine"
 	"dafny"
 )
 
@@ -95,11 +96,18 @@ func renderCatalog(definitions dafny.Sequence) string {
 	return text.String()
 }
 
-func abilityNames(entersTapped bool) string {
-	if entersTapped {
-		return "enters_tapped"
+func abilityNames(traits TurnEngine.Traits) string {
+	var names []string
+	if traits.Dtor_entersTapped() {
+		names = append(names, "enters_tapped")
 	}
-	return "0"
+	if traits.Dtor_gainLife().Sign() > 0 {
+		names = append(names, "gain_life="+traits.Dtor_gainLife().String())
+	}
+	if len(names) == 0 {
+		return "0"
+	}
+	return strings.Join(names, " ")
 }
 
 // Row order in the file never affects the parsed catalog.

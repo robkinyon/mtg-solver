@@ -124,6 +124,10 @@ class Classification:
         if mana and kind in ("Land", "Creature", "Artifact"):
             self.tap |= set("WUBRG" if "any color" in mana[1] else re.findall(r"[WUBRGC]", mana[1]))
             return
+        gain = re.fullmatch(r"When this (?:land|creature|artifact) enters, you gain ([1-9]\d*) life\.", line)
+        if gain and kind in ("Land", "Creature", "Artifact"):
+            self.abilities.add(f"gain_life={gain[1]}")
+            return
         if kind in ("Land", "Artifact") and ENTERS_TAPPED.fullmatch(line):
             self.abilities.add("enters_tapped")
             return

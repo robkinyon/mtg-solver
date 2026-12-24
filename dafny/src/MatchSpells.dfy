@@ -321,7 +321,10 @@ module MatchSpells {
     requires |start.game.hand| == |start.game.permanents| == |start.tapped| == |cards|
     requires |defender.game.hand| == |defender.game.permanents| == |defender.tapped| == |cards|
     requires start.game.phase == SpellPhase && defender.game.phase == SpellPhase
-    ensures PhaseResult(start.game,result.0.game) && PhaseResult(defender.game,result.1.game)
+    ensures PhaseResult(start.game,result.0.game)
+    // The defender's life counts the active player's, which entering permanents can raise.
+    ensures result.1.game.turn == defender.game.turn && result.1.game.phase == defender.game.phase
+    ensures |result.1.game.hand| == |result.1.game.permanents| == |cards|
     ensures |result.0.tapped| == |result.1.tapped| == |cards|
     decreases ActionCount(start.game)
   {
@@ -341,6 +344,8 @@ module MatchSpells {
       assert SumCounts(own.permanents)<=SumCounts(played.permanents);
       after.(game := ReconcilePermanents(played,own.permanents),tapped := own.tapped,modifiers := own.modifiers)
       else after;
+    var gain := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits.gainLife else 0;
+    var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
     ResolveMatchSpells(priorTurn,next,defense,cards,strategy,opposing,horizon)
   }
 }

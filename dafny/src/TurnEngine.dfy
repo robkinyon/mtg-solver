@@ -91,7 +91,7 @@ module TurnEngine {
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
   // Abilities beyond the numeric effects. Each is absent by default.
-  datatype Traits = Traits(entersTapped: bool := false)
+  datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -526,6 +526,15 @@ module TurnEngine {
         Recommended(candidate, state, cards) && LandPreference(state, i, cards) > LandPreference(state, best, cards)
       then i else best;
     PreferredLand(state, cards, selected, i+1)
+  }
+
+  // Life the controller gains as the permanents added to a board enter.
+  function EnterLifeGain(before: seq<nat>, after: seq<nat>, cards: seq<EngineCard>, i: nat): nat
+    requires |before| == |after| == |cards| && i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
   }
 
   // Stands for a board that cannot attack. It is the same at every life total, so

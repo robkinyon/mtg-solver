@@ -89,3 +89,39 @@ Stingerquill Annex	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
 Theorix Annex	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
 Transformative Commons	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
 Vigorbloom Annex	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Bloodfell Caves	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Blossoming Sands	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Dismal Backwater	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Jungle Hollow	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Rugged Highlands	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Scoured Barrens	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Swiftwater Cliffs	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Thornwood Falls	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Tranquil Cove	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Wind-Scarred Crag	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Adventurer's Inn	Land	0	C	0	0	0	0	0	0	0	0	0	0	0	gain_life=2
+Dimension X	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Foot Headquarters	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Illegitimate Business	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Mutant Town	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+TCRI Building	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+A.I.M. Labs	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Asgardian Citadel	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Avengers Hangar	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Birnin Zana Plaza	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Fisk Tower	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Hell's Kitchen	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Los Diablos Missile Base	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Pym Technologies	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Stark Industries	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Subterranean Cavern	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Andoria	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Bajor	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Cardassia Prime	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Earth, Sector 001	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Ferenginar	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Orion	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Qo'noS	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Risa	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Romulus	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Vulcan	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1

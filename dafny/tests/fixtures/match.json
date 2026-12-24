@@ -1368,5 +1368,56 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "gain_land_vs_tapped_land",
+    "args": [
+      "match",
+      "decks/gain-crag-4-lions-8.txt",
+      "decks/guildgate-4-lions-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "creature_lifegain_vs_pups",
+    "args": [
+      "match",
+      "decks/mountain-4-healer-8.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/lifegain.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]

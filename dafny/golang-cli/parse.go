@@ -130,18 +130,29 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 		values[12], values[13].Sign() > 0, colors, fields[1] == "Artifact Creature", traits), nil
 }
 
-// Space-separated ability names without repeats, with "0" for none.
-func parseAbilities(text string) (bool, bool) {
+// Space-separated abilities without repeats, with "0" for none: "enters_tapped"
+// and "gain_life=N" for a positive N.
+func parseAbilities(text string) (TurnEngine.Traits, bool) {
+	entersTapped, gainLife := false, dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
-		for _, name := range strings.Split(text, " ") {
-			if name != "enters_tapped" || seen[name] {
-				return false, false
+		for _, ability := range strings.Split(text, " ") {
+			name, amount, hasAmount := strings.Cut(ability, "=")
+			value, isNumber := parseNumber(amount)
+			switch {
+			case seen[name]:
+				return TurnEngine.Traits{}, false
+			case name == "enters_tapped" && !hasAmount:
+				entersTapped = true
+			case name == "gain_life" && isNumber && value.Sign() > 0:
+				gainLife = value
+			default:
+				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return seen["enters_tapped"], true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife), true
 }
 
 // A nonnegative base-ten integer of any size.

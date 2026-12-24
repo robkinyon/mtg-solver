@@ -38,7 +38,7 @@ module CardCatalog {
   { [pool.white, pool.blue, pool.black, pool.red, pool.green, pool.colorless] }
 
   function TraitKey(traits: Traits): seq<int>
-  { [Flag(traits.entersTapped)] }
+  { [Flag(traits.entersTapped), -(traits.gainLife as int)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

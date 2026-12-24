@@ -5,5 +5,5 @@ Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R	0
 Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B	0
 Ritual Pet	Creature	1	0	0	BBR	0	1	1	0	0	0	0	0	BR	0
 Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0
-Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	0
+Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=2
 Dual Land	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped

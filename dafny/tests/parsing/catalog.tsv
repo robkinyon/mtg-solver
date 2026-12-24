@@ -1,5 +1,5 @@
 name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
-Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	0
+Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	gain_life=002 enters_tapped
 
 Dual Land	Land	0	GW	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
 Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0

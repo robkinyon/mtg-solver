@@ -8,7 +8,7 @@ use card_catalog::{
 };
 use dafny_generated::CardCatalog::CardDefinition;
 use dafny_generated::Mana::{self, Color, ManaPool};
-use dafny_generated::TurnEngine::{Activation, CardType};
+use dafny_generated::TurnEngine::{Activation, CardType, Traits};
 use dafny_runtime::{DafnyInt, Rc, Sequence};
 
 fn parsing_file(name: &str) -> String {
@@ -55,6 +55,21 @@ fn color_symbols(colors: &Sequence<Rc<Color>>) -> String {
     }
 }
 
+fn ability_names(traits: &Traits) -> String {
+    let mut names = Vec::new();
+    if *traits.entersTapped() {
+        names.push("enters_tapped".to_owned());
+    }
+    if *traits.gainLife() > DafnyInt::from(0) {
+        names.push(format!("gain_life={:?}", traits.gainLife()));
+    }
+    if names.is_empty() {
+        "0".to_owned()
+    } else {
+        names.join(" ")
+    }
+}
+
 /// Write one parsed record back in the catalog's columns.
 fn render(card: &CardDefinition) -> String {
     let kind = match card.kind().as_ref() {
@@ -93,7 +108,7 @@ fn render(card: &CardDefinition) -> String {
         format!("{:?}", card.pump()),
         flag(card.destroy()),
         color_symbols(card.colors()),
-        if *card.traits() { "enters_tapped" } else { "0" }.to_owned(),
+        ability_names(card.traits()),
     ]
     .join("\t")
         + "\n"

@@ -1,0 +1,4 @@
+name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
+Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	0
+Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R	0
+Test Healer	Creature	R	0	0	0	0	0	1	0	0	0	0	0	R	gain_life=20
