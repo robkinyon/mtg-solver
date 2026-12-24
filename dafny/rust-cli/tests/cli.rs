@@ -205,7 +205,7 @@ fn reports_exhaustion_for_the_empty_deck() {
 
 #[test]
 fn lookahead_finds_turn_three_creature_kills() {
-    for (lookahead, expected) in [("0", None), ("1", None), ("2", Some("Turn 3: 58.33%"))] {
+    for (lookahead, expected) in [("0", None), ("1", Some("Turn 3: 58.33%")), ("2", Some("Turn 3: 58.33%"))] {
         let output = cli_decks(
             &["--lookahead", lookahead],
             &["2 Black Lotus\n7 Jackal Pup\n"],

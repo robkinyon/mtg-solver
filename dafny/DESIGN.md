@@ -202,7 +202,7 @@ frontier can contain all three kinds of state.
 | [Decks.dfy](src/Decks.dfy) | Catalog-indexed count vectors, shared count operations, draws, opening-hand removal, and conservation lemmas. |
 | [Mana.dfy](src/Mana.dfy) | Temporary colored pools, available tap sources, generic and colored costs, and conservation of mana during payment. |
 | [TurnEngine.dfy](src/TurnEngine.dfy) | Game state, card behavior interface, phase rules, action selection, and turn transitions. |
-| [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by the earliest forecasted kill. |
+| [Lookahead.dfy](src/Lookahead.dfy) | Simulate alternate legal actions and rank them by expected win turn. |
 | [MatchPlay.dfy](src/MatchPlay.dfy) | Keep separate player states and alternate turns in a two-deck race. |
 | [MatchOpenings.dfy](src/MatchOpenings.dfy) | Enumerate each deck's weighted opening compositions. |
 | [MatchAnalysis.dfy](src/MatchAnalysis.dfy), [MatchReference.dfy](src/MatchReference.dfy) | Advance weighted turn layers, count both players' wins, and specify the independent depth-first recurrence. |
@@ -257,13 +257,17 @@ then by the colored demand they cover. Lookahead can evaluate alternate land
 plays.
 After the land phase, creatures that were in play at the start of the turn
 attack for their total power in single-deck analysis. The spell phase
-follows combat and admits the other card types. In either phase, the
-resolver scans the catalog in order and identifies an eligible play whose
-`canBePlayed` and `shouldBePlayed` functions both succeed. If that play is an
-instant, the resolver selects the first eligible creature instead if one is
-available, since creatures provide repeatable damage. When the spell phase
-has no such play, it tries activations in catalog order. Each successful play
-or activation restarts the scan on the updated state.
+follows combat and admits the other card types. An eligible play is one whose
+`canBePlayed` and `shouldBePlayed` functions both succeed, and a mana source
+must also be needed by a spell. The resolver applies each eligible spell to a
+copy of the state and keeps the best result, as ordered in the
+[play style](PLAY_STYLE.md#choosing-cards-to-play). When the spell phase has no
+such play, it tries activations in card order. Each successful play or
+activation repeats the comparison on the updated state.
+
+The parsed catalog is sorted by a key derived from each card's properties and
+name, and a lemma shows the result does not depend on row order. All card-order
+tie-breaks use this order.
 
 With lookahead enabled, the solver follows the default trajectory through each
 phase and forecasts the result of a different legal play, activation, or pass
@@ -271,8 +275,8 @@ at each decision. Each forecast tries one deviation, then follows the default
 policy for the rest of the forecast. It runs from the known hand and
 battlefield through combat and subsequent turns without drawing cards. The
 number of remaining draw steps caps the horizon. The planner selects a
-candidate only if it finds earlier lethal damage, and ties keep the existing
-choice. The exact deal traversal still branches over every possible actual
+candidate only if its expected win turn is earlier, estimating from attack
+power past the horizon, and ties keep the existing choice. The exact deal traversal still branches over every possible actual
 draw. A zero horizon uses the default policy directly.
 
 The phase resolver proves progress via
@@ -328,7 +332,7 @@ The depth-first reference remains available through `AnalyzeMatch` and
 all four exact win counts against the forward counter.
 
 Ready eligible creatures attack and untapped eligible defenders block in
-catalog order, one blocker per attacker. The shared combat participant
+card order, one blocker per attacker. The shared combat participant
 function applies companion requirements for both goldfish and match play.
 The attacking group determines the total battle cry bonus, with each creature's
 own contribution excluded from its power bonus. Surviving creatures retain temporary power and toughness modifiers through the spell phase. Those modifiers are grouped by card index, statistics, and number of copies; they are discarded at the turn boundary.

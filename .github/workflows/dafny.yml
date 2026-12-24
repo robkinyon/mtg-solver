@@ -74,6 +74,7 @@ jobs:
           python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --timeout 360
           python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --check-reference --case both_decks_empty --case pups_4_8_vs_5_7 --case lotus_pup_vs_bolt_no_lookahead --case dual_lands_terror_and_growth --timeout 360
           python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --exact-counts --timeout 360
+          python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --shuffle-catalog 1 --timeout 360
           python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --check-goldfish-reference --case pup_lotus_two --case green_black_lookahead_0 --case empty --timeout 180
           python3 dafny/tests/e2e.py dafny/build/cli-target/release/dafny-cli --num-cpus 1 --max-ram 2G --case bolt_mixed --progress
 
@@ -103,6 +104,7 @@ jobs:
           python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --timeout 360
           python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --check-reference --case both_decks_empty --case pups_4_8_vs_5_7 --case lotus_pup_vs_bolt_no_lookahead --case dual_lands_terror_and_growth --timeout 360
           python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --exact-counts --timeout 360
+          python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --shuffle-catalog 1 --timeout 360
           python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --check-goldfish-reference --case pup_lotus_two --case green_black_lookahead_0 --case empty --timeout 180
           python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --num-cpus 1 --max-ram 2G --case bolt_mixed --progress
 

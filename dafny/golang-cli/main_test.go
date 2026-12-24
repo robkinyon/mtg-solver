@@ -402,7 +402,7 @@ func TestReportsNonzeroTurnThatRoundsToZero(t *testing.T) {
 
 // Three Moxes can fund an early attack. Across the 720 deals, the first possible lethal is turn four.
 func TestJackalPupCombat(t *testing.T) {
-	const want = `Deck: 10 cards across 2 card types (Mox Ruby: 3, Jackal Pup: 7)
+	const want = `Deck: 10 cards across 2 card types (Jackal Pup: 7, Mox Ruby: 3)
 Opening draw: 7; opponent life: 20
 Complete deals processed: 7.20e+2
 Turn 4: 87.50%
@@ -425,7 +425,7 @@ func TestLookaheadHorizon(t *testing.T) {
 	}{
 		{nil, "Turn 3: 58.33%"},
 		{[]string{"--lookahead", "2"}, "Turn 3: 58.33%"},
-		{[]string{"--lookahead", "1"}, ""},
+		{[]string{"--lookahead", "1"}, "Turn 3: 58.33%"},
 		{[]string{"--lookahead", "0"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -441,8 +441,8 @@ func TestLookaheadHorizon(t *testing.T) {
 	}
 }
 
-// Lookahead can choose immediate lethal damage ahead of the default creature play.
-func TestLookaheadReordersSpells(t *testing.T) {
+// An immediate win outranks the usual preference for casting a creature.
+func TestImmediateWinBeatsCreature(t *testing.T) {
 	cards := testCatalog(t)
 	state := TurnEngine.Companion_GameState_.Create_GameState_(
 		testCounts(cards, 0, 1, 0, 0, 1),
@@ -456,7 +456,7 @@ func TestLookaheadReordersSpells(t *testing.T) {
 	}
 
 	defaultTurn := TurnEngine.Companion_Default___.RunTurn(state, cards)
-	if defaultTurn.Dtor_life().Int() != 3 || defaultTurn.Dtor_permanents().Select(4).(dafny.Int).Int() != 1 {
-		t.Error("default spell order should cast the creature first")
+	if defaultTurn.Dtor_life().Sign() != 0 {
+		t.Errorf("default policy should win immediately, got life %s", defaultTurn.Dtor_life())
 	}
 }

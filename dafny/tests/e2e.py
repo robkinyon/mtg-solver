@@ -6,8 +6,10 @@ import difflib
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -24,7 +26,10 @@ def main():
     parser.add_argument("--case", action="append", help="run only the named case (repeatable)")
     parser.add_argument("--num-cpus", type=int, help="limit CPUs available to the solver")
     parser.add_argument("--max-ram", help="limit solver address space, e.g. 4G")
+    parser.add_argument("--shuffle-catalog", type=int, metavar="SEED",
+                        help="reorder catalog rows; reports must not change")
     args = parser.parse_args()
+    shuffled = tempfile.TemporaryDirectory()
     binary = args.binary.resolve()
     launcher = [sys.executable, str(Path(__file__).resolve().parents[1] / "resource_limits.py"), str(binary)]
     if args.num_cpus is not None:
@@ -60,6 +65,12 @@ def main():
                             environment["MTG_CARD_CATALOG"] = str((file.parent / case["catalog"]).resolve())
                         else:
                             environment["MTG_CARD_CATALOG"] = str(Path(__file__).resolve().parents[1] / "cards.tsv")
+                        if args.shuffle_catalog is not None:
+                            header, *rows = Path(environment["MTG_CARD_CATALOG"]).read_text().splitlines()
+                            random.Random(args.shuffle_catalog).shuffle(rows)
+                            catalog = Path(shuffled.name) / "cards.tsv"
+                            catalog.write_text("\n".join([header, *rows]) + "\n")
+                            environment["MTG_CARD_CATALOG"] = str(catalog)
                         start = time.monotonic()
                         try:
                             result = subprocess.run(
