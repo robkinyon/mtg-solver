@@ -120,6 +120,31 @@ Elves can tap for green after its summoning sickness ends. Giant Growth adds
 nonartifact creature. Hill Giant, Axebane Beast and Dross Crocodile are examples
 of four-mana creatures using the existing creature rules.
 
+### Supported cards
+
+[card_pool.py](tools/card_pool.py) imports cards from the Standard sets of the
+last two years and lists the rest, with what each still needs, in
+[UNSUPPORTED_CARDS.md](UNSUPPORTED_CARDS.md). Both files are regenerated from
+data downloaded into a directory outside the repository:
+
+```sh
+./dafny/tools/card_pool.py fetch /path/to/pool
+./dafny/tools/card_pool.py update /path/to/pool
+```
+
+A card is imported only when everything about it that can matter in this engine
+is modelled. These conventions decide what can matter:
+
+- Reminder text and flavour text are not rules. A basic land type gives its mana ability.
+- A supertype, type, subtype or color matters only if a supported card or rule
+  refers to it. Terror refers to artifacts and to black; nothing refers to
+  creature types or to enchantment creatures.
+- "Any target" means a player or a creature, the only targets the engine has.
+- A condition that no supported card can satisfy, such as controlling a
+  planeswalker, is never true. The importer lists which these are.
+- Where a card leaves a choice, the engine's deterministic policy makes it. The
+  engine's simplified timing and combat apply to every card alike.
+
 The default land policy selects a legal land that enables the most spells
 in hand, then favors coverage of unmet colored requirements. Lookahead can
 evaluate alternate land plays. For example:
