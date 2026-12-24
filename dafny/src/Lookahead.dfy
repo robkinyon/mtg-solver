@@ -136,17 +136,4 @@ module Lookahead {
       if begun.life > 0 then PlannedPhase(state,begun,cards,strategy,horizon).end else begun;
     resolved.(mana := EmptyMana,sources := [])
   }
-
-  // Each batch coordinate has a unique sequential semantic value, including unused slots.
-  opaque function RunDrawTurns(state: GameState, remaining: seq<nat>, cards: seq<EngineCard>, strategy: Strategy, horizon: nat): (turns: seq<GameState>)
-    requires |state.hand| == |state.permanents| == |remaining| == |cards|
-    ensures |turns| == |cards|
-    ensures forall i | 0 <= i < |cards| ::
-      (turns[i] == (if state.life > 0 && remaining[i] > 0 then RunPlannedTurn(AddDrawnCardToHand(state,i),cards,strategy,horizon) else state))
-    ensures forall i | 0 <= i < |cards| && state.life > 0 && remaining[i] > 0 ::
-      turns[i].turn == state.turn + 1 && |turns[i].hand| == |turns[i].permanents| == |cards|
-  {
-    seq(|cards|, i requires 0 <= i < |cards| =>
-      if state.life > 0 && remaining[i] > 0 then RunPlannedTurn(AddDrawnCardToHand(state,i),cards,strategy,horizon) else state)
-  }
 }

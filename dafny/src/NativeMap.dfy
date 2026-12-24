@@ -1,21 +1,9 @@
-include "WeightedMapProofs.dfy"
-
 // Trusted storage interface. Dafny owns the keys and computes every value.
 // The target-language adapters must implement these exact finite-map semantics.
 module {:extern "NativeMap"} NativeMap {
-  import WeightedMapProofs
   // Store positive exact weights, merge equal keys, and remove one entry at a time.
-  // The total is derived from the entries, with no separate ghost state.
   class {:extern} WeightMap<K(==, !new)> {
     ghost var entries: map<K, nat>
-
-    ghost function Total(): nat
-      reads this
-      ensures entries == map[] ==> Total() == 0
-    {
-      WeightedMapProofs.Empty((_: K) => 1);
-      WeightedMapProofs.Value(entries, (_: K) => 1)
-    }
 
     constructor {:extern} {:axiom}()
       ensures entries == map[]

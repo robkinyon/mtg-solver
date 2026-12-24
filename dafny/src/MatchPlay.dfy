@@ -16,29 +16,29 @@ module MatchPlay {
   datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool)
   datatype MatchStep = Continues(state: MatchState) | Won(winner: Side)
 
-  // The active player refreshes tapped creatures and mana before taking any action.
+  // The active player refreshes tapped creatures and mana before taking any action,
+  // so a turn boundary keeps neither for the active seat.
   datatype ActivePosition = ActivePosition(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat)
-  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player)
+  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player, active: Side, skipDraw: bool)
 
   function Position(player: Player): ActivePosition
   {
     ActivePosition(player.hand, player.permanents, player.library, player.life, player.turn)
   }
 
-  // The side and skipped draw belong to the layer, not to each key.
   function MatchKeyOf(state: MatchState): MatchKey
   {
-    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)))
+    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw)
   }
 
   // Reconstruct all fields observed by the next turn. Old active mana and taps are refreshed.
-  function RestoreMatchKey(key: MatchKey, active: Side, skipDraw: bool, untapped: seq<nat>): MatchState
-    ensures MatchKeyOf(RestoreMatchKey(key, active, skipDraw, untapped)) == key
+  function RestoreMatchKey(key: MatchKey, untapped: seq<nat>): MatchState
+    ensures MatchKeyOf(RestoreMatchKey(key, untapped)) == key
   {
     var position := key.position;
     var player := Player(position.hand, position.permanents, position.library, position.life, position.turn, untapped, []);
-    if active == A then MatchState(player, key.defender, active, skipDraw)
-    else MatchState(key.defender, player, active, skipDraw)
+    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw)
+    else MatchState(key.defender, player, key.active, key.skipDraw)
   }
 
   // Return the opponent of the supplied side.
@@ -68,24 +68,8 @@ module MatchPlay {
   // The compact key is lossless on reachable states, not merely similar in mass.
   lemma RestoreCanonical(state: MatchState)
     requires CanonicalActive(state)
-    ensures RestoreMatchKey(MatchKeyOf(state), state.active, state.skipDraw,
-      ZeroCounts(|Seat(state, state.active).hand|)) == state
+    ensures RestoreMatchKey(MatchKeyOf(state), ZeroCounts(|Seat(state, state.active).hand|)) == state
   {}
-
-  // Move a chosen opening hand from the deck to a new player seat.
-  function OpenPlayer(deck: Deck, hand: Hand, life: nat): (player: Player)
-    requires |hand.counts| == |deck.counts|
-    requires forall i | 0 <= i < |deck.counts| :: hand.counts[i] <= deck.counts[i]
-    ensures PlayerWidth(player, |deck.counts|)
-    ensures player.hand == hand.counts && player.life == life && player.turn == 0
-    ensures player.tapped == ZeroCounts(|deck.counts|) && player.readySources == []
-    ensures forall i | 0 <= i < |deck.counts| ::
-      player.library.counts[i] + hand.counts[i] == deck.counts[i]
-  {
-    var library := RemoveOpeningHand(deck, hand);
-    var empty := ZeroCounts(|deck.counts|);
-    Player(hand.counts, empty, library, life, 0, empty, [])
-  }
 
   // Run one turn of the match. The opening player skips the draw. A later failed draw loses
   // immediately. A successful last draw still allows its owner to play the whole turn.

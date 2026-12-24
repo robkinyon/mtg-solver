@@ -1,7 +1,9 @@
 include "DealOutcomes.dfy"
 include "ExactFractions.dfy"
 include "CardCatalog.dfy"
-include "OpeningHandSeeding.dfy"
+include "GoldfishGame.dfy"
+include "Openings.dfy"
+include "OpeningTurn.dfy"
 
 module DealAnalysis {
   import opened Decks
@@ -9,12 +11,14 @@ module DealAnalysis {
   import opened TurnEngine
   import opened DealOutcomes
   import opened ExactFractions
-  import opened DrawFrontier
-  import opened OpeningHandWeights
-  import opened OpeningHandSeeding
+  import opened Openings
+  import opened OpeningTurn
+  import opened Weighted
+  import opened GoldfishGame
+  import GoldfishSolver
+  import NativeMap
   import Lookahead
   import Progress
-  import WeightedMapProofs
 
   datatype OutcomeCounts = OutcomeCounts(
     turnCounts: seq<nat>,
@@ -84,57 +88,6 @@ module DealAnalysis {
     updated := OutcomeCounts(counts, exhausted, distribution.processed + weight);
   }
 
-  // Advance through turn layers until no unfinished state remains.
-  // The completed mass plus the mass of all completions of pending prefixes stays constant.
-  method {:isolate_assertions} ResolveFrontiers(first: Frontier, cards: seq<EngineCard>, strategy: Strategy, factorials: seq<nat>,
-                          maximumTurn: nat, lookahead: nat, progress: Progress.AnalysisProgress?)
-      returns (distribution: OutcomeCounts)
-    requires first.Valid() && first.cardCount == |cards|
-    requires first.remaining < |factorials| && FactorialTableIsExact(factorials)
-    requires first.turn + first.remaining <= maximumTurn
-    ensures IsNormalized(distribution)
-    modifies first.table
-    ensures |distribution.turnCounts| == maximumTurn + 1
-    ensures distribution.processed == old(first.Total()) * Factorial(first.remaining)
-    ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) ==
-      WeightedMapProofs.Value(old(first.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)))
-  {
-    ghost var expected := first.Total() * Factorial(first.remaining);
-    distribution := EmptyOutcomeCounts(maximumTurn);
-    var current := first;
-    while !current.Empty()
-      decreases if current.Empty() then 0 else current.remaining + 1
-      invariant IsNormalized(distribution) && |distribution.turnCounts| == maximumTurn + 1
-      invariant current.Valid() && current.cardCount == |cards|
-      invariant current == first || (fresh(current) && fresh(current.table))
-      invariant current.remaining < |factorials|
-      invariant !current.Empty() ==> current.turn + current.remaining <= maximumTurn
-      invariant distribution.processed + current.Total() * Factorial(current.remaining) == expected
-      invariant forall outcome: Outcome :: (OutcomeValue(distribution,outcome) + WeightedMapProofs.Value(current.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
-        WeightedMapProofs.Value(old(first.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome)))
-    {
-      ghost var prior := distribution;
-      var next, wins, exhausted := AdvanceFrontier(current, cards, strategy, factorials, lookahead, progress);
-      if wins > 0 {
-        distribution := AddWeightedOutcome(distribution, Win(current.turn), wins);
-      }
-      if exhausted > 0 {
-        distribution := AddWeightedOutcome(distribution, Exhausted, exhausted);
-      }
-      forall outcome: Outcome
-        ensures OutcomeValue(distribution,outcome)+WeightedMapProofs.Value(next.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
-          WeightedMapProofs.Value(old(first.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome))
-      {
-        assert OutcomeValue(distribution,outcome) == OutcomeValue(prior,outcome)+TerminalCredit(current.turn,wins,exhausted,outcome);
-      }
-      current := next;
-    }
-    assert current.table.entries == map[];
-    forall outcome: Outcome
-      ensures OutcomeValue(distribution,outcome)==WeightedMapProofs.Value(old(first.table.entries),OutcomeMeasure(cards,strategy,lookahead,outcome))
-    { WeightedMapProofs.Empty(OutcomeMeasure(cards,strategy,lookahead,outcome)); }
-  }
-
   // Check that win and exhaustion counts account for every processed deal.
   predicate IsNormalized(distribution: OutcomeCounts)
   {
@@ -202,45 +155,96 @@ module DealAnalysis {
     }
   }
 
-  // Evaluate each outcome directly from the reference recurrence. This executable
-  // oracle uses neither a frontier nor native maps or parallel scheduling.
-  method {:isolate_assertions} AnalyzeAllPossibleDealsReference(deck: Deck, requestedOpening: nat,
+  // Value one outcome's completions as one and every other as zero.
+  function Only(outcome: Outcome, lastTurn: nat): nat -> nat
+  {
+    (index: nat) => if (if index == lastTurn + 1 then Exhausted else Win(index)) == outcome then 1 else 0
+  }
+
+  // The state after turn one for a dealt opening.
+  function Join(r: Rules, life: nat): Opening --> State
+  {
+    (opening: Opening) requires |opening.hand| == |r.cards| =>
+      State(OpeningState(opening.hand, opening.library, r.cards, r.strategy, life, r.lookahead), opening.library.counts)
+  }
+
+  ghost function GoldfishRules(deck: Deck, requestedOpening: nat,
+      cards: seq<EngineCard>, strategy: Strategy, lookahead: nat): Rules
+  {
+    Rules(cards, strategy, lookahead, DeckSize(deck) + 1,
+      Factorials(DeckSize(deck) - OpeningDraw(deck, requestedOpening)))
+  }
+
+  // Every opening, weighted, with the reference recurrence for one outcome.
+  ghost function OpeningValue(deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>,
+      strategy: Strategy, lookahead: nat, outcome: Outcome): nat
+  {
+    var r := GoldfishRules(deck, requestedOpening, cards, strategy, lookahead);
+    Sum(Openings.Reference(deck, requestedOpening),
+      GoldfishSolver.Composed(Join(r, life), GoldfishSolver.Measure(r, Only(outcome, r.lastTurn))))
+  }
+
+  ghost function DeckMass(deck: Deck, requestedOpening: nat): nat
+  {
+    Binomial(DeckSize(deck), OpeningDraw(deck, requestedOpening)) *
+      Factorial(DeckSize(deck) - OpeningDraw(deck, requestedOpening))
+  }
+
+  lemma ValidOpenings(r: Rules, deck: Deck, requestedOpening: nat, openers: seq<(nat, Opening)>, life: nat)
+    requires |deck.counts| == |r.cards|
+    requires r == GoldfishRules(deck, requestedOpening, r.cards, r.strategy, r.lookahead)
+    requires forall p <- openers :: Fits(deck, OpeningDraw(deck, requestedOpening), p.1)
+    ensures forall p <- openers :: (Join(r, life).requires(p.1) && Valid(r, Join(r, life)(p.1)) &&
+      Rank(r, Join(r, life)(p.1)) == DeckSize(deck) - OpeningDraw(deck, requestedOpening))
+  {}
+
+  // Count each bucket with the reference recurrence. This executable oracle uses
+  // no merging, native maps or parallel scheduling.
+  method AnalyzeAllPossibleDealsReference(deck: Deck, requestedOpening: nat,
       life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat) returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
-    ensures distribution.processed == Binomial(DeckSize(deck), OpeningDraw(deck, requestedOpening)) *
-      Factorial(DeckSize(deck) - OpeningDraw(deck, requestedOpening))
+    ensures distribution.processed == DeckMass(deck, requestedOpening)
     ensures forall outcome: Outcome | outcome.Exhausted? || outcome.turn < |distribution.turnCounts| ::
-      (OutcomeValue(distribution,outcome) == OpeningValue(deck,OpeningDraw(deck,requestedOpening),life,cards,strategy,0,OpeningDraw(deck,requestedOpening),ZeroCounts(|deck.counts|),lookahead,outcome))
+      OutcomeValue(distribution,outcome) == OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome)
   {
-    var draw := OpeningDraw(deck,requestedOpening);
-    var hand := ZeroCounts(|cards|);
-    AllZeroSum(hand,0);
-    var turns := seq(DeckSize(deck)+2, i requires 0 <= i < DeckSize(deck)+2 =>
-      OpeningValue(deck,draw,life,cards,strategy,0,draw,hand,lookahead,Win(i)));
-    var exhausted := OpeningValue(deck,draw,life,cards,strategy,0,draw,hand,lookahead,Exhausted);
-    distribution := OutcomeCounts(turns,exhausted,Binomial(DeckSize(deck),draw)*Factorial(DeckSize(deck)-draw));
+    var openers, mass := Openings.Enumerate(deck, requestedOpening);
+    var remaining := DeckSize(deck) - OpeningDraw(deck, requestedOpening);
+    var r := Rules(cards, strategy, lookahead, DeckSize(deck) + 1, Factorials(remaining));
+    assert r == GoldfishRules(deck, requestedOpening, cards, strategy, lookahead);
+    ValidOpenings(r, deck, requestedOpening, openers, life);
+    var turns: seq<nat> := [];
+    for i := 0 to DeckSize(deck) + 2
+      invariant |turns| == i
+      invariant forall j | 0 <= j < i ::
+        turns[j] == OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,Win(j))
+    {
+      var count := GoldfishSolver.Unmerged(r, openers, Join(r, life), Only(Win(i), r.lastTurn));
+      assert count == OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,Win(i));
+      turns := turns + [count];
+    }
+    var exhausted := GoldfishSolver.Unmerged(r, openers, Join(r, life), Only(Exhausted, r.lastTurn));
+    assert exhausted == OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,Exhausted);
+    distribution := OutcomeCounts(turns, exhausted, mass * r.factorials[remaining]);
   }
 
   // Analyze all physical opening subsets and all orders of the remaining cards.
-  // Seed one shared turn-one layer, then resolve it into exact win and exhaustion counts.
-  method {:isolate_assertions} AnalyzeAllPossibleDeals(
+  method AnalyzeAllPossibleDeals(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat := Lookahead.DefaultHorizon)
       returns (distribution: OutcomeCounts)
     requires |deck.counts| == |cards|
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed > 0
-    ensures distribution.processed ==
-      Binomial(DeckSize(deck), OpeningDraw(deck, requestedOpening)) *
-      Factorial(DeckSize(deck) - OpeningDraw(deck, requestedOpening))
+    ensures distribution.processed == DeckMass(deck, requestedOpening)
     ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) ==
-      OpeningValue(deck,OpeningDraw(deck,requestedOpening),life,cards,strategy,0,OpeningDraw(deck,requestedOpening),ZeroCounts(|deck.counts|),lookahead,outcome))
+      OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome))
   {
     distribution := AnalyzeAllPossibleDealsWithProgress(deck, requestedOpening, life, cards, strategy, lookahead, null);
   }
 
-  // Analyze the same exact single-deck deals while reporting progress.
+  // Seed one turn-one layer and resolve it into exact win and exhaustion counts,
+  // reporting progress.
   method {:isolate_assertions} AnalyzeAllPossibleDealsWithProgress(
       deck: Deck, requestedOpening: nat, life: nat, cards: seq<EngineCard>, strategy: Strategy, lookahead: nat,
       progress: Progress.AnalysisProgress?) returns (distribution: OutcomeCounts)
@@ -248,44 +252,47 @@ module DealAnalysis {
     ensures IsNormalized(distribution)
     ensures |distribution.turnCounts| == DeckSize(deck) + 2
     ensures distribution.processed > 0
-    ensures distribution.processed ==
-      Binomial(DeckSize(deck), OpeningDraw(deck, requestedOpening)) *
-      Factorial(DeckSize(deck) - OpeningDraw(deck, requestedOpening))
+    ensures distribution.processed == DeckMass(deck, requestedOpening)
     ensures forall outcome: Outcome :: (OutcomeValue(distribution,outcome) ==
-      OpeningValue(deck,OpeningDraw(deck,requestedOpening),life,cards,strategy,0,OpeningDraw(deck,requestedOpening),ZeroCounts(|deck.counts|),lookahead,outcome))
+      OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome))
   {
-    var maximumTurn := DeckSize(deck) + 1;
-    var drawCount := OpeningDraw(deck, requestedOpening);
-    var remainingCount := DeckSize(deck) - drawCount;
-    var factorials := BuildFactorialTable(remainingCount);
-    var binomials := BuildBinomialTable(DeckSize(deck), drawCount);
+    var openers, mass := Openings.Enumerate(deck, requestedOpening);
+    var remaining := DeckSize(deck) - OpeningDraw(deck, requestedOpening);
+    var lastTurn := DeckSize(deck) + 1;
+    var r := Rules(cards, strategy, lookahead, lastTurn, Factorials(remaining));
     if progress != null {
-      BinomialTableAt(binomials, drawCount, DeckSize(deck), drawCount);
-      progress.Start(Progress.WeightedDeals(binomials[DeckSize(deck)][drawCount], factorials[remainingCount]));
+      progress.Start(mass * r.factorials[remaining]);
     }
-    var initialHand := Decks.ZeroCounts(|deck.counts|);
-    AllZeroSum(initialHand, 0);
-    var first := new Frontier(1, remainingCount, |cards|);
-    AnalyzeHandTypes(deck, drawCount, life, cards, strategy, binomials, 0, drawCount, initialHand, 1, first, lookahead);
-    forall outcome: Outcome
-      ensures WeightedMapProofs.Value(first.table.entries,OutcomeMeasure(cards,strategy,lookahead,outcome)) ==
-        OpeningValue(deck,drawCount,life,cards,strategy,0,drawCount,initialHand,lookahead,outcome)
+    var join := Join(r, life);
+    ValidOpenings(r, deck, requestedOpening, openers, life);
+    var table := new NativeMap.WeightMap<State>();
+    GoldfishSolver.Seed(r, table, 1, openers, join, remaining + 1);
+    forall m: State -> nat
+      ensures MapSum(table.entries, m) == Sum(openers, GoldfishSolver.Composed(join, m))
     {
-      WeightedMapProofs.Empty(OutcomeMeasure(cards,strategy,lookahead,outcome));
+      Empty(m);
     }
+    var tally := GoldfishSolver.Solve(r, table, remaining + 1, progress, Progress.SingleDeck);
+    distribution := OutcomeCounts(tally[..lastTurn + 1], tally[lastTurn + 1], Decks.SumCounts(tally, 0));
 
-    assert first.Total() == VectorWeight(deck.counts, 0, drawCount);
-    ghost var openingWeight := first.Total();
-    distribution := ResolveFrontiers(first, cards, strategy, factorials, maximumTurn, lookahead, progress);
-    calc {
-      distribution.processed;
-    == openingWeight * Factorial(remainingCount);
-    == { VectorWeightIsChoose(deck.counts, 0, drawCount); }
-      ChooseOrZero(DeckSize(deck), drawCount) * Factorial(remainingCount);
-    == Binomial(DeckSize(deck), drawCount) * Factorial(remainingCount);
+    var each := Factorial(remaining);
+    forall p <- openers
+      ensures GoldfishSolver.Composed(join, GoldfishSolver.Mass(r))(p.1) == each
+    {}
+    SumConstant(openers, GoldfishSolver.Composed(join, GoldfishSolver.Mass(r)), each);
+    assert distribution.processed == DeckMass(deck, requestedOpening);
+    BinomialPositive(DeckSize(deck), OpeningDraw(deck, requestedOpening));
+    Decks.SumCountsDecompose(tally, lastTurn + 1);
+    assert Decks.SumCounts(tally, lastTurn + 2) == 0;
+    Decks.EqualPrefixSum(tally, distribution.turnCounts, lastTurn + 1);
+
+    forall outcome: Outcome
+      ensures OutcomeValue(distribution,outcome) ==
+        OpeningValue(deck,requestedOpening,life,cards,strategy,lookahead,outcome)
+    {
+      var index := if outcome.Exhausted? then lastTurn + 1
+        else if outcome.turn <= lastTurn then outcome.turn else lastTurn + 2;
+      TallyOnly(tally, index, Only(outcome, lastTurn));
     }
-    BinomialPositive(DeckSize(deck), drawCount);
   }
-
-
 }

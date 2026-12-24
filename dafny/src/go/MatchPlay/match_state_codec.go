@@ -12,7 +12,15 @@ func (key MatchKey) Pack(encoding []byte) []byte {
 	encoding = NativeMap.AppendCounts(encoding, defender.Dtor_hand(), defender.Dtor_permanents(),
 		defender.Dtor_library(), defender.Dtor_tapped())
 	encoding = NativeMap.AppendNaturals(encoding, defender.Dtor_life(), defender.Dtor_turn())
-	return NativeMap.AppendSources(encoding, defender.Dtor_readySources())
+	encoding = NativeMap.AppendSources(encoding, defender.Dtor_readySources())
+	side, skip := byte(0), byte(0)
+	if key.Dtor_active().Is_B() {
+		side = 1
+	}
+	if key.Dtor_skipDraw() {
+		skip = 1
+	}
+	return append(encoding, side, skip)
 }
 
 // Unpack reads a key written by Pack. Go evaluates the calls in each argument
@@ -23,5 +31,9 @@ func (MatchKey) Unpack(decoder *NativeMap.Decoder) any {
 	hand, permanents, library, tapped := decoder.Counts(), decoder.Counts(), decoder.Counts(), decoder.Counts()
 	defender := Companion_Player_.Create_Player_(hand, permanents, library,
 		decoder.Natural(), decoder.Natural(), tapped, NativeMap.DecodeSources(decoder))
-	return Companion_MatchKey_.Create_MatchKey_(position, defender)
+	active := Companion_Side_.Create_A_()
+	if decoder.Byte() == 1 {
+		active = Companion_Side_.Create_B_()
+	}
+	return Companion_MatchKey_.Create_MatchKey_(position, defender, active, decoder.Byte() == 1)
 }

@@ -34,13 +34,13 @@ esac
 case "$target" in
   rust|rs)
     target=rust
-    native_sources=(src/native_map.rs src/parallel_turns.rs)
+    native_sources=(src/native_map.rs src/parallel_map.rs)
     translation_inputs=(rs --rust-sync dfyconfig.toml "${native_sources[@]}")
     translation_output="$BUILD_DIR/DealAnalysis.rs"
     generated_files=(
       "$BUILD_DIR/DealAnalysis-rust/src/DealAnalysis.rs"
       "$BUILD_DIR/DealAnalysis-rust/src/native_map.rs"
-      "$BUILD_DIR/DealAnalysis-rust/src/parallel_turns.rs"
+      "$BUILD_DIR/DealAnalysis-rust/src/parallel_map.rs"
       "$BUILD_DIR/DealAnalysis-rust/runtime/Cargo.toml"
       "$BUILD_DIR/DealAnalysis-rust/runtime/src/lib.rs"
       "$BUILD_DIR/DealAnalysis-rust/runtime/src/big_int.rs"
@@ -51,10 +51,10 @@ case "$target" in
     target=go
     native_sources=(
       src/go/NativeMap/native_map.go src/go/NativeMap/native_map_test.go
-      src/go/DrawFrontier/draw_state_codec.go src/go/DrawFrontier/draw_state_codec_test.go
+      src/go/GoldfishGame/state_codec.go src/go/GoldfishGame/state_codec_test.go
       src/go/MatchPlay/match_state_codec.go src/go/MatchPlay/match_state_codec_test.go
       src/go/NativeMap/source_codec.go
-      src/go/ParallelTurns/parallel_turns.go
+      src/go/ParallelMap/parallel_map.go
     )
     translation_inputs=(go dfyconfig.toml)
     translation_output="$BUILD_DIR/DealAnalysis.go"
@@ -207,7 +207,7 @@ verify_and_build() {
 test_target() {
   translate
   if [[ "$target" == go ]]; then
-    go_in_workspace test NativeMap DrawFrontier MatchPlay ./golang-cli
+    go_in_workspace test NativeMap GoldfishGame MatchPlay ./golang-cli
   else
     CARGO_TARGET_DIR="$BUILD_DIR/cli-target" \
       cargo test --locked --manifest-path rust-cli/Cargo.toml

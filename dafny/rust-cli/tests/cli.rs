@@ -4,12 +4,13 @@ use std::process::{Command, Output};
 mod card_catalog;
 
 #[test]
-fn parallel_draw_batch_preserves_exact_transitions() {
+fn parallel_map_preserves_exact_transitions() {
     use dafny_generated::{
-        CardCatalog, Lookahead, Mana, ParallelTurns,
+        CardCatalog, Combinatorics, GoldfishGame, Mana, ParallelMap,
         TurnEngine::{self, GameState, PlayPhase},
     };
-    use dafny_runtime::{DafnyInt, Rc, Sequence};
+    use dafny_runtime::{DafnyInt, Sequence};
+    use std::sync::Arc;
     let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions().unwrap());
     let counts = |values: [usize; 8]| {
         let mut values: Vec<_> = values.into_iter().map(DafnyInt::from).collect();
@@ -19,41 +20,38 @@ fn parallel_draw_batch_preserves_exact_transitions() {
     let remaining = counts([2, 1, 1, 0, 2, 1, 1, 1]);
     let hand = counts([1, 1, 0, 1, 2, 1, 1, 1]);
     let permanents = counts([2, 0, 0, 0, 1, 0, 0, 0]);
+    let rules = Arc::new(GoldfishGame::Rules::Rules {
+        cards,
+        strategy: TurnEngine::_default::DefaultStrategy(),
+        lookahead: DafnyInt::from(2_usize),
+        lastTurn: DafnyInt::from(20_usize),
+        factorials: Combinatorics::_default::Factorials(&DafnyInt::from(9_usize)),
+    });
     let inputs = Sequence::from_array_owned(
         [20_usize, 9, 0, 4]
             .into_iter()
             .map(|life| {
-                (
-                    Rc::new(GameState::GameState {
+                Arc::new(GoldfishGame::State::State {
+                    game: Arc::new(GameState::GameState {
                         hand: hand.clone(),
                         permanents: permanents.clone(),
                         mana: Mana::_default::EmptyMana(),
                         life: DafnyInt::from(life),
                         turn: DafnyInt::from(1_usize),
                         landPlaysThisTurn: DafnyInt::from(0_usize),
-                        phase: Rc::new(PlayPhase::SpellPhase {}),
+                        phase: Arc::new(PlayPhase::SpellPhase {}),
                         sources: Sequence::from_array_owned(Vec::new()),
                     }),
-                    remaining.clone(),
-                )
+                    remaining: remaining.clone(),
+                })
             })
             .collect(),
     );
-    let horizon = DafnyInt::from(2_usize);
-    let strategy = TurnEngine::_default::DefaultStrategy();
-    let expected = Sequence::from_array_owned(
-        inputs
-            .to_array()
-            .iter()
-            .map(|(state, remaining)| {
-                Lookahead::_default::RunDrawTurns(state, remaining, &cards, &strategy, &horizon)
-            })
-            .collect(),
-    );
-    assert_eq!(
-        ParallelTurns::_default::RunBatch(&inputs, &cards, &strategy, &horizon),
-        expected
-    );
+    let expand: Arc<dyn Fn(&Arc<GoldfishGame::State>) -> _ + Send + Sync> =
+        Arc::new(move |state| GoldfishGame::_default::Expand(&rules, state));
+    let expected =
+        Sequence::from_array_owned(inputs.to_array().iter().map(|s| expand(s)).collect());
+    assert_eq!(ParallelMap::_default::Map(&expand, &inputs), expected);
 }
 
 fn cli(arguments: &[&str]) -> Output {

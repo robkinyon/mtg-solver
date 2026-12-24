@@ -407,8 +407,8 @@ func TestMatchAlternatesTurnsAndChecksExhaustionAtDraw(t *testing.T) {
 	match := MatchPlay.Companion_Default___
 
 	for _, life := range []int{3, 20} {
-		a := match.OpenPlayer(mountainBolt, oneMountain, dafny.IntOfInt(20))
-		b := match.OpenPlayer(oneMountain, oneMountain, dafny.IntOfInt(life))
+		a := openPlayer(mountainBolt, oneMountain, dafny.IntOfInt(20))
+		b := openPlayer(oneMountain, oneMountain, dafny.IntOfInt(life))
 		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideB, true)
 
 		first := match.TakeMatchTurn(start, cards, defaultStrategy(), dafny.Zero, dafny.Zero)
@@ -440,8 +440,8 @@ func TestMatchCountsIndependentDrawOrders(t *testing.T) {
 	oneMountain := testCounts(t, cards, 1)
 	aDeck := testCounts(t, cards, 2, 2)
 	bDeck := testCounts(t, cards, 2, 1)
-	a := MatchPlay.Companion_Default___.OpenPlayer(aDeck, oneMountain, dafny.IntOfInt(3))
-	b := MatchPlay.Companion_Default___.OpenPlayer(bDeck, oneMountain, dafny.IntOfInt(3))
+	a := openPlayer(aDeck, oneMountain, dafny.IntOfInt(3))
+	b := openPlayer(bDeck, oneMountain, dafny.IntOfInt(3))
 
 	// Each first Bolt is lethal. A has two Bolts in three remaining cards and B has one in two.
 	for _, scenario := range []struct {

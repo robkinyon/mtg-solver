@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"CardCatalog"
+	"Combinatorics"
 	"DealAnalysis"
+	"GoldfishGame"
 	"Lookahead"
 	"Mana"
-	"ParallelTurns"
+	"ParallelMap"
 	"Progress"
 	"TurnEngine"
 	"dafny"
@@ -166,21 +168,27 @@ func testCatalog(t *testing.T) dafny.Sequence {
 	return CardCatalog.Companion_Default___.BuildCatalog(definitions)
 }
 
-func TestParallelDrawBatchPreservesExactTransitions(t *testing.T) {
+func TestParallelMapPreservesExactTransitions(t *testing.T) {
 	cards := testCatalog(t)
 	remaining := testCounts(t, cards, 2, 1, 1, 0, 2, 1, 1, 1)
 	hand := testCounts(t, cards, 1, 1, 0, 1, 2, 1, 1, 1)
 	permanents := testCounts(t, cards, 2, 0, 0, 0, 1)
+	rules := GoldfishGame.Companion_Rules_.Create_Rules_(cards, defaultStrategy(), dafny.Two, dafny.IntOfInt(20),
+		Combinatorics.Companion_Default___.Factorials(dafny.IntOfInt(9)))
+	expand := func(state any) any {
+		return GoldfishGame.Companion_Default___.Expand(rules, state.(GoldfishGame.State))
+	}
 	var inputs, expected []interface{}
 	for _, life := range []int{20, 9, 0, 4} {
-		state := TurnEngine.Companion_GameState_.Create_GameState_(hand, permanents, redMana(dafny.Zero),
+		game := TurnEngine.Companion_GameState_.Create_GameState_(hand, permanents, redMana(dafny.Zero),
 			dafny.IntOfInt(life), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
-		inputs = append(inputs, dafny.TupleOf(state, remaining))
-		expected = append(expected, Lookahead.Companion_Default___.RunDrawTurns(state, remaining, cards, defaultStrategy(), dafny.Two))
+		state := GoldfishGame.Companion_State_.Create_State_(game, remaining)
+		inputs = append(inputs, state)
+		expected = append(expected, expand(state))
 	}
-	got := ParallelTurns.RunBatch(dafny.SeqOf(inputs...), cards, defaultStrategy(), dafny.Two)
+	got := ParallelMap.Map(expand, dafny.SeqOf(inputs...))
 	if !dafny.AreEqual(got, dafny.SeqOf(expected...)) {
-		t.Errorf("parallel results differ from sequential draw simulation: %v", got)
+		t.Errorf("parallel results differ from sequential expansion: %v", got)
 	}
 }
 

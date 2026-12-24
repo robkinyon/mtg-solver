@@ -21,39 +21,28 @@ rules and strategies.
 
 ## Implemented equivalence contracts
 
-The optimized single-deck analyzer in [DealAnalysis.dfy](src/DealAnalysis.dfy)
-now proves equality of every outcome bucket to `OpeningValue`, the direct
-opening-composition and draw-order recurrence in
-[OpeningHandSeeding.dfy](src/OpeningHandSeeding.dfy) and
-[DrawFrontier.dfy](src/DrawFrontier.dfy). `AnalyzeAllPossibleDealsReference`
-computes the same recurrence independently of aggregation.
-
-The optimized match analyzer in [MatchAnalysis.dfy](src/MatchAnalysis.dfy)
-proves each winner's count for both seatings equals `ReferenceWin`. The
-reference opening list is specified in [MatchOpenings.dfy](src/MatchOpenings.dfy)
-and the winner-specific recurrence is in [MatchReference.dfy](src/MatchReference.dfy).
-The executable reference counts unmerged suffixes without a cache.
-The former normalized-only memo invariant has been removed with the reference
-memoization. Compact match keys are proved lossless for reachable states:
-opening players start with zero taps and sources, and every continuing turn
-establishes the same canonical condition for the newly active player.
+[WeightedGame.dfy](src/WeightedGame.dfy) proves once, for any game, that the
+layered solver's outcome tally equals the reference recurrence `Value` of its
+seeds, for every valuation of outcomes. The unmerged reference counts suffixes
+without a cache. The single-deck analyzer in
+[DealAnalysis.dfy](src/DealAnalysis.dfy) proves every outcome bucket equal to
+`OpeningValue`, and the match analyzer in
+[MatchAnalysis.dfy](src/MatchAnalysis.dfy) proves each winner's count for both
+seatings equal to `ReferenceWin`. Both sum `Value` over the openings listed by
+[Openings.dfy](src/Openings.dfy). Compact match keys are proved lossless for
+reachable states: opening players start with zero taps and sources, and every
+continuing turn establishes the same canonical condition for the newly active
+player.
 
 The deterministic `RunPlannedTurn` and `TakeMatchTurn` functions specify the
 semantic transitions as pure values of state, selected cards and strategy.
-The parallel draw contract in [ParallelTurns.dfy](src/ParallelTurns.dfy)
-requires every result coordinate to equal its sequential `RunDrawTurns`
-value, including unavailable draws and terminal states.
-[WeightedMapProofs.dfy](src/WeightedMapProofs.dfy) proves that insertion and
-removal preserve the weighted sum of any continuation measure. Both forward
-solvers instantiate this with the reference outcome count and preserve the
-resolved-plus-pending sum through every layer and opening seed. The
-match reference proves that its two winner counts partition all physical
-deals. Matchup normalization follows from that theorem and outcome
-equivalence, so production match layers need only the winner-specific
-invariants. The weighted map derives its ghost total from the stored
-entries using the same weighted-sum proof, with unit continuation weight.
+[Weighted.dfy](src/Weighted.dfy) proves that insertion and removal preserve
+the weighted sum of any measure. The solver applies this to the reference value
+and preserves the resolved-plus-pending sum through every layer. A game's
+`Conserves` lemma shows that its branches hold exactly its completions, so
+outcome counts partition all physical deals.
 
-The native map and batch interfaces remain trusted extern boundaries. The
+The native map and parallel map remain trusted extern boundaries. The
 proofs depend on those Go and Rust implementations satisfying their contracts.
 Native tests exercise those implementations independently. The proofs also
 specify the current modeled rules and strategies, rather than the complete
@@ -62,7 +51,7 @@ real-world Magic rules or correctness of imported Oracle card data.
 ## A semantic reference distribution
 
 Retain a deliberately straightforward reference recurrence for each
-supported rules and strategy version. It should be independent of frontier
+supported rules and strategy version. It should be independent of layer
 merging, native maps, parallel scheduling, compressed keys, and other
 performance techniques.
 
@@ -99,7 +88,7 @@ unique sequences and ordered physical-deal counts are different measures.
 The production contracts assert equality to the reference distribution for
 **every** result bucket.
 
-For the weighted forward frontier, maintain the following invariant for
+For the weighted forward layers, maintain the following invariant for
 each outcome b, in addition to termination and mass conservation:
 
 ```text
@@ -123,7 +112,7 @@ Specific optimization obligations include:
 | State canonicalization and compressed keys | States with the same key have identical remaining outcome distributions under the fixed semantics |
 | Forward dynamic programming | Every transition preserves each outcome-specific pending and resolved contribution |
 | Dense/native maps | Merging and removal implement the same finite-map operations over exact weights |
-| Parallel draw batches | Every returned coordinate equals the sequential transition for that input, independent of scheduling order |
+| Parallel expansion | Every returned coordinate equals the sequential expansion of that input, independent of scheduling order |
 | Native arithmetic and hashing | Exact numbers and structural key equality are preserved; hash collisions cannot merge distinct keys |
 
 The compact match-key proof establishes a stronger reachable-state property.

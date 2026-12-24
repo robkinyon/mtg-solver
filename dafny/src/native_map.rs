@@ -1,8 +1,8 @@
 pub mod NativeMap {
     use crate::Decks::Deck;
-    use crate::DrawFrontier::DrawState;
+    use crate::GoldfishGame::State;
     use crate::Mana::{Color, ManaPool, TapSource};
-    use crate::MatchPlay::{ActivePosition, MatchKey, Player};
+    use crate::MatchPlay::{ActivePosition, MatchKey, Player, Side};
     use crate::TurnEngine::{GameState, PlayPhase};
     use dafny_runtime::{DafnyInt, DafnyType, Object, Sequence};
     use std::collections::HashMap;
@@ -152,6 +152,37 @@ pub mod NativeMap {
         }
     }
 
+    impl PackedKey for Side {
+        fn pack(&self, out: &mut Vec<u8>) {
+            out.push(match self {
+                Side::A {} => 0,
+                Side::B {} => 1,
+            });
+        }
+
+        fn unpack(input: &mut &[u8]) -> Self {
+            match byte(input) {
+                0 => Side::A {},
+                1 => Side::B {},
+                other => panic!("unknown side {other} in a packed key"),
+            }
+        }
+    }
+
+    impl PackedKey for bool {
+        fn pack(&self, out: &mut Vec<u8>) {
+            out.push(u8::from(*self));
+        }
+
+        fn unpack(input: &mut &[u8]) -> Self {
+            match byte(input) {
+                0 => false,
+                1 => true,
+                other => panic!("unknown flag {other} in a packed key"),
+            }
+        }
+    }
+
     // Encode the fields in the order listed. The pattern names every field, so a
     // new field does not compile until it is encoded.
     macro_rules! packed_record {
@@ -194,7 +225,7 @@ pub mod NativeMap {
         phase,
         sources
     });
-    packed_record!(DrawState { state, remaining });
+    packed_record!(State { game, remaining });
     packed_record!(ActivePosition {
         hand,
         permanents,
@@ -211,7 +242,12 @@ pub mod NativeMap {
         tapped,
         readySources
     });
-    packed_record!(MatchKey { position, defender });
+    packed_record!(MatchKey {
+        position,
+        defender,
+        active,
+        skipDraw
+    });
 
     struct WeightStorage {
         positions: Option<HashMap<Arc<[u8]>, usize>>,
@@ -291,9 +327,9 @@ pub mod NativeMap {
     #[cfg(test)]
     mod tests {
         use super::{PackedKey, WeightMap};
-        use crate::DrawFrontier::DrawState;
+        use crate::GoldfishGame::State;
         use crate::Mana::{Color, ManaPool, TapSource};
-        use crate::MatchPlay::{ActivePosition, MatchKey, Player};
+        use crate::MatchPlay::{ActivePosition, MatchKey, Player, Side};
         use crate::TurnEngine::{GameState, PlayPhase};
         use dafny_runtime::{DafnyInt, DafnyType, Sequence};
         use std::sync::Arc;
@@ -365,8 +401,8 @@ pub mod NativeMap {
                         permanents: &Sequence<DafnyInt>,
                         life: &str,
                         phase: PlayPhase| {
-                Arc::new(DrawState::DrawState {
-                    state: Arc::new(GameState::GameState {
+                Arc::new(State::State {
+                    game: Arc::new(GameState::GameState {
                         hand: hand.clone(),
                         permanents: permanents.clone(),
                         mana: Arc::new(ManaPool::ManaPool {
@@ -404,7 +440,10 @@ pub mod NativeMap {
                 draw(&many, &large, "20", PlayPhase::SpellPhase {}),
             ]);
 
-            let key = |hand: &Sequence<DafnyInt>, tapped: &Sequence<DafnyInt>| {
+            let key = |hand: &Sequence<DafnyInt>,
+                       tapped: &Sequence<DafnyInt>,
+                       active: Side,
+                       skipDraw: bool| {
                 let library = Arc::new(crate::Decks::Deck::Deck {
                     counts: many.clone(),
                 });
@@ -425,12 +464,16 @@ pub mod NativeMap {
                         tapped: tapped.clone(),
                         readySources: sources.clone(),
                     }),
+                    active: Arc::new(active),
+                    skipDraw,
                 })
             };
             round_trips(&[
-                key(&empty, &empty),
-                key(&empty, &large),
-                key(&large, &empty),
+                key(&empty, &empty, Side::A {}, false),
+                key(&empty, &large, Side::A {}, false),
+                key(&large, &empty, Side::A {}, false),
+                key(&empty, &empty, Side::B {}, false),
+                key(&empty, &empty, Side::A {}, true),
             ]);
         }
 
