@@ -399,7 +399,9 @@ as the bucket index. The CLI prints only turn buckets through
 A frontier stores its layer metadata and a native weighted map of pending
 states. Each distinct key has a positive weight. The weighted map stores
 keys and values in a dense collection, with a hash index for accumulation.
-Adding a weight merges equal keys in one native operation. The index is
+Each key is stored once, packed into bytes by an injective, lossless codec, and
+decoded when it is taken. Adding a weight merges equal keys in one native
+operation. The index is
 released when draining starts, and taking a state pops its entry without a
 lookup. The index is rebuilt if insertion resumes into a partly consumed map.
 The traversal builds the next layer while the current one drains, leaving no
@@ -433,11 +435,12 @@ whole frontier model for every arithmetic obligation.
 
 The native maps are trusted boundaries. `NativeMap.dfy` declares ghost maps
 and specifies exact lookup and insertion and weight accumulation and
-consumption for the forward frontiers. Rust uses a native
-hash index and Go uses structural hashes with exact collision checks.
+consumption for the forward frontiers. Both targets compare the packed key
+bytes, so the codec is part of this boundary.
 Dafny owns the keys, computes the weights, selects branches, and proves mass
 conservation under those contracts. The native adapter tests cover exact
-equality, collisions, accumulation of large weights, and consumption.
+equality, collisions, codec round trips, accumulation of large weights, and
+consumption.
 The forward solvers also prove that every resolved outcome plus its pending
 reference continuation weight is conserved. The unmerged reference recurrence
 specifies exact turn buckets and winner counts. The parallel scheduler
