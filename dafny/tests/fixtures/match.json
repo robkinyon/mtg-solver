@@ -301,14 +301,14 @@
     ],
     "expected": [
       "Complete deal pairs per seating: 9032601600",
-      "A on the play: A 17.68%, B 82.32%",
+      "A on the play: A 21.73%, B 78.27%",
       "B on the play: A 67.45%, B 32.55%",
-      "Average: A 42.57%, B 57.43%"
+      "Average: A 44.59%, B 55.41%"
     ],
     "exact_counts": {
       "a_on_play": {
-        "a_wins": "1597128192",
-        "b_wins": "7435473408"
+        "a_wins": "1962911232",
+        "b_wins": "7069690368"
       },
       "b_on_play": {
         "a_wins": "6092900352",
@@ -355,18 +355,18 @@
     ],
     "expected": [
       "Complete deal pairs per seating: 9032601600",
-      "A on the play: A 90.71%, B 9.29%",
+      "A on the play: A 90.75%, B 9.25%",
       "B on the play: A 6.77%, B 93.23%",
-      "Average: A 48.74%, B 51.26%"
+      "Average: A 48.76%, B 51.24%"
     ],
     "exact_counts": {
       "a_on_play": {
-        "a_wins": "8193675648",
-        "b_wins": "838925952"
+        "a_wins": "8197125696",
+        "b_wins": "835475904"
       },
       "b_on_play": {
-        "a_wins": "611879136",
-        "b_wins": "8420722464"
+        "a_wins": "611443104",
+        "b_wins": "8421158496"
       },
       "deals_per_seating": "9032601600"
     }
@@ -409,14 +409,14 @@
     ],
     "expected": [
       "Complete deal pairs per seating: 9032601600",
-      "A on the play: A 17.48%, B 82.52%",
+      "A on the play: A 21.73%, B 78.27%",
       "B on the play: A 67.45%, B 32.55%",
-      "Average: A 42.47%, B 57.53%"
+      "Average: A 44.59%, B 55.41%"
     ],
     "exact_counts": {
       "a_on_play": {
-        "a_wins": "1578839040",
-        "b_wins": "7453762560"
+        "a_wins": "1962911232",
+        "b_wins": "7069690368"
       },
       "b_on_play": {
         "a_wins": "6092900352",
@@ -527,8 +527,8 @@
         "b_wins": "65158284902400"
       },
       "b_on_play": {
-        "a_wins": "88682829004800",
-        "b_wins": "210513066393600"
+        "a_wins": "88684023398400",
+        "b_wins": "210511872000000"
       },
       "deals_per_seating": "299195895398400"
     }
@@ -571,18 +571,18 @@
     ],
     "expected": [
       "Complete deal pairs per seating: 299195895398400",
-      "A on the play: A 95.92%, B 4.08%",
-      "B on the play: A 34.03%, B 65.97%",
-      "Average: A 64.98%, B 35.02%"
+      "A on the play: A 96.77%, B 3.23%",
+      "B on the play: A 93.49%, B 6.51%",
+      "Average: A 95.13%, B 4.87%"
     ],
     "exact_counts": {
       "a_on_play": {
-        "a_wins": "286997488865280",
-        "b_wins": "12198406533120"
+        "a_wins": "289538864824320",
+        "b_wins": "9657030574080"
       },
       "b_on_play": {
-        "a_wins": "101817097666560",
-        "b_wins": "197378797731840"
+        "a_wins": "279726981120000",
+        "b_wins": "19468914278400"
       },
       "deals_per_seating": "299195895398400"
     }

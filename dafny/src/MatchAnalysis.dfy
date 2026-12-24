@@ -109,6 +109,14 @@ module MatchAnalysis {
     next.bRemaining == (if current.active == B && !current.skipDraw && current.bRemaining > 0 then current.bRemaining - 1 else current.bRemaining)
   }
 
+  // One draw shrinks the active library, so the branch and next layer share a mass.
+  lemma DrawMass(activeIsA: bool, skip: bool, a: nat, b: nat, nextA: nat, nextB: nat)
+    requires nextA == (if activeIsA && !skip && a > 0 then a - 1 else a)
+    requires nextB == (if !activeIsA && !skip && b > 0 then b - 1 else b)
+    ensures var n := if activeIsA then a else b;
+      Factorial(if skip || n == 0 then n else n - 1) * Factorial(if activeIsA then b else a) == Factorial(nextA) * Factorial(nextB)
+  {}
+
   // Advance a single draw branch; terminal counts here are prefix weights.
   method {:isolate_assertions} ExpandBranch(key: MatchState, weight: nat, draw: nat,
       current: Layer, next: Layer, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
@@ -126,6 +134,7 @@ module MatchAnalysis {
   {
     var step := TakeMatchTurn(key, cards, draw, lookahead);
     reveal LayerMass();
+    DrawMass(key.active==A, key.skipDraw, current.aRemaining, current.bRemaining, next.aRemaining, next.bRemaining);
     assert BranchMass(key)==LayerMass(next);
     assert next.untapped==ZeroCounts(next.width) by { reveal next.Valid(); }
     if step.Won? {
@@ -238,14 +247,14 @@ module MatchAnalysis {
   }
 
   // Combine one finalized winner contribution with the remaining two layer potentials.
-  lemma PreserveOutcomeSum(rawBefore: nat,rawBranch: nat,rawAfter: nat,mass: nat,
-      beforeNext: nat,afterNext: nat,beforeCurrent: nat,afterCurrent: nat,consumed: nat,total: nat)
-    requires rawAfter==rawBefore+rawBranch
-    requires rawBranch*mass+afterNext==beforeNext+consumed
-    requires beforeCurrent==afterCurrent+consumed
-    requires rawBefore*mass+beforeNext+beforeCurrent==total
-    ensures rawAfter*mass+afterNext+afterCurrent==total
+  lemma ConsumeState(entries: map<MatchKey, nat>, key: MatchKey, measure: MatchKey -> nat, mass: nat,
+      rawBefore: nat, rawBranch: nat, beforeNext: nat, afterNext: nat, total: nat)
+    requires key in entries
+    requires rawBranch*mass+afterNext==beforeNext+entries[key]*measure(key)
+    requires rawBefore*mass+beforeNext+WeightedMapProofs.Value(entries,measure)==total
+    ensures (rawBefore+rawBranch)*mass+afterNext+WeightedMapProofs.Value(entries-{key},measure)==total
   {
+    WeightedMapProofs.Remove(entries,key,measure);
     WeightedSum(0,mass,rawBefore,rawBranch);
   }
 
@@ -271,38 +280,31 @@ module MatchAnalysis {
     if progress != null {
       progress.Report(if aStarts then AOnPlay else BOnPlay, turn, 0, total);
     }
+    // One plain equation per winner keeps quantifiers out of the loop.
+    ghost var mass := LayerMass(next);
+    ghost var measureA := MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,A);
+    ghost var measureB := MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,B);
+    ghost var totalA := next.OutcomeValue(cards,lookahead,A)+current.OutcomeValue(cards,lookahead,A);
+    ghost var totalB := next.OutcomeValue(cards,lookahead,B)+current.OutcomeValue(cards,lookahead,B);
     while !current.Empty()
       decreases |current.table.entries|
       invariant current.Valid() && next.Valid()
       invariant current.Count() <= total
       invariant !current.skipDraw && n == 0 ==> next.table.entries == initialKeys
-      invariant forall winner: Side :: (WinnerCount(raw,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)+current.OutcomeValue(cards,lookahead,winner)==
-        old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner)))
+      invariant raw.a*mass+next.OutcomeValue(cards,lookahead,A)+WeightedMapProofs.Value(current.table.entries,measureA)==totalA
+      invariant raw.b*mass+next.OutcomeValue(cards,lookahead,B)+WeightedMapProofs.Value(current.table.entries,measureB)==totalB
     {
       ghost var priorEntries,priorRaw := current.table.entries,raw;
+      ghost var beforeA,beforeB := next.OutcomeValue(cards,lookahead,A),next.OutcomeValue(cards,lookahead,B);
       var key, weight := current.Take();
       ghost var previousKeys := next.table.entries;
       var branch := ExpandState(key, weight, current, next, cards, lookahead);
       assert !current.skipDraw && n == 0 ==> next.table.entries == previousKeys;
       raw := AddWins(raw, branch, 1);
-      forall winner: Side
-        ensures WinnerCount(raw,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)+current.OutcomeValue(cards,lookahead,winner)==
-          old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner))
-      {
-        var measure := MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner);
-        var nextMeasure := MatchMeasure(next.active,next.skipDraw,next.width,cards,lookahead,winner);
-        var beforeCurrent := WeightedMapProofs.Value(priorEntries,measure);
-        var beforeNext := WeightedMapProofs.Value(previousKeys,nextMeasure);
-        var consumed := weight*measure(key);
-        var mass := LayerMass(next);
-        WeightedMapProofs.Remove(priorEntries,key,measure);
-        assert beforeCurrent == current.OutcomeValue(cards,lookahead,winner)+consumed;
-        assert WinnerCount(branch,winner)*mass+next.OutcomeValue(cards,lookahead,winner)==beforeNext+consumed;
-        assert WinnerCount(priorRaw,winner)*mass+beforeNext+beforeCurrent==old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner));
-        PreserveOutcomeSum(WinnerCount(priorRaw,winner),WinnerCount(branch,winner),WinnerCount(raw,winner),mass,
-          beforeNext,next.OutcomeValue(cards,lookahead,winner),beforeCurrent,current.OutcomeValue(cards,lookahead,winner),consumed,
-          old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner)));
-      }
+      ConsumeState(priorEntries,key,measureA,mass,priorRaw.a,branch.a,beforeA,next.OutcomeValue(cards,lookahead,A),totalA);
+      ConsumeState(priorEntries,key,measureB,mass,priorRaw.b,branch.b,beforeB,next.OutcomeValue(cards,lookahead,B),totalB);
+      assert raw.a == priorRaw.a+branch.a && raw.b == priorRaw.b+branch.b;
+      assert current.table.entries == priorEntries-{key} && mass == LayerMass(next);
       if progress != null {
         // Batch terminal prefix credits and flush at the end of every layer.
         if branch.a > 0 || branch.b > 0 {
@@ -319,9 +321,14 @@ module MatchAnalysis {
       }
     }
     assert current.table.entries==map[];
-    forall winner: Side ensures current.OutcomeValue(cards,lookahead,winner)==0
-    { WeightedMapProofs.Empty(MatchMeasure(current.active,current.skipDraw,current.width,cards,lookahead,winner)); }
-
+    WeightedMapProofs.Empty(measureA);
+    WeightedMapProofs.Empty(measureB);
+    forall winner: Side ensures WinnerCount(raw,winner)*LayerMass(next)+next.OutcomeValue(cards,lookahead,winner)==
+      old(next.OutcomeValue(cards,lookahead,winner))+old(current.OutcomeValue(cards,lookahead,winner))
+    {
+      if winner == A { assert totalA == old(next.OutcomeValue(cards,lookahead,A))+old(current.OutcomeValue(cards,lookahead,A)); }
+      else { assert totalB == old(next.OutcomeValue(cards,lookahead,B))+old(current.OutcomeValue(cards,lookahead,B)); }
+    }
   }
 
   // Iterate turn layers until all deals have reached a winner.

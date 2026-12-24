@@ -29,14 +29,14 @@ search snapshots the strategy and records its hash with the saved search.
 | Key | Default | Alternative behavior |
 | --- | --- | --- |
 | `lookahead` | 2 | Forecast the configured number of future turns. Zero disables forecasts. |
-| `prefer_creatures` | true | False keeps catalog ordering for casts, including instants. |
-| `prefer_affordable_lands` | true | False plays the first legal land in catalog order. |
+| `prefer_creatures` | true | False ranks creatures and instants together by projected result. |
+| `prefer_affordable_lands` | true | False plays the first legal land in card order. |
 | `reserve_mana_creatures` | true | False lets available mana creatures attack even when colored spells remain in hand. |
 | `conserve_sacrifice_mana` | true | False recommends available sacrifice-for-mana abilities without waiting for useful mana. |
 | `attack` | true | False declares no attackers. |
 | `block` | true | False declares no blockers. |
 | `pump_combat` | true | False declines pump spells during combat. |
-| `prefer_strongest_target` | true | False uses the first legal kill target in catalog order. |
+| `prefer_strongest_target` | true | False uses the first legal kill target in card order. |
 | `redirect_damage` | true | False favors player damage for active damage spells; removal effects still require creature targets. |
 | `defensive_replies` | true | False declines the implemented pre-combat and spell-response decisions. |
 

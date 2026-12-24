@@ -283,6 +283,8 @@ module DrawFrontier {
     { reveal SuffixBranches(); }
     Decks.SumCountsDecompose(key.remaining, |key.remaining|);
     assert Decks.SumCounts(key.remaining, |key.remaining|) == 0;
+    assert Decks.SumCounts(key.remaining, 0) == Decks.SumPrefix(key.remaining, |key.remaining|);
+    assert next.Total() == initial + weight * Decks.SumCounts(key.remaining, 0);
   }
 
   // Advancing one draw preserves the complete-deal mass of its parent.

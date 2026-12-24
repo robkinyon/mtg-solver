@@ -22,22 +22,21 @@ module Lookahead {
       else move.action.index < width && ActionCount(move.next) < ActionCount(start))
   }
 
-  // A forecast rolls the selected policy forward without future draws.
-  function ForecastRank(state: GameState, cards: seq<CardBehavior>, horizon: nat): (rank: nat)
+  // Turns until the selected policy wins without further draws. Past the horizon,
+  // estimate from the final board's attack power.
+  function ForecastRank(state: GameState, cards: seq<CardBehavior>, horizon: nat): nat
     requires |state.hand| == |state.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |state.hand|
-    ensures rank <= horizon + 1
     decreases horizon
   {
     if state.life == 0 then 0 else
-    if horizon == 0 then 1 else 1 + ForecastRank(RunTurn(state,cards),cards,horizon-1)
+    if horizon == 0 then 1 + TurnsToKill(state.life,CombatDamage(state,cards)) else 1 + ForecastRank(RunTurn(state,cards),cards,horizon-1)
   }
 
   function LethalRank(beforeTurn: GameState, phaseEnd: GameState,
-      cards: seq<CardBehavior>, horizon: nat): (rank: nat)
+      cards: seq<CardBehavior>, horizon: nat): nat
     requires |phaseEnd.hand| == |phaseEnd.permanents|
     requires forall i | 0 <= i < |cards| :: cards[i].cardIndex() < |phaseEnd.hand|
-    ensures rank <= horizon + 1
   {
     var begun := if phaseEnd.phase == LandPhase then FinishLandPhase(beforeTurn,phaseEnd,cards) else phaseEnd;
     var forecast := if phaseEnd.phase == LandPhase && begun.life > 0 then ResolveCurrentPhase(begun,cards) else begun;
@@ -49,7 +48,7 @@ module Lookahead {
   ghost predicate ValidForecast(start: GameState, candidate: Forecast, width: nat)
   { PhaseResult(start,candidate.end) && IsPhaseMove(start,candidate.first,width) }
 
-  // Strictly faster lethal replaces an earlier candidate; ties preserve catalog order.
+  // A strictly earlier expected win replaces an earlier candidate; ties keep it.
   function CompareForecast(before: GameState, start: GameState, candidate: GameState,
       first: PhaseMove, best: Forecast, cards: seq<CardBehavior>, horizon: nat): (selected: Forecast)
     requires PhaseResult(start,candidate) && IsPhaseMove(start,first,|cards|)
@@ -123,8 +122,10 @@ module Lookahead {
         else best;
       ScanAlternatives(before,start,current,normal,firstNormal,passed,cards,0,horizon);
     if normal.next == current then
-      if selected.rank <= horizon && selected.rank < LethalRank(before,current,cards,horizon) then selected
-      else Forecast(current,horizon+1,firstNormal)
+      // The search ends here and callers read no rank, so the default sequence is
+      // forecast only when there is a rival to beat.
+      if selected.rank < horizon+Unreachable+2 && selected.rank < LethalRank(before,current,cards,horizon) then selected
+      else Forecast(current,selected.rank,firstNormal)
     else SearchPhase(before,start,normal.next,firstNormal,selected,cards,horizon)
   }
 
@@ -134,7 +135,8 @@ module Lookahead {
     ensures ValidForecast(state,result,|cards|)
   {
     var first := PhaseMove(state,Pass);
-    SearchPhase(beforeTurn,state,state,first,Forecast(state,horizon+1,first),cards,horizon)
+    // Above every rank that a forecast can return.
+    SearchPhase(beforeTurn,state,state,first,Forecast(state,horizon+Unreachable+2,first),cards,horizon)
   }
 
   // The semantic turn transition is a pure function of the exact input.

@@ -22,9 +22,24 @@ func testPlayer(hand, permanents, library dafny.Sequence, life, turn dafny.Int, 
 	return MatchPlay.Companion_Player_.Create_Player_(hand, permanents, library, life, turn, tapped, sources)
 }
 
+// Positional counts in the tests name these cards, wherever the catalog puts them.
+var testCardNames = []string{"Mountain", "Lightning Bolt", "Mox Ruby", "Black Lotus", "Jackal Pup",
+	"Mogg Fanatic", "Goblin Wardriver", "Mogg Flunkies"}
+
+func testPosition(cards dafny.Sequence, name string) int {
+	for i := uint32(0); i < cards.Cardinality(); i++ {
+		if cards.Select(i).(TurnEngine.CardBehavior).CardName().VerbatimString(false) == name {
+			return int(i)
+		}
+	}
+	panic("missing card " + name)
+}
+
 func testCounts(cards dafny.Sequence, counts ...uint) dafny.Sequence {
 	values := make([]uint, cards.Cardinality())
-	copy(values, counts)
+	for i, count := range counts {
+		values[testPosition(cards, testCardNames[i])] = count
+	}
 	return deckCounts(values)
 }
 
@@ -34,7 +49,7 @@ func TestCombatUsesOnlyUntappedBlockers(t *testing.T) {
 		return testCounts(cards, 0, 0, 0, 0, uint(n))
 	}
 	count := func(permanents dafny.Sequence) int {
-		return permanents.Select(4).(dafny.Int).Int()
+		return permanents.Select(uint32(testPosition(cards, "Jackal Pup"))).(dafny.Int).Int()
 	}
 	for _, tc := range []struct{ tapped, attackers, defenders, damage, reflected int }{
 		{0, 1, 0, 2, 2},
@@ -74,7 +89,7 @@ func TestBattleCryBoostsEachOtherAttacker(t *testing.T) {
 		t.Fatalf("the Pup should have a temporary +1/+0 modifier: %v", modified)
 	}
 	modifier := modified.Select(0).(TurnEngine.CreatureModifier)
-	if modifier.Dtor_index().Int() != 4 || modifier.Dtor_powerBonus().Int() != 1 || modifier.Dtor_toughnessBonus().Sign() != 0 {
+	if modifier.Dtor_index().Int() != testPosition(cards, "Jackal Pup") || modifier.Dtor_powerBonus().Int() != 1 || modifier.Dtor_toughnessBonus().Sign() != 0 {
 		t.Fatalf("battle cry must preserve the power bonus without changing toughness: %v", modifier)
 	}
 	ready := testCounts(cards, 0, 0, 0, 0, 1, 0, 1)
@@ -89,10 +104,11 @@ func TestBattleCryIncreasesBlockedDamage(t *testing.T) {
 	cards := testCatalog(t)
 	empty := testCounts(cards)
 	attackers := testCounts(cards, 0, 0, 0, 0, 1, 0, 1)
-	blocker := testCounts(cards, 0, 0, 0, 0, 1)
-	result := MatchCombat.Companion_Default___.Fight(attackers, attackers, blocker, empty, cards)
-	if result.Dtor_defendingControllerDamage().Int() != 3 || result.Dtor_attackingControllerDamage().Int() != 2 ||
-		result.Dtor_damage().Int() != 2 || !dafny.AreEqual(result.Dtor_defending(), empty) {
+	// The Wardriver is blocked first, so a second blocker is needed to reach the boosted Pup.
+	blockers := testCounts(cards, 0, 0, 0, 0, 2)
+	result := MatchCombat.Companion_Default___.Fight(attackers, attackers, blockers, empty, cards)
+	if result.Dtor_defendingControllerDamage().Int() != 5 || result.Dtor_attackingControllerDamage().Int() != 2 ||
+		result.Dtor_damage().Int() != 0 || !dafny.AreEqual(result.Dtor_defending(), empty) {
 		t.Errorf("boosted Pup should deal three damage to the blocking Pup: %v", result)
 	}
 	wardrivers := testCounts(cards, 0, 0, 0, 0, 0, 0, 2)
@@ -199,8 +215,8 @@ func TestMatchPrefersCreatureWhenManaIsLimited(t *testing.T) {
 		t.Fatalf("expected a continuing match: %v", step)
 	}
 	result := step.Dtor_state()
-	if result.Dtor_a().Dtor_permanents().Select(4).(dafny.Int).Int() != 1 ||
-		result.Dtor_a().Dtor_hand().Select(1).(dafny.Int).Int() != 1 ||
+	if result.Dtor_a().Dtor_permanents().Select(uint32(testPosition(cards, "Jackal Pup"))).(dafny.Int).Int() != 1 ||
+		result.Dtor_a().Dtor_hand().Select(uint32(testPosition(cards, "Lightning Bolt"))).(dafny.Int).Int() != 1 ||
 		result.Dtor_b().Dtor_life().Int() != 20 {
 		t.Errorf("expected to cast Pup and retain Bolt: %v", result)
 	}
@@ -303,7 +319,7 @@ func TestFanaticSacrificesForDamage(t *testing.T) {
 			t.Fatalf("expect match to continue: %v", step)
 		}
 		next := step.Dtor_state()
-		if next.Dtor_a().Dtor_permanents().Select(5).(dafny.Int).Int() != 0 ||
+		if next.Dtor_a().Dtor_permanents().Select(uint32(testPosition(cards, "Mogg Fanatic"))).(dafny.Int).Int() != 0 ||
 			next.Dtor_a().Dtor_life().Int() != 20 ||
 			!dafny.AreEqual(next.Dtor_b().Dtor_permanents(), empty) || next.Dtor_b().Dtor_life().Int() != 19 {
 			t.Errorf("Fanatic should sacrifice to kill Pup and deal one to its controller: %v", next)
@@ -372,7 +388,7 @@ func TestDefensiveLotusManaExpiresAfterCombat(t *testing.T) {
 		t.Fatalf("both players should survive the turn: %v", step)
 	}
 	next := step.Dtor_state()
-	if next.Dtor_a().Dtor_permanents().Select(4).(dafny.Int).Int() != 1 ||
+	if next.Dtor_a().Dtor_permanents().Select(uint32(testPosition(cards, "Jackal Pup"))).(dafny.Int).Int() != 1 ||
 		!dafny.AreEqual(next.Dtor_b().Dtor_hand(), bolts(1)) {
 		t.Errorf("unused Lotus mana should not fund a reply after combat: %v", next)
 	}
@@ -398,7 +414,7 @@ func TestMatchAlternatesTurnsAndChecksExhaustionAtDraw(t *testing.T) {
 		if Mana.Companion_Default___.SourceCount(first.Dtor_state().Dtor_b().Dtor_readySources()).Int() != 1 {
 			t.Fatalf("B should keep access to its unused Mountain: %v", first)
 		}
-		second := match.TakeMatchTurn(first.Dtor_state(), cards, dafny.One, dafny.Zero)
+		second := match.TakeMatchTurn(first.Dtor_state(), cards, dafny.IntOfInt(testPosition(cards, "Lightning Bolt")), dafny.Zero)
 		if life == 3 {
 			if !second.Is_Won() || !second.Dtor_winner().Equals(sideA) {
 				t.Errorf("A should win using the last card drawn: %v", second)
@@ -531,12 +547,12 @@ func TestLotusManaPersistsAcrossRepliesInPhase(t *testing.T) {
 	threat := MatchSpells.Companion_Defense_.Create_Defense_(testCounts(cards, 0, 0, 0, 0, 2), empty, dafny.SeqOf())
 	spells := MatchSpells.Companion_Default___
 	first, target := spells.Reply(defender, threat, cards)
-	if target.Dtor_index().Int() != 4 || first.Dtor_game().Dtor_mana().Dtor_red().Int() != 2 {
+	if target.Dtor_index().Int() != testPosition(cards, "Jackal Pup") || first.Dtor_game().Dtor_mana().Dtor_red().Int() != 2 {
 		t.Fatalf("first Bolt should leave two red mana from Lotus: %v", first)
 	}
 	rest := spells.RemoveTarget(threat, target)
 	second, target := spells.Reply(first, rest, cards)
-	if target.Dtor_index().Int() != 4 || second.Dtor_game().Dtor_mana().Dtor_red().Int() != 1 {
+	if target.Dtor_index().Int() != testPosition(cards, "Jackal Pup") || second.Dtor_game().Dtor_mana().Dtor_red().Int() != 1 {
 		t.Fatalf("second Bolt should consume the same Lotus's remaining mana: %v", second)
 	}
 }

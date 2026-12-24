@@ -53,21 +53,35 @@ module MatchReference {
     else MatchSuffixCount(step.state,cards,lookahead,winner)
   }
 
+  // The active player's factor may come second; the product is unchanged.
+  lemma OrderProduct(inOrder: bool, first: nat, second: nat, active: nat, other: nat)
+    requires active == (if inOrder then first else second) && other == (if inOrder then second else first)
+    ensures active * other == first * second
+  {}
+
   // The winner-specific recurrence partitions all physical library orders.
-  lemma SuffixNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
+  lemma {:isolate_assertions} SuffixNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat)
     requires MatchWidth(state, cards) && TurnEngine.IndexedCatalog(cards)
     ensures MatchSuffixCount(state, cards, lookahead, A) + MatchSuffixCount(state, cards, lookahead, B) ==
       Factorial(DeckSize(state.a.library)) * Factorial(DeckSize(state.b.library))
     decreases LibrarySize(state), state.skipDraw, 2, 0
   {
-    reveal MatchSuffixCount();
     var n := DeckSize(Seat(state, state.active).library);
+    var other := Factorial(DeckSize(Seat(state, Opponent(state.active)).library));
+    // Name both products once; the solver otherwise searches for them in every branch.
+    OrderProduct(state.active == A, Factorial(DeckSize(state.a.library)), Factorial(DeckSize(state.b.library)), Factorial(n), other);
     if state.skipDraw || n == 0 {
       BranchNormalized(state, cards, lookahead, 0);
+      assert MatchSuffixCount(state, cards, lookahead, A) + MatchSuffixCount(state, cards, lookahead, B) == BranchMass(state)
+        by { reveal MatchSuffixCount(); }
+      assert BranchMass(state) == Factorial(n) * other;
     } else {
       BranchesNormalized(state, cards, lookahead, 0);
+      assert MatchSuffixCount(state, cards, lookahead, A) + MatchSuffixCount(state, cards, lookahead, B) == n * BranchMass(state)
+        by { reveal MatchSuffixCount(); }
+      assert BranchMass(state) == Factorial(n - 1) * other;
       assert Factorial(n) == n * Factorial(n - 1);
-      AssociateWeights(n, Factorial(n - 1), Factorial(DeckSize(Seat(state, Opponent(state.active)).library)));
+      AssociateWeights(n, Factorial(n - 1), other);
     }
   }
 
@@ -105,7 +119,7 @@ module MatchReference {
     }
   }
 
-  lemma BranchNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat, draw: nat)
+  lemma {:isolate_assertions} BranchNormalized(state: MatchState, cards: seq<TurnEngine.CardBehavior>, lookahead: nat, draw: nat)
     requires MatchWidth(state, cards) && TurnEngine.IndexedCatalog(cards)
     requires state.skipDraw || DeckSize(Seat(state, state.active).library) == 0 ||
       (draw < |cards| && Seat(state, state.active).library.counts[draw] > 0)
@@ -115,7 +129,15 @@ module MatchReference {
     reveal MatchBranchCount();
     var step := TakeMatchTurn(state, cards, draw, lookahead);
     if step.Continues? {
-      SuffixNormalized(step.state, cards, lookahead);
+      var next := step.state;
+      SuffixNormalized(next, cards, lookahead);
+      var active := DeckSize(Seat(next, state.active).library);
+      var other := DeckSize(Seat(state, Opponent(state.active)).library);
+      var n := DeckSize(Seat(state, state.active).library);
+      assert active == (if state.skipDraw || n == 0 then n else n - 1);
+      assert DeckSize(Seat(next, Opponent(state.active)).library) == other;
+      OrderProduct(state.active == A, Factorial(DeckSize(next.a.library)), Factorial(DeckSize(next.b.library)),
+        Factorial(active), Factorial(other));
     }
   }
 

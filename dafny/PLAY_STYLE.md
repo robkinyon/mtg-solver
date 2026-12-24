@@ -26,12 +26,33 @@ each player, and evaluates each deck both on the play and on the draw.
 
 ## Choosing cards to play
 
-With `--lookahead 0`, the active player repeatedly scans the catalog in order
-and plays the first card that is legal and recommended by its card policy, subject to the land and creature priorities below.
-When the first eligible card is an instant, the player checks for an eligible
-creature and casts it first. Creatures provide repeated damage over multiple
-turns. The catalog order breaks ties within each type. Lands can only be played in the land phase. Ordinary spells are played after combat, while creature removal and pump spells may be played before combat damage. When no spell is selected, the player scans
-for a recommended activation. Each action restarts the scan.
+The solver ranks cards itself, so the row order of the catalog has no effect.
+Where two plays are otherwise equal, the card with the higher mana cost comes
+first, then higher power, then higher toughness, with fixed rules for the
+remaining properties; lands with fewer colors come first. This order also
+breaks ties in targeting, mana tapping and combat pairing.
+
+With `--lookahead 0`, the active player repeatedly compares every legal,
+recommended card and plays the best one:
+
+1. A play that wins at once.
+2. A creature before a direct-damage instant.
+3. The earliest projected win: the opponent's life divided by the damage the
+   resulting board can deal in one attack. Battle cry counts, and a creature
+   that cannot attack alone contributes nothing without a companion.
+4. The most total damage from the play and the next attack.
+5. The most mana left over.
+6. A creature that can attack alone.
+7. The larger battle cry, which is worth more beside later creatures.
+
+Mana sources are played only when needed. A Mox or Lotus is played when the
+spells in hand cost more than the available mana. A land is also played while
+any spell in either deck is still unaffordable; after that it stays in hand.
+
+Lands can only be played in the land phase. Ordinary spells are played after
+combat, while creature removal and pump spells may be played before combat
+damage. When no spell is selected, the player scans for a recommended
+activation. Each action restarts the comparison.
 
 ### Colored mana and land selection
 
@@ -42,17 +63,17 @@ require colorless mana. Mana sources remain untapped until needed. Payment uses 
 When several lands are available, the default policy chooses the land that
 makes the most copies of spells in hand individually affordable. For ties,
 it chooses the land that covers more of the hand's colored mana requirements.
-Remaining ties follow catalog order. Lookahead can select a different legal
-land if the resulting forecast deals lethal damage earlier.
+Remaining ties follow the card order above. Lookahead can select a different
+legal land if the resulting forecast wins earlier.
 
 | Card | Default behavior |
 | --- | --- |
-| Basic lands | Play one land per turn using the land-selection policy. Each taps for one mana of its own color. |
-| Lightning Bolt | Cast whenever affordable. Deal three damage, using the targeting rules below. |
-| Mox Ruby | Cast for zero mana. Taps for one red mana immediately or on later turns. |
-| Black Lotus | Cast for zero mana. Sacrifice for three mana of one selected color when the mana-activation policy recommends it. Choose the color using the same affordability and colored-demand ranking as land selection. |
+| Basic lands | Play at most one per turn, when needed, using the land-selection policy. Each taps for one mana of its own color. |
+| Lightning Bolt | Cast when affordable, after any creature. Deal three damage, using the targeting rules below. |
+| Mox Ruby | Cast for zero mana when the hand needs the mana. Taps for one red mana immediately or on later turns. |
+| Black Lotus | Cast for zero mana when the hand needs the mana. Sacrifice for three mana of one selected color when the mana-activation policy recommends it. Choose the color using the same affordability and colored-demand ranking as land selection. |
 | Blood Pet | Cast for one black mana as a 1/1. Sacrifice for one black mana when the additional mana is useful under the default mana-activation policy. |
-| Jackal Pup | Cast whenever affordable. Attacks for two damage from the following turn onward. Has one toughness. Whenever it receives damage, it deals the full amount to its controller, even if the creature dies. |
+| Jackal Pup | Cast when affordable. Attacks for two damage from the following turn onward. Has one toughness. Whenever it receives damage, it deals the full amount to its controller, even if the creature dies. |
 | Mogg Fanatic | Cast for one mana as a 1/1 creature. Retain it for repeated attacks unless sacrificing it can deal lethal damage or remove an opposing creature. Sacrificing it deals one damage and requires no mana. |
 | Goblin Wardriver | Cast for two red mana as a 2/2 creature. When it attacks, battle cry increases each other attacking creature's power by one until the turn changes. |
 | Mogg Flunkies | Cast for one generic and one red mana as a 3/3 creature. It can attack or block only if another creature also attacks or blocks. |
@@ -70,7 +91,7 @@ deliberately reserve mana for that purpose.
 ## Combat and spell interaction
 
 The defender blocks as many attacking creatures as possible with eligible
-untapped creatures. Attackers and blockers are paired in catalog order, one
+untapped creatures. Attackers and blockers are paired in card order, one
 blocker per attacker. Under this pairing policy, Mogg Flunkies can block only
 when at least two attacking creatures and two eligible blockers are present.
 Two Flunkies can accompany each other. Each attacking Wardriver contributes
@@ -87,7 +108,7 @@ match ends before the remaining triggers resolve.
 
 An active Lightning Bolt targets the opponent if it can kill them immediately.
 Otherwise it kills the opposing creature with the highest power that it can
-kill, breaking ties in catalog order. If no creature is a valid kill target,
+kill, breaking ties in card order. If no creature is a valid kill target,
 it damages the opponent. A Bolt that kills Jackal Pup also deals three
 damage to its controller. For copies with identical power and toughness, creature removal prefers an untapped copy.
 
@@ -96,7 +117,7 @@ nonlethal damage from multiple sources within the turn.
 
 The defender can use one removal or damaging instant or damaging activated ability before
 combat when there is an eligible attacker, and one before each opposing spell
-resolves. The defender scans damaging instants in catalog order and casts the first affordable one
+resolves. The defender scans damaging instants in card order and casts the first affordable one
 that can kill the active player or remove an opposing creature. It may use
 available untapped mana sources or activate one permanent mana ability to fund the
 reply, including sacrificing a Black Lotus. If no instant is selected, it
@@ -113,12 +134,15 @@ two. Each forecast also considers lethal damage on the current turn. The
 remaining library size caps the number of future turns considered.
 
 The planner follows the default sequence of actions in a phase. At each
-decision it considers passing, playing another legal card, or using another
-available mana ability, including alternative Lotus colors when the hand requires non-red mana. It forecasts the effects of that one deviation,
-then continues with the default policy. The candidate must forecast a kill
-strictly earlier than the default sequence to change a decision. Ties keep
-the default or the first equally good alternative. The match spell phase
-replans after each executed action, including any resulting interaction.
+decision it considers passing, playing another legal card (including a mana
+source the default would hold), or using another available mana ability,
+including alternative Lotus colors when the hand requires non-red mana. It
+forecasts the effects of that one deviation, then continues with the default
+policy. Each forecast is scored by its expected win turn: the turn of the kill
+if one occurs within the horizon, otherwise the horizon plus the turns the
+final board needs at its current attack power. A deviation must score strictly
+earlier than the default sequence. The match spell phase replans after each
+executed action, including any resulting interaction.
 
 A forecast assumes no future draws and treats the opponent as passive. It
 uses the active player's current hand and battlefield and the opponent's
@@ -130,12 +154,12 @@ predict whether an opponent will block, remove a creature, cast lethal
 damage or run out of cards.
 
 For example, with one mana, a Jackal Pup and a Lightning Bolt in hand, the
-default policy casts the Pup. If the opponent has three life, a positive
-horizon can choose the Bolt for immediate lethal damage instead.
+default policy casts the Pup. If the opponent has three life, it casts the
+Bolt instead and wins at once.
 
 With two Black Lotuses and five Jackal Pups, a player can spend
 six mana to cast all five creatures, wasting one mana. The default policy
-preserves the second Lotus once only two Pups remain in hand. A two-turn
+preserves the second Lotus once it has no other use. A two-turn
 forecast can choose to sacrifice it anyway if casting the extra creatures
 provides lethal damage sooner.
 
@@ -148,7 +172,7 @@ describes the matchup under the new shared policy.
 Increasing the horizon can improve decisions when the passive-opponent
 forecast is relevant, but can also change a matchup outcome adversely. The
 solver uses simplified timing, priority, targeting and combat rules and
-optimizes forecast lethal timing. Its forecasts omit opponent replies and
+optimizes the expected win turn. Its forecasts omit opponent replies and
 unknown future draws, so optimal matchup play remains an open question.
 
 In a matchup containing only Mountains and Jackal Pups, every available land

@@ -1,9 +1,11 @@
 include "Decks.dfy"
 include "Mana.dfy"
+include "CatalogOrder.dfy"
 
 module TurnEngine {
   import Decks
   import opened Mana
+  import CatalogOrder
   import Utilities = TargetUtilities
 
   datatype PlayPhase = LandPhase | SpellPhase
@@ -177,6 +179,56 @@ module TurnEngine {
     (card.cardType() != Land && state.phase == SpellPhase)
   }
 
+  predicate IsManaSource(card: CardBehavior)
+  { card.cardType() == Land || (card.cardType() == Artifact && (|card.tapColors()| > 0 || card.activationMana() > 0)) }
+
+  // The combined cost of every spell in hand.
+  function HandCost(state: GameState, cards: seq<CardBehavior>, i: nat): ManaCost
+    requires i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then EmptyCost else
+      var rest := HandCost(state, cards, i+1);
+      var count := CountAt(state.hand, cards[i].cardIndex());
+      if count == 0 || IsManaSource(cards[i]) then rest else
+        var cost := cards[i].castingCost();
+        ManaCost(rest.generic + cost.generic * count, AddMana(rest.colored, ScaleMana(cost.colored, count)))
+  }
+
+  // Mana still obtainable by sacrificing permanents already on the battlefield.
+  function SacrificeMana(state: GameState, cards: seq<CardBehavior>, i: nat): nat
+    requires i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      CountAt(state.permanents, cards[i].cardIndex()) * cards[i].activationMana() + SacrificeMana(state, cards, i+1)
+  }
+
+  // Whether any spell in either deck costs more than the current sources can pay.
+  predicate UnpayableSpell(state: GameState, cards: seq<CardBehavior>, i: nat)
+    requires i <= |cards|
+    decreases |cards| - i
+  {
+    i < |cards| && ((!IsManaSource(cards[i]) && !CanFund(state, cards[i].castingCost())) || UnpayableSpell(state, cards, i+1))
+  }
+
+  // Whether the spells in hand cost more than the available mana.
+  predicate HandShort(state: GameState, cards: seq<CardBehavior>)
+  {
+    var cost := HandCost(state, cards, 0);
+    var sacrifice := SacrificeMana(state, cards, 0);
+    TotalCost(cost) > AvailableMana(state.mana, state.sources) + sacrifice ||
+      (sacrifice == 0 && !CanFund(state, cost))
+  }
+
+  // Play a mana source for the spells in hand. Lands, limited to one a turn, are
+  // also played ahead of need while a spell that could be drawn is unpayable.
+  predicate NeedsSource(card: CardBehavior, state: GameState, cards: seq<CardBehavior>)
+  { (card.cardType() == Land && UnpayableSpell(state, cards, 0)) || HandShort(state, cards) }
+
+  predicate Recommended(card: CardBehavior, state: GameState, cards: seq<CardBehavior>)
+  { card.shouldBePlayed(state) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
+
   // Search the remaining catalog for a card that is legal in this phase and selected by policy.
   ghost function HasPlayable(cards: seq<CardBehavior>, index: nat, state: GameState): bool
     requires index <= |cards|
@@ -184,7 +236,7 @@ module TurnEngine {
   {
     if index == |cards| then false else
       (InPlayPhase(cards[index], state) && cards[index].canBePlayed(state) &&
-        cards[index].shouldBePlayed(state)) || HasPlayable(cards, index + 1, state)
+        Recommended(cards[index], state, cards)) || HasPlayable(cards, index + 1, state)
   }
 
   // Prove that no catalog entry can be played when every hand count is zero.
@@ -443,16 +495,16 @@ module TurnEngine {
     card.play(state).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.cardType() == Land then 1 else 0))
   }
 
-  // Select the first legal recommended card, preserving catalog order.
+  // Find the first legal recommended card.
   function FirstPlayable(state: GameState, cards: seq<CardBehavior>, i: nat): (index: nat)
     requires i <= |cards|
     ensures i <= index <= |cards|
     ensures index == |cards| <==> !HasPlayable(cards, i, state)
-    ensures index < |cards| ==> InPlayPhase(cards[index], state) && cards[index].canBePlayed(state) && cards[index].shouldBePlayed(state)
+    ensures index < |cards| ==> InPlayPhase(cards[index], state) && cards[index].canBePlayed(state) && Recommended(cards[index], state, cards)
     decreases |cards| - i
   {
     if i == |cards| then i else
-    if InPlayPhase(cards[i], state) && cards[i].canBePlayed(state) && cards[i].shouldBePlayed(state) then i
+    if InPlayPhase(cards[i], state) && cards[i].canBePlayed(state) && Recommended(cards[i], state, cards) then i
     else FirstPlayable(state, cards, i+1)
   }
 
@@ -466,21 +518,55 @@ module TurnEngine {
     if i == |cards| then best else
     var candidate := cards[i];
     var selected := if candidate.cardType() == Land && InPlayPhase(candidate, state) && candidate.canBePlayed(state) &&
-        candidate.shouldBePlayed(state) && LandPreference(state, candidate, cards) > LandPreference(state, cards[best], cards)
+        Recommended(candidate, state, cards) && LandPreference(state, candidate, cards) > LandPreference(state, cards[best], cards)
       then i else best;
     PreferredLand(state, cards, selected, i+1)
   }
 
-  // Prefer the first playable creature following an initially selected instant.
-  function PreferredCreature(state: GameState, cards: seq<CardBehavior>, fallback: nat, i: nat): (index: nat)
-    requires fallback < |cards| && i <= |cards|
-    requires InPlayPhase(cards[fallback], state) && cards[fallback].canBePlayed(state)
+  // Stands for a board that cannot attack. It is the same at every life total, so
+  // that damage alone never counts as an earlier projected win.
+  const Unreachable: nat := 1_000_000
+
+  // Turns of combat needed to win at the given damage per turn.
+  function TurnsToKill(life: nat, damage: nat): nat
+  { if life == 0 then 0 else if damage == 0 then Unreachable else 1 + (life - 1) / damage }
+
+  // Smaller is better: an immediate win, then creatures if preferred, then the
+  // earliest projected win, the most damage, the most mana left over, then a
+  // creature that attacks alone and has the larger battle cry.
+  function PlayKey(card: CardBehavior, state: GameState, cards: seq<CardBehavior>): seq<int>
+    requires card.cardIndex() < |state.permanents|
+    requires InPlayPhase(card, state) && card.canBePlayed(state)
+  {
+    var after := PlayCard(card, state);
+    var damage := CombatDamage(after, cards);
+    [if after.life == 0 then 0 else 1,
+      if StrategyOf(cards).preferCreatures && card.cardType() != Creature then 1 else 0,
+      TurnsToKill(after.life, damage),
+      after.life - damage,
+      -(AvailableMana(after.mana, after.sources) as int),
+      // Equal now: favor what is worth more beside later creatures.
+      if card.requiresCompanion() then 1 else 0,
+      -(card.battleCry() as int)]
+  }
+
+  // Scan for a spell whose resulting board is strictly better; ties keep the earlier
+  // card. The best key stays empty until there is a second spell to compare.
+  function BestPlay(state: GameState, cards: seq<CardBehavior>, best: nat, i: nat, bestKey: seq<int> := []): (index: nat)
+    requires forall j | 0 <= j < |cards| :: cards[j].cardIndex() < |state.permanents|
+    requires best < |cards| && i <= |cards|
+    requires InPlayPhase(cards[best], state) && cards[best].canBePlayed(state)
     ensures index < |cards| && InPlayPhase(cards[index], state) && cards[index].canBePlayed(state)
     decreases |cards| - i
   {
-    if i == |cards| then fallback else
-    if cards[i].cardType() == Creature && InPlayPhase(cards[i], state) && cards[i].canBePlayed(state) && cards[i].shouldBePlayed(state) then i
-    else PreferredCreature(state, cards, fallback, i+1)
+    if i == |cards| then best else
+    var candidate := cards[i];
+    if InPlayPhase(candidate, state) && candidate.canBePlayed(state) && Recommended(candidate, state, cards) then
+      var incumbent := if |bestKey| == 0 then PlayKey(cards[best], state, cards) else bestKey;
+      var key := PlayKey(candidate, state, cards);
+      if CatalogOrder.Before(key, incumbent) then BestPlay(state, cards, i, i+1, key)
+      else BestPlay(state, cards, best, i+1, incumbent)
+    else BestPlay(state, cards, best, i+1, bestKey)
   }
 
   function FirstAbility(state: GameState, cards: seq<CardBehavior>, i: nat): (move: PhaseMove)
@@ -516,8 +602,8 @@ module TurnEngine {
   {
     var i := FirstPlayable(state,cards,0);
     if i < |cards| then
-      var selected := if cards[i].cardType() == Land && StrategyOf(cards).preferAffordableLands then PreferredLand(state,cards,i,i+1)
-        else if cards[i].cardType() == Instant && StrategyOf(cards).preferCreatures then PreferredCreature(state,cards,i,i+1)
+      var selected := if cards[i].cardType() != Land then BestPlay(state,cards,i,i+1)
+        else if StrategyOf(cards).preferAffordableLands then PreferredLand(state,cards,i,i+1)
         else i;
       PhaseMove(PlayCard(cards[selected],state), Cast(selected))
     else if state.phase == SpellPhase then FirstAbility(state,cards,0)

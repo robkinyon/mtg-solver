@@ -5,7 +5,7 @@
       "decks/mountain-10-bolt-15.txt"
     ],
     "expected": [
-      "Deck: 25 cards across 2 card types (Mountain: 10, Lightning Bolt: 15)",
+      "Deck: 25 cards across 2 card types (Lightning Bolt: 15, Mountain: 10)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 3.07e+21",
       "Turn 4: 28.94%",
@@ -146,7 +146,7 @@
       "decks/mountain-12-mox-8-bolt-20.txt"
     ],
     "expected": [
-      "Deck: 40 cards across 3 card types (Mountain: 12, Lightning Bolt: 20, Mox Ruby: 8)",
+      "Deck: 40 cards across 3 card types (Lightning Bolt: 20, Mountain: 12, Mox Ruby: 8)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 1.61e+44",
       "Turn 4: 12.10%",
@@ -224,7 +224,7 @@
       "decks/mox-3-pup-7.txt"
     ],
     "expected": [
-      "Deck: 10 cards across 2 card types (Mox Ruby: 3, Jackal Pup: 7)",
+      "Deck: 10 cards across 2 card types (Jackal Pup: 7, Mox Ruby: 3)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+2",
       "Turn 4: 87.50%",
@@ -257,7 +257,7 @@
       "decks/lotus-2-pup-7.txt"
     ],
     "expected": [
-      "Deck: 9 cards across 2 card types (Black Lotus: 2, Jackal Pup: 7)",
+      "Deck: 9 cards across 2 card types (Jackal Pup: 7, Black Lotus: 2)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+1",
       "Exhausted: 100.00%"
@@ -288,19 +288,20 @@
       "decks/lotus-2-pup-7.txt"
     ],
     "expected": [
-      "Deck: 9 cards across 2 card types (Black Lotus: 2, Jackal Pup: 7)",
+      "Deck: 9 cards across 2 card types (Jackal Pup: 7, Black Lotus: 2)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+1",
-      "Exhausted: 100.00%"
+      "Turn 3: 58.33%",
+      "Exhausted: 41.67%"
     ],
     "exact_counts": {
       "deals": "72",
-      "exhausted": "72",
+      "exhausted": "30",
       "turns": [
         "0",
         "0",
         "0",
-        "0",
+        "42",
         "0",
         "0",
         "0",
@@ -319,7 +320,7 @@
       "decks/lotus-2-pup-7.txt"
     ],
     "expected": [
-      "Deck: 9 cards across 2 card types (Black Lotus: 2, Jackal Pup: 7)",
+      "Deck: 9 cards across 2 card types (Jackal Pup: 7, Black Lotus: 2)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+1",
       "Turn 3: 58.33%",
@@ -349,16 +350,16 @@
       "decks/lotus-18-pup-42.txt"
     ],
     "expected": [
-      "Deck: 60 cards across 2 card types (Black Lotus: 18, Jackal Pup: 42)",
+      "Deck: 60 cards across 2 card types (Jackal Pup: 42, Black Lotus: 18)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 1.65e+78",
       "Turn 3: 33.70%",
       "Turn 4: 45.42%",
-      "Turn 5: 14.44%",
-      "Turn 6: 2.50%",
-      "Turn 7: 1.47%",
-      "Turn 8: 0.91%",
-      "Turn 9: 0.58%",
+      "Turn 5: 14.98%",
+      "Turn 6: 2.16%",
+      "Turn 7: 1.33%",
+      "Turn 8: 0.87%",
+      "Turn 9: 0.57%",
       "Turn 10: 0.37%",
       "Turn 11: 0.23%",
       "Turn 12: 0.15%",
@@ -401,20 +402,20 @@
         "0",
         "556385481263170395489730202825942834644026161573650366723509977088000000000000",
         "749809232330979460486580111393727254509961770871769900674979987456000000000000",
-        "238454015879489101066454152974004073341258370098768099361031192576000000000000",
-        "41262000171779598852982236840578008814861188172631452947778528870400000000000",
-        "24303013315817927911011788648310607058929559391705983078809731072000000000000",
-        "15025363140630419289447179566446557825163473256604133035280538009600000000000",
-        "9529676123026643833336189499347563485901093615320379751987465420800000000000",
-        "6087897535894706345068201759337976214012060423405164253599183667200000000000",
-        "3874860292879254996908468371299563524598303979838104914330910720000000000000",
-        "2443503154337839302598867458772981361450281953268680057318644121600000000000",
-        "1522409216088218053543492122132361635665658269245640322314561126400000000000",
-        "935706343815100769225860319987583055378262935150296220117971763200000000000",
-        "566700871271071072385713461400024312699114410522847458177633484800000000000",
-        "337854605061662097856383944513980743835387079843848137144375705600000000000",
-        "198063077143406328610311860158634615734892457119438339280627302400000000000",
-        "114042948682812430240689440506722394498594267377631757227524096000000000000",
+        "247320969108305385578655664502007943326194044149857891482752516096000000000000",
+        "35678819734582457902047533209655572033745112808657658652789414297600000000000",
+        "21936310978403617274148329501829574110840552649086808504316775628800000000000",
+        "14337017765436363340436636646626257396576133395204375492585901260800000000000",
+        "9351183453358011838018322167672591965689744811914456216625374822400000000000",
+        "6047491181806598679688207137725192621197432637201260751566877491200000000000",
+        "3866723634370948726923682175911630549375671728251127875065033523200000000000",
+        "2442064868860814958679442297751787168582925978340570724028959948800000000000",
+        "1522189541965793970241089133598619731217827968332075873546220339200000000000",
+        "935678093895892030704914519601975821315794099685131224960152371200000000000",
+        "566697929692674979273577700045664359206140158780278528595197952000000000000",
+        "337854372220683803342645044417588472339500869989272222113674035200000000000",
+        "198063064674818167167755788809438733468797153941066239889217945600000000000",
+        "114042948343701100341736441142802094236561901559725845563572224000000000000",
         "64411547566093762783297262438325984783598699817910162016960512000000000000",
         "35633992849005549235002418206568695684781583601286657981022208000000000000",
         "19278404196847499808273693787080740009914301722774018996568064000000000000",
@@ -469,7 +470,7 @@
       "decks/lotus-18-pup-42.txt"
     ],
     "expected": [
-      "Deck: 60 cards across 2 card types (Black Lotus: 18, Jackal Pup: 42)",
+      "Deck: 60 cards across 2 card types (Jackal Pup: 42, Black Lotus: 18)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 1.65e+78",
       "Turn 4: 56.10%",
@@ -588,7 +589,7 @@
       "decks/mountain-12-pup-28.txt"
     ],
     "expected": [
-      "Deck: 40 cards across 2 card types (Mountain: 12, Jackal Pup: 28)",
+      "Deck: 40 cards across 2 card types (Jackal Pup: 28, Mountain: 12)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 1.61e+44",
       "Turn 4: 30.31%",
@@ -839,7 +840,7 @@
       "decks/mox-4-fanatic-8.txt"
     ],
     "expected": [
-      "Deck: 12 cards across 2 card types (Mox Ruby: 4, Mogg Fanatic: 8)",
+      "Deck: 12 cards across 2 card types (Mogg Fanatic: 8, Mox Ruby: 4)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Turn 4: 33.94%",
@@ -874,7 +875,7 @@
       "decks/mox-4-fanatic-8.txt"
     ],
     "expected": [
-      "Deck: 12 cards across 2 card types (Mox Ruby: 4, Mogg Fanatic: 8)",
+      "Deck: 12 cards across 2 card types (Mogg Fanatic: 8, Mox Ruby: 4)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Turn 4: 33.94%",
@@ -911,7 +912,7 @@
       "decks/mox-4-wardriver-4-flunkies-4.txt"
     ],
     "expected": [
-      "Deck: 12 cards across 3 card types (Mox Ruby: 4, Goblin Wardriver: 4, Mogg Flunkies: 4)",
+      "Deck: 12 cards across 3 card types (Mogg Flunkies: 4, Goblin Wardriver: 4, Mox Ruby: 4)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Turn 3: 6.97%",
@@ -947,7 +948,7 @@
       "decks/mox-4-wardriver-4-flunkies-4.txt"
     ],
     "expected": [
-      "Deck: 12 cards across 3 card types (Mox Ruby: 4, Goblin Wardriver: 4, Mogg Flunkies: 4)",
+      "Deck: 12 cards across 3 card types (Mogg Flunkies: 4, Goblin Wardriver: 4, Mox Ruby: 4)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Turn 3: 6.97%",
@@ -1046,7 +1047,7 @@
       "decks/test-lotus-3-test-spell-7.txt"
     ],
     "expected": [
-      "Deck: 10 cards across 2 card types (Test Lotus: 3, Test Spell: 7)",
+      "Deck: 10 cards across 2 card types (Test Spell: 7, Test Lotus: 3)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+2",
       "Turn 4: 100.00%",
@@ -1087,24 +1088,24 @@
       "decks/green-black-aggro-12.txt"
     ],
     "expected": [
-      "Deck: 12 cards across 6 card types (Swamp: 2, Forest: 3, Walking Corpse: 1, Willow Elf: 2, Kalonian Tusker: 2, Blood Pet: 2)",
+      "Deck: 12 cards across 6 card types (Kalonian Tusker: 2, Walking Corpse: 1, Willow Elf: 2, Blood Pet: 2, Forest: 3, Swamp: 2)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
-      "Turn 5: 5.69%",
-      "Turn 6: 65.32%",
-      "Exhausted: 29.00%"
+      "Turn 5: 32.80%",
+      "Turn 6: 57.79%",
+      "Exhausted: 9.40%"
     ],
     "exact_counts": {
       "deals": "95040",
-      "exhausted": "27560",
+      "exhausted": "8936",
       "turns": [
         "0",
         "0",
         "0",
         "0",
         "0",
-        "5404",
-        "62076",
+        "31176",
+        "54928",
         "0",
         "0",
         "0",
@@ -1123,24 +1124,24 @@
       "decks/green-black-aggro-12.txt"
     ],
     "expected": [
-      "Deck: 12 cards across 6 card types (Swamp: 2, Forest: 3, Walking Corpse: 1, Willow Elf: 2, Kalonian Tusker: 2, Blood Pet: 2)",
+      "Deck: 12 cards across 6 card types (Kalonian Tusker: 2, Walking Corpse: 1, Willow Elf: 2, Blood Pet: 2, Forest: 3, Swamp: 2)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
-      "Turn 5: 7.63%",
-      "Turn 6: 66.81%",
-      "Exhausted: 25.56%"
+      "Turn 5: 49.42%",
+      "Turn 6: 45.61%",
+      "Exhausted: 4.97%"
     ],
     "exact_counts": {
       "deals": "95040",
-      "exhausted": "24296",
+      "exhausted": "4720",
       "turns": [
         "0",
         "0",
         "0",
         "0",
         "0",
-        "7248",
-        "63496",
+        "46968",
+        "43352",
         "0",
         "0",
         "0",
@@ -1157,7 +1158,7 @@
       "decks/forest-3-walking-corpse-7.txt"
     ],
     "expected": [
-      "Deck: 10 cards across 2 card types (Forest: 3, Walking Corpse: 7)",
+      "Deck: 10 cards across 2 card types (Walking Corpse: 7, Forest: 3)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+2",
       "Exhausted: 100.00%"
@@ -1189,11 +1190,11 @@
       "0"
     ],
     "expected": [
-      "Deck: 12 cards across 3 card types (Jackal Pup: 4, Kalonian Tusker: 4, Taiga: 4)",
+      "Deck: 12 cards across 3 card types (Kalonian Tusker: 4, Jackal Pup: 4, Taiga: 4)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
-      "Turn 5: 98.79%",
-      "Turn 6: 1.01%",
+      "Turn 5: 98.99%",
+      "Turn 6: 0.81%",
       "Exhausted: 0.20%"
     ],
     "exact_counts": {
@@ -1205,8 +1206,8 @@
         "0",
         "0",
         "0",
-        "93888",
-        "960",
+        "94080",
+        "768",
         "0",
         "0",
         "0",
@@ -1225,20 +1226,20 @@
       "0"
     ],
     "expected": [
-      "Deck: 16 cards across 4 card types (Forest: 4, Llanowar Elves: 4, Axebane Beast: 4, Giant Growth: 4)",
+      "Deck: 16 cards across 4 card types (Axebane Beast: 4, Llanowar Elves: 4, Giant Growth: 4, Forest: 4)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 4.15e+9",
       "Turn 5: 0.25%",
-      "Turn 6: 47.59%",
-      "Turn 7: 34.09%",
-      "Turn 8: 11.00%",
-      "Turn 9: 4.82%",
-      "Turn 10: 1.67%",
-      "Exhausted: 0.58%"
+      "Turn 6: 58.30%",
+      "Turn 7: 26.57%",
+      "Turn 8: 9.42%",
+      "Turn 9: 4.10%",
+      "Turn 10: 1.12%",
+      "Exhausted: 0.24%"
     ],
     "exact_counts": {
       "deals": "4151347200",
-      "exhausted": "23984640",
+      "exhausted": "9884160",
       "turns": [
         "0",
         "0",
@@ -1246,11 +1247,11 @@
         "0",
         "0",
         "10298880",
-        "1975597056",
-        "1415218176",
-        "456618240",
-        "200164608",
-        "69465600",
+        "2420186112",
+        "1103076864",
+        "391002624",
+        "170231040",
+        "46667520",
         "0",
         "0",
         "0",
@@ -1269,7 +1270,7 @@
       "0"
     ],
     "expected": [
-      "Deck: 12 cards across 2 card types (Mountain: 5, Hill Giant: 7)",
+      "Deck: 12 cards across 2 card types (Hill Giant: 7, Mountain: 5)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Exhausted: 100.00%"
@@ -1303,7 +1304,7 @@
       "decks/mox-3-pup-7.txt"
     ],
     "expected": [
-      "Deck: 10 cards across 2 card types (Mox Ruby: 3, Jackal Pup: 7)",
+      "Deck: 10 cards across 2 card types (Jackal Pup: 7, Mox Ruby: 3)",
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 7.20e+2",
       "Exhausted: 100.00%"
