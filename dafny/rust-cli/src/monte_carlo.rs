@@ -1,7 +1,7 @@
 //! Monte Carlo estimates of match win rates, over games sampled by the verified
 //! MatchSample module. The number of games is fixed before any is played.
 
-use dafny_generated::{Decks, MatchSample, TurnEngine};
+use dafny_generated::{Decks, MatchPlay, MatchSample, TurnEngine};
 use dafny_runtime::{DafnyInt, Rc, Sequence};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -282,8 +282,7 @@ fn match_player<'a>(
     a: &'a Rc<Decks::Deck>,
     b: &'a Rc<Decks::Deck>,
     cards: &'a Sequence<Rc<TurnEngine::EngineCard>>,
-    strategy: &'a Rc<TurnEngine::Strategy>,
-    lookahead: &'a DafnyInt,
+    players: &'a Rc<MatchPlay::Seats>,
     seed: u64,
 ) -> impl FnMut(usize, usize, &mut [usize; 2]) + 'a {
     move |from, to, wins| {
@@ -293,8 +292,7 @@ fn match_player<'a>(
             &DafnyInt::from(7_usize),
             &DafnyInt::from(20_usize),
             cards,
-            strategy,
-            lookahead,
+            players,
             &DafnyInt::from(seed as usize),
             &DafnyInt::from(from),
             &DafnyInt::from(to - from),
@@ -308,7 +306,6 @@ fn match_player<'a>(
 }
 
 /// Estimate the match and report it.
-#[allow(clippy::too_many_arguments)]
 pub fn run_sample(
     sampling: &Sampling,
     show: bool,
@@ -316,8 +313,7 @@ pub fn run_sample(
     a: &Rc<Decks::Deck>,
     b: &Rc<Decks::Deck>,
     cards: &Sequence<Rc<TurnEngine::EngineCard>>,
-    strategy: &Rc<TurnEngine::Strategy>,
-    lookahead: &DafnyInt,
+    players: &Rc<MatchPlay::Seats>,
 ) {
     let workers = std::thread::available_parallelism().map_or(1, |count| count.get());
     let (games, wins) = sample_match(
@@ -326,7 +322,7 @@ pub fn run_sample(
         show,
         workers,
         Instant::now,
-        match_player(a, b, cards, strategy, lookahead, sampling.seed),
+        match_player(a, b, cards, players, sampling.seed),
     );
     print!("{}", sample_report(sampling, games, wins, json_output));
 }

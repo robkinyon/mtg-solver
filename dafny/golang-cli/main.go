@@ -12,6 +12,8 @@ import (
 	"DealAnalysis"
 	"Lookahead"
 	"MatchAnalysis"
+	"MatchPlay"
+	"TurnEngine"
 	"dafny"
 )
 
@@ -94,7 +96,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	progressRequested, checkReference, jsonOutput := false, false, false
 	var deckFiles []string
-	strategyPath, maxStates := "", ""
+	strategyPaths, maxStates := map[string]string{}, ""
 	var halfWidth, confidence, seed string
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
@@ -118,11 +120,11 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			index++
 			continue
 		}
-		if option == "--strategy" {
-			if strategyPath != "" || index+1 == len(arguments) || arguments[index+1] == "" {
-				return fmt.Errorf("--strategy requires one file")
+		if option == "--strategy" || matchMode && (option == "--strategy-a" || option == "--strategy-b") {
+			if strategyPaths[option] != "" || index+1 == len(arguments) || arguments[index+1] == "" {
+				return fmt.Errorf("%s requires one file", option)
 			}
-			strategyPath = arguments[index+1]
+			strategyPaths[option] = arguments[index+1]
 			index += 2
 			continue
 		}
@@ -211,33 +213,49 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	policy, err := loadStrategy(strategyPath)
+	policy, err := loadStrategy(strategyPaths["--strategy"])
 	if err != nil {
 		return err
+	}
+	// A seat's own file replaces the shared one for that player.
+	var players MatchPlay.Seats
+	if matchMode {
+		policies := []TurnEngine.Strategy{policy, policy}
+		for seat, option := range []string{"--strategy-a", "--strategy-b"} {
+			if path := strategyPaths[option]; path != "" {
+				if policies[seat], err = loadStrategy(path); err != nil {
+					return err
+				}
+			}
+		}
+		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1])
+		if lookaheadSpecified {
+			players = MatchPlay.Companion_Default___.WithLookahead(players, lookahead)
+		}
 	}
 	if !lookaheadSpecified {
 		lookahead = policy.Dtor_lookahead()
 	}
 	cards := CardCatalog.Companion_Default___.BuildCatalog(dafny.SeqOf(activeDefinitions...))
 	if experimentMethod != "" {
-		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, policy, lookahead, experimentMethod, experimentValue, experimentSeed)
+		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players, experimentMethod, experimentValue, experimentSeed)
 	}
 	if sample != nil {
 		return runSample(stdout, stderr, *sample, progressRequested || terminalOutput(stderr), jsonOutput,
-			deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, policy, lookahead)
+			deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players)
 	}
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
 		a, b := deckCounts(activeCounts[0]), deckCounts(activeCounts[1])
 		result, aUnknown, bUnknown := MatchAnalysis.Companion_Default___.AnalyzeDeckMatchWithProgress(
 			a, b,
-			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead, budget, reporter,
+			dafny.IntOfInt(7), dafny.IntOfInt(20), cards, players, budget, reporter,
 		)
 		stop()
 		var verified error
 		if checkReference {
 			reference := matchReference(
-				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, policy, lookahead,
+				a, b, dafny.IntOfInt(7), dafny.IntOfInt(20), cards, players,
 			)
 			verified = checkMatch(result, aUnknown, bUnknown, reference)
 		}
@@ -394,7 +412,7 @@ func parseCount(value, option string) (uint, error) {
 // Describe the required decklists and analysis options.
 func printUsage(stderr io.Writer, matchMode bool) {
 	if matchMode {
-		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt")
+		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt")
 		fmt.Fprintln(stderr, "To estimate by sampling instead: dafny-cli match --monte-carlo HALF_WIDTH_POINTS [--confidence PERCENT] [--seed N] DECK_A.txt DECK_B.txt")
 	} else {
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt")

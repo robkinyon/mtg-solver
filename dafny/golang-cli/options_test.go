@@ -15,6 +15,7 @@ import (
 
 	"DealAnalysis"
 	"MatchAnalysis"
+	"MatchPlay"
 	"Progress"
 	"TurnEngine"
 	"dafny"
@@ -57,6 +58,9 @@ func TestRejectedOptions(t *testing.T) {
 		{[]string{"--strategy", "", deck}, "--strategy requires one file"},
 		{[]string{"--strategy", deck, "--strategy", deck}, "--strategy requires one file"},
 		{[]string{"--strategy", missing, deck}, "missing"},
+		{[]string{"--strategy-a", deck, deck}, "Unknown option '--strategy-a'"},
+		{[]string{"match", "--strategy-b"}, "--strategy-b requires one file"},
+		{[]string{"match", "--strategy-a", missing, deck, deck}, "missing"},
 		{[]string{"experiment-match", "joint", "101", "1", deck, deck}, "invalid experimental method"},
 		{[]string{"experiment-match", "joint"}, "METHOD VALUE SEED"},
 	} {
@@ -143,7 +147,7 @@ func TestReferenceMismatchFails(t *testing.T) {
 		matchReference = MatchAnalysis.Companion_Default___.AnalyzeDeckMatchReference
 		goldfishReference = DealAnalysis.Companion_Default___.AnalyzeAllPossibleDealsReference
 	}()
-	matchReference = func(_, _ dafny.Sequence, _, _ dafny.Int, _ dafny.Sequence, _ TurnEngine.Strategy, _ dafny.Int) MatchAnalysis.Matchup {
+	matchReference = func(_, _ dafny.Sequence, _, _ dafny.Int, _ dafny.Sequence, _ MatchPlay.Seats) MatchAnalysis.Matchup {
 		none := MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.Zero, dafny.Zero)
 		return MatchAnalysis.Companion_Matchup_.Create_Matchup_(none, none)
 	}
@@ -268,3 +272,21 @@ func TestProgressNamesTheSeating(t *testing.T) {
 }
 
 func ptr[T any](value T) *T { return &value }
+
+// In a mirror match, moving one player's strategy to the other seat swaps the results.
+func TestSeatStrategies(t *testing.T) {
+	deck := writeDeck(t, "4 Mountain\n12 Jackal Pup\n")
+	passive := dataFile(t, `block = "never"`)
+	average := func(option string) []string {
+		var stdout, stderr strings.Builder
+		if code := runCLI([]string{"match", "--lookahead", "0", option, passive, deck, deck}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", option, code, stderr.String())
+		}
+		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+		return strings.Fields(strings.ReplaceAll(lines[len(lines)-1], ",", ""))
+	}
+	a, b := average("--strategy-a"), average("--strategy-b")
+	if a[2] != b[4] || a[4] != b[2] || a[2] == a[4] {
+		t.Errorf("seats not mirrored: %q and %q", a, b)
+	}
+}

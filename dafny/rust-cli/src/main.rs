@@ -4,7 +4,7 @@ mod deck_file;
 mod monte_carlo;
 mod progress;
 
-use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis};
+use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, MatchPlay};
 use dafny_runtime::Rc;
 use dafny_runtime::{DafnyInt, Object, Sequence};
 use std::io::{self, IsTerminal};
@@ -71,7 +71,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 
     let mut counts = vec![0_usize; seats * card_count];
     let mut lookahead = None;
-    let mut strategy_path = None;
+    let mut strategy_paths = std::collections::HashMap::new();
     let mut max_states = None;
     let [mut half_width, mut confidence, mut seed] = [None; 3];
     let mut progress_requested = false;
@@ -101,17 +101,19 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             index += 1;
             continue;
         }
-        if option == "--strategy" {
-            if strategy_path.is_some() {
-                return Err("--strategy was specified more than once".to_owned());
+        if option == "--strategy"
+            || match_mode && (option == "--strategy-a" || option == "--strategy-b")
+        {
+            let path = arguments
+                .get(index + 1)
+                .filter(|path| !path.is_empty())
+                .ok_or_else(|| format!("{option} requires a file"))?;
+            if strategy_paths
+                .insert(option.as_str(), path.as_str())
+                .is_some()
+            {
+                return Err(format!("{option} was specified more than once"));
             }
-            strategy_path = Some(
-                arguments
-                    .get(index + 1)
-                    .filter(|path| !path.is_empty())
-                    .ok_or("--strategy requires a file")?
-                    .as_str(),
-            );
             index += 2;
             continue;
         }
@@ -204,13 +206,24 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         }
     }
     let budget = bounds::state_budget(max_states)?;
-    let policy = card_catalog::load_strategy(strategy_path)?;
+    let policy = card_catalog::load_strategy(strategy_paths.get("--strategy").copied())?;
+    // A seat's own file replaces the shared one for that player.
+    let seat_policy = |option| match strategy_paths.get(option) {
+        Some(path) => card_catalog::load_strategy(Some(path)),
+        None => Ok(policy.clone()),
+    };
+    let mut players = Rc::new(MatchPlay::Seats::Seats {
+        a: seat_policy("--strategy-a")?,
+        b: seat_policy("--strategy-b")?,
+    });
     let cards =
         CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));
     let life = DafnyInt::from(20_usize);
-    let lookahead = lookahead
-        .map(DafnyInt::from)
-        .unwrap_or_else(|| policy.lookahead().clone());
+    let lookahead = lookahead.map(DafnyInt::from);
+    if let Some(lookahead) = &lookahead {
+        players = MatchPlay::_default::WithLookahead(&players, lookahead);
+    }
+    let lookahead = lookahead.unwrap_or_else(|| policy.lookahead().clone());
     if let Some(sample) = sample {
         monte_carlo::run_sample(
             &sample,
@@ -219,8 +232,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &deck_counts(&active_counts[0]),
             &deck_counts(&active_counts[1]),
             &cards,
-            &policy,
-            &lookahead,
+            &players,
         );
         return Ok(());
     }
@@ -239,8 +251,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             &DafnyInt::from(7_usize),
             &life,
             &cards,
-            &policy,
-            &lookahead,
+            &players,
             &budget,
             &reporter,
         );
@@ -255,8 +266,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
                 &DafnyInt::from(7_usize),
                 &life,
                 &cards,
-                &policy,
-                &lookahead,
+                &players,
             );
             bounds::check_match(&result, &a_unknown, &b_unknown, &reference)
         } else {
@@ -435,7 +445,7 @@ fn parse_count(value: &str, name: &str) -> Result<usize, String> {
 /// Describe the required decklists and analysis options.
 fn print_usage(match_mode: bool) {
     if match_mode {
-        eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt");
+        eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt");
         eprintln!("To estimate by sampling instead: dafny-cli match --monte-carlo HALF_WIDTH_POINTS [--confidence PERCENT] [--seed N] DECK_A.txt DECK_B.txt");
     } else {
         eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt");
@@ -460,6 +470,12 @@ mod tests {
             (&["decklist", "a.txt", "b.txt"], "Usage: dafny-cli decklist"),
             (&["decklist", "absent.txt"], "absent.txt"),
             (&["absent.txt"], "absent.txt"),
+            (&["--strategy-a", "a"], "Unknown option '--strategy-a'"),
+            (&["match", "--strategy-b"], "--strategy-b requires a file"),
+            (
+                &["match", "--strategy-a", "a", "--strategy-a", "b"],
+                "--strategy-a was specified more than once",
+            ),
             (&["strategy", "a", "b"], "Usage: dafny-cli strategy"),
             (&["strategy", "absent.toml"], "absent.toml"),
             (

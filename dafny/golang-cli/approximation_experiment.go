@@ -21,7 +21,6 @@ import (
 	"MatchSolver"
 	"NativeMap"
 	"Progress"
-	"TurnEngine"
 	"dafny"
 )
 
@@ -133,7 +132,7 @@ func samplePlayer(deck dafny.Sequence, rng *rand.Rand) MatchPlay.Player {
 	}
 	return openPlayer(deck, deckCounts(hand), dafny.IntOfInt(20))
 }
-func sampleWins(a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, first MatchPlay.Side, lookahead dafny.Int, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
+func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPlay.Side, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
 	wins := 0
 	for i := 0; i < n; i++ {
 		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng), first, true)
@@ -142,7 +141,7 @@ func sampleWins(a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, first 
 			if !state.Dtor_skipDraw() {
 				draw = sampleIndex(MatchPlay.Companion_Default___.Seat(state, state.Dtor_active()).Dtor_library(), rng)
 			}
-			step := MatchPlay.Companion_Default___.TakeMatchTurn(state, cards, strategy, draw, lookahead)
+			step := MatchPlay.Companion_Default___.TakeMatchTurn(state, cards, seats, draw)
 			if step.Is_Won() {
 				if step.Dtor_winner().Is_A() {
 					wins++
@@ -155,11 +154,11 @@ func sampleWins(a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, first 
 	return MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.IntOfInt(wins), dafny.IntOfInt(n-wins))
 }
 
-func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, lookahead dafny.Int, method string, value int, seed int64) error {
+func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, seats MatchPlay.Seats, method string, value int, seed int64) error {
 	firstA, firstB := MatchPlay.Companion_Side_.Create_A_(), MatchPlay.Companion_Side_.Create_B_()
 	if method == "sample" {
 		rng := rand.New(rand.NewSource(seed))
-		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, strategy, firstA, lookahead, value, rng), sampleWins(a, b, cards, strategy, firstB, lookahead, value, rng)), dafny.Zero, dafny.Zero)
+		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, seats, firstA, value, rng), sampleWins(a, b, cards, seats, firstB, value, rng)), dafny.Zero, dafny.Zero)
 	}
 	ao, bo := sortedOpenings(a), sortedOpenings(b)
 	total := openingWeight(ao).Times(openingWeight(bo))
@@ -168,7 +167,7 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, strategy Turn
 	br := Decks.Companion_Default___.DeckSize(b).Minus(Decks.Companion_Default___.OpeningDraw(b, dafny.IntOfInt(7)))
 	factorials := Combinatorics.Companion_Default___.Factorials(ar.Plus(br))
 	untapped := deckCounts(make([]uint, cards.Cardinality()))
-	rules := MatchGame.Companion_Rules_.Create_Rules_(cards, strategy, lookahead, untapped, factorials)
+	rules := MatchGame.Companion_Rules_.Create_Rules_(cards, seats, untapped, factorials)
 	suffix := factorials.Select(uint32(ar.Uint64())).(dafny.Int).Times(factorials.Select(uint32(br.Uint64())).(dafny.Int))
 	// Report counts as the exact solver does, without the orders of the opening draws.
 	orders := MatchAnalysis.Companion_Default___.OpeningOrders(a, b, dafny.IntOfInt(7))

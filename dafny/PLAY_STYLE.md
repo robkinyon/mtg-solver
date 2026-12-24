@@ -1,6 +1,6 @@
 # Matchup play style
 
-Both decks use the same deterministic strategy. A match starts with 20 life
+Both decks play by deterministic strategies, the same one unless a match gives each its own. A match starts with 20 life
 per player, an empty battlefield and an opening hand of seven cards (or the
 entire deck if it contains fewer than seven cards). There are no mulligans.
 The solver considers every possible opening hand and sequence of draws for
@@ -171,8 +171,8 @@ provides lethal damage sooner.
 
 The win percentages are exact counts for the configured policy, rounded for
 display. Every lookahead setting counts the same possible physical deals.
-The selected horizon applies to both players, so a change in win percentage
-describes the matchup under the new shared policy.
+`--lookahead` applies one horizon to both players, so a change in win percentage
+then describes the matchup with both of them planning that far.
 Increasing the horizon can improve decisions when the passive-opponent
 forecast is relevant, but can also change a matchup outcome adversely. The
 solver uses simplified timing, priority, targeting and combat rules and

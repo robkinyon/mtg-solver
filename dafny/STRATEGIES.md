@@ -3,7 +3,7 @@
 A strategy file says how a player chooses among legal plays. It never changes
 what is legal. The default [aggro.toml](strategies/aggro.toml) is an all-out
 aggressive player, and both CLIs load it unless told otherwise. A strategy is
-fixed for a whole analysis, and both sides of a matchup currently use it.
+fixed for a whole analysis. Each side of a matchup can have its own.
 
 A file holds one `key = value` per line. Values are numbers, `true` or `false`,
 or a quoted word. `#` starts a comment and blank lines are ignored. A key left
@@ -49,6 +49,18 @@ cp dafny/strategies/aggro.toml my-strategy.toml
 ./dafny/run.sh --target rust --strategy my-strategy.toml decks/mox-3-pup-7.txt
 ./dafny/deck_search.py dafny/cards.tsv --strategy my-strategy.toml
 ```
+
+In a match, `--strategy-a` and `--strategy-b` give one deck its own file, and
+the other keeps the `--strategy` or default file. This is how one deck uses a
+different plan against each opponent:
+
+```sh
+./dafny/run.sh match --strategy-a against-red.toml deck.txt red.txt
+./dafny/run.sh match --strategy-a against-green.toml deck.txt green.txt
+```
+
+Each player looks ahead as far as their own file says. `--lookahead` overrides
+both. A strategy never sees the other player's file.
 
 `MTG_STRATEGY` can provide a default file, and `--strategy` overrides that
 path. `--lookahead` overrides the file's horizon. Deck search uses horizon zero by default for performance. When you supply
