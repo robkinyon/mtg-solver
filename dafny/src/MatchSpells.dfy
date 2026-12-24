@@ -357,7 +357,9 @@ module MatchSpells {
       else after;
     // Abilities of a permanent as it enters.
     var entered := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits else NoTraits;
-    var defense := if entered.gainLife > 0 then defense.(game := defense.game.(life := defense.game.life + entered.gainLife)) else defense;
+    var gain := entered.gainLife + if move.action.Cast? && cards[move.action.index].kind == Creature
+      then AllyLifeGain(next.game.permanents,cards,move.action.index,0) else 0;
+    var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
     var defense := if entered.discard then
       defense.(game := defense.game.(hand := DiscardLast(defense.game.hand,|defense.game.hand|))) else defense;
     ResolveMatchSpells(priorTurn,next,defense,cards,strategy,opposing,horizon)

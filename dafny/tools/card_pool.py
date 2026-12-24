@@ -131,6 +131,10 @@ class Classification:
         if kind == "Creature" and line == "When this creature enters, each opponent discards a card.":
             self.abilities.add("opponent_discards")
             return
+        watcher = re.fullmatch(r"Whenever another creature you control enters, you gain (\d+) life\.", line)
+        if kind == "Creature" and watcher:
+            self.abilities.add(f"creature_gain_life={watcher[1]}")
+            return
         if kind == "Land" and line == "This land enters tapped unless you control two or more other lands.":
             self.abilities |= {"enters_tapped", "unless_lands=2"}
             return

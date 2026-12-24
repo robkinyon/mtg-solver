@@ -125,6 +125,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_maxToughness().Sign() > 0 {
 		names = append(names, "kill_toughness="+traits.Dtor_maxToughness().String())
 	}
+	if traits.Dtor_allyGainLife().Sign() > 0 {
+		names = append(names, "creature_gain_life="+traits.Dtor_allyGainLife().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

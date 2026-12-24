@@ -84,6 +84,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.maxToughness() > DafnyInt::from(0) {
         names.push(format!("kill_toughness={:?}", traits.maxToughness()));
     }
+    if *traits.allyGainLife() > DafnyInt::from(0) {
+        names.push(format!("creature_gain_life={:?}", traits.allyGainLife()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

@@ -98,7 +98,8 @@ module TurnEngine {
     reach: bool := false,
     discard: bool := false,
     destroyCreature: bool := false,
-    maxToughness: nat := 0)
+    maxToughness: nat := 0,
+    allyGainLife: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -544,6 +545,16 @@ module TurnEngine {
   {
     if i == |cards| then 0 else
       ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
+  }
+
+  // Life from the other permanents that watch this creature enter.
+  function AllyLifeGain(permanents: seq<nat>, cards: seq<EngineCard>, entering: nat, i: nat): nat
+    requires |permanents| == |cards| && i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      ScaleAmount(Difference(permanents[i], if i == entering then 1 else 0), cards[i].traits.allyGainLife) +
+      AllyLifeGain(permanents, cards, entering, i+1)
   }
 
   // Only flying and reach stop a flying creature.

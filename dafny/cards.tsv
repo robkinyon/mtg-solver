@@ -159,3 +159,6 @@ Sear	Instant	1R	0	0	0	0	0	0	0	0	0	0	0	R	kill_toughness=4
 Last Gasp	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=3
 Dark Deed	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=4
 Bilbo's Deadly Slice	Instant	1BB	0	0	0	0	0	0	0	0	0	0	0	B	destroy_creature
+Dazzling Angel	Creature	2W	0	0	0	0	2	3	0	0	0	0	0	W	creature_gain_life=1 flying
+Hinterland Sanctifier	Creature	W	0	0	0	0	1	2	0	0	0	0	0	W	creature_gain_life=1
+Greenhouse Propagator	Creature	2G	G	0	0	0	2	3	0	0	0	0	0	G	creature_gain_life=1

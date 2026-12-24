@@ -1521,5 +1521,30 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "ally_lifegain_vs_pups",
+    "args": [
+      "match",
+      "decks/plains-3-sanctifier-9.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 99.44%, B 0.56%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 49.72%, B 50.28%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8982337536",
+        "b_wins": "50264064"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]
