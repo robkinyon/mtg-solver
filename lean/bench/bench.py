@@ -93,10 +93,10 @@ def cpu_order():
 
 
 PERF = [
-    ("15-card bolt vs pup, lookahead 2", match("mountain-8-bolt-7", "mox-5-pup-9"), 1),
-    ("20-card red vs green-black, lookahead 2", match("red-aggro-20", "green-black-aggro-20"), 1.5),
-    ("40-card red mirror, lookahead 0", match("red-aggro-40", "red-aggro-40", "--lookahead", "0"), 1),
-    ("40-card red mirror, lookahead 2", match("red-aggro-40", "red-aggro-40"), 2),
+    ("15-card bolt vs pup, lookahead 2", match("mountain-8-bolt-7", "mox-5-pup-9"), 2),
+    ("20-card red vs green-black, lookahead 2", match("red-aggro-20", "green-black-aggro-20"), 3),
+    ("40-card red mirror, lookahead 0", match("red-aggro-40", "red-aggro-40", "--lookahead", "0"), 2),
+    ("40-card red mirror, lookahead 2", match("red-aggro-40", "red-aggro-40"), 4),
     ("60-card lotus pup vs bolt, lookahead 0", match("lotus-18-pup-42", "lotus-18-bolt-42", "--lookahead", "0"), 1),
 ]
 

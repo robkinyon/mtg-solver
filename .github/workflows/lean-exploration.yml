@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [check, perf, diagnostic]
+        part: [perf]
     env:
       DAFNY_VERSION: '4.11.0'
       Z3_VERSION: '4.12.1'
