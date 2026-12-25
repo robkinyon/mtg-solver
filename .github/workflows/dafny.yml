@@ -2,7 +2,7 @@ name: Dafny CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, sideboarding]
     paths:
       - 'dafny/**'
       - '.github/workflows/dafny.yml'
