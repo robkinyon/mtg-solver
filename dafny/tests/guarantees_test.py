@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 DAFNY = Path(__file__).resolve().parents[1]
+GROUPS = ('Shared', 'Sampling', 'Exact')
 ROW = re.compile(r'^\| ([A-Z]+-\d+) \|(.*)\|$', re.M)
 
 
@@ -36,8 +37,8 @@ class Guarantees(unittest.TestCase):
                 self.assertRegex(source, pattern, f'{name}: {module}.{declaration}')
 
     def test_every_proved_clause_is_stated_and_proved(self):
-        statements = (DAFNY / 'src' / 'Statements.dfy').read_text()
-        proofs = (DAFNY / 'src' / 'Guarantees.dfy').read_text()
+        statements, proofs = (''.join((DAFNY / 'src' / f'{group}{kind}.dfy').read_text() for group in GROUPS)
+                              for kind in ('Statements', 'Guarantees'))
         clauses = re.findall(r'^\| ([A-Z]+-\d+\.\d+) \|.*\| (\w+) \|$',
                              (DAFNY.parent / 'spec' / 'goals.md').read_text(), re.M)
         self.assertTrue(clauses)
@@ -48,19 +49,21 @@ class Guarantees(unittest.TestCase):
                 self.assertRegex(proofs, rf'\b(lemma|method) {name}\.\.\.', clause)
 
     def test_proofs_take_nothing_on_faith(self):
-        proofs = (DAFNY / 'src' / 'Guarantees.dfy').read_text()
-        self.assertNotRegex(proofs, r'\bassume\b|\{:\s*(axiom|verify|extern)')
+        for group in GROUPS:
+            proofs = (DAFNY / 'src' / f'{group}Guarantees.dfy').read_text()
+            self.assertNotRegex(proofs, r'\bassume\b|\{:\s*(axiom|verify|extern)', group)
 
     def test_every_proof_says_what_it_serves_and_why(self):
-        lines = (DAFNY / 'src' / 'Guarantees.dfy').read_text().split('\n')
-        for number, line in enumerate(lines):
-            if re.match(r'\s*(lemma|method) ', line):
-                start = number
-                while lines[start - 1].lstrip().startswith('//'):
-                    start -= 1
-                comment = '\n'.join(lines[start:number])
-                self.assertIn('Spec:', comment, line)
-                self.assertIn('Why:', comment, line)
+        for group in GROUPS:
+            lines = (DAFNY / 'src' / f'{group}Guarantees.dfy').read_text().split('\n')
+            for number, line in enumerate(lines):
+                if re.match(r'\s*(ghost function|lemma|method)\b', line):
+                    start = number
+                    while lines[start - 1].lstrip().startswith('//'):
+                        start -= 1
+                    comment = '\n'.join(lines[start:number])
+                    self.assertIn('Spec:', comment, line)
+                    self.assertIn('Why:', comment, line)
 
 
 if __name__ == '__main__':

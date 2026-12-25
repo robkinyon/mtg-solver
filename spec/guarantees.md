@@ -7,6 +7,8 @@ terms exactly.
 A version marks where it demonstrates one by naming the ID there. A test must
 exercise the claim over many generated inputs, not a few chosen ones.
 
+A `—` in the From column marks a guarantee that no milestone asks for.
+
 | ID | From | Guarantee |
 |---|---|---|
 | SAFE-1 | 2 | No index is out of range and no count goes below zero. |
@@ -45,3 +47,5 @@ exercise the claim over many generated inputs, not a few chosen ones.
 | SIDE-3 | 9 | Letting the loser of each game choose to start gives the same match odds as giving each player a fixed number of games to start. |
 | BOUNDS-1 | 9 | Error bars lie between 0 and 1 and contain the observed rate. |
 | BOUNDS-2 | 9 | More confidence never narrows the error bars. |
+| EXACT-1 | — | The wins counted from a state are defined by the rules alone, over every order of both libraries. |
+| EXACT-2 | — | An exact solver reports those wins, or true bounds on them when it runs out of room. |
