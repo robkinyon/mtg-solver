@@ -28,6 +28,12 @@ analysis and strategy interfaces. Individual games will supply their own
 rules, turn structures, card mechanics and strategies. Dafny will verify
 both the generic engine's invariants and the game-specific rules.
 
+A further goal is refining a strategy for deck A against deck B specifically.
+A deck often wants one strategy against one opponent and another against the
+next, especially after sideboarding. Genetic algorithms could refine a
+strategy and propose improvements for a particular matchup, and could search
+for deck compositions that do well against a given metagame.
+
 ### Historically versioned game rules
 
 Future historical simulation must select a ruleset independently of the card
@@ -245,6 +251,7 @@ building the rest. Lists of distinct opening hands are not limited by the budget
 | [GoldfishGame.dfy](src/GoldfishGame.dfy), [MatchGame.dfy](src/MatchGame.dfy) | Single-deck and two-deck instances of the game contract. |
 | [Deal.dfy](src/Deal.dfy) | The draw-by-draw deal specification, merged opening hands, and conservation of completions. |
 | [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Seed both seatings from opening pairs and report winner counts. |
+| [MatchSample.dfy](src/MatchSample.dfy), [Shuffle.dfy](src/Shuffle.dfy), [shuffle.rs](src/shuffle.rs), and [Go shuffle](src/go/Shuffle/) | Play sampled games, the shuffle contract, and its Rust and Go implementations. |
 | [CardCatalog.dfy](src/CardCatalog.dfy), [cards.tsv](cards.tsv) | Typed card definitions, validation, data, and shared behavior. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
 | [DealOutcomes.dfy](src/DealOutcomes.dfy) | Terminal win and exhaustion outcomes shared by production and reference code. |
@@ -433,6 +440,31 @@ selects the exhaustion bucket by using the length of the win-count sequence
 as the bucket index. The CLI prints only turn buckets through
 `1 + (N - h)`, the latest possible played turn.
 
+## Sampled matches
+
+[MatchSample.dfy](src/MatchSample.dfy) plays single deals instead of counting
+all of them. Each library gets an order, the opening hand is its first cards,
+and each later draw takes the next card. `Winner` steps through the game with
+`MatchGame.Turn`, the transition the exact solver counts, and the proof shows
+that every draw is a card still in the library and that play ends. It never
+builds the lists of opening hands, so its cost does not grow with the number of
+distinct hands.
+
+The orders come from the native [Shuffle](src/Shuffle.dfy) contract. Dafny
+assumes that each order lists exactly the deck's cards and depends only on the
+deck, seed and stream. That it is uniform is assumed outside Dafny: the next
+card of a uniformly shuffled library has each type with probability proportional
+to its remaining copies, which are the solver's draw weights, so a sampled
+winner has the exact solver's distribution. Both targets shuffle the physical
+cards, listed in canonical card order, by Fisher-Yates with SplitMix64 and
+rejection sampling. The positions swapped depend only on the seed, stream and
+deck size, which leaves room to give two similar decks the same shuffles.
+
+Game `g` uses streams `2g` and `2g + 1` for the two decks, and A is on the play
+in the even games. The native CLIs choose the number of games and compute the
+intervals; see [sampled estimates](README.md#sampled-estimates). Those
+statistics are not verified.
+
 ## Layer storage and verification
 
 A layer is a native weighted map of pending states. Each distinct key has a
@@ -466,7 +498,8 @@ The native boundaries are trusted. `NativeMap.dfy` declares a ghost map and
 specifies weight accumulation and consumption. Both targets compare the packed
 key bytes, so each game's codec is part of this boundary. `ParallelMap.dfy`
 specifies that each result equals the function applied to the input at the same
-position. The native adapter tests cover codec round trips, accumulation of
+position. `Shuffle.dfy` specifies that an order holds exactly the deck's cards.
+The native adapter tests cover codec round trips, shuffles, accumulation of
 large weights, consumption and result order. Exact integer E2E fixtures
 provide independent regression evidence. See
 [performance equivalence](PERFORMANCE_EQUIVALENCE.md).

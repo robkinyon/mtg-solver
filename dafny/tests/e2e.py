@@ -70,7 +70,8 @@ def main():
                     with self.subTest(fixture=file.name, deck=case["name"]):
                         command = [*launcher, *case["args"]]
                         match = case["args"][:1] == ["match"]
-                        if (match and args.check_reference) or (not match and args.check_goldfish_reference):
+                        sampled = "--monte-carlo" in case["args"]
+                        if not sampled and ((match and args.check_reference) or (not match and args.check_goldfish_reference)):
                             command.append("--check-reference")
                         if args.exact_counts and "expected_error" not in case:
                             if "exact_counts" not in case:
@@ -109,7 +110,12 @@ def main():
                             print(f"PASS {case['name']} ({time.monotonic() - start:.3f}s)", flush=True)
                             continue
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        if args.progress:
+                        if sampled:
+                            self.assertIn("Estimated time: ", result.stderr)
+                            if args.progress:
+                                self.assertRegex(result.stderr.splitlines()[-1],
+                                                 r"Sampling progress: (\d+)/\1 games, 0s left")
+                        elif args.progress:
                             prefix = r"Match progress: B on the play, " if match else r"Goldfish progress: "
                             self.assertRegex(result.stderr.splitlines()[-1],
                                              prefix + r"turn \d+, (\d+)/\1 states, 100\.00% of weighted deals")

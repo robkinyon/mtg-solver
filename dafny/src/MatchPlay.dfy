@@ -83,6 +83,10 @@ module MatchPlay {
     ensures step.Continues? ==> CanonicalActive(step.state)
     ensures !state.skipDraw && DeckSize(Seat(state, state.active).library) == 0 ==>
       step == Won(Opponent(state.active))
+    ensures step.Continues? && state.skipDraw ==>
+      Seat(step.state, state.active).library == Seat(state, state.active).library
+    ensures step.Continues? && !state.skipDraw ==>
+      Seat(step.state, state.active).library == RemoveAvailableCard(Seat(state, state.active).library, draw)
     ensures step.Continues? ==>
       Seat(step.state, Opponent(state.active)).library == Seat(state, Opponent(state.active)).library
     ensures step.Continues? ==>
