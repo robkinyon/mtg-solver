@@ -9,11 +9,22 @@ common shared
   default-language: GHC2024
   build-depends:    base ^>=4.21
 
+library
+  import:          shared
+  hs-source-dirs:  src
+  -- Safe Haskell does not allow this part of GHC2024.
+  default-extensions: NoGeneralizedNewtypeDeriving
+  exposed-modules: Mtg.Game
+  build-depends:
+    , containers     ^>=0.7
+    , seeded-shuffle
+
 executable mtg
   import:         shared
   hs-source-dirs: app
   main-is:        Main.hs
   build-depends:
+    , mtg
     , optparse-applicative ^>=0.19
     , seeded-shuffle
     , text                 ^>=2.1
@@ -26,9 +37,11 @@ test-suite mtg-test
   type:               exitcode-stdio-1.0
   hs-source-dirs:     test
   main-is:            Spec.hs
+  other-modules:      GameSpec
   build-depends:
     , directory      ^>=1.3
     , hspec          ^>=2.11
+    , mtg
     , process        ^>=1.6
     , QuickCheck     ^>=2.19
     , seeded-shuffle

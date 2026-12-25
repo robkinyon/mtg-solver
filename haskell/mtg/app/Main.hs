@@ -3,10 +3,13 @@
 -- | The @mtg@ program.
 module Main (main) where
 
+import Data.Bifunctor (first)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
 import Data.Word (Word64)
+import Mtg.Game (Deck, Side (..), deck, maxCards, winner)
+import Numeric.Natural (Natural)
 import Options.Applicative
 import Options.Applicative.Types (Context (..))
 import SeededShuffle (shuffle)
@@ -18,6 +21,8 @@ data Request
   | Version
   | -- | How many copies of each card, the seed and the stream.
     Shuffle [Int] Word64 Word64
+  | -- | Deck A, deck B, the seed and how many games.
+    Play Deck Deck Word64 Word64
 
 -- | @--help@ is an ordinary flag rather than the package's @helper@, which
 -- would ignore whatever follows it, unknown or not.
@@ -26,7 +31,7 @@ commandLine =
   info
     ( flag' Version (long "version" <> help "Print the version and exit")
         <|> helpFlag []
-        <|> subparser (command "shuffle" shuffleCommand)
+        <|> subparser (command "shuffle" shuffleCommand <> command "play" playCommand)
     )
     (failureCode 2)
 
@@ -43,6 +48,26 @@ shuffleCommand =
     )
     (progDesc "Print a deck in the order a seed and a stream shuffle it")
 
+playCommand :: ParserInfo Request
+playCommand =
+  info
+    ( helpFlag [Context "play" playCommand]
+        <|> Play
+          <$> deckOption "deck-a"
+          <*> deckOption "deck-b"
+          <*> wordOption "seed" "SEED"
+          <*> option
+            (eitherReader readGames)
+            (long "games" <> metavar "GAMES" <> help "How many games, from 1 to 100000")
+    )
+    (progDesc "Print the winner of each of a run of games")
+
+deckOption :: String -> Parser Deck
+deckOption name =
+  option
+    (eitherReader readDeck)
+    (long name <> metavar "DECK" <> help "Copies of each power, a blank being 0, as 3=10,1=5,0=25")
+
 helpFlag :: [Context] -> Parser Request
 helpFlag context = flag' (Help context) (long "help" <> help "Print this help and exit")
 
@@ -53,23 +78,45 @@ wordOption name placeholder =
     (long name <> metavar placeholder <> help "A number from 0 to 2^64 - 1")
 
 -- | An unsigned decimal number, digits only, of any size.
-readNumber :: Text -> Maybe Integer
+readNumber :: Text -> Maybe Natural
 readNumber text = case decimal text of
   Right (number, rest) | Text.null rest -> Just number
   _ -> Nothing
 
 readWord :: String -> Either String Word64
 readWord text = case readNumber (Text.pack text) of
-  Just number | number <= toInteger (maxBound :: Word64) -> Right (fromInteger number)
+  Just number | number <= fromIntegral (maxBound :: Word64) -> Right (fromIntegral number)
   _ -> Left ("not a number from 0 to 2^64 - 1: " <> show text)
 
+readGames :: String -> Either String Word64
+readGames text = case readNumber (Text.pack text) of
+  Just number | number >= 1, number <= 100000 -> Right (fromIntegral number)
+  _ -> Left ("not a number from 1 to 100000: " <> show text)
+
+-- | The parts of a list separated by the character.
+splitOn :: Char -> Text -> [Text]
+splitOn = Text.splitOn . Text.singleton
+
 readCounts :: String -> Either String [Int]
-readCounts text = case traverse readNumber (Text.splitOn (Text.pack ",") (Text.pack text)) of
+readCounts text = case traverse readNumber (splitOn ',' (Text.pack text)) of
   Nothing -> Left ("not counts separated by commas: " <> show text)
   Just counts ->
-    if sum counts > 10000
-      then Left ("counts total more than 10000: " <> show text)
-      else Right (map fromInteger counts)
+    if sum counts > maxCards
+      then Left ("counts total more than " <> show maxCards <> ": " <> show text)
+      else Right (map fromIntegral counts)
+
+readDeck :: String -> Either String Deck
+readDeck text = case traverse entry (splitOn ',' (Text.pack text)) of
+  Nothing -> Left ("not power=count entries separated by commas: " <> show text)
+  Just entries -> first (<> (": " <> show text)) (deck entries)
+  where
+    entry part = case splitOn '=' part of
+      [power, count] -> (,) <$> readNumber power <*> readNumber count
+      _ -> Nothing
+
+letter :: Side -> Char
+letter A = 'A'
+letter B = 'B'
 
 -- | Prints the usage (with a zero exit) or an error and the usage, as the
 -- package words them.
@@ -92,3 +139,5 @@ main = do
     Shuffle counts seed stream ->
       putStrLn . unwords . map show . shuffle seed stream $
         concat (zipWith replicate counts [0 :: Int ..])
+    Play deckA deckB seed games ->
+      putStrLn (map (letter . winner deckA deckB seed) [0 .. games - 1])
