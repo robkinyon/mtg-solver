@@ -86,7 +86,7 @@ func TestMissingCardCatalog(t *testing.T) {
 	t.Setenv("MTG_CARD_CATALOG", filepath.Join(t.TempDir(), "absent.tsv"))
 	var stdout, stderr bytes.Buffer
 	deck := writeDeck(t, "1 Mountain\n")
-	if code := runCLI([]string{deck}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "absent.tsv") {
+	if code := runCLI([]string{"--deck", deck}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "absent.tsv") {
 		t.Errorf("exit %d, stderr %q", code, &stderr)
 	}
 }
