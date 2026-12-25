@@ -1,4 +1,5 @@
 import Cli
+import Mtg.Play
 import Mtg.Shuffle
 
 namespace Mtg
@@ -14,13 +15,17 @@ def reject (usage problem : String) : IO UInt32 := do
   IO.eprintln usage
   return usageError
 
-/-- Handles a well-formed `mtg shuffle`. -/
-def runShuffle (parsed : Parsed) : IO UInt32 :=
-  match shuffledLine parsed with
+/-- Prints the line a subcommand computes from its options, or rejects them. -/
+def runLine (line : Parsed → Except String String) (parsed : Parsed) : IO UInt32 :=
+  match line parsed with
   | .error problem => reject parsed.help problem
   | .ok line => do
     IO.println line
     return 0
+
+def runShuffle : Parsed → IO UInt32 := runLine shuffledLine
+
+def runPlay : Parsed → IO UInt32 := runLine playedLine
 
 def shuffleCommand : Cmd := `[Cli|
   shuffle VIA runShuffle;
@@ -33,6 +38,18 @@ def shuffleCommand : Cmd := `[Cli|
     stream : UInt64; "(required) The stream of the seed, from 0 to 2^64 - 1."
 ]
 
+def playCommand : Cmd := `[Cli|
+  play VIA runPlay;
+  "Plays sampled games and prints the winner of each, A or B."
+
+  FLAGS:
+    "deck-a" : Deck; "(required) Deck A as comma-separated power=count entries, at most \
+      10000 cards in all. Power 0 is a blank."
+    "deck-b" : Deck; "(required) Deck B, written as deck A is."
+    seed : UInt64; "(required) The seed, from 0 to 2^64 - 1."
+    games : Games; "(required) How many games to play, from 1 to 100000."
+]
+
 /-- Handles a well-formed command line with no subcommand, help or version. -/
 def runWithoutCommand (parsed : Parsed) : IO UInt32 :=
   reject parsed.help "No subcommand or option given."
@@ -43,7 +60,8 @@ def command : Cmd := `[Cli|
   "Estimates Magic: The Gathering matchups by playing sampled games."
 
   SUBCOMMANDS:
-    shuffleCommand
+    shuffleCommand;
+    playCommand
 ]
 
 /-- Runs `mtg` on its arguments and returns the exit code. -/
