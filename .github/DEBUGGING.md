@@ -34,7 +34,7 @@ The `odom` (odometer) game tree traversal algorithm in `solve()` doesn't properl
 Rewrite the odom initialization to use deduplicated permutation enumeration instead of simple card-type shifting.
 
 **Recommended Approach**:
-Use the existing `unique_permutation()` method from [ruby_v1/unique_permutation.rb](#unique_permutation-background) or implement a similar algorithm to generate all distinct orderings at each turn.
+Use the existing `unique_permutation()` method from [attic/ruby_v1/unique_permutation.rb](#unique_permutation-background) or implement a similar algorithm to generate all distinct orderings at each turn.
 
 ```ruby
 # Current (broken):
@@ -47,14 +47,14 @@ card = odoms[-1].shift  # Only explores L first
 ```
 
 ### Unique Permutation Background
-Repository already has [unique_permutation.rb](ruby_v1/unique_permutation.rb) implementing Knuth's Algorithm L for efficient deduplication. This can be:
+Repository already has [unique_permutation.rb](../attic/ruby_v1/unique_permutation.rb) implementing Knuth's Algorithm L for efficient deduplication. This can be:
 1. Ported to ruby_v2
 2. Used to initialize odom with actual card orderings instead of just types
 
 ### Test Validation
 Run all tests with:
 ```bash
-cd ruby_v2
+cd attic/ruby_v2
 bundle exec rspec
 ```
 

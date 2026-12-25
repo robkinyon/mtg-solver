@@ -30,6 +30,8 @@ cards in the initial hand.
 I'm doing all this development in Termux on my Samsung S20+ using DeX via a
 portable touchscreen monitor and bluetooth keyboard (no mouse).
 
+The Ruby and Rust implementations described below are in [attic/](attic/README.md).
+
 ## Ruby
 
 This is the implementation I started with because it was quickest to sketch out
