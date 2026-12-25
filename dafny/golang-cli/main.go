@@ -15,6 +15,7 @@ import (
 	"Lookahead"
 	"MatchAnalysis"
 	"MatchPlay"
+	"NativeMap"
 	"TurnEngine"
 	"dafny"
 )
@@ -100,6 +101,10 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
 		printUsage(stderr, command)
 		return nil
+	}
+	memory, err := guardMemory()
+	if err != nil {
+		return err
 	}
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	progressRequested, checkReference, jsonOutput := false, false, false
@@ -259,7 +264,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			activeCounts[seat] = append(activeCounts[seat], counts[seat*cardCount+i])
 		}
 	}
-	budget, err := stateBudget(maxStates)
+	budget, err := stateBudget(maxStates, memory)
 	if err != nil {
 		return err
 	}
@@ -319,6 +324,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		}
 		return shards.run(sampledRun, identity, r, stdout, jsonOutput)
 	}
+	NativeMap.Expect(7, activeCounts...)
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
 		a, b := deckCounts(activeCounts[0]), deckCounts(activeCounts[1])
@@ -492,6 +498,26 @@ func formatPercentage(numerator, denominator dafny.Int) string {
 		}
 		base *= 10
 	}
+}
+
+// Stop with a message and a status of its own when the memory limit cannot be met.
+var outOfMemory = func(message string) {
+	fmt.Fprintln(os.Stderr, message)
+	os.Exit(3)
+}
+
+// MTG_MAX_RAM, set by resource_limits.py, limits resident memory in bytes.
+// Zero, or no value, leaves it unlimited.
+func guardMemory() (uint, error) {
+	value := os.Getenv("MTG_MAX_RAM")
+	if value == "" {
+		return 0, nil
+	}
+	limit, err := parseCount(value, "MTG_MAX_RAM")
+	if limit > 0 {
+		NativeMap.Guard(uint64(limit), outOfMemory)
+	}
+	return limit, err
 }
 
 // Parse a nonnegative decimal count that fits in the native unsigned integer type.

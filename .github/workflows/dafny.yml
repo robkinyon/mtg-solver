@@ -56,9 +56,9 @@ jobs:
       - name: Check solver resource limits
         run: |
           python3 dafny/resource_limits.py "$(command -v python3)" --num-cpus 1 --max-ram 2G \
-            -c 'import os, resource; assert len(os.sched_getaffinity(0)) == 1; soft, hard = resource.getrlimit(resource.RLIMIT_AS); assert 0 < soft == hard <= 2 * 1024**3'
+            -c 'import os, resource; assert len(os.sched_getaffinity(0)) == 1; assert os.environ["MTG_MAX_RAM"] == str(2 * 1024**3); assert resource.getrlimit(resource.RLIMIT_AS)[0] == resource.RLIM_INFINITY'
           python3 dafny/resource_limits.py "$(command -v python3)" \
-            -c 'import resource; soft, hard = resource.getrlimit(resource.RLIMIT_AS); assert 0 < soft == hard'
+            -c 'import os; assert int(os.environ["MTG_MAX_RAM"]) > 0'
           python3 dafny/resource_limits.py "$(command -v python3)" --max-ram 2G \
             -c 'import os; assert os.environ["MTG_MAX_STATES"] == str(2 * 1024**3 // 4096)'
           MTG_MAX_STATES=7 python3 dafny/resource_limits.py "$(command -v python3)" \

@@ -7,6 +7,7 @@ mod monte_carlo;
 mod progress;
 mod shard;
 
+use dafny_generated::NativeMap::memory;
 use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, MatchPlay};
 use dafny_runtime::Rc;
 use dafny_runtime::{DafnyInt, Object, Sequence};
@@ -29,6 +30,23 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// MTG_MAX_RAM, set by resource_limits.py, limits resident memory in bytes. Zero,
+/// or no value, leaves it unlimited. A run that cannot meet the limit stops with
+/// a status of its own.
+fn guard_memory() -> Result<usize, String> {
+    let limit = match std::env::var("MTG_MAX_RAM") {
+        Ok(value) if !value.is_empty() => parse_count(&value, "MTG_MAX_RAM")?,
+        _ => 0,
+    };
+    if limit > 0 {
+        memory::guard(limit as u64, |message| {
+            eprintln!("{message}");
+            std::process::exit(3);
+        });
+    }
+    Ok(limit)
 }
 
 /// Read decklists using the Dafny card catalog, analyze the weighted deals, and present per-turn
@@ -79,6 +97,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
 
+    let memory = guard_memory()?;
     let mut lookahead = None;
     let mut paths = std::collections::HashMap::new();
     let mut max_states = None;
@@ -242,7 +261,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             active.push(counts[seat * card_count + i]);
         }
     }
-    let budget = bounds::state_budget(max_states)?;
+    let budget = bounds::state_budget(max_states, memory)?;
     let policy = card_catalog::load_strategy(paths.get("--strategy").copied())?;
     // A seat's own file replaces the shared one for that player.
     let seat_policy = |option| match paths.get(option) {
@@ -307,6 +326,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             Ok(())
         });
     }
+    let hands: Vec<&[usize]> = active_counts.iter().map(Vec::as_slice).collect();
+    memory::expect(7, &hands);
     let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
         let (reporter, worker) = progress::start(match_mode);
         (reporter, Some(worker))
