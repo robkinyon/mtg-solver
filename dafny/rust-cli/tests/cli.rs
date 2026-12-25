@@ -12,7 +12,7 @@ fn parallel_map_preserves_exact_transitions() {
     };
     use dafny_runtime::{DafnyInt, Sequence};
     use std::sync::Arc;
-    let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions().unwrap());
+    let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions(None).unwrap());
     let counts = |values: [usize; 8]| {
         let mut values: Vec<_> = values.into_iter().map(DafnyInt::from).collect();
         values.resize(cards.cardinality_usize(), DafnyInt::from(0_usize));
@@ -42,6 +42,8 @@ fn parallel_map_preserves_exact_transitions() {
                         landPlaysThisTurn: DafnyInt::from(0_usize),
                         phase: Arc::new(PlayPhase::SpellPhase {}),
                         sources: Sequence::from_array_owned(Vec::new()),
+                        budget: DafnyInt::from(0_usize),
+                        owed: DafnyInt::from(0_usize),
                     }),
                     remaining: remaining.clone(),
                 })
@@ -118,7 +120,8 @@ fn accepts_both_help_flags() {
 
 #[test]
 fn match_reports_both_seatings_and_average() {
-    let output = cli_decks(&["match"], &["8 Mountain\n", "8 Mountain\n"]);
+    // A card listed with no copies stays out of the game.
+    let output = cli_decks(&["match"], &["8 Mountain\n0 Forest\n", "8 Mountain\n"]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert_eq!(

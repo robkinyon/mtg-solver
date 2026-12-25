@@ -7,6 +7,7 @@ module MatchCombat {
 
   datatype CombatResult = CombatResult(attacking: seq<nat>, defending: seq<nat>,
     tapped: seq<nat>, damage: nat, attackingControllerDamage: nat, defendingControllerDamage: nat,
+    attackingControllerGain: nat, defendingControllerGain: nat,
     attackingModifiers: seq<CreatureModifier>, defendingModifiers: seq<CreatureModifier>)
 
   // Split one boosted copy from identical creatures for combat damage accounting.
@@ -28,7 +29,8 @@ module MatchCombat {
 
   // Intermediate result of pairing one attacking group with defenders.
   datatype BlockResolution = BlockResolution(blockers: seq<nat>, available: seq<nat>,
-    killed: nat, unblocked: nat, attackingDamage: nat, defendingDamage: nat)
+    killed: nat, unblocked: nat, attackingDamage: nat, defendingDamage: nat, through: nat,
+    attackingGain: nat, defendingGain: nat)
 
   function PairBlockers(cards: seq<EngineCard>, stride: nat, attacker: EngineCard, power: nat,
       attackerBoost: nat, defenseBoost: CombatBoost, style: CombatStyle, j: nat, current: BlockResolution): (result: BlockResolution)
@@ -44,20 +46,26 @@ module MatchCombat {
     var blocker := cards[j/stride];
     var boost := if stride == 2 && j%2 == 1 then defenseBoost.amount else 0;
     var blockerPower := blocker.power+boost;
-    var paired := if WillFight(style,blockerPower,blocker.toughness+boost,power,attacker.toughness+attackerBoost)
+    var clash := Fight(attacker,power,attacker.toughness+attackerBoost,blocker,blockerPower,blocker.toughness+boost);
+    var paired := if CanBlock(blocker,attacker) && WillFight(style,clash.blockerDies,clash.attackerDies)
       then Utilities.Min(current.unblocked,current.available[j]) as nat else 0;
     var next := if paired == 0 then current else current.(
       unblocked := current.unblocked-paired,
       available := current.available[j := current.available[j]-paired],
-      attackingDamage := current.attackingDamage+paired*attacker.DamageToController(blockerPower),
-      defendingDamage := current.defendingDamage+paired*blocker.DamageToController(power),
-      blockers := if power >= blocker.toughness+boost then current.blockers[j := current.blockers[j]-paired] else current.blockers,
-      killed := if blockerPower >= attacker.toughness+attackerBoost then current.killed+paired else current.killed);
+      attackingDamage := current.attackingDamage+paired*attacker.DamageToController(clash.toAttacker),
+      defendingDamage := current.defendingDamage+paired*blocker.DamageToController(clash.toBlocker),
+      blockers := if clash.blockerDies then current.blockers[j := current.blockers[j]-paired] else current.blockers,
+      through := current.through+paired*clash.through,
+      attackingGain := current.attackingGain+
+        paired*(if attacker.traits.lifelink then clash.toBlocker+clash.through else 0),
+      defendingGain := current.defendingGain+paired*(if blocker.traits.lifelink then clash.toAttacker else 0),
+      killed := if clash.attackerDies then current.killed+paired else current.killed);
     PairBlockers(cards,stride,attacker,power,attackerBoost,defenseBoost,style,j+1,next)
   }
 
   datatype CombatGroups = CombatGroups(survivors: seq<nat>, blockers: seq<nat>, available: seq<nat>, tapped: seq<nat>,
-    damage: nat, attackingDamage: nat, defendingDamage: nat, modifiers: seq<CreatureModifier>)
+    damage: nat, attackingDamage: nat, defendingDamage: nat, modifiers: seq<CreatureModifier>,
+    attackingGain: nat, defendingGain: nat)
 
   // Pair each declared attacking group in catalog order and retain surviving modifiers.
   function {:isolate_assertions} FightGroups(cards: seq<EngineCard>, stride: nat, attacking: seq<nat>,
@@ -76,13 +84,15 @@ module MatchCombat {
     var boost := if stride == 2 && i%2 == 1 then attackBoost.amount else 0;
     var power := AttackPower(attacker,bonus)+boost;
     var blocks := PairBlockers(cards,stride,attacker,power,boost,defenseBoost,style,0,
-      BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage));
+      BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage,0,current.attackingGain,current.defendingGain));
     var powerBonus := Utilities.Max(0,power-attacker.power) as nat;
     var next := CombatGroups(current.survivors[i := attacking[i]-blocks.killed],blocks.blockers,blocks.available,
-      current.tapped[i := declared[i]-blocks.killed], current.damage+blocks.unblocked*power,
+      current.tapped[i := if attacker.traits.vigilance then 0 else declared[i]-blocks.killed], current.damage+blocks.unblocked*power*Strikes(attacker)+blocks.through,
       blocks.attackingDamage,blocks.defendingDamage,
       if declared[i]>blocks.killed && (powerBonus>0 || boost>0) then
-        current.modifiers+[CreatureModifier(i/stride,powerBonus,boost,declared[i]-blocks.killed,true)] else current.modifiers);
+        current.modifiers+[CreatureModifier(i/stride,powerBonus,boost,declared[i]-blocks.killed,true)] else current.modifiers,
+      blocks.attackingGain+(if attacker.traits.lifelink then blocks.unblocked*power*Strikes(attacker) else 0),
+      blocks.defendingGain);
     FightGroups(cards,stride,attacking,declared,bonus,attackBoost,defenseBoost,style,i+1,next)
   }
 
@@ -115,10 +125,11 @@ module MatchCombat {
       }
     }
     var groups := FightGroups(cards,stride,attackingGroups,declaredGroups,bonus,attackBoost,defenseBoost,strategy.block,0,
-      CombatGroups(attackingGroups,defendingGroups,available,Decks.ZeroCounts(width),0,0,0,[]));
+      CombatGroups(attackingGroups,defendingGroups,available,Decks.ZeroCounts(width),0,0,0,[],0,0));
     var defenseModifiers := if stride == 2 && defenseBoost.amount>0 && defenseBoost.target<|cards| && groups.blockers[2*defenseBoost.target+1]>0
       then [CreatureModifier(defenseBoost.target,defenseBoost.amount,defenseBoost.amount,1,false)] else [];
     CombatResult(CollapseCounts(groups.survivors,|cards|,stride),CollapseCounts(groups.blockers,|cards|,stride),
-      CollapseCounts(groups.tapped,|cards|,stride),groups.damage,groups.attackingDamage,groups.defendingDamage,groups.modifiers,defenseModifiers)
+      CollapseCounts(groups.tapped,|cards|,stride),groups.damage,groups.attackingDamage,groups.defendingDamage,
+      groups.attackingGain,groups.defendingGain,groups.modifiers,defenseModifiers)
   }
 }

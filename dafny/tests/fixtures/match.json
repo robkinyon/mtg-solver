@@ -1343,5 +1343,837 @@
       "half_width": 8,
       "seed": "5"
     }
+  },
+  {
+    "name": "tapped_guildgate_vs_plains",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/guildgate-4-lions-8.txt",
+      "--deck-b",
+      "decks/plains-4-lions-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 99.60%, B 0.40%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 49.80%, B 50.20%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8996474880",
+        "b_wins": "36126720"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "gain_land_vs_tapped_land",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/gain-crag-4-lions-8.txt",
+      "--deck-b",
+      "decks/guildgate-4-lions-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "creature_lifegain_vs_pups",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-healer-8.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "flying_drake_vs_pup",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-drake-8.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 6.56%, B 93.44%",
+      "Average: A 53.28%, B 46.72%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "592736256",
+        "b_wins": "8439865344"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "flying_drake_vs_spider",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-drake-8.txt",
+      "--deck-b",
+      "decks/mountain-4-spider-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "etb_discard_vs_pups",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/swamp-4-rat-8.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 94.99%, B 5.01%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 47.50%, B 52.50%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8580280320",
+        "b_wins": "452321280"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "creature_only_kill_vs_pups",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/swamp-gasp-corpse-12.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 93.43%, B 6.57%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 46.71%, B 53.29%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8438722560",
+        "b_wins": "593879040"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "ally_lifegain_vs_pups",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/plains-3-sanctifier-9.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 99.44%, B 0.56%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 49.72%, B 50.28%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8982337536",
+        "b_wins": "50264064"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "sampled_flying_drake_vs_pup",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "8",
+      "--confidence",
+      "95",
+      "--seed",
+      "1",
+      "--deck-a",
+      "decks/mountain-4-drake-8.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Sampled games per seating: 206; seed 1",
+      "A on the play: A 100.00% [97.89%, 100.00%], B 0.00% [0.00%, 2.11%]",
+      "B on the play: A 4.85% [2.10%, 9.36%], B 95.15% [90.64%, 97.90%]",
+      "Average: A 52.43% [49.99%, 54.68%], B 47.57% [45.32%, 50.01%]",
+      "With at least 95% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          97.8952,
+          100
+        ],
+        "a_wins": "206",
+        "b_interval": [
+          0,
+          2.1048
+        ],
+        "b_wins": "0"
+      },
+      "average": {
+        "a_interval": [
+          49.9981,
+          54.6761
+        ],
+        "a_wins": "216",
+        "b_interval": [
+          45.3239,
+          50.0019
+        ],
+        "b_wins": "196"
+      },
+      "b_on_play": {
+        "a_interval": [
+          2.101,
+          9.3521
+        ],
+        "a_wins": "10",
+        "b_interval": [
+          90.6479,
+          97.899
+        ],
+        "b_wins": "196"
+      },
+      "confidence": 95,
+      "games_per_seating": "206",
+      "half_width": 8,
+      "seed": "1"
+    }
+  },
+  {
+    "name": "sampled_flying_drake_vs_spider",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "8",
+      "--confidence",
+      "95",
+      "--seed",
+      "1",
+      "--deck-a",
+      "decks/mountain-4-drake-8.txt",
+      "--deck-b",
+      "decks/mountain-4-spider-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Sampled games per seating: 206; seed 1",
+      "A on the play: A 100.00% [97.89%, 100.00%], B 0.00% [0.00%, 2.11%]",
+      "B on the play: A 0.00% [0.00%, 2.11%], B 100.00% [97.89%, 100.00%]",
+      "Average: A 50.00% [48.94%, 51.06%], B 50.00% [48.94%, 51.06%]",
+      "With at least 95% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          97.8952,
+          100
+        ],
+        "a_wins": "206",
+        "b_interval": [
+          0,
+          2.1048
+        ],
+        "b_wins": "0"
+      },
+      "average": {
+        "a_interval": [
+          48.9476,
+          51.0524
+        ],
+        "a_wins": "206",
+        "b_interval": [
+          48.9476,
+          51.0524
+        ],
+        "b_wins": "206"
+      },
+      "b_on_play": {
+        "a_interval": [
+          0,
+          2.1048
+        ],
+        "a_wins": "0",
+        "b_interval": [
+          97.8952,
+          100
+        ],
+        "b_wins": "206"
+      },
+      "confidence": 95,
+      "games_per_seating": "206",
+      "half_width": 8,
+      "seed": "1"
+    }
+  },
+  {
+    "name": "pay_life_always_vs_pups",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/pay-always.toml",
+      "--deck-a",
+      "decks/foundry-5-lions-7.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.34%, B 99.66%",
+      "Average: A 50.17%, B 49.83%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "30689280",
+        "b_wins": "9001912320"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "pay_life_safe_vs_pups",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/foundry-5-lions-7.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.20%, B 99.80%",
+      "Average: A 50.10%, B 49.90%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "18247680",
+        "b_wins": "9014353920"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "pay_life_never_vs_pups",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/pay-never.toml",
+      "--deck-a",
+      "decks/foundry-5-lions-7.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "deathtouch_viper_vs_spider",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-viper-8.txt",
+      "--deck-b",
+      "decks/mountain-4-spider-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "first_strike_fencer_vs_pup-8",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-fencer-8.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 100.00%, B 0.00%",
+      "Average: A 100.00%, B 0.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "trample_wurm_vs_chumping_spiders",
+    "args": [
+      "match",
+      "--strategy-b",
+      "dafny/tests/fixtures/strategies/block-always.toml",
+      "--deck-a",
+      "decks/mountain-8-wurm-4.txt",
+      "--deck-b",
+      "decks/mountain-4-spider-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 97.13%, B 2.87%",
+      "Average: A 98.56%, B 1.44%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "8773263360",
+        "b_wins": "259338240"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "lifelink_cleric_vs_pups",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/attack-all.toml",
+      "--strategy-b",
+      "dafny/tests/fixtures/strategies/attack-all.toml",
+      "--deck-a",
+      "decks/mountain-8-cleric-4.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "indestructible_golem_vs_pups",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-golem-8.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 100.00%, B 0.00%",
+      "Average: A 100.00%, B 0.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "hexproof_sphinx_vs_bolt",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-sphinx-8.txt",
+      "--deck-b",
+      "decks/mountain-8-bolt-7.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 24659002368000",
+      "A on the play: A 97.44%, B 2.56%",
+      "B on the play: A 97.85%, B 2.15%",
+      "Average: A 97.65%, B 2.35%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "24027486658560",
+        "b_wins": "631515709440"
+      },
+      "b_on_play": {
+        "a_wins": "24129487872000",
+        "b_wins": "529514496000"
+      },
+      "deals_per_seating": "24659002368000"
+    }
+  },
+  {
+    "name": "draw_land_match_above_1",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/cycle-above-1.toml",
+      "--deck-a",
+      "decks/canopy-11-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 91.75%, B 8.25%",
+      "Average: A 95.88%, B 4.12%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "8287488000",
+        "b_wins": "745113600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "draw_land_match_never",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/cycle-never.toml",
+      "--deck-a",
+      "decks/canopy-11-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 83.35%, B 16.65%",
+      "B on the play: A 83.43%, B 16.57%",
+      "Average: A 83.39%, B 16.61%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "7528688640",
+        "b_wins": "1503912960"
+      },
+      "b_on_play": {
+        "a_wins": "7536291840",
+        "b_wins": "1496309760"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "draw_land_sampled",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "2",
+      "--confidence",
+      "99",
+      "--seed",
+      "5",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/cycle-above-1.toml",
+      "--deck-a",
+      "decks/canopy-11-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Sampled games per seating: 4971; seed 5",
+      "A on the play: A 100.00% [99.87%, 100.00%], B 0.00% [0.00%, 0.13%]",
+      "B on the play: A 91.49% [90.32%, 92.57%], B 8.51% [7.43%, 9.68%]",
+      "Average: A 95.75% [95.10%, 96.29%], B 4.25% [3.71%, 4.90%]",
+      "With at least 99% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          99.8795,
+          100
+        ],
+        "a_wins": "4971",
+        "b_interval": [
+          0,
+          0.1205
+        ],
+        "b_wins": "0"
+      },
+      "average": {
+        "a_interval": [
+          95.101,
+          96.2823
+        ],
+        "a_wins": "9519",
+        "b_interval": [
+          3.7177,
+          4.899
+        ],
+        "b_wins": "423"
+      },
+      "b_on_play": {
+        "a_interval": [
+          90.3224,
+          92.5645
+        ],
+        "a_wins": "4548",
+        "b_interval": [
+          7.4355,
+          9.6776
+        ],
+        "b_wins": "423"
+      },
+      "confidence": 99,
+      "games_per_seating": "4971",
+      "half_width": 2,
+      "seed": "5"
+    }
+  },
+  {
+    "name": "fetch_land_match",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/wilds-10-mountain-1-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 85.62%, B 14.38%",
+      "B on the play: A 84.95%, B 15.05%",
+      "Average: A 85.29%, B 14.71%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "7734113280",
+        "b_wins": "1298488320"
+      },
+      "b_on_play": {
+        "a_wins": "7673425920",
+        "b_wins": "1359175680"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "fetch_land_sampled",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "2",
+      "--confidence",
+      "99",
+      "--seed",
+      "5",
+      "--deck-a",
+      "decks/wilds-10-mountain-1-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Sampled games per seating: 4971; seed 5",
+      "A on the play: A 85.68% [84.23%, 87.05%], B 14.32% [12.95%, 15.77%]",
+      "B on the play: A 84.69% [83.20%, 86.10%], B 15.31% [13.90%, 16.80%]",
+      "Average: A 85.18% [83.72%, 86.57%], B 14.82% [13.43%, 16.28%]",
+      "With at least 99% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          84.232,
+          87.0409
+        ],
+        "a_wins": "4259",
+        "b_interval": [
+          12.9591,
+          15.768
+        ],
+        "b_wins": "712"
+      },
+      "average": {
+        "a_interval": [
+          83.7202,
+          86.5681
+        ],
+        "a_wins": "8469",
+        "b_interval": [
+          13.4319,
+          16.2798
+        ],
+        "b_wins": "1473"
+      },
+      "b_on_play": {
+        "a_interval": [
+          83.2085,
+          86.0952
+        ],
+        "a_wins": "4210",
+        "b_interval": [
+          13.9048,
+          16.7915
+        ],
+        "b_wins": "761"
+      },
+      "confidence": 99,
+      "games_per_seating": "4971",
+      "half_width": 2,
+      "seed": "5"
+    }
   }
 ]

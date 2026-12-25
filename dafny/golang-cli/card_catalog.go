@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"CardCatalog"
 	"TurnEngine"
 	"dafny"
 )
@@ -39,8 +38,9 @@ func findDataFile(name string) (string, error) {
 	return "", fmt.Errorf("data file %s not found", name)
 }
 
-// Read and validate the external catalog, returning its definitions in canonical order.
-func loadDefinitions() (dafny.Sequence, error) {
+// Read and validate the external catalog, returning in canonical order the definitions of
+// the cards the decks name, or of every card when no deck is given.
+func loadDefinitions(decks ...deckList) (dafny.Sequence, error) {
 	path, err := catalogPath()
 	if err != nil {
 		return nil, err
@@ -49,18 +49,16 @@ func loadDefinitions() (dafny.Sequence, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read card catalog %q: %w", path, err)
 	}
-	definitions, err := parseCatalog(string(contents))
+	var wanted map[string]bool
+	if len(decks) > 0 {
+		wanted = map[string]bool{}
+		for _, deck := range decks {
+			deck.addNames(wanted)
+		}
+	}
+	definitions, err := parseCatalog(string(contents), wanted)
 	if err != nil {
 		return nil, fmt.Errorf("%s:%w", path, err)
-	}
-	names := make(map[string]bool, definitions.Cardinality())
-	for i := uint32(0); i < definitions.Cardinality(); i++ {
-		name := definitions.Select(i).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false)
-		normalized := normalizedCardName(name)
-		if normalized == "" || names[normalized] {
-			return nil, fmt.Errorf("%s: ambiguous printed card name %q", path, name)
-		}
-		names[normalized] = true
 	}
 	return definitions, nil
 }

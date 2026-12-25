@@ -16,22 +16,62 @@ module TurnEngine {
   // What a creature is willing to lose when attacking or blocking.
   datatype CombatStyle = AlwaysFight | TradeOrBetter | SurviveOnly | NeverFight
 
-  // Whether a creature will fight another: at any cost, only if it survives or
-  // takes the other with it, only if it survives, or not at all.
-  predicate WillFight(style: CombatStyle, power: nat, toughness: nat, otherPower: nat, otherToughness: nat)
+  // Whether a player takes a fight in which their creature dies or the other one does.
+  predicate WillFight(style: CombatStyle, dies: bool, kills: bool)
   {
     match style
     case AlwaysFight => true
-    case TradeOrBetter => otherPower < toughness || power >= otherToughness
-    case SurviveOnly => otherPower < toughness
+    case TradeOrBetter => !dies || kills
+    case SurviveOnly => !dies
     case NeverFight => false
   }
+
+  // The damage from this dealer that destroys a creature: any with deathtouch.
+  function LethalDamage(dealer: EngineCard, toughness: nat): nat
+  { if dealer.traits.deathtouch && toughness > 0 then 1 else toughness }
+
+  // The damage an attacker and its blocker deal each other, and which of them die.
+  datatype Clash = Clash(toAttacker: nat, toBlocker: nat, attackerDies: bool, blockerDies: bool, through: nat)
+
+  // The times an unblocked creature deals its combat damage.
+  function Strikes(card: EngineCard): nat { if card.traits.doubleStrike then 2 else 1 }
+
+  // A trampling attacker assigns lethal damage to its blocker and the rest to the player.
+  // A creature that kills as it strikes first takes no damage from one that strikes
+  // later, and a blocker killed by the first strike leaves nothing for a second one.
+  function Fight(attacker: EngineCard, power: nat, toughness: nat,
+      blocker: EngineCard, blockerPower: nat, blockerToughness: nat): Clash
+  {
+    var attackerLethal := LethalDamage(blocker, toughness);
+    var blockerLethal := LethalDamage(attacker, blockerToughness);
+    var attackerEarly := attacker.traits.firstStrike || attacker.traits.doubleStrike;
+    var blockerEarly := blocker.traits.firstStrike || blocker.traits.doubleStrike;
+    var attackerFalls := !attacker.traits.indestructible && blockerEarly && !attackerEarly && blockerPower >= attackerLethal;
+    var blockerFalls := !blocker.traits.indestructible && attackerEarly && !blockerEarly && power >= blockerLethal;
+    // Early strikes are dealt first, so a creature that survives them may strike later.
+    var attackerFirst: nat := if attackerEarly then power else 0;
+    var blockerFirst: nat := if blockerEarly then blockerPower else 0;
+    var attackerLater := !attackerFalls && (attacker.traits.indestructible || blockerFirst < attackerLethal) &&
+      (!attackerEarly || (attacker.traits.doubleStrike && (attacker.traits.trample || blocker.traits.indestructible || attackerFirst < blockerLethal)));
+    var blockerLater := !blockerFalls && (blocker.traits.indestructible || attackerFirst < blockerLethal) &&
+      (!blockerEarly || (blocker.traits.doubleStrike && (attacker.traits.indestructible || blockerFirst < attackerLethal)));
+    var toBlocker: nat := attackerFirst + (if attackerLater then power else 0);
+    var toAttacker: nat := blockerFirst + (if blockerLater then blockerPower else 0);
+    var through: nat := if attacker.traits.trample && toBlocker > blockerLethal then toBlocker - blockerLethal else 0;
+    Clash(toAttacker, toBlocker - through, !attacker.traits.indestructible && toAttacker >= attackerLethal,
+      !blocker.traits.indestructible && toBlocker >= blockerLethal, through)
+  }
+
+  // When to pay life for an advantage: only when it costs no turn of the race, whenever
+  // the payment leaves the player alive, or never.
+  datatype PayStyle = PaySafely | PayAlways | PayNever
 
   // Immutable policy parameters of one player.
   datatype Strategy = Strategy(lookahead: nat, preferCreatures: bool,
     preferAffordableLands: bool, reserveManaCreatures: bool, conserveSacrificeMana: bool,
     attack: CombatStyle, block: CombatStyle, pumpCombat: bool, preferStrongestTarget: bool,
-    redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0)
+    redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0,
+    payLife: PayStyle := PaySafely, cycleLandsAbove: nat := 4)
 
   const DefaultStrategy := Strategy(2, true, true, true, true, AlwaysFight, AlwaysFight, true, true, true, true)
 
@@ -43,8 +83,12 @@ module TurnEngine {
     turn: nat,
     landPlaysThisTurn: nat,
     phase: PlayPhase,
-    sources: seq<TapSource> := []
-  )
+    sources: seq<TapSource> := [],
+    // The life the player is still willing to pay for advantages this turn.
+    budget: nat := 0
+  ,
+    // Cards to draw before the next turn, beyond its usual draw.
+    owed: nat := 0)
 
   // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
@@ -90,11 +134,37 @@ module TurnEngine {
 
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
+  // Abilities beyond the numeric effects. Each is absent by default.
+  datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0,
+    unlessLands: nat := 0,
+    legendary: bool := false,
+    flying: bool := false,
+    reach: bool := false,
+    discard: bool := false,
+    destroyCreature: bool := false,
+    maxToughness: nat := 0,
+    allyGainLife: nat := 0,
+    payLife: nat := 0,
+    deathtouch: bool := false,
+    vigilance: bool := false,
+    firstStrike: bool := false,
+    doubleStrike: bool := false,
+    trample: bool := false,
+    lifelink: bool := false,
+    defender: bool := false,
+    indestructible: bool := false,
+    hexproof: bool := false,
+    drawCost: nat := 0,
+    basic: bool := false,
+    fetchBasic: bool := false)
+  const NoTraits: Traits := Traits()
+
   // Everything the rules read about a card. A card's position in the catalog is its
   // coordinate in deck, hand, and permanent counts.
   datatype EngineCard = EngineCard(kind: CardType, cost: ManaCost, tap: seq<Color>, castDamage: nat,
     ability: Activation, power: nat, toughness: nat, battleCry: nat, requiresCompanion: bool, reflect: bool,
-    pump: nat := 0, destroy: bool := false, destroyable: bool := true)
+    pump: nat := 0, destroy: bool := false, destroyable: bool := true,
+    traits: Traits := NoTraits)
   {
     function ActivationDamage(): nat
     { if ability.SacrificeForDamage? then ability.amount else 0 }
@@ -258,8 +328,12 @@ module TurnEngine {
   function LandPreference(state: GameState, i: nat, cards: seq<EngineCard>): nat
     requires i < |cards|
   {
-    var candidate := state.(sources := AddSource(state.sources, i, cards[i].tap));
-    ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0))
+    var tapped := EntersTapped(cards, i, state);
+    var candidate := if tapped then state else state.(sources := AddSource(state.sources, i, cards[i].tap));
+    // On equal mana now, play the land that enters tapped while that costs nothing, and
+    // an untapped land that is free before one that is paid for.
+    4 * ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0)) +
+      (if tapped then 2 else if PaysLife(cards, i, state) then 0 else 1)
   }
 
   // Find the preferred color for an ability that produces mana of any one color.
@@ -328,7 +402,7 @@ module TurnEngine {
     decreases |cards| - index
   {
     if index == |cards| then 0 else
-      (if attackers[index] == 0 then 0 else attackers[index] * AttackPower(cards[index], bonus)) +
+      (if attackers[index] == 0 then 0 else attackers[index] * AttackPower(cards[index], bonus) * Strikes(cards[index])) +
         SumAttackDamage(attackers, cards, bonus, index + 1)
   }
 
@@ -336,7 +410,7 @@ module TurnEngine {
   function AttackReady(state: GameState, cards: seq<EngineCard>, strategy: Strategy): seq<nat>
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
-      if strategy.attack == NeverFight || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
+      if strategy.attack == NeverFight || cards[i].traits.defender || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && !cards[i].traits.vigilance && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
       else CountAt(state.permanents, i))
   }
 
@@ -347,8 +421,9 @@ module TurnEngine {
     ensures |willing| == |cards|
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
-      if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature ==>
-        WillFight(style, cards[i].power, cards[i].toughness, cards[j].power, cards[j].toughness)
+      if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature && CanBlock(cards[j], cards[i]) ==>
+        var clash := Fight(cards[i], cards[i].power, cards[i].toughness, cards[j], cards[j].power, cards[j].toughness);
+        WillFight(style, clash.attackerDies, clash.blockerDies)
       then ready[i] else 0)
   }
 
@@ -358,7 +433,7 @@ module TurnEngine {
     decreases |cards| - i
   {
     if i == |cards| || |state.sources| == 0 then state else
-      var next := if attackers[i] == 0 || |cards[i].tap| == 0 then state else
+      var next := if attackers[i] == 0 || |cards[i].tap| == 0 || cards[i].traits.vigilance then state else
         state.(sources := RemoveSourceCopies(state.sources, i, attackers[i]));
       TapAttackers(next, attackers, cards, i+1)
   }
@@ -382,6 +457,10 @@ module TurnEngine {
 
   // Identical surviving copies with the same temporary power and toughness adjustments.
   datatype CreatureModifier = CreatureModifier(index: nat, powerBonus: nat, toughnessBonus: nat, copies: nat, tapped: bool)
+
+  // What a boost adds to the damage of its creature when that goes unblocked.
+  function BoostDamage(cards: seq<EngineCard>, boost: CombatBoost): nat
+  { if boost.target < |cards| then boost.amount * Strikes(cards[boost.target]) else boost.amount }
 
   // Choose a participating creature and cast available pump spells on that one copy.
   function BoostTarget(participants: seq<nat>, cards: seq<EngineCard>, i: nat): nat
@@ -420,11 +499,13 @@ module TurnEngine {
     requires i < |cards|
   {
     var card := cards[i];
-    card.pump == 0 && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost)
+    card.pump == 0 && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost) &&
+    // The legend rule would leave one copy, so a second is never cast.
+    !(card.traits.legendary && state.permanents[i] > 0)
   }
 
   // Play a legal card: pay by tapping sources, make new noncreature mana sources available
-  // immediately, and account for its use of the shared land allowance.
+  // immediately unless they enter tapped, and account for its use of the shared land allowance.
   function PlayCard(cards: seq<EngineCard>, i: nat, state: GameState): (next: GameState)
     requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
     ensures next.turn == state.turn && next.phase == state.phase
@@ -436,10 +517,11 @@ module TurnEngine {
   {
     var card := cards[i];
     var paid := PayCost(state, card.cost).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.kind == Land then 1 else 0));
+    var paid := if PaysLife(cards, i, state) then paid.(budget := state.budget - card.traits.payLife) else paid;
     if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
       var moved := MoveToPermanents(paid, i);
-      if card.kind == Creature then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
+      if card.kind == Creature || EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
   // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.
@@ -524,6 +606,214 @@ module TurnEngine {
         Recommended(candidate, state, cards) && LandPreference(state, i, cards) > LandPreference(state, best, cards)
       then i else best;
     PreferredLand(state, cards, selected, i+1)
+  }
+
+  // Life the controller gains as the permanents added to a board enter.
+  function EnterLifeGain(before: seq<nat>, after: seq<nat>, cards: seq<EngineCard>, i: nat): nat
+    requires |before| == |after| == |cards| && i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
+  }
+
+  // Life from the other permanents that watch this creature enter.
+  function AllyLifeGain(permanents: seq<nat>, cards: seq<EngineCard>, entering: nat, i: nat): nat
+    requires |permanents| == |cards| && i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      ScaleAmount(Difference(permanents[i], if i == entering then 1 else 0), cards[i].traits.allyGainLife) +
+      AllyLifeGain(permanents, cards, entering, i+1)
+  }
+
+  // Only flying and reach stop a flying creature.
+  predicate CanBlock(blocker: EngineCard, attacker: EngineCard)
+  { !attacker.traits.flying || blocker.traits.flying || blocker.traits.reach }
+
+  // Whether an opposing removal or damage effect may kill a creature of this current toughness.
+  // A removal spell spares black and artifact creatures unless it says otherwise.
+  predicate Kills(spell: Traits, destroy: bool, damage: nat, creature: EngineCard, toughness: nat)
+  {
+    !creature.traits.hexproof && !creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
+    (spell.maxToughness == 0 || toughness <= spell.maxToughness) &&
+    (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)
+  }
+
+  // The lands among a controller's permanents.
+  function LandCount(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): nat
+    decreases |cards| - i
+  {
+    if i >= |cards| then 0 else
+      (if cards[i].kind == Land then CountAt(permanents, i) else 0) + LandCount(permanents, cards, i+1)
+  }
+
+  // The untapped mana sources, counting identical ones.
+  function SourceCopies(sources: seq<TapSource>): nat
+  { if |sources| == 0 then 0 else sources[0].copies + SourceCopies(sources[1..]) }
+
+  // The first untapped land its controller will sacrifice for a card, or the number
+  // of cards. The sacrificed land cannot help pay for its own draw.
+  function CycledLand(permanents: seq<nat>, sources: seq<TapSource>, cards: seq<EngineCard>,
+      strategy: Strategy, i: nat): (land: nat)
+    requires i <= |cards|
+    ensures land <= |cards| && (land < |cards| ==> land < |permanents| && permanents[land] > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then i else
+    if cards[i].kind == Land && cards[i].traits.drawCost > 0 && CountAt(permanents, i) > 0 &&
+        UntappedCopies(sources, i) > 0 && SourceCopies(sources) > cards[i].traits.drawCost &&
+        LandCount(permanents, cards, 0) > strategy.cycleLandsAbove then i
+    else CycledLand(permanents, sources, cards, strategy, i+1)
+  }
+
+  // A turn that made no land drop ends by playing a held land that can be
+  // sacrificed later, for a card or for a basic land.
+  function DeployIdleLand(state: GameState, cards: seq<EngineCard>, i: nat): (next: GameState)
+    requires i <= |cards|
+    ensures next == state.(hand := next.hand, permanents := next.permanents, sources := next.sources,
+      landPlaysThisTurn := next.landPlaysThisTurn)
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+    ensures SumCounts(next.hand) <= SumCounts(state.hand)
+    decreases |cards| - i
+  {
+    if i == |cards| || state.landPlaysThisTurn > 0 then state else
+    if cards[i].kind != Land || (cards[i].traits.drawCost == 0 && !cards[i].traits.fetchBasic) || CountAt(state.hand, i) == 0 ||
+        i >= |state.permanents| then DeployIdleLand(state, cards, i+1)
+    else
+      var moved := MoveToPermanents(state, i).(landPlaysThisTurn := 1);
+      if EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, cards[i].tap))
+  }
+
+  // With mana left at the end of the opponent's turn, sacrifice such a land and
+  // owe its controller a card.
+  function CycleLand(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
+    ensures next == state.(permanents := next.permanents, owed := next.owed)
+    ensures |next.permanents| == |state.permanents|
+  {
+    var i := CycledLand(state.permanents, state.sources, cards, strategy, 0);
+    if i == |cards| then state else
+      state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
+  }
+
+  // The first land on the battlefield that can be sacrificed to find a basic land.
+  function SearchLand(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): (land: nat)
+    requires i <= |cards|
+    ensures land <= |cards| && (land < |cards| ==> land < |permanents| && permanents[land] > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then i else
+    if cards[i].kind == Land && cards[i].traits.fetchBasic && CountAt(permanents, i) > 0 then i
+    else SearchLand(permanents, cards, i+1)
+  }
+
+  // The mana preference of a turn that also has this land.
+  function BasicPreference(state: GameState, cards: seq<EngineCard>, i: nat): nat
+    requires i < |cards|
+  {
+    var candidate := state.(mana := EmptyMana, sources := AddSource(ReadySources(state, cards, 0), i, cards[i].tap));
+    ManaPreference(candidate, EmptyMana, cards, ManaDemand(state, cards, 0))
+  }
+
+  // The basic land in the library that gives the best mana, ties going to the
+  // first. `best` is |cards| while none has been seen.
+  function WantedBasic(state: GameState, cards: seq<EngineCard>, library: seq<nat>, i: nat, best: nat): (land: nat)
+    requires i <= |cards| && best <= |cards|
+    requires best < |cards| ==> CountAt(library, best) > 0
+    ensures land <= |cards| && (land < |cards| ==> CountAt(library, land) > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then best else
+    var better := cards[i].traits.basic && CountAt(library, i) > 0 &&
+      (best == |cards| || BasicPreference(state, cards, i) > BasicPreference(state, cards, best));
+    WantedBasic(state, cards, library, i+1, if better then i else best)
+  }
+
+  // Whether a land already on the battlefield finds a basic land before the next
+  // draw. The last card of a library is left there to be drawn.
+  predicate Searches(state: GameState, cards: seq<EngineCard>, library: seq<nat>)
+  {
+    SumCounts(library) > 1 && SearchLand(state.permanents, cards, 0) < |cards| &&
+      WantedBasic(state, cards, library, 0, |cards|) < |cards|
+  }
+
+  // Sacrifice the searching land and put the found one in its place. It enters
+  // tapped at the end of the turn before, so it is untapped from this one on.
+  function Search(state: GameState, cards: seq<EngineCard>, found: nat): (next: GameState)
+    requires SearchLand(state.permanents, cards, 0) < |cards| && found < |state.permanents|
+    ensures next == state.(permanents := next.permanents)
+    ensures |next.permanents| == |state.permanents|
+  {
+    var land := SearchLand(state.permanents, cards, 0);
+    var sacrificed := state.permanents[land := state.permanents[land] - 1];
+    state.(permanents := sacrificed[found := sacrificed[found] + 1])
+  }
+
+  // Whether a card would enter tapped, including one whose controller will not pay life.
+  predicate EntersTapped(cards: seq<EngineCard>, i: nat, state: GameState)
+    requires i < |cards|
+  {
+    var traits := cards[i].traits;
+    (traits.entersTapped && (traits.unlessLands == 0 || LandCount(state.permanents, cards, 0) < traits.unlessLands)) ||
+      (traits.payLife > 0 && !PaysLife(cards, i, state))
+  }
+
+  // Pay a land's life cost when the player can spare the life and the untapped mana
+  // casts something this turn that would otherwise wait.
+  predicate PaysLife(cards: seq<EngineCard>, i: nat, state: GameState)
+    requires i < |cards|
+  {
+    var cost := cards[i].traits.payLife;
+    0 < cost <= state.budget &&
+      Spendable(state.(sources := AddSource(state.sources, i, cards[i].tap)), cards, 0, CountAt(state.hand, 0)) >
+        Spendable(state, cards, 0, CountAt(state.hand, 0))
+  }
+
+  // The mana spent by casting the nonland cards in hand in catalog order while the
+  // resources last. `copies` counts those of card k still to try.
+  function Spendable(state: GameState, cards: seq<EngineCard>, k: nat, copies: nat): nat
+    requires k <= |cards|
+    decreases |cards| - k, copies
+  {
+    if k == |cards| then 0
+    else if copies == 0 || cards[k].kind == Land || !CanFund(state, cards[k].cost) then
+      Spendable(state, cards, k+1, CountAt(state.hand, k+1))
+    else
+      var paid := PayCost(state, cards[k].cost);
+      assert paid.hand == state.hand;
+      TotalCost(cards[k].cost) + Spendable(paid, cards, k, copies-1)
+  }
+
+  // The life a player starts with.
+  const StartingLife: nat := 20
+
+  // The life worth risking on this turn's advantages, judged from the battlefield: the
+  // player's life, the power opposing it, its own power and the opponent's life. A safe
+  // payment costs no turn of survival, unless the player still expects to win first.
+  function LifeBudget(style: PayStyle, life: nat, threat: nat, power: nat, opposingLife: nat): nat
+  {
+    if life == 0 || style == PayNever then 0
+    else if style == PayAlways || threat == 0 then life - 1
+    else
+      var survives := (life + threat - 1) / threat;
+      // Turns of attacks that must be survived to win, at most those now survived.
+      var needed := if power == 0 then survives else Utilities.Min(survives, (opposingLife + power - 1) / power);
+      Utilities.Max(0, life - 1 - (needed - 1) * threat) as nat
+  }
+
+  // Against no opponent, only life already paid counts: assume every permanent with a
+  // life cost was paid for.
+  function UnopposedBudget(permanents: seq<nat>, cards: seq<EngineCard>, style: PayStyle): nat
+  {
+    LifeBudget(style, Utilities.Max(0, StartingLife - LifeCosts(permanents, cards, 0)) as nat, 0, 0, 0)
+  }
+
+  function LifeCosts(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): nat
+    requires i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      ScaleAmount(CountAt(permanents, i), cards[i].traits.payLife) + LifeCosts(permanents, cards, i+1)
   }
 
   // Stands for a board that cannot attack. It is the same at every life total, so
@@ -647,10 +937,11 @@ module TurnEngine {
   }
 
   // Refresh resources from the prior turn and reset the shared land allowance.
-  function StartTurn(state: GameState, cards: seq<EngineCard>): GameState
+  function StartTurn(state: GameState, cards: seq<EngineCard>, strategy: Strategy): GameState
   {
     state.(mana := EmptyMana, sources := ReadySources(state, cards, 0), turn := state.turn + 1,
-      landPlaysThisTurn := 0, phase := LandPhase)
+      landPlaysThisTurn := 0, phase := LandPhase,
+      budget := UnopposedBudget(state.permanents, cards, strategy.payLife))
   }
 
   // Apply combat from creatures already in play before this turn.
@@ -663,7 +954,7 @@ module TurnEngine {
     var attackers := CombatParticipants(AttackReady(before, cards, strategy), cards, true);
     var tapped := TapAttackers(afterLand, attackers, cards, 0);
     var (pumped, boost) := PumpCombat(tapped, cards, strategy, BoostTarget(attackers, cards, 0), 0, 0);
-    pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, strategy) - boost.amount) as nat, phase := SpellPhase, mana := EmptyMana)
+    pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, strategy) - BoostDamage(cards, boost)) as nat, phase := SpellPhase, mana := EmptyMana)
   }
 
   // Refresh mana, resolve the land phase, and attack with the permanents from the previous turn
@@ -675,7 +966,7 @@ module TurnEngine {
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
   {
-    var refreshed := StartTurn(state, cards);
+    var refreshed := StartTurn(state, cards, strategy);
     var afterCards := ResolveCardBehaviors(refreshed, cards, strategy);
     FinishLandPhase(state,afterCards,cards,strategy)
   }

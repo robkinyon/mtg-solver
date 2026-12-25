@@ -1,39 +1,205 @@
-name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors
-Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0
-Lightning Bolt	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R
-Mox Ruby	Artifact	0	R	0	0	0	0	0	0	0	0	0	0	0
-Black Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0
-Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R
-Mogg Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R
-Goblin Wardriver	Creature	RR	0	0	0	0	2	2	1	0	0	0	0	R
-Mogg Flunkies	Creature	1R	0	0	0	0	3	3	0	1	0	0	0	R
-Plains	Land	0	W	0	0	0	0	0	0	0	0	0	0	0
-Island	Land	0	U	0	0	0	0	0	0	0	0	0	0	0
-Swamp	Land	0	B	0	0	0	0	0	0	0	0	0	0	0
-Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0
-Elite Vanguard	Creature	W	0	0	0	0	2	1	0	0	0	0	0	W
-Coral Merfolk	Creature	1U	0	0	0	0	2	1	0	0	0	0	0	U
-Walking Corpse	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B
-Grizzly Bears	Creature	1G	0	0	0	0	2	2	0	0	0	0	0	G
-Willow Elf	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G
-Kalonian Tusker	Creature	GG	0	0	0	0	3	3	0	0	0	0	0	G
-Swordwise Centaur	Creature	GG	0	0	0	0	3	2	0	0	0	0	0	G
-Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B
-Bane Alley Blackguard	Creature	1B	0	0	0	0	1	3	0	0	0	0	0	B
-Barony Vampire	Creature	2B	0	0	0	0	3	2	0	0	0	0	0	B
-Badlands	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0
-Bayou	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0
-Plateau	Land	0	RW	0	0	0	0	0	0	0	0	0	0	0
-Savannah	Land	0	GW	0	0	0	0	0	0	0	0	0	0	0
-Scrubland	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0
-Taiga	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0
-Tropical Island	Land	0	GU	0	0	0	0	0	0	0	0	0	0	0
-Tundra	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0
-Underground Sea	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0
-Volcanic Island	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0
-Llanowar Elves	Creature	G	G	0	0	0	1	1	0	0	0	0	0	G
-Hill Giant	Creature	3R	0	0	0	0	3	3	0	0	0	0	0	R
-Axebane Beast	Creature	3G	0	0	0	0	3	4	0	0	0	0	0	G
-Dross Crocodile	Creature	3B	0	0	0	0	5	1	0	0	0	0	0	B
-Giant Growth	Instant	G	0	0	0	0	0	0	0	0	0	3	0	G
-Terror	Instant	1B	0	0	0	0	0	0	0	0	0	0	1	B
+name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
+Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	basic
+Lightning Bolt	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R	0
+Mox Ruby	Artifact	0	R	0	0	0	0	0	0	0	0	0	0	0	0
+Black Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0
+Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R	0
+Mogg Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R	0
+Goblin Wardriver	Creature	RR	0	0	0	0	2	2	1	0	0	0	0	R	0
+Mogg Flunkies	Creature	1R	0	0	0	0	3	3	0	1	0	0	0	R	0
+Plains	Land	0	W	0	0	0	0	0	0	0	0	0	0	0	basic
+Island	Land	0	U	0	0	0	0	0	0	0	0	0	0	0	basic
+Swamp	Land	0	B	0	0	0	0	0	0	0	0	0	0	0	basic
+Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	basic
+Elite Vanguard	Creature	W	0	0	0	0	2	1	0	0	0	0	0	W	0
+Coral Merfolk	Creature	1U	0	0	0	0	2	1	0	0	0	0	0	U	0
+Walking Corpse	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B	0
+Grizzly Bears	Creature	1G	0	0	0	0	2	2	0	0	0	0	0	G	0
+Willow Elf	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G	0
+Kalonian Tusker	Creature	GG	0	0	0	0	3	3	0	0	0	0	0	G	0
+Swordwise Centaur	Creature	GG	0	0	0	0	3	2	0	0	0	0	0	G	0
+Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B	0
+Bane Alley Blackguard	Creature	1B	0	0	0	0	1	3	0	0	0	0	0	B	0
+Barony Vampire	Creature	2B	0	0	0	0	3	2	0	0	0	0	0	B	0
+Badlands	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	0
+Bayou	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	0
+Plateau	Land	0	RW	0	0	0	0	0	0	0	0	0	0	0	0
+Savannah	Land	0	GW	0	0	0	0	0	0	0	0	0	0	0	0
+Scrubland	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	0
+Taiga	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	0
+Tropical Island	Land	0	GU	0	0	0	0	0	0	0	0	0	0	0	0
+Tundra	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	0
+Underground Sea	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	0
+Volcanic Island	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	0
+Llanowar Elves	Creature	G	G	0	0	0	1	1	0	0	0	0	0	G	0
+Hill Giant	Creature	3R	0	0	0	0	3	3	0	0	0	0	0	R	0
+Axebane Beast	Creature	3G	0	0	0	0	3	4	0	0	0	0	0	G	0
+Dross Crocodile	Creature	3B	0	0	0	0	5	1	0	0	0	0	0	B	0
+Giant Growth	Instant	G	0	0	0	0	0	0	0	0	0	3	0	G	0
+Terror	Instant	1B	0	0	0	0	0	0	0	0	0	0	1	B	0
+Aegis Turtle	Creature	U	0	0	0	0	0	5	0	0	0	0	0	U	0
+Bear Cub	Creature	1G	0	0	0	0	2	2	0	0	0	0	0	G	0
+Druid of the Cowl	Creature	1G	G	0	0	0	1	3	0	0	0	0	0	G	0
+Fire Elemental	Creature	3RR	0	0	0	0	5	4	0	0	0	0	0	R	0
+Gigantosaurus	Creature	GGGGG	0	0	0	0	10	10	0	0	0	0	0	G	0
+Highborn Vampire	Creature	3B	0	0	0	0	4	3	0	0	0	0	0	B	0
+Quakestrider Ceratops	Creature	3GGG	0	0	0	0	12	8	0	0	0	0	0	G	0
+Savannah Lions	Creature	W	0	0	0	0	2	1	0	0	0	0	0	W	0
+Swab Goblin	Creature	1R	0	0	0	0	2	2	0	0	0	0	0	R	0
+Jibbirik Omnivore	Creature	1G	0	0	0	0	3	2	0	0	0	0	0	G	0
+Lightning Strike	Instant	1R	0	3	0	0	0	0	0	0	0	0	0	R	0
+Goobbue Gardener	Creature	1G	G	0	0	0	1	3	0	0	0	0	0	G	0
+Wastes	Land	0	C	0	0	0	0	0	0	0	0	0	0	0	basic
+Shock	Instant	R	0	2	0	0	0	0	0	0	0	0	0	R	0
+Great Forest Druid	Creature	1G	WUBRG	0	0	0	0	4	0	0	0	0	0	G	0
+Ordinary Bear	Creature	3G	0	0	0	0	4	5	0	0	0	0	0	G	0
+Xenobotanist	Creature	1G	WUBRG	0	0	0	1	3	0	0	0	0	0	G	0
+Azorius Guildgate	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Boros Guildgate	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Dimir Guildgate	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Golgari Guildgate	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Gruul Guildgate	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Izzet Guildgate	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Orzhov Guildgate	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Rakdos Guildgate	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Selesnya Guildgate	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Simic Guildgate	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Frontier Bivouac	Land	0	URG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Mystic Monastery	Land	0	WUR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Nomad Outpost	Land	0	WBR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Opulent Palace	Land	0	UBG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Sandsteppe Citadel	Land	0	WBG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Baron, Airship Kingdom	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Gohn, Town of Ruin	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Gongaga, Reactor Town	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Guadosalam, Farplane Gateway	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Insomnia, Crown City	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Rabanastre, Royal City	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Sharlayan, Nation of Scholars	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Treno, Dark City	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Vector, Imperial Capital	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Windurst, Federation Center	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Dedicated Commons	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Fatehold Annex	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Formidable Commons	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Innovative Commons	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Konstrari Annex	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Meticulous Commons	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Stingerquill Annex	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Theorix Annex	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Transformative Commons	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Vigorbloom Annex	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
+Bloodfell Caves	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Blossoming Sands	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Dismal Backwater	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Jungle Hollow	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Rugged Highlands	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Scoured Barrens	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Swiftwater Cliffs	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Thornwood Falls	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Tranquil Cove	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Wind-Scarred Crag	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Adventurer's Inn	Land	0	C	0	0	0	0	0	0	0	0	0	0	0	gain_life=2
+Dimension X	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Foot Headquarters	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Illegitimate Business	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Mutant Town	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+TCRI Building	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+A.I.M. Labs	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Asgardian Citadel	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Avengers Hangar	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Birnin Zana Plaza	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Fisk Tower	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Hell's Kitchen	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Los Diablos Missile Base	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Pym Technologies	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Stark Industries	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Subterranean Cavern	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Andoria	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Bajor	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Cardassia Prime	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Earth, Sector 001	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Ferenginar	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Orion	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Qo'noS	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Risa	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Romulus	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Vulcan	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=1
+Deathcap Glade	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Dreamroot Cascade	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Shattered Sanctum	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Stormcarved Coast	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Sundown Pass	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Deserted Beach	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Haunted Ridge	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Overgrown Farmland	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Rockfall Vale	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Shipwreck Marsh	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	enters_tapped unless_lands=2
+Caelorna, Coral Tyrant	Creature	1U	0	0	0	0	0	8	0	0	0	0	0	U	legendary
+Kalakscion, Hunger Tyrant	Creature	1BB	0	0	0	0	7	2	0	0	0	0	0	B	legendary
+Sundial, Dawn Tyrant	Artifact Creature	1W	0	0	0	0	3	3	0	0	0	0	0	W	legendary
+Terrian, World Tyrant	Creature	2GGG	0	0	0	0	9	7	0	0	0	0	0	G	legendary
+Tyrox, Saurid Tyrant	Creature	1R	0	0	0	0	4	1	0	0	0	0	0	R	legendary
+Yargle, Glutton of Urborg	Creature	4B	0	0	0	0	9	3	0	0	0	0	0	B	legendary
+Yargle, Goliath of Otaria	Creature	4U	0	0	0	0	3	9	0	0	0	0	0	U	legendary
+Leonin Skyhunter	Creature	WW	0	0	0	0	2	2	0	0	0	0	0	W	flying
+Magnigoth Sentry	Creature	3G	0	0	0	0	4	4	0	0	0	0	0	G	reach
+Skyraker Giant	Creature	2RR	0	0	0	0	4	3	0	0	0	0	0	R	reach
+Burglar Rat	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
+Hecteyes	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
+Virus Beetle	Artifact Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
+Stony-Voiced Goblins	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
+Rank Rat	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	opponent_discards
+Fugitive Listener	Creature	2B	0	0	0	0	3	1	0	0	0	0	0	B	opponent_discards
+Stab	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=2
+Overkill	Instant	2B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=9999
+Bombard	Instant	2R	0	0	0	0	0	0	0	0	0	0	0	R	kill_toughness=4
+Scorpion's Sting	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=3
+Sear	Instant	1R	0	0	0	0	0	0	0	0	0	0	0	R	kill_toughness=4
+Last Gasp	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=3
+Dark Deed	Instant	1B	0	0	0	0	0	0	0	0	0	0	0	B	kill_toughness=4
+Bilbo's Deadly Slice	Instant	1BB	0	0	0	0	0	0	0	0	0	0	0	B	destroy_creature
+Dazzling Angel	Creature	2W	0	0	0	0	2	3	0	0	0	0	0	W	creature_gain_life=1 flying
+Hinterland Sanctifier	Creature	W	0	0	0	0	1	2	0	0	0	0	0	W	creature_gain_life=1
+Greenhouse Propagator	Creature	2G	G	0	0	0	2	3	0	0	0	0	0	G	creature_gain_life=1
+Breeding Pool	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Godless Shrine	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Sacred Foundry	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Stomping Ground	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Watery Grave	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Blood Crypt	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Hallowed Fountain	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Overgrown Tomb	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Steam Vents	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Temple Garden	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Thornweald Archer	Creature	1G	0	0	0	0	2	1	0	0	0	0	0	G	deathtouch reach
+Hullcarver	Artifact Creature	B	0	0	0	0	1	1	0	0	0	0	0	B	deathtouch
+Virulent Emissary	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G	creature_gain_life=1 deathtouch
+Squirrelanoids	Creature	B	0	0	0	0	1	1	0	0	0	0	0	B	deathtouch
+Noxious Newt	Creature	1G	G	0	0	0	1	2	0	0	0	0	0	G	deathtouch
+Serra Angel	Creature	3WW	0	0	0	0	4	4	0	0	0	0	0	W	flying vigilance
+Dragon Sniper	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G	deathtouch reach vigilance
+Mugato	Creature	3GG	0	0	0	0	6	6	0	0	0	0	0	G	deathtouch reach vigilance
+Raging Redcap	Creature	2R	0	0	0	0	1	2	0	0	0	0	0	R	double_strike
+Swiftblade Vindicator	Creature	RW	0	0	0	0	1	1	0	0	0	0	0	RW	double_strike trample vigilance
+Tajuru Pathwarden	Creature	4G	0	0	0	0	5	4	0	0	0	0	0	G	trample vigilance
+Iron Giant	Artifact Creature	7	0	0	0	0	6	6	0	0	0	0	0	0	reach trample vigilance
+Primordial Pachyderm	Creature	3G	0	0	0	0	4	4	0	0	0	0	0	G	gain_life=2 reach trample
+Bishop's Soldier	Creature	1W	0	0	0	0	2	2	0	0	0	0	0	W	lifelink
+Healer's Hawk	Creature	W	0	0	0	0	1	1	0	0	0	0	0	W	flying lifelink
+Vampire Nighthawk	Creature	1BB	0	0	0	0	2	3	0	0	0	0	0	B	deathtouch flying lifelink
+Monoist Sentry	Artifact Creature	B	0	0	0	0	4	1	0	0	0	0	0	B	defender
+Zetalpa, Primal Dawn	Creature	6WW	0	0	0	0	4	8	0	0	0	0	0	W	double_strike flying indestructible legendary trample vigilance
+Airship Engine Room	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Boiling Rock Prison	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Foggy Bottom Swamp	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Kyoshi Village	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Meditation Pools	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Misty Palms Oasis	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+North Pole Gates	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Omashu City	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Serpent's Pass	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Sun-Blessed Peak	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Evolving Wilds	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
+Vibrant Cityscape	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
+Terramorphic Expanse	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic

@@ -1,3 +1,3 @@
-name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors
-Test Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0
-Test Lotus	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R
+name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
+Test Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0
+Test Lotus	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R	0

@@ -13,6 +13,8 @@ redirect_damage = true         # false sends burn to the face
 prefer_strongest_target = true
 pump_combat = true
 defensive_replies = true
+pay_life = "safe"              # "safe", "always" or "never"
+cycle_lands_above = 4          # lands kept before one is sacrificed for a card
 
 # Sequencing and mana
 prefer_creatures = true

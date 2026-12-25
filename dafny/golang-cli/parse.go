@@ -17,17 +17,19 @@ import (
 	"dafny"
 )
 
-const catalogHeader = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors"
+const catalogHeader = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors\tabilities"
 
-// Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
-func parseCatalog(text string) (dafny.Sequence, error) {
+// Parse the unquoted tab-separated catalog. Every row is checked, but only the cards with
+// a wanted normalized name, or all of them when wanted is nil, are put into canonical
+// order. Errors read "line: reason".
+func parseCatalog(text string, wanted map[string]bool) (dafny.Sequence, error) {
 	lines := strings.Split(text, "\n")
 	if strings.TrimSuffix(lines[0], "\r") != catalogHeader {
 		return nil, errors.New("1: invalid card catalog header")
 	}
-	var records []interface{}
-	var numbers []int
-	var syntax error
+	var selected []interface{}
+	names, printed := map[string]bool{}, map[string]bool{}
+	ambiguous := ""
 	for i := 1; i < len(lines); i++ {
 		line := strings.TrimSuffix(lines[i], "\r")
 		if line == "" {
@@ -35,28 +37,37 @@ func parseCatalog(text string) (dafny.Sequence, error) {
 		}
 		record, err := parseDefinition(strings.Split(line, "\t"))
 		if err != nil {
-			syntax = fmt.Errorf("%d: %w", i+1, err)
-			break
+			return nil, fmt.Errorf("%d: %w", i+1, err)
 		}
-		records, numbers = append(records, record), append(numbers, i+1)
+		name := record.Dtor_name().VerbatimString(false)
+		if name == "" {
+			return nil, fmt.Errorf("%d: missing printed card name", i+1)
+		}
+		if names[name] {
+			return nil, fmt.Errorf("%d: duplicate card name", i+1)
+		}
+		names[name] = true
+		normalized := normalizedCardName(name)
+		if ambiguous == "" && (normalized == "" || printed[normalized]) {
+			ambiguous = name
+		}
+		printed[normalized] = true
+		if wanted == nil || wanted[normalized] {
+			selected = append(selected, record)
+		}
 	}
-	// A bad name on an earlier line is reported before a later syntax error.
-	loaded := CardCatalog.Companion_Default___.LoadCatalog(dafny.SeqOf(records...))
-	if loaded.Is_RejectedCatalog() {
-		return nil, fmt.Errorf("%d: %s", numbers[loaded.Dtor_index().Int()], loaded.Dtor_reason().VerbatimString(false))
+	if ambiguous != "" {
+		return nil, fmt.Errorf(" ambiguous printed card name %q", ambiguous)
 	}
-	if syntax != nil {
-		return nil, syntax
-	}
-	return loaded.Dtor_definitions(), nil
+	return CardCatalog.Companion_Default___.LoadCatalog(dafny.SeqOf(selected...)), nil
 }
 
 func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 	fail := func(reason string) (CardCatalog.CardDefinition, error) {
 		return CardCatalog.CardDefinition{}, errors.New(reason)
 	}
-	if len(fields) != 15 {
-		return fail("expected 15 tab-separated fields")
+	if len(fields) != 16 {
+		return fail("expected 16 tab-separated fields")
 	}
 	types := TurnEngine.Companion_CardType_
 	var kind TurnEngine.CardType
@@ -94,6 +105,10 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 	if !ok {
 		return fail("invalid card colors")
 	}
+	traits, ok := parseAbilities(fields[15])
+	if !ok {
+		return fail("invalid card abilities")
+	}
 	var values [15]dafny.Int
 	values[5] = flexible
 	for _, i := range []int{4, 6, 7, 8, 9, 10, 11, 12, 13} {
@@ -123,7 +138,95 @@ func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {
 	return CardCatalog.Companion_CardDefinition_.Create_CardDefinition_(
 		dafny.UnicodeSeqOfUtf8Bytes(fields[0]), kind, cost, tap, values[4], ability,
 		values[7], values[8], values[9], values[10].Sign() > 0, values[11].Sign() > 0,
-		values[12], values[13].Sign() > 0, colors, fields[1] == "Artifact Creature"), nil
+		values[12], values[13].Sign() > 0, colors, fields[1] == "Artifact Creature", traits), nil
+}
+
+// Space-separated abilities without repeats, with "0" for none: "enters_tapped"
+// and "gain_life=N" for a positive N.
+func parseAbilities(text string) (TurnEngine.Traits, bool) {
+	entersTapped, gainLife := false, dafny.Zero
+	unlessLands := dafny.Zero
+	legendary := false
+	flying := false
+	reach := false
+	discard := false
+	destroyCreature := false
+	maxToughness := dafny.Zero
+	allyGainLife := dafny.Zero
+	payLife := dafny.Zero
+	deathtouch := false
+	vigilance := false
+	firstStrike := false
+	doubleStrike := false
+	trample := false
+	lifelink := false
+	defender := false
+	indestructible := false
+	hexproof := false
+	drawCost := dafny.Zero
+	basic := false
+	fetchBasic := false
+	seen := make(map[string]bool)
+	if text != "0" {
+		for _, ability := range strings.Split(text, " ") {
+			name, amount, hasAmount := strings.Cut(ability, "=")
+			value, isNumber := parseNumber(amount)
+			switch {
+			case seen[name]:
+				return TurnEngine.Traits{}, false
+			case name == "enters_tapped" && !hasAmount:
+				entersTapped = true
+			case name == "gain_life" && isNumber && value.Sign() > 0:
+				gainLife = value
+			case name == "unless_lands" && isNumber && value.Sign() > 0:
+				unlessLands = value
+			case name == "legendary" && !hasAmount:
+				legendary = true
+			case name == "flying" && !hasAmount:
+				flying = true
+			case name == "reach" && !hasAmount:
+				reach = true
+			case name == "opponent_discards" && !hasAmount:
+				discard = true
+			case name == "destroy_creature" && !hasAmount:
+				destroyCreature = true
+			case name == "kill_toughness" && isNumber && value.Sign() > 0:
+				maxToughness = value
+			case name == "creature_gain_life" && isNumber && value.Sign() > 0:
+				allyGainLife = value
+			case name == "pay_life" && isNumber && value.Sign() > 0:
+				payLife = value
+			case name == "deathtouch" && !hasAmount:
+				deathtouch = true
+			case name == "vigilance" && !hasAmount:
+				vigilance = true
+			case name == "first_strike" && !hasAmount:
+				firstStrike = true
+			case name == "double_strike" && !hasAmount:
+				doubleStrike = true
+			case name == "trample" && !hasAmount:
+				trample = true
+			case name == "lifelink" && !hasAmount:
+				lifelink = true
+			case name == "defender" && !hasAmount:
+				defender = true
+			case name == "indestructible" && !hasAmount:
+				indestructible = true
+			case name == "hexproof" && !hasAmount:
+				hexproof = true
+			case name == "draw_cost" && isNumber && value.Sign() > 0:
+				drawCost = value
+			case name == "basic" && !hasAmount:
+				basic = true
+			case name == "fetch_basic" && !hasAmount:
+				fetchBasic = true
+			default:
+				return TurnEngine.Traits{}, false
+			}
+			seen[name] = true
+		}
+	}
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic), true
 }
 
 // A nonnegative base-ten integer of any size.
@@ -201,7 +304,7 @@ func parseCost(text string) (Mana.ManaCost, bool) {
 const strategySpace = " \t\r"
 
 // Every strategy key, in the order the documentation lists them.
-const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
+const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, cycle_lands_above, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
 
 // The written form of a combat style. The booleans that attack and block once took
 // still read as "always" and "never".
@@ -220,15 +323,30 @@ func parseStyle(text string) (TurnEngine.CombatStyle, bool) {
 	return TurnEngine.CombatStyle{}, false
 }
 
+// The written form of when life is paid.
+func parsePayStyle(text string) (TurnEngine.PayStyle, bool) {
+	styles := TurnEngine.Companion_PayStyle_
+	switch text {
+	case `"safe"`:
+		return styles.Create_PaySafely_(), true
+	case `"always"`:
+		return styles.Create_PayAlways_(), true
+	case `"never"`:
+		return styles.Create_PayNever_(), true
+	}
+	return TurnEngine.PayStyle{}, false
+}
+
 // Parse the flat TOML subset used by strategies: natural numbers, booleans and the
-// quoted combat styles, with comments and whitespace. Unset keys keep their
+// quoted styles, with comments and whitespace. Unset keys keep their
 // defaults. Errors read "line: reason".
 func parseStrategy(text string) (TurnEngine.Strategy, error) {
 	defaults := TurnEngine.Companion_Default___.DefaultStrategy()
 	numbers := map[string]dafny.Int{
-		"lookahead":       defaults.Dtor_lookahead(),
-		"go_face_at_life": defaults.Dtor_goFaceAtLife(),
-		"kill_min_power":  defaults.Dtor_killMinPower(),
+		"lookahead":         defaults.Dtor_lookahead(),
+		"go_face_at_life":   defaults.Dtor_goFaceAtLife(),
+		"kill_min_power":    defaults.Dtor_killMinPower(),
+		"cycle_lands_above": defaults.Dtor_cycleLandsAbove(),
 	}
 	styles := map[string]TurnEngine.CombatStyle{
 		"attack": defaults.Dtor_attack(),
@@ -244,6 +362,7 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 		"redirect_damage":         defaults.Dtor_redirectDamage(),
 		"defensive_replies":       defaults.Dtor_defensiveReplies(),
 	}
+	payLife := defaults.Dtor_payLife()
 	seen := make(map[string]int)
 	for i, line := range strings.Split(text, "\n") {
 		fail := func(reason string) (TurnEngine.Strategy, error) {
@@ -277,6 +396,10 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 				return fail(key + " must be true or false, got " + value)
 			}
 			flags[key] = value == "true"
+		} else if key == "pay_life" {
+			if payLife, ok = parsePayStyle(value); !ok {
+				return fail(key + ` must be "safe", "always" or "never", got ` + value)
+			}
 		} else {
 			return fail("unknown strategy key " + key + "; the keys are " + strategyKeys)
 		}
@@ -285,7 +408,8 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 		flags["prefer_creatures"], flags["prefer_affordable_lands"], flags["reserve_mana_creatures"],
 		flags["conserve_sacrifice_mana"], styles["attack"], styles["block"], flags["pump_combat"],
 		flags["prefer_strongest_target"], flags["redirect_damage"], flags["defensive_replies"],
-		numbers["go_face_at_life"], numbers["kill_min_power"]), nil
+		numbers["go_face_at_life"], numbers["kill_min_power"], payLife,
+		numbers["cycle_lands_above"]), nil
 }
 
 // Say in plain language what a player with this strategy does, one setting a line.
@@ -319,6 +443,13 @@ func describeStrategy(s TurnEngine.Strategy) string {
 	if s.Dtor_killMinPower().Sign() > 0 {
 		kill = fmt.Sprintf("Spends burn, removal and abilities only on creatures with power %s or more.", s.Dtor_killMinPower())
 	}
+	pay := "Never pays life, so a land that asks for it enters tapped."
+	switch {
+	case s.Dtor_payLife().Is_PaySafely():
+		pay = "Pays life for an advantage used this turn only if that brings no death closer against the opposing creatures, or it still expects to win first."
+	case s.Dtor_payLife().Is_PayAlways():
+		pay = "Pays life for an advantage used this turn whenever it survives the payment."
+	}
 	return strings.Join([]string{
 		lookahead,
 		style(s.Dtor_attack(),
@@ -337,6 +468,8 @@ func describeStrategy(s TurnEngine.Strategy) string {
 		choose(s.Dtor_preferStrongestTarget(), "Aims kills at the strongest creature it can.", "Aims kills at the first creature it can, strongest or not."),
 		choose(s.Dtor_pumpCombat(), "Casts pump spells on a creature in combat.", "Never casts pump spells."),
 		choose(s.Dtor_defensiveReplies(), "Responds on the opponent's turn with burn, removal or abilities.", "Never responds on the opponent's turn."),
+		pay,
+		fmt.Sprintf("Sacrifices a land for a card with mana to spare once it has more than %s lands.", s.Dtor_cycleLandsAbove()),
 		choose(s.Dtor_preferCreatures(), "Casts creatures before burn spells.", "Weighs creatures and burn spells together by how soon each wins."),
 		choose(s.Dtor_preferAffordableLands(), "Plays the land that enables the most spells in hand.", "Plays the first land available, whatever the hand needs."),
 		choose(s.Dtor_reserveManaCreatures(), "Keeps mana creatures home while it has colored spells to cast.", "Attacks with mana creatures even when their mana is wanted."),

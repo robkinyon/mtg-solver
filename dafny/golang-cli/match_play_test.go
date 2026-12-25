@@ -192,7 +192,7 @@ func TestMatchBoltTargetsCreatureUnlessFaceIsLethal(t *testing.T) {
 	sideA := MatchPlay.Companion_Side_.Create_A_()
 	for _, life := range []int{20, 3} {
 		b := makePlayer(empty, pup, empty, dafny.IntOfInt(life), dafny.One, pup, dafny.Zero)
-		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true)
+		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true, dafny.Zero)
 		step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 		if life == 3 {
 			if !step.Is_Won() || !step.Dtor_winner().Equals(sideA) {
@@ -219,7 +219,7 @@ func TestMatchPrefersCreatureWhenManaIsLimited(t *testing.T) {
 	life := dafny.IntOfInt(20)
 	a := makePlayer(hand, empty, empty, life, dafny.Zero, empty, dafny.Zero)
 	b := makePlayer(empty, empty, empty, life, dafny.Zero, empty, dafny.Zero)
-	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true)
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 	if !step.Is_Continues() {
 		t.Fatalf("expected a continuing match: %v", step)
@@ -254,7 +254,7 @@ func TestLethalInstantReplyResolvesBeforeLethalCast(t *testing.T) {
 		{makeCounts(0, 0, 1), dafny.Zero, sideB},
 	} {
 		b := makePlayer(makeCounts(0, 1, 0), tc.permanents, empty, life, dafny.One, empty, tc.readyMana)
-		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true)
+		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true, dafny.Zero)
 		step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 		if !step.Is_Won() || !step.Dtor_winner().Equals(tc.winner) {
 			t.Errorf("with %v and %s ready mana, want winner %v, got %v", tc.permanents, tc.readyMana, tc.winner, step)
@@ -272,7 +272,7 @@ func TestDefensiveInstantCanRemoveAnAttackerBeforeCombat(t *testing.T) {
 	a := makePlayer(empty, pup, empty, dafny.IntOfInt(20), dafny.One, empty, dafny.Zero)
 	b := makePlayer(bolt, mountain, empty, dafny.Two, dafny.One, empty, dafny.One)
 	sideA := MatchPlay.Companion_Side_.Create_A_()
-	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true)
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 	if !step.Is_Continues() {
 		t.Fatalf("the defender should stop lethal combat: %v", step)
@@ -292,7 +292,7 @@ func TestPupCombatTriggersResolveDefenderFirst(t *testing.T) {
 	a := makePlayer(empty, pup, empty, dafny.Two, dafny.One, empty, dafny.Zero)
 	b := makePlayer(empty, pup, empty, dafny.Two, dafny.One, empty, dafny.Zero)
 	sideA := MatchPlay.Companion_Side_.Create_A_()
-	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true)
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 	if !step.Is_Won() || !step.Dtor_winner().Equals(sideA) {
 		t.Errorf("defending Pup's trigger resolves first: %v", step)
@@ -317,7 +317,7 @@ func TestFanaticSacrificesForDamage(t *testing.T) {
 		{life, pup, false},
 	} {
 		b := makePlayer(empty, tc.board, empty, tc.life, dafny.One, empty, dafny.Zero)
-		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true)
+		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideA, true, dafny.Zero)
 		step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 		if tc.wantWin {
 			if !step.Is_Won() || !step.Dtor_winner().Equals(sideA) {
@@ -346,7 +346,7 @@ func TestFanaticClearsBlockerBeforeCombat(t *testing.T) {
 	life := dafny.IntOfInt(20)
 	a := makePlayer(empty, attackers, empty, life, dafny.One, empty, dafny.Zero)
 	b := makePlayer(empty, pup, empty, life, dafny.One, empty, dafny.Zero)
-	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true)
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 	if !step.Is_Continues() {
 		t.Fatalf("expect match to continue: %v", step)
@@ -368,7 +368,7 @@ func TestDefensiveFanaticSacrificesBeforeCombat(t *testing.T) {
 	life := dafny.IntOfInt(20)
 	a := makePlayer(empty, pup, empty, life, dafny.One, empty, dafny.Zero)
 	b := makePlayer(empty, fanatic, empty, life, dafny.One, fanatic, dafny.Zero)
-	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true)
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 	if !step.Is_Continues() {
 		t.Fatalf("expect match to continue: %v", step)
@@ -392,7 +392,7 @@ func TestDefensiveLotusManaExpiresAfterCombat(t *testing.T) {
 	life := dafny.IntOfInt(20)
 	a := makePlayer(bolts(1), mountainAndPups, empty, life, dafny.One, empty, dafny.Zero)
 	b := makePlayer(bolts(2), lotus, empty, life, dafny.One, empty, dafny.Zero)
-	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true)
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), true, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 	if !step.Is_Continues() {
 		t.Fatalf("both players should survive the turn: %v", step)
@@ -415,7 +415,7 @@ func TestMatchAlternatesTurnsAndChecksExhaustionAtDraw(t *testing.T) {
 	for _, life := range []int{3, 20} {
 		a := openPlayer(mountainBolt, oneMountain, dafny.IntOfInt(20))
 		b := openPlayer(oneMountain, oneMountain, dafny.IntOfInt(life))
-		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideB, true)
+		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, sideB, true, dafny.Zero)
 
 		first := match.TakeMatchTurn(start, cards, defaultSeats(), dafny.Zero)
 		if !first.Is_Continues() || !first.Dtor_state().Dtor_active().Equals(sideA) {
@@ -457,7 +457,7 @@ func TestMatchCountsIndependentDrawOrders(t *testing.T) {
 		{MatchPlay.Companion_Side_.Create_A_(), 4, 8},
 		{MatchPlay.Companion_Side_.Create_B_(), 10, 2},
 	} {
-		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, scenario.onPlay, true)
+		start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, scenario.onPlay, true, dafny.Zero)
 		wins := MatchAnalysis.Companion_Default___.AnalyzeMatch(start, cards, defaultSeats())
 		if wins.Dtor_a().Int() != scenario.a || wins.Dtor_b().Int() != scenario.b {
 			t.Errorf("%v on play: got %v, want %d A wins and %d B wins", scenario.onPlay, wins, scenario.a, scenario.b)
@@ -533,13 +533,13 @@ func TestPumpAndTerrorTargets(t *testing.T) {
 	}
 	onePup := counts(map[int]uint{pup: 1})
 	boostedBoard := MatchSpells.Companion_Defense_.Create_Defense_(onePup, onePup, result.Dtor_attackingModifiers())
-	if target := MatchSpells.Companion_Default___.TargetCreature(boostedBoard, cards, defaultStrategy(), dafny.IntOfInt(3), false); target.Dtor_index().Int() != int(cards.Cardinality()) {
+	if target := MatchSpells.Companion_Default___.TargetCreature(boostedBoard, cards, defaultStrategy(), dafny.IntOfInt(3), false, TurnEngine.Companion_Default___.NoTraits()); target.Dtor_index().Int() != int(cards.Cardinality()) {
 		t.Fatal("the surviving boosted Pup must retain its extra toughness through the spell phase")
 	}
 
 	defenders := counts(map[int]uint{tusker: 1, crocodile: 1})
 	board := MatchSpells.Companion_Defense_.Create_Defense_(defenders, empty, dafny.SeqOf())
-	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true)
+	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true, TurnEngine.Companion_Default___.NoTraits())
 	if target.Dtor_index().Int() != tusker {
 		t.Fatalf("Terror should select the nonblack Tusker, got %v", target)
 	}
@@ -552,7 +552,7 @@ func TestLotusManaPersistsAcrossRepliesInPhase(t *testing.T) {
 	hand := testCounts(t, cards, 0, 2)
 	battlefield := testCounts(t, cards, 0, 0, 0, 1)
 	state := TurnEngine.Companion_GameState_.Create_GameState_(hand, battlefield, Mana.Companion_Default___.EmptyMana(),
-		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
+		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf(), dafny.Zero, dafny.Zero)
 	defender := MatchSpells.Companion_SpellSide_.Create_SpellSide_(state, empty, dafny.SeqOf())
 	threat := MatchSpells.Companion_Defense_.Create_Defense_(testCounts(t, cards, 0, 0, 0, 0, 2), empty, dafny.SeqOf())
 	spells := MatchSpells.Companion_Default___
@@ -587,7 +587,7 @@ func TestCatalogAllowsIndependentCardProperties(t *testing.T) {
 	counts := make([]uint, cards.Cardinality())
 	counts[artifact], counts[black], counts[vanilla] = 1, 1, 1
 	board := MatchSpells.Companion_Defense_.Create_Defense_(deckCounts(counts), testCounts(t, cards), dafny.SeqOf())
-	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true)
+	target := MatchSpells.Companion_Default___.TargetCreature(board, cards, defaultStrategy(), dafny.Zero, true, TurnEngine.Companion_Default___.NoTraits())
 	if target.Dtor_index().Int() != vanilla {
 		t.Fatalf("Terror must skip both the artifact creature and the black creature: %v", target)
 	}

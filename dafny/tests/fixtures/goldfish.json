@@ -1718,5 +1718,486 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "guildgate_lions",
+    "args": [
+      "--deck",
+      "decks/guildgate-4-lions-8.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 8, Boros Guildgate: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 5: 76.36%",
+      "Turn 6: 23.03%",
+      "Exhausted: 0.61%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "576",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "72576",
+        "21888",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "plains_lions",
+    "args": [
+      "--deck",
+      "decks/plains-4-lions-8.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 8, Plains: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 50.91%",
+      "Turn 5: 48.48%",
+      "Turn 6: 0.61%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "48384",
+        "46080",
+        "576",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "glade_giant",
+    "args": [
+      "--deck",
+      "decks/glade-7-giant-5.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Giant: 5, Deathcap Glade: 7)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 100.00%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "95040",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "guildgate_giant",
+    "args": [
+      "--deck",
+      "decks/guildgate-7-giant-5.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Giant: 5, Golgari Guildgate: 7)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 5: 100.00%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "95040",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "legend_rule_tyrox",
+    "args": [
+      "--deck",
+      "decks/mountain-6-tyrox-10.txt"
+    ],
+    "expected": [
+      "Deck: 16 cards across 2 card types (Tyrox, Saurid Tyrant: 10, Mountain: 6)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 4.15e+9",
+      "Turn 7: 94.06%",
+      "Turn 8: 3.50%",
+      "Turn 9: 1.69%",
+      "Turn 10: 0.62%",
+      "Exhausted: 0.14%"
+    ],
+    "exact_counts": {
+      "deals": "4151347200",
+      "exhausted": "5702400",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "3904588800",
+        "145152000",
+        "69984000",
+        "25920000",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "shock_land_pays",
+    "args": [
+      "--deck",
+      "decks/foundry-5-lions-7.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 7, Sacred Foundry: 5)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 31.82%",
+      "Turn 5: 68.18%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "30240",
+        "64800",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "shock_land_never_pays",
+    "args": [
+      "--strategy",
+      "dafny/tests/fixtures/strategies/pay-never.toml",
+      "--deck",
+      "decks/foundry-5-lions-7.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 7, Sacred Foundry: 5)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 5: 63.64%",
+      "Turn 6: 36.36%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "60480",
+        "34560",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "vigilant_mana_creature_attacks",
+    "args": [
+      "--deck",
+      "decks/mountain-2-sentry-10.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Sentry: 10, Mountain: 2)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 84.85%",
+      "Turn 5: 6.06%",
+      "Turn 6: 4.55%",
+      "Exhausted: 4.55%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "4320",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "80640",
+        "5760",
+        "4320",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "double_strike_duelist",
+    "args": [
+      "--deck",
+      "decks/mountain-4-duelist-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Duelist: 8, Mountain: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 98.99%",
+      "Turn 5: 0.81%",
+      "Turn 6: 0.20%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "94080",
+        "768",
+        "192",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "defender_never_attacks",
+    "args": [
+      "--deck",
+      "decks/mountain-4-rampart-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Rampart: 8, Mountain: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Exhausted: 100.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "95040",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "draw_land_cycle_above_1",
+    "args": [
+      "--strategy",
+      "dafny/tests/fixtures/strategies/cycle-above-1.toml",
+      "--deck",
+      "decks/canopy-11-colossus-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Colossus: 1, Test Canopy: 11)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 58.33%",
+      "Turn 3: 8.33%",
+      "Turn 4: 16.67%",
+      "Exhausted: 16.67%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "15840",
+      "turns": [
+        "0",
+        "0",
+        "55440",
+        "7920",
+        "15840",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "draw_land_cycle_never",
+    "args": [
+      "--strategy",
+      "dafny/tests/fixtures/strategies/cycle-never.toml",
+      "--deck",
+      "decks/canopy-11-colossus-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Colossus: 1, Test Canopy: 11)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 58.33%",
+      "Turn 3: 8.33%",
+      "Turn 4: 8.33%",
+      "Turn 5: 8.33%",
+      "Turn 6: 8.33%",
+      "Exhausted: 8.33%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "7920",
+      "turns": [
+        "0",
+        "0",
+        "55440",
+        "7920",
+        "7920",
+        "7920",
+        "7920",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "fetch_land_finds_basic",
+    "args": [
+      "--deck",
+      "decks/wilds-10-mountain-1-colossus-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 3 card types (Test Colossus: 1, Test Wilds: 10, Mountain: 1)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 31.82%",
+      "Turn 3: 35.61%",
+      "Turn 4: 9.09%",
+      "Turn 5: 9.09%",
+      "Turn 6: 5.30%",
+      "Exhausted: 9.09%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "8640",
+      "turns": [
+        "0",
+        "0",
+        "30240",
+        "33840",
+        "8640",
+        "8640",
+        "5040",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

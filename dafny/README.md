@@ -108,10 +108,31 @@ performance suites. The solver analyzes seven-card opening hands (clamped
 to deck size) and all remaining draw orders against 20 opposing life.
 
 The shared [card catalog](cards.tsv) is a tab-separated data file. Each CLI's
-reader checks its syntax, and the Dafny solver checks that names are unique. Card definitions use independent
+reader checks the syntax and names of every row, and puts only the cards the
+decks name into the solver's order. Card definitions use independent
 effect fields; game rules determine when each effect applies. Add rows for
 cards using the existing mechanics. Set `MTG_CARD_CATALOG` to use a different
 catalog. Data changes require no translation or rebuild.
+
+The last column, `abilities`, lists space-separated names, or `0`:
+`enters_tapped` keeps a land or artifact from providing mana until its
+controller's next turn, `unless_lands=N` lifts that when the controller
+already has `N` other lands, `gain_life=N` gives its controller `N` life as it
+enters, and `legendary` keeps its controller from casting a second copy while
+one remains. `flying` creatures can be blocked only by creatures with `flying`
+or `reach`. A `deathtouch` creature destroys any
+creature it damages in combat. A `defender` creature cannot attack, and nothing destroys an
+`indestructible` one. Opposing spells and abilities cannot target
+a `hexproof` creature. A `vigilance` creature does not tap to attack. A `first_strike` creature deals its damage first, and a
+`double_strike` creature deals it first and again. A
+`trample` creature deals the player the damage its blocker does not need to die. The
+controller of a `lifelink` creature gains the combat damage it deals. `opponent_discards` makes the opponent discard a card as the
+creature enters. A land with `draw_cost=N` can be sacrificed for
+a card by paying `N` mana. A `fetch_basic` land is sacrificed for a `basic` land
+from the library. A land with `pay_life=N` enters tapped
+unless its controller pays `N` life. A creature with `creature_gain_life=N` gains its controller
+`N` life whenever another creature of theirs enters. `destroy_creature` destroys any creature, and
+`kill_toughness=N` kills only a creature of toughness `N` or less.
 
 Mana sources have tap abilities. A basic land produces one mana of its color,
 and the ten original dual lands each offer a choice of two colors. Llanowar
@@ -119,6 +140,31 @@ Elves can tap for green after its summoning sickness ends. Giant Growth adds
 +3/+3 to one creature until end of turn, and Terror destroys an eligible nonblack,
 nonartifact creature. Hill Giant, Axebane Beast and Dross Crocodile are examples
 of four-mana creatures using the existing creature rules.
+
+### Supported cards
+
+[card_pool.py](tools/card_pool.py) imports cards from the Standard sets of the
+last two years and lists the rest, with what each still needs, in
+[UNSUPPORTED_CARDS.md](UNSUPPORTED_CARDS.md). Both files are regenerated from
+data downloaded into a directory outside the repository:
+
+```sh
+./dafny/tools/card_pool.py fetch /path/to/pool
+./dafny/tools/card_pool.py update /path/to/pool
+```
+
+A card is imported only when everything about it that can matter in this engine
+is modelled. These conventions decide what can matter:
+
+- Reminder text and flavour text are not rules. A basic land type gives its mana ability.
+- A supertype, type, subtype or color matters only if a supported card or rule
+  refers to it. Terror refers to artifacts and to black; nothing refers to
+  creature types or to enchantment creatures.
+- "Any target" means a player or a creature, the only targets the engine has.
+- A condition that no supported card can satisfy, such as controlling a
+  planeswalker, is never true. The importer lists which these are.
+- Where a card leaves a choice, the engine's deterministic policy makes it. The
+  engine's simplified timing and combat apply to every card alike.
 
 The default land policy selects a legal land that enables the most spells
 in hand, then favors coverage of unmet colored requirements. Lookahead can

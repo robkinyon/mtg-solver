@@ -7,6 +7,8 @@ mod progress;
 use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, MatchPlay};
 use dafny_runtime::Rc;
 use dafny_runtime::{DafnyInt, Object, Sequence};
+use deck_file::DeckList;
+use std::collections::HashSet;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
@@ -35,12 +37,6 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     {
         return show_strategy(&arguments[1..]);
     }
-    let definitions = card_catalog::load_definitions()?;
-    let card_count = definitions.cardinality_usize();
-    let card_names = definitions
-        .iter()
-        .map(|card| card_catalog::text(card.name()))
-        .collect::<Vec<_>>();
     if arguments
         .first()
         .is_some_and(|argument| argument == "decklist")
@@ -51,7 +47,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             return Ok(());
         }
         let path = file_argument(&arguments[1..], "--deck", USAGE)?.ok_or(USAGE)?;
-        let counts = deck_file::read_deck_file(path, &card_names)?;
+        let deck = DeckList::read(path);
+        let (_, card_names) = load_cards(std::slice::from_ref(&deck))?;
+        let counts = deck.counts(&card_names)?;
         for (name, count) in card_names.iter().zip(counts) {
             if count > 0 {
                 println!("{count} {name}");
@@ -78,7 +76,6 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
 
-    let mut counts = vec![0_usize; seats * card_count];
     let mut lookahead = None;
     let mut paths = std::collections::HashMap::new();
     let mut max_states = None;
@@ -180,8 +177,15 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     } else {
         None
     };
-    for (seat, path) in deck_files.into_iter().enumerate() {
-        let loaded = deck_file::read_deck_file(path, &card_names)?;
+    let decks: Vec<_> = deck_files
+        .into_iter()
+        .map(|path| DeckList::read(path))
+        .collect();
+    let (definitions, card_names) = load_cards(&decks)?;
+    let card_count = card_names.len();
+    let mut counts = vec![0_usize; seats * card_count];
+    for (seat, deck) in decks.iter().enumerate() {
+        let loaded = deck.counts(&card_names)?;
         let start = seat * card_count;
         counts[start..start + card_count].copy_from_slice(&loaded);
     }
@@ -370,6 +374,22 @@ fn file_argument<'a>(
 /// Files are always named, so a bare argument is a mistake.
 fn unexpected_argument(argument: &str, options: &str) -> String {
     format!("Unexpected argument '{argument}'. Name deck and strategy files with options: use {options}.")
+}
+
+/// The catalog definitions the decks name, in canonical order, with their printed names.
+fn load_cards(
+    decks: &[DeckList],
+) -> Result<(Sequence<Rc<CardCatalog::CardDefinition>>, Vec<String>), String> {
+    let mut wanted = HashSet::new();
+    for deck in decks {
+        deck.add_names(&mut wanted);
+    }
+    let definitions = card_catalog::load_definitions(Some(&wanted))?;
+    let names = definitions
+        .iter()
+        .map(|card| card_catalog::text(card.name()))
+        .collect();
+    Ok((definitions, names))
 }
 
 /// Convert CLI card counts to the shared Dafny deck format.

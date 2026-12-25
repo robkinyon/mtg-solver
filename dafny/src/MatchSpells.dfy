@@ -33,7 +33,7 @@ module MatchSpells {
   }
 
   function ScanModifiedTargets(board: Defense, cards: seq<EngineCard>, strategy: Strategy, damage: nat, destroy: bool,
-      i: nat, j: nat, best: TargetChoice): (selected: TargetChoice)
+      i: nat, j: nat, best: TargetChoice, spell: Traits): (selected: TargetChoice)
     requires |board.permanents| == |cards| && i < |cards| && board.permanents[i] > 0 && j <= |board.modifiers|
     requires best.target.index <= |cards| && (best.target.index < |cards| ==> board.permanents[best.target.index] > 0)
     ensures selected.target.index <= |cards| && (selected.target.index < |cards| ==> board.permanents[selected.target.index] > 0)
@@ -43,13 +43,13 @@ module MatchSpells {
     var card := cards[i];
     var modifier := board.modifiers[j];
     var candidate := if modifier.index == i && modifier.copies > 0 &&
-      (destroy || 0 < card.toughness+modifier.toughnessBonus <= damage)
+      Kills(spell,destroy,damage,card,card.toughness+modifier.toughnessBonus)
       then BetterTarget(best,CreatureTarget(i,j),card.power+modifier.powerBonus,cards,strategy) else best;
-    ScanModifiedTargets(board,cards,strategy,damage,destroy,i,j+1,candidate)
+    ScanModifiedTargets(board,cards,strategy,damage,destroy,i,j+1,candidate,spell)
   }
 
   function ScanTargets(board: Defense, cards: seq<EngineCard>, strategy: Strategy, damage: nat, destroy: bool,
-      i: nat, best: TargetChoice): (selected: TargetChoice)
+      i: nat, best: TargetChoice, spell: Traits): (selected: TargetChoice)
     requires |board.permanents| == |cards| && i <= |cards|
     requires best.target.index <= |cards| && (best.target.index < |cards| ==> board.permanents[best.target.index] > 0)
     ensures selected.target.index <= |cards| && (selected.target.index < |cards| ==> board.permanents[selected.target.index] > 0)
@@ -57,21 +57,22 @@ module MatchSpells {
   {
     if i == |cards| then best else
     var card := cards[i];
-    var candidate := if board.permanents[i] > 0 && card.kind == Creature && (!destroy || card.destroyable) then
-      var unmodified := if board.permanents[i] > ModifiedCopies(board.modifiers,i,false) && (destroy || 0 < card.toughness <= damage)
+    var candidate := if board.permanents[i] > 0 && card.kind == Creature then
+      var unmodified := if board.permanents[i] > ModifiedCopies(board.modifiers,i,false) && Kills(spell,destroy,damage,card,card.toughness)
         then BetterTarget(best,CreatureTarget(i,|board.modifiers|),card.power,cards,strategy) else best;
-      ScanModifiedTargets(board,cards,strategy,damage,destroy,i,0,unmodified)
+      ScanModifiedTargets(board,cards,strategy,damage,destroy,i,0,unmodified,spell)
     else best;
-    ScanTargets(board,cards,strategy,damage,destroy,i+1,candidate)
+    ScanTargets(board,cards,strategy,damage,destroy,i+1,candidate,spell)
   }
 
   // Find a legal creature target, considering temporary modifications.
-  opaque function TargetCreature(board: Defense, cards: seq<EngineCard>, strategy: Strategy, damage: nat, destroy: bool := false): (target: CreatureTarget)
+  opaque function TargetCreature(board: Defense, cards: seq<EngineCard>, strategy: Strategy, damage: nat, destroy: bool := false,
+      spell: Traits := NoTraits): (target: CreatureTarget)
     requires |board.permanents| == |board.tapped| == |cards|
     ensures target.index <= |cards|
     ensures target.index < |cards| ==> board.permanents[target.index] > 0
   {
-    ScanTargets(board,cards,strategy,damage,destroy,0,TargetChoice(CreatureTarget(|cards|,0),0)).target
+    ScanTargets(board,cards,strategy,damage,destroy,0,TargetChoice(CreatureTarget(|cards|,0),0),spell).target
   }
 
   // Damage from a cast or activated ability, independent of its target.
@@ -103,7 +104,8 @@ module MatchSpells {
     var damage := MoveDamage(move,cards);
     var destroy := move.action.Cast? && cards[move.action.index].destroy;
     if move.next.life > 0 && ((damage > 0 && strategy.redirectDamage && before.life > strategy.goFaceAtLife) || destroy) then
-      var target := TargetCreature(board,cards,strategy,damage,destroy);
+      var target := TargetCreature(board,cards,strategy,damage,destroy,
+        if move.action.Cast? then cards[move.action.index].traits else NoTraits);
       if target.index < |cards| then
         (move.next.(life := CreatureHitLife(before.life,cards[target.index],damage)),RemoveTarget(board,target))
       else (move.next,board)
@@ -279,7 +281,7 @@ module MatchSpells {
     else
       var card := cards[i];
       if side.game.hand[i] > 0 && card.kind == Instant && (card.castDamage>0 || card.destroy) then
-        var victim := if card.castDamage < side.game.life || card.destroy then TargetCreature(threat,cards,strategy,card.castDamage,card.destroy) else CreatureTarget(|cards|,0);
+        var victim := if card.castDamage < side.game.life || card.destroy then TargetCreature(threat,cards,strategy,card.castDamage,card.destroy,card.traits) else CreatureTarget(|cards|,0);
         if victim.index < |cards| || (!card.destroy && card.castDamage >= side.game.life) then
           var funded := FundReply(side,cards,i);
           if CanCastTargeted(cards,i,funded.game) then
@@ -301,7 +303,7 @@ module MatchSpells {
   {
     if i == |cards| then PhaseMove(state,Pass) else
     var card := cards[i];
-    if card.destroy && CanCastTargeted(cards,i,state) && TargetCreature(board,cards,strategy,0,true).index < |cards|
+    if card.destroy && CanCastTargeted(cards,i,state) && TargetCreature(board,cards,strategy,card.castDamage,true,card.traits).index < |cards|
     then PhaseMove(CastTargeted(cards,i,state),Cast(i)) else RemovalMove(state,board,cards,strategy,i+1)
   }
 
@@ -315,13 +317,25 @@ module MatchSpells {
     if removal.action.Pass? then DamageAbilityMove(state,board,cards,strategy).0 else removal
   }
 
+  // A player told to discard gives up the last card in card order, the cheapest.
+  function DiscardLast(hand: seq<nat>, i: nat): (next: seq<nat>)
+    requires i <= |hand|
+    ensures |next| == |hand|
+  {
+    if i == 0 then hand else
+    if hand[i-1] > 0 then hand[i-1 := hand[i-1] - 1] else DiscardLast(hand, i-1)
+  }
+
   // Resolve one decision at a time, applying a defensive reply before each active cast.
   opaque function ResolveMatchSpells(priorTurn: GameState, start: SpellSide,
       defender: SpellSide, cards: seq<EngineCard>, strategy: Strategy, opposing: Strategy, horizon: nat): (result: (SpellSide,SpellSide))
     requires |start.game.hand| == |start.game.permanents| == |start.tapped| == |cards|
     requires |defender.game.hand| == |defender.game.permanents| == |defender.tapped| == |cards|
     requires start.game.phase == SpellPhase && defender.game.phase == SpellPhase
-    ensures PhaseResult(start.game,result.0.game) && PhaseResult(defender.game,result.1.game)
+    ensures PhaseResult(start.game,result.0.game)
+    // The defender's life counts the active player's, which entering permanents can raise.
+    ensures result.1.game.turn == defender.game.turn && result.1.game.phase == defender.game.phase
+    ensures |result.1.game.hand| == |result.1.game.permanents| == |cards|
     ensures |result.0.tapped| == |result.1.tapped| == |cards|
     decreases ActionCount(start.game)
   {
@@ -341,6 +355,13 @@ module MatchSpells {
       assert SumCounts(own.permanents)<=SumCounts(played.permanents);
       after.(game := ReconcilePermanents(played,own.permanents),tapped := own.tapped,modifiers := own.modifiers)
       else after;
+    // Abilities of a permanent as it enters.
+    var entered := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits else NoTraits;
+    var gain := entered.gainLife + if move.action.Cast? && cards[move.action.index].kind == Creature
+      then AllyLifeGain(next.game.permanents,cards,move.action.index,0) else 0;
+    var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
+    var defense := if entered.discard then
+      defense.(game := defense.game.(hand := DiscardLast(defense.game.hand,|defense.game.hand|))) else defense;
     ResolveMatchSpells(priorTurn,next,defense,cards,strategy,opposing,horizon)
   }
 }

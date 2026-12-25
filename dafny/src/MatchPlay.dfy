@@ -20,13 +20,15 @@ module MatchPlay {
   { Seats(seats.a.(lookahead := lookahead), seats.b.(lookahead := lookahead)) }
 
   datatype Player = Player(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat, tapped: seq<nat>, readySources: seq<TapSource>)
-  datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool)
+  // `owed` counts the extra cards the active player draws before the turn.
+  datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool, owed: nat := 0)
   datatype MatchStep = Continues(state: MatchState) | Won(winner: Side)
 
   // The active player refreshes tapped creatures and mana before taking any action,
   // so a turn boundary keeps neither for the active seat.
   datatype ActivePosition = ActivePosition(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat)
-  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player, active: Side, skipDraw: bool)
+  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player, active: Side, skipDraw: bool,
+    owed: nat := 0)
 
   function Position(player: Player): ActivePosition
   {
@@ -35,7 +37,7 @@ module MatchPlay {
 
   function MatchKeyOf(state: MatchState): MatchKey
   {
-    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw)
+    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw, state.owed)
   }
 
   // Reconstruct all fields observed by the next turn. Old active mana and taps are refreshed.
@@ -44,8 +46,8 @@ module MatchPlay {
   {
     var position := key.position;
     var player := Player(position.hand, position.permanents, position.library, position.life, position.turn, untapped, []);
-    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw)
-    else MatchState(key.defender, player, key.active, key.skipDraw)
+    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw, key.owed)
+    else MatchState(key.defender, player, key.active, key.skipDraw, key.owed)
   }
 
   // Return the opponent of the supplied side.
@@ -109,12 +111,17 @@ module MatchPlay {
     var (library,turn) := if state.skipDraw then (active.library,initial) else
       (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
     var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
-    var started := StartTurn(turn,cards);
+    // Life to pay is judged against the creatures now on the battlefield.
+    var budget := LifeBudget(strategy.payLife,active.life,
+      SumAttackDamage(defending.permanents,cards,0,0),SumAttackDamage(active.permanents,cards,0,0),defending.life);
+    var started := StartTurn(turn,cards,strategy).(budget := budget);
     var land := if horizon == 0 then ResolveCardBehaviors(started,cards,strategy) else PlannedPhase(turn,started,cards,strategy,horizon).end;
     if land.life == 0 then Won(state.active) else
+    var paid := Utilities.Max(0,budget-land.budget);
+    var life := Utilities.Max(0,active.life-paid) as nat + EnterLifeGain(turn.permanents,land.permanents,cards,0);
     var (land,damagedBoard) := ResolveDamageAbilities(land,Defense(defending.permanents,defending.tapped),cards,strategy);
     if land.life == 0 then Won(state.active) else
-    var reply := GameState(defending.hand,damagedBoard.permanents,EmptyMana,active.life,defending.turn,0,SpellPhase,
+    var reply := GameState(defending.hand,damagedBoard.permanents,EmptyMana,life,defending.turn,0,SpellPhase,
       RemovedSources(defending.readySources,defending.permanents,damagedBoard.permanents,0));
     var defender := SpellSide(reply,damagedBoard.tapped);
     var beforeRemoval := land;
@@ -140,30 +147,37 @@ module MatchPlay {
     var beforeCombat := TapAttackers(ReconcilePermanents(land,battlefield),attackers,cards,0);
     var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,strategy,BoostTarget(attackers,cards,0),0,0);
     // A defender who would otherwise die blocks with everything, unless they never block.
-    var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+attackBoost.amount >= defender.game.life;
+    var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+BoostDamage(cards,attackBoost) >= defender.game.life;
     var blocking := if lethal && opposing.block != NeverFight then opposing.(block := AlwaysFight) else opposing;
     var blockers := if opposing.block != NeverFight then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
+    // Pumps go to a creature that has some attacker to block.
+    var useful := seq(|cards|, i requires 0 <= i < |cards| =>
+      if exists a | 0 <= a < |cards| :: attackers[a] > 0 && CanBlock(cards[i],cards[a]) then blockers[i] else 0);
     var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,opposing,
-      if TurnEngine.SumCounts(attackers)>0 then BoostTarget(blockers,cards,0) else |cards|,0,0);
+      if TurnEngine.SumCounts(attackers)>0 then BoostTarget(useful,cards,0) else |cards|,0,0);
     var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,blocking,attackBoost,defenseBoost);
     var defender := AfterMove(defender,PhaseMove(defenseState,Cast(0)));
     var spells := ReconcilePermanents(attackState,combat.attacking).(
-      life := Utilities.Max(0,land.life-combat.damage-combat.defendingControllerDamage) as nat,phase := SpellPhase,mana := EmptyMana);
+      life := Utilities.Max(0,land.life+combat.defendingControllerGain-combat.damage-combat.defendingControllerDamage) as nat,phase := SpellPhase,mana := EmptyMana);
     if spells.life == 0 then Won(state.active) else
     var defender := defender.(tapped := ClipTaps(defender.tapped,combat.defending),
       modifiers := MarkModifierTaps(combat.defendingModifiers,defender.tapped,combat.defending),
       game := ReconcilePermanents(defender.game,combat.defending).(mana := EmptyMana,
-        life := Utilities.Max(0,defender.game.life-combat.attackingControllerDamage) as nat));
+        life := Utilities.Max(0,defender.game.life+combat.attackingControllerGain-combat.attackingControllerDamage) as nat));
     if defender.game.life == 0 then Won(Opponent(state.active)) else
     var activeTaps := MergeTaps(combat.tapped,precombatTaps,combat.attacking);
     var castTaps := ClipTaps(AfterMove(SpellSide(beforeCombat,activeTaps),PhaseMove(attackState,Cast(0))).tapped,combat.attacking);
     var (played,defense) := ResolveMatchSpells(turn,SpellSide(spells,castTaps,combat.attackingModifiers),defender,cards,strategy,opposing,horizon);
     if defense.game.life == 0 then Won(Opponent(state.active)) else
     if played.game.life == 0 then Won(state.active) else
-    var updated := WithSeat(state,state.active,Player(played.game.hand,played.game.permanents,library,defense.game.life,
-      played.game.turn,played.tapped,played.game.sources));
-    var updated := WithSeat(updated,Opponent(state.active),defending.(hand := defense.game.hand,permanents := defense.game.permanents,
+    var ended := DeployIdleLand(played.game.(landPlaysThisTurn := land.landPlaysThisTurn),cards,0);
+    var updated := WithSeat(state,state.active,Player(ended.hand,ended.permanents,library,defense.game.life,
+      ended.turn,played.tapped,ended.sources));
+    // The defender's leftover mana may buy a card; one is kept for the draw step.
+    var waiting := if DeckSize(defending.library) < 2 then defense.game
+      else CycleLand(defense.game,cards,opposing);
+    var updated := WithSeat(updated,Opponent(state.active),defending.(hand := waiting.hand,permanents := waiting.permanents,
       tapped := ZeroCounts(|cards|),life := played.game.life,readySources := []));
-    Continues(updated.(active := Opponent(state.active),skipDraw := false))
+    Continues(updated.(active := Opponent(state.active),skipDraw := false,owed := waiting.owed))
   }
 }

@@ -96,6 +96,8 @@ creatures, so single-deck reports treat `"trade"` and `"safe"` attacks like
 | `redirect_damage` | `true` | False sends burn to the opponent's face instead of at creatures on your own turn. Removal such as Terror still targets creatures. |
 | `prefer_strongest_target` | `true` | False kills the first creature it can, strongest or not. |
 | `defensive_replies` | `true` | False never responds on the opponent's turn. |
+| `pay_life` | `"safe"` | When to pay life for an advantage used this turn, such as a land that would otherwise enter tapped. `"safe"` pays only if that brings your death no turn closer against the creatures opposing you, or you still expect to win first. `"always"` pays whenever you survive it, `"never"` never pays. Only the battlefield and life totals are judged, never hidden cards. |
+| `cycle_lands_above` | `4` | With more lands than this and the mana to spare, sacrifice a land that offers a card, at the end of the opponent's turn. |
 
 ### Sequencing and mana
 
