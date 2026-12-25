@@ -210,9 +210,7 @@ class Classification:
             if damage and line.startswith(self.name + " "):
                 self.row["damage"] = damage[1]
                 return
-            pump = re.fullmatch(r"Target creature gets \+(\d+)/\+(\d+) until end of turn\.", line)
-            if pump and pump[1] == pump[2]:
-                self.row["pump"] = pump[1]
+            if self._combat_trick(line):
                 return
         for requirement in self._requirements(line):
             keyword = requirement.removeprefix("keyword: ")
@@ -220,6 +218,27 @@ class Classification:
                 self.abilities.add(keyword.replace(" ", "_"))
             else:
                 self.missing.add(requirement)
+
+    def _combat_trick(self, line):
+        """A pump with any granted keywords; the policy casts it in combat."""
+        keyword = "(first strike|trample|indestructible|hexproof|deathtouch|lifelink)"
+        trick = re.fullmatch(
+            r"Target creature(?: you control)? gets \+(\d+)/\+(\d+)"
+            rf"(?: and gains {keyword}(?:(?:,| and|, and) {keyword})?(?:(?:,| and|, and) {keyword})?)?"
+            r" until end of turn\.( Untap it\.)?", line)
+        if not trick:
+            return False
+        power, toughness, *keywords, untap = trick.groups()
+        if power == toughness:
+            self.row["pump"] = power
+        else:
+            self.abilities.update(f"pump_{stat}={bonus}" for stat, bonus in
+                                  (("power", power), ("toughness", toughness)) if bonus != "0")
+        self.abilities.update("grant_" + name.replace(" ", "_") for name in keywords if name)
+        # An untapped attacker is free to block, as with vigilance.
+        if untap:
+            self.abilities.add("grant_vigilance")
+        return True
 
     def _requirements(self, line):
         """Name what a line of rules text needs: its keywords, or its wording."""

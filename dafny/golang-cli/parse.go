@@ -174,6 +174,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	returnAny := dafny.Zero
 	recur, cycling := noCost(), noCost()
 	bounce := false
+	pumpPower := dafny.Zero
+	pumpToughness := dafny.Zero
+	grantFirstStrike := false
+	grantTrample := false
+	grantIndestructible := false
+	grantHexproof := false
+	grantDeathtouch := false
+	grantLifelink := false
+	grantVigilance := false
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -252,13 +261,31 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				}
 			case name == "bounce" && !hasAmount:
 				bounce = true
+			case name == "pump_power" && isNumber && value.Sign() > 0:
+				pumpPower = value
+			case name == "pump_toughness" && isNumber && value.Sign() > 0:
+				pumpToughness = value
+			case name == "grant_first_strike" && !hasAmount:
+				grantFirstStrike = true
+			case name == "grant_trample" && !hasAmount:
+				grantTrample = true
+			case name == "grant_indestructible" && !hasAmount:
+				grantIndestructible = true
+			case name == "grant_hexproof" && !hasAmount:
+				grantHexproof = true
+			case name == "grant_deathtouch" && !hasAmount:
+				grantDeathtouch = true
+			case name == "grant_lifelink" && !hasAmount:
+				grantLifelink = true
+			case name == "grant_vigilance" && !hasAmount:
+				grantVigilance = true
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce, pumpPower, pumpToughness, grantFirstStrike, grantTrample, grantIndestructible, grantHexproof, grantDeathtouch, grantLifelink, grantVigilance), true
 }
 
 // A nonnegative base-ten integer of any size.

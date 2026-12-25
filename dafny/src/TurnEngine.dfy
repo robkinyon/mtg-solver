@@ -187,7 +187,16 @@ module TurnEngine {
     recur: ManaCost := ManaCost(0, EmptyMana),
     // Paid to discard this card from hand and draw another; nothing means it cannot.
     cycling: ManaCost := ManaCost(0, EmptyMana),
-    bounce: bool := false)
+    bounce: bool := false,
+    pumpPower: nat := 0,
+    pumpToughness: nat := 0,
+    grantFirstStrike: bool := false,
+    grantTrample: bool := false,
+    grantIndestructible: bool := false,
+    grantHexproof: bool := false,
+    grantDeathtouch: bool := false,
+    grantLifelink: bool := false,
+    grantVigilance: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -209,7 +218,15 @@ module TurnEngine {
 
     // The default policy for casting this card. Pumps and removal are cast by their own policies.
     predicate ShouldBePlayed(state: GameState)
-    { if kind == Land then state.phase == LandPhase else state.phase == SpellPhase && pump == 0 && !destroy }
+    { if kind == Land then state.phase == LandPhase else state.phase == SpellPhase && !IsPump() && !destroy }
+
+    // Cast on a creature in combat, not by the default policy.
+    predicate IsPump()
+    {
+      pump > 0 || traits.pumpPower > 0 || traits.pumpToughness > 0 || traits.grantFirstStrike || traits.grantTrample ||
+        traits.grantIndestructible || traits.grantHexproof || traits.grantDeathtouch || traits.grantLifelink ||
+        traits.grantVigilance
+    }
   }
 
   // Equal cards rebuilt as new values.
@@ -483,15 +500,48 @@ module TurnEngine {
     state.(permanents := permanents, sources := RemovedSources(state.sources, state.permanents, permanents, 0))
   }
 
-  datatype CombatBoost = CombatBoost(target: nat, amount: nat)
-  const NoBoost: CombatBoost := CombatBoost(0, 0)
+  // `grants` holds the keywords gained, in the fields a printed keyword uses.
+  datatype CombatBoost = CombatBoost(target: nat, power: nat, toughness: nat, grants: Traits := NoTraits)
+  const NoBoost: CombatBoost := CombatBoost(0, 0, 0)
+
+  predicate Boosting(boost: CombatBoost)
+  { boost.power > 0 || boost.toughness > 0 || boost.grants != NoTraits }
+
+  // A creature with the keywords it has gained until end of turn.
+  function Granted(card: EngineCard, grants: Traits): EngineCard
+  {
+    card.(traits := card.traits.(firstStrike := card.traits.firstStrike || grants.firstStrike,
+      trample := card.traits.trample || grants.trample,
+      indestructible := card.traits.indestructible || grants.indestructible,
+      hexproof := card.traits.hexproof || grants.hexproof,
+      deathtouch := card.traits.deathtouch || grants.deathtouch,
+      lifelink := card.traits.lifelink || grants.lifelink,
+      vigilance := card.traits.vigilance || grants.vigilance))
+  }
+
+  // Add one pump spell to a boost.
+  function AddPump(boost: CombatBoost, card: EngineCard): CombatBoost
+  {
+    CombatBoost(boost.target, boost.power + card.pump + card.traits.pumpPower,
+      boost.toughness + card.pump + card.traits.pumpToughness,
+      boost.grants.(firstStrike := boost.grants.firstStrike || card.traits.grantFirstStrike,
+        trample := boost.grants.trample || card.traits.grantTrample,
+        indestructible := boost.grants.indestructible || card.traits.grantIndestructible,
+        hexproof := boost.grants.hexproof || card.traits.grantHexproof,
+        deathtouch := boost.grants.deathtouch || card.traits.grantDeathtouch,
+        lifelink := boost.grants.lifelink || card.traits.grantLifelink,
+        vigilance := boost.grants.vigilance || card.traits.grantVigilance))
+  }
 
   // Identical surviving copies with the same temporary power and toughness adjustments.
-  datatype CreatureModifier = CreatureModifier(index: nat, powerBonus: nat, toughnessBonus: nat, copies: nat, tapped: bool)
+  datatype CreatureModifier = CreatureModifier(index: nat, powerBonus: nat, toughnessBonus: nat, copies: nat, tapped: bool,
+    grants: Traits := NoTraits)
 
   // What a boost adds to the damage of its creature when that goes unblocked.
   function BoostDamage(cards: seq<EngineCard>, boost: CombatBoost): nat
-  { if boost.target < |cards| then boost.amount * Strikes(cards[boost.target]) else boost.amount }
+  {
+    if boost.target < |cards| then boost.power * Strikes(Granted(cards[boost.target], boost.grants)) else boost.power
+  }
 
   // Choose a participating creature and cast available pump spells on that one copy.
   function BoostTarget(participants: seq<nat>, cards: seq<EngineCard>, i: nat): nat
@@ -499,21 +549,21 @@ module TurnEngine {
     decreases |cards| - i
   { if i == |cards| || participants[i] > 0 then i else BoostTarget(participants, cards, i+1) }
 
-  function {:isolate_assertions} PumpCombat(state: GameState, cards: seq<EngineCard>, strategy: Strategy, target: nat, i: nat, amount: nat): (result: (GameState, CombatBoost))
+  function {:isolate_assertions} PumpCombat(state: GameState, cards: seq<EngineCard>, strategy: Strategy, i: nat, boost: CombatBoost): (result: (GameState, CombatBoost))
     requires i <= |cards|
     ensures result.0 == state.(hand := result.0.hand, mana := result.0.mana, sources := result.0.sources)
     ensures |result.0.hand| == |state.hand|
     ensures Held(result.0) <= Held(state)
     decreases ActionCount(state), |cards| - i
   {
-    if i == |cards| || target >= |cards| || !strategy.pumpCombat then (state, CombatBoost(target, amount)) else
+    if i == |cards| || boost.target >= |cards| || !strategy.pumpCombat then (state, boost) else
       var card := cards[i];
-      if card.pump > 0 && CanCastTargeted(cards, i, state) then
+      if card.IsPump() && CanCastTargeted(cards, i, state) then
         assert SumCounts(state.hand) > 0 by {
           if SumCounts(state.hand) == 0 { Decks.ZeroSumEntries(state.hand, 0); }
         }
-        PumpCombat(CastTargeted(cards, i, state), cards, strategy, target, i, amount + card.pump)
-      else PumpCombat(state, cards, strategy, target, i+1, amount)
+        PumpCombat(CastTargeted(cards, i, state), cards, strategy, i, AddPump(boost, card))
+      else PumpCombat(state, cards, strategy, i+1, boost)
   }
 
   // Sum attack damage from permanents that were already in play when the turn began.
@@ -530,7 +580,7 @@ module TurnEngine {
     requires i < |cards|
   {
     var card := cards[i];
-    card.pump == 0 && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost) &&
+    !card.IsPump() && !card.destroy && i < |state.permanents| && CountAt(state.hand, i) > 0 && CanFund(state, card.cost) &&
     // The legend rule would leave one copy, so a second is never cast.
     !(card.traits.legendary && state.permanents[i] > 0)
   }
@@ -1085,7 +1135,7 @@ module TurnEngine {
   {
     var attackers := CombatParticipants(AttackReady(before, cards, strategy), cards, true);
     var tapped := TapAttackers(afterLand, attackers, cards, 0);
-    var (pumped, boost) := PumpCombat(tapped, cards, strategy, BoostTarget(attackers, cards, 0), 0, 0);
+    var (pumped, boost) := PumpCombat(tapped, cards, strategy, 0, NoBoost.(target := BoostTarget(attackers, cards, 0)));
     pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, strategy) - BoostDamage(cards, boost)) as nat, phase := SpellPhase, mana := EmptyMana)
   }
 

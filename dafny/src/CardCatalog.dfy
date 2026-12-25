@@ -71,7 +71,16 @@ module CardCatalog {
       [-(TotalCost(traits.cycling) as int), -(traits.cycling.colored.white as int),
       -(traits.cycling.colored.blue as int), -(traits.cycling.colored.black as int),
       -(traits.cycling.colored.red as int), -(traits.cycling.colored.green as int),
-      Flag(traits.bounce)] }
+      Flag(traits.bounce),
+      -(traits.pumpPower as int),
+      -(traits.pumpToughness as int),
+      Flag(traits.grantFirstStrike),
+      Flag(traits.grantTrample),
+      Flag(traits.grantIndestructible),
+      Flag(traits.grantHexproof),
+      Flag(traits.grantDeathtouch),
+      Flag(traits.grantLifelink),
+      Flag(traits.grantVigilance)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

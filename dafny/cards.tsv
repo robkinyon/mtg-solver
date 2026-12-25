@@ -224,3 +224,16 @@ Bigfin Bouncer	Creature	3U	0	0	0	0	3	2	0	0	0	0	0	U	bounce
 Exclusion Mage	Creature	2U	0	0	0	0	2	2	0	0	0	0	0	U	bounce
 Iceridge Serpent	Creature	4U	0	0	0	0	3	3	0	0	0	0	0	U	bounce
 Interstellar Effigy	Artifact Creature	4U	0	0	0	0	4	3	0	0	0	0	0	U	bounce
+Adamant Will	Instant	1W	0	0	0	0	0	0	0	0	0	2	0	W	grant_indestructible
+Dive Down	Instant	U	0	0	0	0	0	0	0	0	0	0	0	U	grant_hexproof pump_toughness=3
+Kindled Fury	Instant	R	0	0	0	0	0	0	0	0	0	0	0	R	grant_first_strike pump_power=1
+Sure Strike	Instant	1R	0	0	0	0	0	0	0	0	0	0	0	R	grant_first_strike pump_power=3
+Bestow Greatness	Instant	2G	0	0	0	0	0	0	0	0	0	4	0	G	grant_trample
+Blitzball Shot	Instant	1G	0	0	0	0	0	0	0	0	0	3	0	G	grant_trample
+Magic Damper	Instant	U	0	0	0	0	0	0	0	0	0	1	0	U	grant_hexproof grant_vigilance
+Octopus Form	Instant	U	0	0	0	0	0	0	0	0	0	1	0	U	grant_hexproof grant_vigilance
+Blossoming Defense	Instant	G	0	0	0	0	0	0	0	0	0	2	0	G	grant_hexproof
+Riverguard's Reflexes	Instant	1W	0	0	0	0	0	0	0	0	0	2	0	W	grant_first_strike grant_vigilance
+Chase Inspiration	Instant	U	0	0	0	0	0	0	0	0	0	0	0	U	grant_hexproof pump_toughness=3
+Interjection	Instant	W	0	0	0	0	0	0	0	0	0	2	0	W	grant_first_strike
+Masterful Flourish	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	grant_indestructible pump_power=1

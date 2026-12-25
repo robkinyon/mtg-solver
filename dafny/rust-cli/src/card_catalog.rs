@@ -225,6 +225,15 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut recur = None;
     let mut cycling = None;
     let mut bounce = false;
+    let mut pump_power = DafnyInt::from(0);
+    let mut pump_toughness = DafnyInt::from(0);
+    let mut grant_first_strike = false;
+    let mut grant_trample = false;
+    let mut grant_indestructible = false;
+    let mut grant_hexproof = false;
+    let mut grant_deathtouch = false;
+    let mut grant_lifelink = false;
+    let mut grant_vigilance = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -273,6 +282,15 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("recur", _) => recur = Some(parse_payment(ability.strip_prefix("recur=")?)?),
             ("cycling", _) => cycling = Some(parse_payment(ability.strip_prefix("cycling=")?)?),
             ("bounce", None) => bounce = true,
+            ("pump_power", Some(Some(value))) if value > DafnyInt::from(0) => pump_power = value,
+            ("pump_toughness", Some(Some(value))) if value > DafnyInt::from(0) => pump_toughness = value,
+            ("grant_first_strike", None) => grant_first_strike = true,
+            ("grant_trample", None) => grant_trample = true,
+            ("grant_indestructible", None) => grant_indestructible = true,
+            ("grant_hexproof", None) => grant_hexproof = true,
+            ("grant_deathtouch", None) => grant_deathtouch = true,
+            ("grant_lifelink", None) => grant_lifelink = true,
+            ("grant_vigilance", None) => grant_vigilance = true,
             _ => return None,
         }
     }
@@ -309,6 +327,15 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         recur: Arc::new(recur.unwrap_or_else(no_cost)),
         cycling: Arc::new(cycling.unwrap_or_else(no_cost)),
         bounce: bounce,
+        pumpPower: pump_power,
+        pumpToughness: pump_toughness,
+        grantFirstStrike: grant_first_strike,
+        grantTrample: grant_trample,
+        grantIndestructible: grant_indestructible,
+        grantHexproof: grant_hexproof,
+        grantDeathtouch: grant_deathtouch,
+        grantLifelink: grant_lifelink,
+        grantVigilance: grant_vigilance,
     })
 }
 

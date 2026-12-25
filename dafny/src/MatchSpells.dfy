@@ -43,7 +43,7 @@ module MatchSpells {
     var card := cards[i];
     var modifier := board.modifiers[j];
     var candidate := if modifier.index == i && modifier.copies > 0 &&
-      Kills(spell,destroy,damage,card,card.toughness+modifier.toughnessBonus)
+      Kills(spell,destroy,damage,Granted(card,modifier.grants),card.toughness+modifier.toughnessBonus)
       then BetterTarget(best,CreatureTarget(i,j),card.power+modifier.powerBonus,cards,strategy) else best;
     ScanModifiedTargets(board,cards,strategy,damage,destroy,i,j+1,candidate,spell)
   }

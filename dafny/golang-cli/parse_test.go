@@ -194,6 +194,33 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_bounce() {
 		names = append(names, "bounce")
 	}
+	if traits.Dtor_pumpPower().Sign() > 0 {
+		names = append(names, "pump_power="+traits.Dtor_pumpPower().String())
+	}
+	if traits.Dtor_pumpToughness().Sign() > 0 {
+		names = append(names, "pump_toughness="+traits.Dtor_pumpToughness().String())
+	}
+	if traits.Dtor_grantFirstStrike() {
+		names = append(names, "grant_first_strike")
+	}
+	if traits.Dtor_grantTrample() {
+		names = append(names, "grant_trample")
+	}
+	if traits.Dtor_grantIndestructible() {
+		names = append(names, "grant_indestructible")
+	}
+	if traits.Dtor_grantHexproof() {
+		names = append(names, "grant_hexproof")
+	}
+	if traits.Dtor_grantDeathtouch() {
+		names = append(names, "grant_deathtouch")
+	}
+	if traits.Dtor_grantLifelink() {
+		names = append(names, "grant_lifelink")
+	}
+	if traits.Dtor_grantVigilance() {
+		names = append(names, "grant_vigilance")
+	}
 	if len(names) == 0 {
 		return "0"
 	}
