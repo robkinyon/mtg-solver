@@ -134,6 +134,6 @@ module Lookahead {
       var land := PlannedPhase(state,StartTurn(state,cards,strategy),cards,strategy,horizon).end;
       var begun := FinishLandPhase(state,land,cards,strategy);
       if begun.life > 0 then PlannedPhase(state,begun,cards,strategy,horizon).end else begun;
-    resolved.(mana := EmptyMana,sources := [],budget := 0)
+    CycleLand(DeployDrawLand(resolved,cards,0),cards,strategy).(mana := EmptyMana,sources := [],budget := 0)
   }
 }

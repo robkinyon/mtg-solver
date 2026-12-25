@@ -1953,5 +1953,133 @@
       },
       "deals_per_seating": "24659002368000"
     }
+  },
+  {
+    "name": "draw_land_match_above_1",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/cycle-above-1.toml",
+      "--deck-a",
+      "decks/canopy-11-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 91.75%, B 8.25%",
+      "Average: A 95.88%, B 4.12%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "8287488000",
+        "b_wins": "745113600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "draw_land_match_never",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/cycle-never.toml",
+      "--deck-a",
+      "decks/canopy-11-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 83.35%, B 16.65%",
+      "B on the play: A 83.43%, B 16.57%",
+      "Average: A 83.39%, B 16.61%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "7528688640",
+        "b_wins": "1503912960"
+      },
+      "b_on_play": {
+        "a_wins": "7536291840",
+        "b_wins": "1496309760"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "draw_land_sampled",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "2",
+      "--confidence",
+      "99",
+      "--seed",
+      "5",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/cycle-above-1.toml",
+      "--deck-a",
+      "decks/canopy-11-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Sampled games per seating: 4971; seed 5",
+      "A on the play: A 100.00% [99.87%, 100.00%], B 0.00% [0.00%, 0.13%]",
+      "B on the play: A 91.49% [90.32%, 92.57%], B 8.51% [7.43%, 9.68%]",
+      "Average: A 95.75% [95.10%, 96.29%], B 4.25% [3.71%, 4.90%]",
+      "With at least 99% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          99.8795,
+          100
+        ],
+        "a_wins": "4971",
+        "b_interval": [
+          0,
+          0.1205
+        ],
+        "b_wins": "0"
+      },
+      "average": {
+        "a_interval": [
+          95.101,
+          96.2823
+        ],
+        "a_wins": "9519",
+        "b_interval": [
+          3.7177,
+          4.899
+        ],
+        "b_wins": "423"
+      },
+      "b_on_play": {
+        "a_interval": [
+          90.3224,
+          92.5645
+        ],
+        "a_wins": "4548",
+        "b_interval": [
+          7.4355,
+          9.6776
+        ],
+        "b_wins": "423"
+      },
+      "confidence": 99,
+      "games_per_seating": "4971",
+      "half_width": 2,
+      "seed": "5"
+    }
   }
 ]

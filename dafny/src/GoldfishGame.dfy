@@ -59,10 +59,22 @@ module GoldfishGame refines Game {
     State(RunPlannedTurn(AddDrawnCardToHand(s.game, card), r.cards, r.strategy, horizon), library.counts)
   }
 
+  // Draw one copy of an owed card without taking a turn.
+  function Owed(r: Rules, s: State, card: nat): (next: State)
+    requires Valid(r, s) && card < |r.cards| && s.remaining[card] > 0 && s.game.owed > 0
+    ensures Valid(r, next) && Left(next) + 1 == Left(s)
+  {
+    var library := RemoveAvailableCard(Deck(s.remaining), card);
+    State(AddDrawnCardToHand(s.game, card).(owed := s.game.owed - 1), library.counts)
+  }
+
   function Expand(r: Rules, s: State): (steps: seq<(nat, Step)>)
   {
     if Finished(s) then
       [(1, Settle(r, s))]
+    else if s.game.owed > 0 then
+      seq(|r.cards|, i requires 0 <= i < |r.cards| =>
+        if s.remaining[i] == 0 then (0, Done(0, 0)) else (s.remaining[i], Settle(r, Owed(r, s, i))))
     else
       seq(|r.cards|, i requires 0 <= i < |r.cards| =>
         if s.remaining[i] == 0 then (0, Done(0, 0)) else (s.remaining[i], Settle(r, Successor(r, s, i))))

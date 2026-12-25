@@ -17,3 +17,5 @@ Test Golem	Creature	R	0	0	0	0	2	2	0	0	0	0	0	R	indestructible
 Test Sphinx	Creature	R	0	0	0	0	2	2	0	0	0	0	0	R	hexproof
 Test Spider	Creature	R	0	0	0	0	1	4	0	0	0	0	0	R	reach
 Lightning Bolt	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R	0
+Test Canopy	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	draw_cost=1
+Test Colossus	Creature	R	0	0	0	0	20	1	0	0	0	0	0	R	0

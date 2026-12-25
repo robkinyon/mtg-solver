@@ -71,7 +71,7 @@ module TurnEngine {
     preferAffordableLands: bool, reserveManaCreatures: bool, conserveSacrificeMana: bool,
     attack: CombatStyle, block: CombatStyle, pumpCombat: bool, preferStrongestTarget: bool,
     redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0,
-    payLife: PayStyle := PaySafely)
+    payLife: PayStyle := PaySafely, cycleLandsAbove: nat := 4)
 
   const DefaultStrategy := Strategy(2, true, true, true, true, AlwaysFight, AlwaysFight, true, true, true, true)
 
@@ -86,7 +86,9 @@ module TurnEngine {
     sources: seq<TapSource> := [],
     // The life the player is still willing to pay for advantages this turn.
     budget: nat := 0
-  )
+  ,
+    // Cards to draw before the next turn, beyond its usual draw.
+    owed: nat := 0)
 
   // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
@@ -151,7 +153,8 @@ module TurnEngine {
     lifelink: bool := false,
     defender: bool := false,
     indestructible: bool := false,
-    hexproof: bool := false)
+    hexproof: bool := false,
+    drawCost: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -636,6 +639,54 @@ module TurnEngine {
   {
     if i >= |cards| then 0 else
       (if cards[i].kind == Land then CountAt(permanents, i) else 0) + LandCount(permanents, cards, i+1)
+  }
+
+  // The untapped mana sources, counting identical ones.
+  function SourceCopies(sources: seq<TapSource>): nat
+  { if |sources| == 0 then 0 else sources[0].copies + SourceCopies(sources[1..]) }
+
+  // The first untapped land its controller will sacrifice for a card, or the number
+  // of cards. The sacrificed land cannot help pay for its own draw.
+  function CycledLand(permanents: seq<nat>, sources: seq<TapSource>, cards: seq<EngineCard>,
+      strategy: Strategy, i: nat): (land: nat)
+    requires i <= |cards|
+    ensures land <= |cards| && (land < |cards| ==> land < |permanents| && permanents[land] > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then i else
+    if cards[i].kind == Land && cards[i].traits.drawCost > 0 && CountAt(permanents, i) > 0 &&
+        UntappedCopies(sources, i) > 0 && SourceCopies(sources) > cards[i].traits.drawCost &&
+        LandCount(permanents, cards, 0) > strategy.cycleLandsAbove then i
+    else CycledLand(permanents, sources, cards, strategy, i+1)
+  }
+
+  // A turn that made no land drop ends by playing a held land that can draw, so it
+  // can be sacrificed for that card later.
+  function DeployDrawLand(state: GameState, cards: seq<EngineCard>, i: nat): (next: GameState)
+    requires i <= |cards|
+    ensures next == state.(hand := next.hand, permanents := next.permanents, sources := next.sources,
+      landPlaysThisTurn := next.landPlaysThisTurn)
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+    ensures SumCounts(next.hand) <= SumCounts(state.hand)
+    decreases |cards| - i
+  {
+    if i == |cards| || state.landPlaysThisTurn > 0 then state else
+    if cards[i].kind != Land || cards[i].traits.drawCost == 0 || CountAt(state.hand, i) == 0 ||
+        i >= |state.permanents| then DeployDrawLand(state, cards, i+1)
+    else
+      var moved := MoveToPermanents(state, i).(landPlaysThisTurn := 1);
+      if EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, cards[i].tap))
+  }
+
+  // With mana left at the end of the opponent's turn, sacrifice such a land and
+  // owe its controller a card.
+  function CycleLand(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
+    ensures next == state.(permanents := next.permanents, owed := next.owed)
+    ensures |next.permanents| == |state.permanents|
+  {
+    var i := CycledLand(state.permanents, state.sources, cards, strategy, 0);
+    if i == |cards| then state else
+      state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
   }
 
   // Whether a card would enter tapped, including one whose controller will not pay life.

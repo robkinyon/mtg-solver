@@ -163,6 +163,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	defender := false
 	indestructible := false
 	hexproof := false
+	drawCost := dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -211,13 +212,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				indestructible = true
 			case name == "hexproof" && !hasAmount:
 				hexproof = true
+			case name == "draw_cost" && isNumber && value.Sign() > 0:
+				drawCost = value
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost), true
 }
 
 // A nonnegative base-ten integer of any size.
@@ -295,7 +298,7 @@ func parseCost(text string) (Mana.ManaCost, bool) {
 const strategySpace = " \t\r"
 
 // Every strategy key, in the order the documentation lists them.
-const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
+const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, cycle_lands_above, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
 
 // The written form of a combat style. The booleans that attack and block once took
 // still read as "always" and "never".
@@ -334,9 +337,10 @@ func parsePayStyle(text string) (TurnEngine.PayStyle, bool) {
 func parseStrategy(text string) (TurnEngine.Strategy, error) {
 	defaults := TurnEngine.Companion_Default___.DefaultStrategy()
 	numbers := map[string]dafny.Int{
-		"lookahead":       defaults.Dtor_lookahead(),
-		"go_face_at_life": defaults.Dtor_goFaceAtLife(),
-		"kill_min_power":  defaults.Dtor_killMinPower(),
+		"lookahead":         defaults.Dtor_lookahead(),
+		"go_face_at_life":   defaults.Dtor_goFaceAtLife(),
+		"kill_min_power":    defaults.Dtor_killMinPower(),
+		"cycle_lands_above": defaults.Dtor_cycleLandsAbove(),
 	}
 	styles := map[string]TurnEngine.CombatStyle{
 		"attack": defaults.Dtor_attack(),
@@ -398,7 +402,8 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 		flags["prefer_creatures"], flags["prefer_affordable_lands"], flags["reserve_mana_creatures"],
 		flags["conserve_sacrifice_mana"], styles["attack"], styles["block"], flags["pump_combat"],
 		flags["prefer_strongest_target"], flags["redirect_damage"], flags["defensive_replies"],
-		numbers["go_face_at_life"], numbers["kill_min_power"], payLife), nil
+		numbers["go_face_at_life"], numbers["kill_min_power"], payLife,
+		numbers["cycle_lands_above"]), nil
 }
 
 // Say in plain language what a player with this strategy does, one setting a line.
@@ -458,6 +463,7 @@ func describeStrategy(s TurnEngine.Strategy) string {
 		choose(s.Dtor_pumpCombat(), "Casts pump spells on a creature in combat.", "Never casts pump spells."),
 		choose(s.Dtor_defensiveReplies(), "Responds on the opponent's turn with burn, removal or abilities.", "Never responds on the opponent's turn."),
 		pay,
+		fmt.Sprintf("Sacrifices a land for a card with mana to spare once it has more than %s lands.", s.Dtor_cycleLandsAbove()),
 		choose(s.Dtor_preferCreatures(), "Casts creatures before burn spells.", "Weighs creatures and burn spells together by how soon each wins."),
 		choose(s.Dtor_preferAffordableLands(), "Plays the land that enables the most spells in hand.", "Plays the first land available, whatever the hand needs."),
 		choose(s.Dtor_reserveManaCreatures(), "Keeps mana creatures home while it has colored spells to cast.", "Attacks with mana creatures even when their mana is wanted."),

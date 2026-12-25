@@ -158,6 +158,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_hexproof() {
 		names = append(names, "hexproof")
 	}
+	if traits.Dtor_drawCost().Sign() > 0 {
+		names = append(names, "draw_cost="+traits.Dtor_drawCost().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

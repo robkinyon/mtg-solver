@@ -55,7 +55,11 @@ module MatchSample {
   {
     var order := if key.active == A then a else b;
     var draws := !key.skipDraw && |order| > 0;
-    if draws then
+    if key.owed > 0 && |order| > 0 then
+      TakeFront(order, key.position.library);
+      var next := MatchGame.Owed(r, key, order[0]).state;
+      Winner(r, next, if key.active == A then order[1..] else a, if key.active == B then order[1..] else b)
+    else if draws then
       TakeFront(order, key.position.library);
       match MatchGame.Turn(r, key, order[0])
       case Done(outcome, _) => outcome

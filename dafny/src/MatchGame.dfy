@@ -76,10 +76,25 @@ module MatchGame refines Game {
       Done(if winner == A then 0 else 1, r.factorials[left] * r.factorials[DeckSize(s.defender.library)])
   }
 
+  // Draw one copy of an owed card before the turn.
+  function Owed(r: Rules, s: State, card: nat): (step: Step)
+    requires Valid(r, s) && card < |r.cards| && s.position.library.counts[card] > 0 && s.owed > 0 && DeckSize(s.position.library) > 0
+    ensures step.Pending? && Follows(r, s, step)
+    ensures StepCompletions(r)(step) ==
+      Factorial(DeckSize(s.position.library) - 1) * Factorial(DeckSize(s.defender.library))
+  {
+    var library := RemoveAvailableCard(s.position.library, card);
+    var position := s.position.(hand := s.position.hand[card := s.position.hand[card] + 1], library := library);
+    Pending(s.(position := position, owed := s.owed - 1))
+  }
+
   function Expand(r: Rules, s: State): (steps: seq<(nat, Step)>)
   {
     var library := s.position.library;
-    if s.skipDraw || DeckSize(library) == 0 then
+    if s.owed > 0 && DeckSize(library) > 0 then
+      seq(|r.cards|, i requires 0 <= i < |r.cards| =>
+        if library.counts[i] == 0 then (0, Done(0, 0)) else (library.counts[i], Owed(r, s, i)))
+    else if s.skipDraw || DeckSize(library) == 0 then
       [(1, Turn(r, s, 0))]
     else
       seq(|r.cards|, i requires 0 <= i < |r.cards| =>
@@ -91,7 +106,7 @@ module MatchGame refines Game {
     var steps: seq<(nat, Step)> := Expand(r, s);
     var n := DeckSize(s.position.library);
     var other := Factorial(DeckSize(s.defender.library));
-    if s.skipDraw || n == 0 {
+    if (s.owed == 0 || n == 0) && (s.skipDraw || n == 0) {
       assert steps == [(1, Turn(r, s, 0))];
       assert Sum(steps, StepCompletions(r)) == StepCompletions(r)(Turn(r, s, 0));
     } else {

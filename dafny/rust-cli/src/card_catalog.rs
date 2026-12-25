@@ -212,6 +212,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut defender = false;
     let mut indestructible = false;
     let mut hexproof = false;
+    let mut draw_cost = DafnyInt::from(0);
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -248,6 +249,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("defender", None) => defender = true,
             ("indestructible", None) => indestructible = true,
             ("hexproof", None) => hexproof = true,
+            ("draw_cost", Some(Some(value))) if value > DafnyInt::from(0) => draw_cost = value,
             _ => return None,
         }
     }
@@ -272,6 +274,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         defender: defender,
         indestructible: indestructible,
         hexproof: hexproof,
+        drawCost: draw_cost,
     })
 }
 
@@ -328,7 +331,7 @@ fn parse_cost(text: &str) -> Option<ManaCost> {
 }
 
 /// Every strategy key, in the order the documentation lists them.
-const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
+const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, cycle_lands_above, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
 
 /// The written form of a combat style. The booleans that attack and block once took
 /// still read as "always" and "never".
@@ -361,6 +364,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         ("lookahead", defaults.lookahead().clone()),
         ("go_face_at_life", defaults.goFaceAtLife().clone()),
         ("kill_min_power", defaults.killMinPower().clone()),
+        ("cycle_lands_above", defaults.cycleLandsAbove().clone()),
     ]);
     let mut styles = HashMap::from([
         ("attack", defaults.attack().clone()),
@@ -439,6 +443,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         defensiveReplies: flags["defensive_replies"],
         goFaceAtLife: numbers["go_face_at_life"].clone(),
         killMinPower: numbers["kill_min_power"].clone(),
+        cycleLandsAbove: numbers["cycle_lands_above"].clone(),
         payLife: pay_life,
     }))
 }
@@ -532,6 +537,10 @@ pub fn describe_strategy(s: &Strategy) -> String {
             PayStyle::PayNever {} => "Never pays life, so a land that asks for it enters tapped.",
         }
         .to_owned(),
+        format!(
+            "Sacrifices a land for a card with mana to spare once it has more than {:?} lands.",
+            s.cycleLandsAbove()
+        ),
         choose(
             s.preferCreatures(),
             "Casts creatures before burn spells.",

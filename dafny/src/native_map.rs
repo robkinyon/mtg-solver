@@ -226,7 +226,8 @@ pub mod NativeMap {
         turn,
         landPlaysThisTurn,
         phase,
-        sources
+        sources,
+        owed
     } zero budget);
     packed_record!(State { game, remaining });
     packed_record!(ActivePosition {
@@ -249,7 +250,8 @@ pub mod NativeMap {
         position,
         defender,
         active,
-        skipDraw
+        skipDraw,
+        owed
     });
 
     struct WeightStorage {
@@ -521,6 +523,7 @@ pub mod NativeMap {
                         phase: Arc::new(phase),
                         sources: sources.clone(),
                         budget: number("0"),
+                        owed: number(life),
                     }),
                     remaining: large.clone(),
                 })
@@ -569,6 +572,7 @@ pub mod NativeMap {
                     }),
                     active: Arc::new(active),
                     skipDraw,
+                    owed: number("5"),
                 })
             };
             let opening = |hand: &Sequence<DafnyInt>, counts: &Sequence<DafnyInt>| {

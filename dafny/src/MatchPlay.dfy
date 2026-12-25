@@ -20,13 +20,15 @@ module MatchPlay {
   { Seats(seats.a.(lookahead := lookahead), seats.b.(lookahead := lookahead)) }
 
   datatype Player = Player(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat, tapped: seq<nat>, readySources: seq<TapSource>)
-  datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool)
+  // `owed` counts the extra cards the active player draws before the turn.
+  datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool, owed: nat := 0)
   datatype MatchStep = Continues(state: MatchState) | Won(winner: Side)
 
   // The active player refreshes tapped creatures and mana before taking any action,
   // so a turn boundary keeps neither for the active seat.
   datatype ActivePosition = ActivePosition(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat)
-  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player, active: Side, skipDraw: bool)
+  datatype MatchKey = MatchKey(position: ActivePosition, defender: Player, active: Side, skipDraw: bool,
+    owed: nat := 0)
 
   function Position(player: Player): ActivePosition
   {
@@ -35,7 +37,7 @@ module MatchPlay {
 
   function MatchKeyOf(state: MatchState): MatchKey
   {
-    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw)
+    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw, state.owed)
   }
 
   // Reconstruct all fields observed by the next turn. Old active mana and taps are refreshed.
@@ -44,8 +46,8 @@ module MatchPlay {
   {
     var position := key.position;
     var player := Player(position.hand, position.permanents, position.library, position.life, position.turn, untapped, []);
-    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw)
-    else MatchState(key.defender, player, key.active, key.skipDraw)
+    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw, key.owed)
+    else MatchState(key.defender, player, key.active, key.skipDraw, key.owed)
   }
 
   // Return the opponent of the supplied side.
@@ -168,10 +170,14 @@ module MatchPlay {
     var (played,defense) := ResolveMatchSpells(turn,SpellSide(spells,castTaps,combat.attackingModifiers),defender,cards,strategy,opposing,horizon);
     if defense.game.life == 0 then Won(Opponent(state.active)) else
     if played.game.life == 0 then Won(state.active) else
-    var updated := WithSeat(state,state.active,Player(played.game.hand,played.game.permanents,library,defense.game.life,
-      played.game.turn,played.tapped,played.game.sources));
-    var updated := WithSeat(updated,Opponent(state.active),defending.(hand := defense.game.hand,permanents := defense.game.permanents,
+    var ended := DeployDrawLand(played.game.(landPlaysThisTurn := land.landPlaysThisTurn),cards,0);
+    var updated := WithSeat(state,state.active,Player(ended.hand,ended.permanents,library,defense.game.life,
+      ended.turn,played.tapped,ended.sources));
+    // The defender's leftover mana may buy a card; one is kept for the draw step.
+    var waiting := if DeckSize(defending.library) < 2 then defense.game
+      else CycleLand(defense.game,cards,opposing);
+    var updated := WithSeat(updated,Opponent(state.active),defending.(hand := waiting.hand,permanents := waiting.permanents,
       tapped := ZeroCounts(|cards|),life := played.game.life,readySources := []));
-    Continues(updated.(active := Opponent(state.active),skipDraw := false))
+    Continues(updated.(active := Opponent(state.active),skipDraw := false,owed := waiting.owed))
   }
 }

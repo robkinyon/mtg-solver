@@ -20,9 +20,9 @@ attack = 1
 block = trade
 > 1: pump_combat must be true or false, got "yes"
 pump_combat = "yes"
-> 1: unknown strategy key [strategy]; the keys are lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana
+> 1: unknown strategy key [strategy]; the keys are lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, cycle_lands_above, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana
 [strategy] = 1
-> 1: unknown strategy key "attack"; the keys are lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana
+> 1: unknown strategy key "attack"; the keys are lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, cycle_lands_above, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana
 "attack" = true
 > 1: expected key = value
 [strategy]

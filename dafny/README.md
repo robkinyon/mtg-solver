@@ -127,7 +127,8 @@ a `hexproof` creature. A `vigilance` creature does not tap to attack. A `first_s
 `double_strike` creature deals it first and again. A
 `trample` creature deals the player the damage its blocker does not need to die. The
 controller of a `lifelink` creature gains the combat damage it deals. `opponent_discards` makes the opponent discard a card as the
-creature enters. A land with `pay_life=N` enters tapped
+creature enters. A land with `draw_cost=N` can be sacrificed for
+a card by paying `N` mana. A land with `pay_life=N` enters tapped
 unless its controller pays `N` life. A creature with `creature_gain_life=N` gains its controller
 `N` life whenever another creature of theirs enters. `destroy_creature` destroys any creature, and
 `kill_toughness=N` kills only a creature of toughness `N` or less.

@@ -96,6 +96,15 @@ and attacks with eligible creatures except those reserved for mana.
 Unused mana can fund defensive spells, but the default policy does not
 deliberately reserve mana for that purpose.
 
+## Drawing from a land
+
+A turn that makes no other land drop ends by playing a held land that can be
+sacrificed for a card. Such a land is kept while its controller has four lands
+or fewer. Beyond that it is sacrificed at the end of the opponent's turn
+if the mana is still unused, and the card is drawn before the next turn. One
+card stays in the library for the draw step. The `cycle_lands_above`
+[strategy setting](STRATEGIES.md) changes the number of lands kept.
+
 ## Paying life
 
 A land that offers to enter untapped for a payment of life is paid for when the

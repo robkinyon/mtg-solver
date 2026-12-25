@@ -86,6 +86,15 @@ func TestExperimentSampling(t *testing.T) {
 	}
 }
 
+// A sampled game takes the card a sacrificed land draws from the same library.
+func TestExperimentSamplingSacrificedLands(t *testing.T) {
+	t.Setenv("MTG_CARD_CATALOG", "../tests/fixtures/catalogs/abilities.tsv")
+	deck := writeDeck(t, "11 Test Canopy\n1 Test Colossus\n")
+	counts := decodeJSON(t, output(t, "experiment-match", "--method", "sample", "--value", "40", "--seed", "7",
+		"--strategy", "../tests/fixtures/strategies/cycle-above-1.toml", "--deck-a", deck, "--deck-b", deck))
+	winsCover(t, counts, big.NewInt(40))
+}
+
 func TestParseExperiment(t *testing.T) {
 	named := func(method, value, seed string) []string {
 		return []string{"experiment-match", "--method", method, "--value", value, "--seed", seed}

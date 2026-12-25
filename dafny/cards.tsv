@@ -190,3 +190,13 @@ Healer's Hawk	Creature	W	0	0	0	0	1	1	0	0	0	0	0	W	flying lifelink
 Vampire Nighthawk	Creature	1BB	0	0	0	0	2	3	0	0	0	0	0	B	deathtouch flying lifelink
 Monoist Sentry	Artifact Creature	B	0	0	0	0	4	1	0	0	0	0	0	B	defender
 Zetalpa, Primal Dawn	Creature	6WW	0	0	0	0	4	8	0	0	0	0	0	W	double_strike flying indestructible legendary trample vigilance
+Airship Engine Room	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Boiling Rock Prison	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Foggy Bottom Swamp	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Kyoshi Village	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Meditation Pools	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Misty Palms Oasis	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+North Pole Gates	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Omashu City	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Serpent's Pass	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Sun-Blessed Peak	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped

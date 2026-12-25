@@ -117,6 +117,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.hexproof() {
         names.push("hexproof".to_owned());
     }
+    if *traits.drawCost() > DafnyInt::from(0) {
+        names.push(format!("draw_cost={:?}", traits.drawCost()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {
