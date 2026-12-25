@@ -115,7 +115,9 @@ cheapest one held.
 A creature with flying can be blocked only by one with flying or reach. Pump
 spells on defense go to a creature that can block some attacker. Any damage
 from a creature with deathtouch destroys a creature, and attack and block
-choices are judged that way.
+choices are judged that way. A creature with vigilance
+attacks without tapping, so it can still block and, if it makes mana, still
+produce it.
 
 This section describes the default player. [Strategy settings](STRATEGIES.md)
 can make attacks and blocks cautious, stop them altogether, save kills for

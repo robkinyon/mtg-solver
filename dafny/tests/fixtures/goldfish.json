@@ -1972,5 +1972,42 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "vigilant_mana_creature_attacks",
+    "args": [
+      "--deck",
+      "decks/mountain-2-sentry-10.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Sentry: 10, Mountain: 2)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 84.85%",
+      "Turn 5: 6.06%",
+      "Turn 6: 4.55%",
+      "Exhausted: 4.55%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "4320",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "80640",
+        "5760",
+        "4320",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

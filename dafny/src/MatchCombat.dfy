@@ -82,7 +82,7 @@ module MatchCombat {
       BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage));
     var powerBonus := Utilities.Max(0,power-attacker.power) as nat;
     var next := CombatGroups(current.survivors[i := attacking[i]-blocks.killed],blocks.blockers,blocks.available,
-      current.tapped[i := declared[i]-blocks.killed], current.damage+blocks.unblocked*power,
+      current.tapped[i := if attacker.traits.vigilance then 0 else declared[i]-blocks.killed], current.damage+blocks.unblocked*power,
       blocks.attackingDamage,blocks.defendingDamage,
       if declared[i]>blocks.killed && (powerBonus>0 || boost>0) then
         current.modifiers+[CreatureModifier(i/stride,powerBonus,boost,declared[i]-blocks.killed,true)] else current.modifiers);

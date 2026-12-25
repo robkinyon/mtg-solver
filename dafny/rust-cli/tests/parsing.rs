@@ -93,6 +93,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.deathtouch() {
         names.push("deathtouch".to_owned());
     }
+    if *traits.vigilance() {
+        names.push("vigilance".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

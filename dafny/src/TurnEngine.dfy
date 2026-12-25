@@ -112,7 +112,8 @@ module TurnEngine {
     maxToughness: nat := 0,
     allyGainLife: nat := 0,
     payLife: nat := 0,
-    deathtouch: bool := false)
+    deathtouch: bool := false,
+    vigilance: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -361,7 +362,7 @@ module TurnEngine {
   function AttackReady(state: GameState, cards: seq<EngineCard>, strategy: Strategy): seq<nat>
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
-      if strategy.attack == NeverFight || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
+      if strategy.attack == NeverFight || (strategy.reserveManaCreatures && cards[i].kind == Creature && |cards[i].tap| > 0 && !cards[i].traits.vigilance && TotalMana(ManaDemand(state, cards, 0)) > 0) then 0
       else CountAt(state.permanents, i))
   }
 
@@ -384,7 +385,7 @@ module TurnEngine {
     decreases |cards| - i
   {
     if i == |cards| || |state.sources| == 0 then state else
-      var next := if attackers[i] == 0 || |cards[i].tap| == 0 then state else
+      var next := if attackers[i] == 0 || |cards[i].tap| == 0 || cards[i].traits.vigilance then state else
         state.(sources := RemoveSourceCopies(state.sources, i, attackers[i]));
       TapAttackers(next, attackers, cards, i+1)
   }

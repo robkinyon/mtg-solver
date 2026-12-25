@@ -48,7 +48,8 @@ module CardCatalog {
       -(traits.maxToughness as int),
       -(traits.allyGainLife as int),
       -(traits.payLife as int),
-      Flag(traits.deathtouch)] }
+      Flag(traits.deathtouch),
+      Flag(traits.vigilance)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

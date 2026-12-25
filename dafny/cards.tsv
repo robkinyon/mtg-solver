@@ -177,3 +177,6 @@ Hullcarver	Artifact Creature	B	0	0	0	0	1	1	0	0	0	0	0	B	deathtouch
 Virulent Emissary	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G	creature_gain_life=1 deathtouch
 Squirrelanoids	Creature	B	0	0	0	0	1	1	0	0	0	0	0	B	deathtouch
 Noxious Newt	Creature	1G	G	0	0	0	1	2	0	0	0	0	0	G	deathtouch
+Serra Angel	Creature	3WW	0	0	0	0	4	4	0	0	0	0	0	W	flying vigilance
+Dragon Sniper	Creature	G	0	0	0	0	1	1	0	0	0	0	0	G	deathtouch reach vigilance
+Mugato	Creature	3GG	0	0	0	0	6	6	0	0	0	0	0	G	deathtouch reach vigilance
