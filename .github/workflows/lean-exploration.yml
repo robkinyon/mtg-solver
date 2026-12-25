@@ -1,0 +1,63 @@
+name: Lean exploration (temporary)
+
+on:
+  push:
+    branches: [lean4-exploration]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      DAFNY_VERSION: '4.11.0'
+      Z3_VERSION: '4.12.1'
+      RUSTUP_TOOLCHAIN: '1.93.1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Install tools
+        run: |
+          archive="$RUNNER_TEMP/dafny.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/dafny-lang/dafny/releases/download/v${DAFNY_VERSION}/dafny-${DAFNY_VERSION}-x64-ubuntu-22.04.zip" \
+            --output "$archive"
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/dafny" >> "$GITHUB_PATH"
+          printf 'Z3_SOLVER_PATH=%s\n' "$RUNNER_TEMP/dafny/z3/bin/z3-$Z3_VERSION" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          GOBIN="$RUNNER_TEMP/go-tools" go install golang.org/x/tools/cmd/goimports@v0.42.0
+          printf '%s\n' "$RUNNER_TEMP/go-tools" >> "$GITHUB_PATH"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh --output "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          printf '%s\n' "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y -q libmimalloc2.0 time
+      - name: Machine
+        run: lscpu
+      - name: Time verification and builds
+        run: |
+          (cd lean && lake --version)
+          (cd lean && /usr/bin/time -f "TIME lean clean build and proof check: %es %MKB" lake build mtg)
+          /usr/bin/time -f "TIME dafny verify: %es %MKB" ./dafny/run.sh verify
+          /usr/bin/time -f "TIME go build: %es" ./dafny/run.sh build
+          /usr/bin/time -f "TIME rust build: %es" ./dafny/run.sh --target rust build
+      - name: Lean goldfish fixtures
+        run: |
+          python3 dafny/tests/e2e.py lean/.lake/build/bin/mtg dafny/tests/fixtures/goldfish.json --exact-counts
+          python3 dafny/tests/e2e.py lean/.lake/build/bin/mtg dafny/tests/fixtures/goldfish.json --exact-counts --shuffle-catalog 1
+      - name: Sampled games agree
+        run: python3 lean/bench/bench.py check
+      - name: Sampling performance
+        run: python3 lean/bench/bench.py perf
+      - name: Allocator diagnostic
+        run: |
+          python3 lean/bench/bench.py perf --repeats 1 \
+            --preload "$(ldconfig -p | awk '/libmimalloc.so.2/ {print $NF; exit}')"
+      - name: Exact goldfish check
+        run: python3 lean/bench/bench.py goldfish

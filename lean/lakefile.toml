@@ -1,0 +1,9 @@
+name = "mtg"
+defaultTargets = ["mtg"]
+
+[[lean_lib]]
+name = "Mtg"
+
+[[lean_exe]]
+name = "mtg"
+root = "Main"
