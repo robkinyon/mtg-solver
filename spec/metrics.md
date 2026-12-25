@@ -5,14 +5,14 @@ are the building agent's, including its fixes. "Failed runs" are CI runs that
 failed after the agent said it was done. "Interventions" are times a person or
 the coordinating agent had to correct course.
 
-| Milestone | Language | Tokens | Minutes | Failed runs | Interventions | Lines of code | Lines of tests |
-|---|---|---|---|---|---|---|---|
-| 1 | Lean | 107k | 6 | 0 | 0 | 30 | 29 |
-| 1 | Haskell | 67k | 8 | 0 | 0 | 24 | 33 |
-| 1 | C++ | 74k | 11 | 0 | 0 | 24 | 65 |
-| 2 | Lean | 172k | 16 | 0 | 0 | 420 | 116 |
-| 2 | Haskell | 95k | 6 | 0 | 0 | 134 | 210 |
-| 2 | C++ | 121k | 19 | 0 | 0 | 187 | 447 |
+| Milestone | Language | Tokens | Minutes | Failed runs | Interventions | Lines of code | Lines of tests | Disagreements |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Lean | 107k | 6 | 0 | 0 | 30 | 29 | not run |
+| 1 | Haskell | 67k | 8 | 0 | 0 | 24 | 33 | not run |
+| 1 | C++ | 74k | 11 | 0 | 0 | 24 | 65 | not run |
+| 2 | Lean | 172k | 16 | 0 | 0 | 420 | 116 | not run |
+| 2 | Haskell | 95k | 6 | 0 | 0 | 134 | 210 | not run |
+| 2 | C++ | 121k | 19 | 0 | 0 | 187 | 447 | not run |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so
