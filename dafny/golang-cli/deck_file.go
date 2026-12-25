@@ -2,17 +2,24 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+
+	"BestOf"
+	"dafny"
 )
 
-// A main deck as written, before its card names are matched against the catalog.
+// A main deck and sideboard as written, before its card names are matched against the catalog.
 type deckList struct {
 	path  string
 	lines []deckLine
 	// The first unreadable line or file, reported after any bad card name before it.
 	err error
+	// The sideboard matters only to a sideboarded deck, so its errors wait for one.
+	side    []deckLine
+	sideErr error
 }
 
 type deckLine struct {
@@ -21,7 +28,7 @@ type deckLine struct {
 	name   string
 }
 
-// Read a text deck list once, ignoring the sideboard section.
+// Read a text deck list once.
 func readDeckList(path string) (deck deckList) {
 	deck.path = path
 	file, err := os.Open(path)
@@ -31,30 +38,82 @@ func readDeckList(path string) (deck deckList) {
 	}
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
+	lines, failed := &deck.lines, &deck.err
 	for lineNumber := 1; scanner.Scan(); lineNumber++ {
 		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\uFEFF"))
 		if line == "" || strings.EqualFold(line, "Deck") {
 			continue
 		}
 		if strings.EqualFold(line, "Sideboard") {
-			break
+			lines, failed = &deck.side, &deck.sideErr
+			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			deck.err = fmt.Errorf("%s:%d: expected a card count and name", path, lineNumber)
-			return
-		}
-		count, err := parseCount(fields[0], "card count")
+		parsed, err := parseDeckLine(line, lineNumber)
 		if err != nil {
-			deck.err = fmt.Errorf("%s:%d: %w", path, lineNumber, err)
+			*failed = fmt.Errorf("%s:%d: %w", path, lineNumber, err)
 			return
 		}
-		deck.lines = append(deck.lines, deckLine{lineNumber, count, strings.Join(fields[1:], " ")})
+		*lines = append(*lines, parsed)
 	}
 	if err := scanner.Err(); err != nil {
-		deck.err = fmt.Errorf("read deck file %q: %w", path, err)
+		*failed = fmt.Errorf("read deck file %q: %w", path, err)
 	}
 	return
+}
+
+func parseDeckLine(line string, number int) (deckLine, error) {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return deckLine{}, errors.New("expected a card count and name")
+	}
+	count, err := parseCount(fields[0], "card count")
+	return deckLine{number, count, strings.Join(fields[1:], " ")}, err
+}
+
+// Check that `sideboarded`'s main deck can be made from this deck and sideboard.
+func (deck deckList) checkSideboarded(sideboarded deckList) error {
+	if deck.sideErr != nil {
+		return deck.sideErr
+	}
+	// Cards are matched by name, so a card left in the sideboard needs no support.
+	indices := map[string]int{}
+	var names []string
+	var counts [3][]dafny.Int
+	for list, lines := range [3][]deckLine{deck.lines, deck.side, sideboarded.lines} {
+		for _, line := range lines {
+			name := line.name
+			if base, printed := withoutPrinting(name); printed {
+				name = base
+			}
+			index, known := indices[normalizedCardName(name)]
+			if !known {
+				index = len(names)
+				indices[normalizedCardName(name)] = index
+				names = append(names, name)
+				for i := range counts {
+					counts[i] = append(counts[i], dafny.Zero)
+				}
+			}
+			counts[list][index] = counts[list][index].Plus(dafny.IntOfUint(line.count))
+		}
+	}
+	var vectors [3]dafny.Sequence
+	for i, values := range counts {
+		boxed := make([]interface{}, len(values))
+		for j, value := range values {
+			boxed[j] = value
+		}
+		vectors[i] = dafny.SeqOf(boxed...)
+	}
+	rules := BestOf.Companion_Default___
+	if card := int(rules.FirstExcess(vectors[0], vectors[1], vectors[2], dafny.Zero).Int64()); card < len(names) {
+		return fmt.Errorf("%s holds %v copies of %q, but the deck and sideboard in %s hold %v.", sideboarded.path,
+			counts[2][card], names[card], deck.path, counts[0][card].Plus(counts[1][card]))
+	}
+	if !rules.Legal(vectors[0], vectors[1], vectors[2]) {
+		return fmt.Errorf("%s has fewer cards than the deck in %s.", sideboarded.path, deck.path)
+	}
+	return nil
 }
 
 // The name without the set code and collector number an Arena export can append.

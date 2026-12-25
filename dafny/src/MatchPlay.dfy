@@ -85,7 +85,7 @@ module MatchPlay {
 
   // Run one turn of the match. The opening player skips the draw. A later failed draw loses
   // immediately. A successful last draw still allows its owner to play the whole turn.
-  opaque function {:isolate_assertions} TakeMatchTurn(state: MatchState, cards: seq<EngineCard>, seats: Seats,
+  opaque function TakeMatchTurn(state: MatchState, cards: seq<EngineCard>, seats: Seats,
       draw: CardIndex): (step: MatchStep)
     requires PlayerWidth(state.a, |cards|) && PlayerWidth(state.b, |cards|)
     requires state.skipDraw || DeckSize(Seat(state, state.active).library) == 0 ||

@@ -161,7 +161,8 @@ def main():
                 both = ["--deck-a", str(narrow), "--deck-b", str(narrow)]
                 sampled = ["montecarlo", "--errorbar", "25", "--confidence", "50", "--seed", "1"]
                 sample = [*sampled, *both]
-                others = [[*sampled, *single], [*sample, "--compare-deck", str(narrow)]]
+                others = [[*sampled, *single], [*sample, "--compare-deck", str(narrow)],
+                          [*sample, "--best-of", "3"]]
                 # Too little to start: every solving subcommand says so.
                 for arguments in (single, ["match", *both], sample, *others):
                     result = self.solve("1M", arguments)
