@@ -20,7 +20,7 @@ func (key MatchKey) Pack(encoding []byte) []byte {
 	if key.Dtor_skipDraw() {
 		skip = 1
 	}
-	return NativeMap.AppendNaturals(append(encoding, side, skip), key.Dtor_owed())
+	return NativeMap.AppendNaturals(append(encoding, side, skip), key.Dtor_owed(), key.Dtor_milling())
 }
 
 // Unpack reads a key written by Pack. Go evaluates the calls in each argument
@@ -36,5 +36,5 @@ func (MatchKey) Unpack(decoder *NativeMap.Decoder) any {
 		active = Companion_Side_.Create_B_()
 	}
 	skip := decoder.Byte() == 1
-	return Companion_MatchKey_.Create_MatchKey_(position, defender, active, skip, decoder.Natural())
+	return Companion_MatchKey_.Create_MatchKey_(position, defender, active, skip, decoder.Natural(), decoder.Natural())
 }

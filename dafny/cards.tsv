@@ -203,3 +203,24 @@ Sun-Blessed Peak	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
 Evolving Wilds	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
 Vibrant Cityscape	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
 Terramorphic Expanse	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
+Vampire Spawn	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	drain=2
+Skirmish Rhino	Creature	WBG	0	0	0	0	3	4	0	0	0	0	0	BGW	drain=2 trample
+Sneering Shadewriter	Creature	4B	0	0	0	0	3	3	0	0	0	0	0	B	drain=2 flying
+Shinra Reinforcements	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	gain_life=3 mill=3
+Venomized Cat	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	deathtouch mill=2
+Scarblade Scout	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B	lifelink mill=2
+Elvish Regrower	Creature	2GG	0	0	0	0	4	3	0	0	0	0	0	G	return_permanent=1
+Auroral Procession	Instant	GU	0	0	0	0	0	0	0	0	0	0	0	GU	return_any=1
+Fight On!	Instant	2B	0	0	0	0	0	0	0	0	0	0	0	B	return_creature=2
+Merchant of Many Hats	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B	recur=2B
+Ragamuffin Raptor	Creature	4G	0	0	0	0	4	3	0	0	0	0	0	G	return_creature=1
+Summoned Dromedary	Creature	3W	0	0	0	0	4	3	0	0	0	0	0	W	recur=1W vigilance
+Zealous Lorecaster	Creature	5R	0	0	0	0	4	4	0	0	0	0	0	R	return_instant=1
+Project Deathlok Soldier	Artifact Creature	B	0	0	0	0	1	2	0	0	0	0	0	B	recur=2B
+Lightshield Parry	Instant	W	0	0	0	0	0	0	0	0	0	2	0	W	cycling=2
+Locust Spray	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	cycling=B kill_toughness=1
+Migrating Ketradon	Creature	4GG	0	0	0	0	6	6	0	0	0	0	0	G	cycling=2 gain_life=4 reach
+Bigfin Bouncer	Creature	3U	0	0	0	0	3	2	0	0	0	0	0	U	bounce
+Exclusion Mage	Creature	2U	0	0	0	0	2	2	0	0	0	0	0	U	bounce
+Iceridge Serpent	Creature	4U	0	0	0	0	3	3	0	0	0	0	0	U	bounce
+Interstellar Effigy	Artifact Creature	4U	0	0	0	0	4	3	0	0	0	0	0	U	bounce

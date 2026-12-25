@@ -167,6 +167,33 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_fetchBasic() {
 		names = append(names, "fetch_basic")
 	}
+	if traits.Dtor_drain().Sign() > 0 {
+		names = append(names, "drain="+traits.Dtor_drain().String())
+	}
+	if traits.Dtor_mill().Sign() > 0 {
+		names = append(names, "mill="+traits.Dtor_mill().String())
+	}
+	if traits.Dtor_returnCreature().Sign() > 0 {
+		names = append(names, "return_creature="+traits.Dtor_returnCreature().String())
+	}
+	if traits.Dtor_returnPermanent().Sign() > 0 {
+		names = append(names, "return_permanent="+traits.Dtor_returnPermanent().String())
+	}
+	if traits.Dtor_returnInstant().Sign() > 0 {
+		names = append(names, "return_instant="+traits.Dtor_returnInstant().String())
+	}
+	if traits.Dtor_returnAny().Sign() > 0 {
+		names = append(names, "return_any="+traits.Dtor_returnAny().String())
+	}
+	if cycling := traits.Dtor_cycling(); cycling.Dtor_generic().Sign() > 0 || poolSymbols(cycling.Dtor_colored()) != "" {
+		names = append(names, "cycling="+cycling.Dtor_generic().String()+poolSymbols(cycling.Dtor_colored()))
+	}
+	if recur := traits.Dtor_recur(); recur.Dtor_generic().Sign() > 0 || poolSymbols(recur.Dtor_colored()) != "" {
+		names = append(names, "recur="+recur.Dtor_generic().String()+poolSymbols(recur.Dtor_colored()))
+	}
+	if traits.Dtor_bounce() {
+		names = append(names, "bounce")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

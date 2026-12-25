@@ -14,7 +14,9 @@ module GoldfishGame refines Game {
 
   // Outcome indexes are the winning turns through lastTurn, then exhaustion.
   datatype Rules = Rules(cards: seq<EngineCard>, strategy: Strategy, lookahead: nat,
-    lastTurn: nat, factorials: seq<nat>)
+    lastTurn: nat, factorials: seq<nat>,
+    // The decklist, empty where no card reads the graveyard.
+    deck: seq<nat> := [])
 
   // The end of a turn and the cards left in the library.
   datatype State = State(game: GameState, remaining: seq<nat>)
@@ -58,7 +60,9 @@ module GoldfishGame refines Game {
   {
     var library := RemoveAvailableCard(Deck(s.remaining), card);
     var horizon := Utilities.Min(r.lookahead, DeckSize(library)) as nat;
-    State(RunPlannedTurn(AddDrawnCardToHand(s.game, card), r.cards, r.strategy, horizon), library.counts)
+    var seen := Seen(r.deck, library.counts);
+    var drawn := AddDrawnCardToHand(s.game, card).(seen := seen, regrowths := TurnEngine.SumCounts(seen));
+    State(RunPlannedTurn(drawn, r.cards, r.strategy, horizon), library.counts)
   }
 
   // Draw one copy of an owed card without taking a turn.
@@ -68,6 +72,15 @@ module GoldfishGame refines Game {
   {
     var library := RemoveAvailableCard(Deck(s.remaining), card);
     State(AddDrawnCardToHand(s.game, card).(owed := s.game.owed - 1), library.counts)
+  }
+
+  // Put one copy of a card into the graveyard without taking a turn.
+  function Milled(r: Rules, s: State, card: nat): (next: State)
+    requires Valid(r, s) && card < |r.cards| && s.remaining[card] > 0 && s.game.milling > 0
+    ensures Valid(r, next) && Left(next) + 1 == Left(s)
+  {
+    var library := RemoveAvailableCard(Deck(s.remaining), card);
+    State(s.game.(milling := s.game.milling - 1), library.counts)
   }
 
   // Take the searched basic land out of the library. This is no choice of chance.
@@ -84,6 +97,9 @@ module GoldfishGame refines Game {
   {
     if Finished(s) then
       [(1, Settle(r, s))]
+    else if s.game.milling > 0 then
+      seq(|r.cards|, i requires 0 <= i < |r.cards| =>
+        if s.remaining[i] == 0 then (0, Done(0, 0)) else (s.remaining[i], Settle(r, Milled(r, s, i))))
     else if Searches(s.game, r.cards, s.remaining) then
       // The search stands for every card the removed one could have been.
       [(Left(s), Settle(r, Searched(r, s)))]
@@ -102,6 +118,9 @@ module GoldfishGame refines Game {
     if Finished(s) {
       assert steps == [(1, Settle(r, s))];
       assert Sum(steps, StepCompletions(r)) == StepCompletions(r)(Settle(r, s));
+    } else if s.game.milling > 0 {
+      Deal.DrawEach(steps, StepCompletions(r), s.remaining, Factorial(n - 1));
+      assert Factorial(n) == n * Factorial(n - 1);
     } else if Searches(s.game, r.cards, s.remaining) {
       var next := Searched(r, s);
       assert steps == [(n, Settle(r, next))];
