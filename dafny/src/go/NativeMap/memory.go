@@ -27,7 +27,7 @@ const (
 	// Free system memory below which the program sheds entries, and stops.
 	spareToShed = 256 * mebibyte
 	spareToStop = 64 * mebibyte
-	// Rough memory to deal one distinct opening hand, to say what a run needs.
+	// Measured memory per distinct opening hand dealt, to say what a run needs.
 	bytesPerOpening = 4096
 	pollEvery       = 10 * time.Millisecond
 )

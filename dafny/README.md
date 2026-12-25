@@ -271,7 +271,8 @@ start, so an oversized analysis fails instead of exhausting the machine.
 integers denote GiB, and explicit `K`, `M`, `G`, `T` or `B` units are accepted.
 The requested size must be positive and cannot exceed physical memory or an
 inherited address-space or cgroup memory limit. Both options apply to the
-compiled solver process after the build. Match analysis currently evaluates states serially.
+compiled solver process after the build. Match analysis currently evaluates states
+serially.
 
 The solver watches its own memory use, so a limited run ends in one of three
 ways. It finishes exactly. It nears the limit, keeps fewer states, counts the

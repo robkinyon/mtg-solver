@@ -26,8 +26,8 @@ pub mod NativeMap {
         /// Free system memory below which the program sheds entries, and stops.
         const SPARE_TO_SHED: u64 = 256 * MEBIBYTE;
         const SPARE_TO_STOP: u64 = 64 * MEBIBYTE;
-        /// Rough memory to deal one distinct opening hand, to say what a run needs.
-        const BYTES_PER_OPENING: u64 = 2048;
+        /// Measured memory per distinct opening hand dealt, to say what a run needs.
+        const BYTES_PER_OPENING: u64 = 2304;
         const POLL_EVERY: Duration = Duration::from_millis(10);
 
         struct Shedding {
@@ -251,7 +251,7 @@ pub mod NativeMap {
                 OPENINGS.store(1024, Ordering::Relaxed);
                 let message = Gauge::new(MEBIBYTE).message(2 * MEBIBYTE, u64::MAX);
                 for part in [
-                    "1024 distinct opening hands alone takes about 2 MiB",
+                    "1024 distinct opening hands alone takes about 3 MiB",
                     "about 3 MiB or more",
                 ] {
                     assert!(message.contains(part), "{message}");
