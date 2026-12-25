@@ -21,8 +21,8 @@ not empty is a card:
 - `type` is `Land` or `Creature`.
 - `cost` is `0`, or an optional number (generic mana) followed by colour letters,
   such as `2`, `1R` or `GG`. A land's cost is `0`.
-- `tap_mana` is the colours a land can make, such as `R` or `BR`; a creature's is
-  `0`.
+- `tap_mana` is the colours a land can make, such as `R` or `BR`, at least one;
+  a creature's is `0`.
 - `power` and `toughness` are from 0 to 20; a land's are `0`.
 - `colors` is the card's colour letters, or `0` for none.
 
@@ -50,7 +50,8 @@ The order of the file's rows never matters. Cards are ordered by, in turn:
 
 A deck is a number of copies of each of some cards, written
 `name=count,name=count`. A name appears at most once, must be in the card file,
-and counts total at most 10000. A deck is listed for shuffling in card order.
+and counts total at most 10000. A deck is listed for shuffling in card order. A
+card with a count of 0 is not in the deck.
 
 ## Turns
 
@@ -110,7 +111,7 @@ After the attack:
    paid, for this creature and the other chosen ones, payable.
 4. End the turn.
 
-The strategy knows both decks' lists. A player still sees only what
+The strategy knows its own deck's list. A player still sees only what
 [milestone 4](04-turn-game.md) says, plus the turn number, each battlefield's
 cards, which of their own lands are untapped, and whether they have played a
 land this turn.
