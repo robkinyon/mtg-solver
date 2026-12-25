@@ -165,25 +165,25 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.pumpToughness() > DafnyInt::from(0) {
         names.push(format!("pump_toughness={:?}", traits.pumpToughness()));
     }
-    if *traits.grantFirstStrike() {
+    if *traits.grants().firstStrike() {
         names.push("grant_first_strike".to_owned());
     }
-    if *traits.grantTrample() {
+    if *traits.grants().trample() {
         names.push("grant_trample".to_owned());
     }
-    if *traits.grantIndestructible() {
+    if *traits.grants().indestructible() {
         names.push("grant_indestructible".to_owned());
     }
-    if *traits.grantHexproof() {
+    if *traits.grants().hexproof() {
         names.push("grant_hexproof".to_owned());
     }
-    if *traits.grantDeathtouch() {
+    if *traits.grants().deathtouch() {
         names.push("grant_deathtouch".to_owned());
     }
-    if *traits.grantLifelink() {
+    if *traits.grants().lifelink() {
         names.push("grant_lifelink".to_owned());
     }
-    if *traits.grantVigilance() {
+    if *traits.grants().vigilance() {
         names.push("grant_vigilance".to_owned());
     }
     if *traits.tappedDiscount() > DafnyInt::from(0) {

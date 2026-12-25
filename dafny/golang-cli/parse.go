@@ -291,7 +291,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce, pumpPower, pumpToughness, grantFirstStrike, grantTrample, grantIndestructible, grantHexproof, grantDeathtouch, grantLifelink, grantVigilance, tappedDiscount, reanimate), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce, pumpPower, pumpToughness, TurnEngine.Companion_Keywords_.Create_Keywords_(grantFirstStrike, grantTrample, grantIndestructible, grantHexproof, grantDeathtouch, grantLifelink, grantVigilance), tappedDiscount, reanimate), true
 }
 
 // A nonnegative base-ten integer of any size.

@@ -1,7 +1,7 @@
 use dafny_generated::CardCatalog::{self, CardDefinition};
 use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
 use dafny_generated::TurnEngine::{
-    self, Activation, CardType, CombatStyle, PayStyle, Strategy, Traits,
+    self, Activation, CardType, CombatStyle, Keywords, PayStyle, Strategy, Traits,
 };
 use dafny_runtime::{
     dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, DafnyInt, Rc, Sequence,
@@ -334,13 +334,15 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         bounce: bounce,
         pumpPower: pump_power,
         pumpToughness: pump_toughness,
-        grantFirstStrike: grant_first_strike,
-        grantTrample: grant_trample,
-        grantIndestructible: grant_indestructible,
-        grantHexproof: grant_hexproof,
-        grantDeathtouch: grant_deathtouch,
-        grantLifelink: grant_lifelink,
-        grantVigilance: grant_vigilance,
+        grants: Arc::new(Keywords::Keywords {
+            firstStrike: grant_first_strike,
+            trample: grant_trample,
+            indestructible: grant_indestructible,
+            hexproof: grant_hexproof,
+            deathtouch: grant_deathtouch,
+            lifelink: grant_lifelink,
+            vigilance: grant_vigilance,
+        }),
         tappedDiscount: tapped_discount,
     })
 }

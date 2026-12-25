@@ -154,6 +154,11 @@ module TurnEngine {
 
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
 
+  // Keywords a creature can gain until end of turn.
+  datatype Keywords = Keywords(firstStrike: bool := false, trample: bool := false, indestructible: bool := false,
+    hexproof: bool := false, deathtouch: bool := false, lifelink: bool := false, vigilance: bool := false)
+  const NoKeywords: Keywords := Keywords()
+
   // Abilities beyond the numeric effects. Each is absent by default.
   datatype Traits = Traits(entersTapped: bool := false, gainLife: nat := 0,
     unlessLands: nat := 0,
@@ -190,13 +195,7 @@ module TurnEngine {
     bounce: bool := false,
     pumpPower: nat := 0,
     pumpToughness: nat := 0,
-    grantFirstStrike: bool := false,
-    grantTrample: bool := false,
-    grantIndestructible: bool := false,
-    grantHexproof: bool := false,
-    grantDeathtouch: bool := false,
-    grantLifelink: bool := false,
-    grantVigilance: bool := false,
+    grants: Keywords := NoKeywords,
     tappedDiscount: nat := 0,
     // Paid to return this card from the graveyard to the battlefield, tapped.
     reanimate: ManaCost := ManaCost(0, EmptyMana))
@@ -226,9 +225,7 @@ module TurnEngine {
     // Cast on a creature in combat, not by the default policy.
     predicate IsPump()
     {
-      pump > 0 || traits.pumpPower > 0 || traits.pumpToughness > 0 || traits.grantFirstStrike || traits.grantTrample ||
-        traits.grantIndestructible || traits.grantHexproof || traits.grantDeathtouch || traits.grantLifelink ||
-        traits.grantVigilance
+      pump > 0 || traits.pumpPower > 0 || traits.pumpToughness > 0 || traits.grants != NoKeywords
     }
   }
 
@@ -504,14 +501,14 @@ module TurnEngine {
   }
 
   // `grants` holds the keywords gained, in the fields a printed keyword uses.
-  datatype CombatBoost = CombatBoost(target: nat, power: nat, toughness: nat, grants: Traits := NoTraits)
+  datatype CombatBoost = CombatBoost(target: nat, power: nat, toughness: nat, grants: Keywords := NoKeywords)
   const NoBoost: CombatBoost := CombatBoost(0, 0, 0)
 
   predicate Boosting(boost: CombatBoost)
-  { boost.power > 0 || boost.toughness > 0 || boost.grants != NoTraits }
+  { boost.power > 0 || boost.toughness > 0 || boost.grants != NoKeywords }
 
   // A creature with the keywords it has gained until end of turn.
-  function Granted(card: EngineCard, grants: Traits): EngineCard
+  function Granted(card: EngineCard, grants: Keywords): EngineCard
   {
     card.(traits := card.traits.(firstStrike := card.traits.firstStrike || grants.firstStrike,
       trample := card.traits.trample || grants.trample,
@@ -527,18 +524,18 @@ module TurnEngine {
   {
     CombatBoost(boost.target, boost.power + card.pump + card.traits.pumpPower,
       boost.toughness + card.pump + card.traits.pumpToughness,
-      boost.grants.(firstStrike := boost.grants.firstStrike || card.traits.grantFirstStrike,
-        trample := boost.grants.trample || card.traits.grantTrample,
-        indestructible := boost.grants.indestructible || card.traits.grantIndestructible,
-        hexproof := boost.grants.hexproof || card.traits.grantHexproof,
-        deathtouch := boost.grants.deathtouch || card.traits.grantDeathtouch,
-        lifelink := boost.grants.lifelink || card.traits.grantLifelink,
-        vigilance := boost.grants.vigilance || card.traits.grantVigilance))
+      Keywords(boost.grants.firstStrike || card.traits.grants.firstStrike,
+        boost.grants.trample || card.traits.grants.trample,
+        boost.grants.indestructible || card.traits.grants.indestructible,
+        boost.grants.hexproof || card.traits.grants.hexproof,
+        boost.grants.deathtouch || card.traits.grants.deathtouch,
+        boost.grants.lifelink || card.traits.grants.lifelink,
+        boost.grants.vigilance || card.traits.grants.vigilance))
   }
 
   // Identical surviving copies with the same temporary power and toughness adjustments.
   datatype CreatureModifier = CreatureModifier(index: nat, powerBonus: nat, toughnessBonus: nat, copies: nat, tapped: bool,
-    grants: Traits := NoTraits)
+    grants: Keywords := NoKeywords)
 
   // What a boost adds to the damage of its creature when that goes unblocked.
   function BoostDamage(cards: seq<EngineCard>, boost: CombatBoost): nat

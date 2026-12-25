@@ -525,8 +525,8 @@ func TestPumpAndTerrorTargets(t *testing.T) {
 	}
 	attackers := counts(map[int]uint{pup: 2})
 	empty := testCounts(t, cards)
-	noBoost := TurnEngine.Companion_CombatBoost_.Create_CombatBoost_(dafny.IntOfUint32(cards.Cardinality()), dafny.Zero, dafny.Zero, TurnEngine.Companion_Default___.NoTraits())
-	pump := TurnEngine.Companion_CombatBoost_.Create_CombatBoost_(dafny.IntOfInt(pup), dafny.IntOfInt(3), dafny.IntOfInt(3), TurnEngine.Companion_Default___.NoTraits())
+	noBoost := TurnEngine.Companion_CombatBoost_.Create_CombatBoost_(dafny.IntOfUint32(cards.Cardinality()), dafny.Zero, dafny.Zero, TurnEngine.Companion_Default___.NoKeywords())
+	pump := TurnEngine.Companion_CombatBoost_.Create_CombatBoost_(dafny.IntOfInt(pup), dafny.IntOfInt(3), dafny.IntOfInt(3), TurnEngine.Companion_Default___.NoKeywords())
 	result := MatchCombat.Companion_Default___.FightBoosted(attackers, attackers, empty, empty, cards, defaultStrategy(), pump, noBoost)
 	if result.Dtor_damage().Int() != 7 {
 		t.Fatalf("two Pups with one +3/+3 boost should deal seven damage: %v", result)

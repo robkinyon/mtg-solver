@@ -21,6 +21,13 @@ module MatchCombat {
         if i % 2 == 0 then counts[i/2] - extra else extra)
   }
 
+  // Splitting keeps one set of copies within another.
+  lemma SplitWithin(some: seq<nat>, all: seq<nat>, boost: CombatBoost, stride: nat)
+    requires (stride == 1 || stride == 2) && |some| == |all|
+    requires forall i | 0 <= i < |all| :: some[i] <= all[i]
+    ensures forall j | 0 <= j < stride * |all| :: SplitCounts(some,boost,stride)[j] <= SplitCounts(all,boost,stride)[j]
+  {}
+
   function CollapseCounts(groups: seq<nat>, width: nat, stride: nat): (counts: seq<nat>)
     requires stride == 1 || stride == 2
     requires |groups| == stride * width
@@ -93,7 +100,7 @@ module MatchCombat {
       blocks.attackingDamage,blocks.defendingDamage,
       if declared[i]>blocks.killed && (powerBonus>0 || (boosted && Boosting(attackBoost))) then
         current.modifiers+[CreatureModifier(i/stride,powerBonus,toughness,declared[i]-blocks.killed,true,
-          if boosted then attackBoost.grants else NoTraits)] else current.modifiers,
+          if boosted then attackBoost.grants else NoKeywords)] else current.modifiers,
       blocks.attackingGain+(if attacker.traits.lifelink then blocks.unblocked*power*Strikes(attacker) else 0),
       blocks.defendingGain);
     FightGroups(cards,stride,attacking,declared,bonus,attackBoost,defenseBoost,style,i+1,next)
@@ -117,16 +124,18 @@ module MatchCombat {
     var defendingGroups := SplitCounts(defending,defenseBoost,stride);
     var declaredGroups := SplitCounts(declared,attackBoost,stride);
     var available := SplitCounts(eligible,defenseBoost,stride);
-    assert forall j | 0 <= j < width :: available[j] <= defendingGroups[j] by {
-      forall j | 0 <= j < width ensures available[j] <= defendingGroups[j] {
-        assert eligible[j/stride] <= untappedDefenders[j/stride] <= defending[j/stride];
+    assert forall i | 0 <= i < |cards| :: eligible[i] <= defending[i] by {
+      forall i | 0 <= i < |cards| ensures eligible[i] <= defending[i] {
+        assert eligible[i] <= untappedDefenders[i] <= defending[i];
       }
     }
-    assert forall j | 0 <= j < width :: declaredGroups[j] <= attackingGroups[j] by {
-      forall j | 0 <= j < width ensures declaredGroups[j] <= attackingGroups[j] {
-        assert declared[j/stride] <= readyAttackers[j/stride] <= attacking[j/stride];
+    assert forall i | 0 <= i < |cards| :: declared[i] <= attacking[i] by {
+      forall i | 0 <= i < |cards| ensures declared[i] <= attacking[i] {
+        assert declared[i] <= readyAttackers[i] <= attacking[i];
       }
     }
+    SplitWithin(eligible,defending,defenseBoost,stride);
+    SplitWithin(declared,attacking,attackBoost,stride);
     var groups := FightGroups(cards,stride,attackingGroups,declaredGroups,bonus,attackBoost,defenseBoost,strategy.block,0,
       CombatGroups(attackingGroups,defendingGroups,available,Decks.ZeroCounts(width),0,0,0,[],0,0));
     var defenseModifiers := if stride == 2 && Boosting(defenseBoost) && defenseBoost.target<|cards| && groups.blockers[2*defenseBoost.target+1]>0
