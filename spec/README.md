@@ -1,0 +1,45 @@
+# Specification
+
+One solver, built three times from the same words: in Lean, Haskell and C++.
+It estimates Magic: The Gathering matchups by playing sampled games. It does not
+solve games exactly.
+
+The point of building it three times is to learn how much each language helps or
+hinders an agent turning a specification into correct, fast code.
+
+## Milestones
+
+Every version finishes milestone N before any starts milestone N+1. Each
+milestone has a chapter here, merged before the work starts.
+
+| | Milestone | Chapter |
+|---|---|---|
+| 1 | Project setup | [01-setup.md](01-setup.md) |
+| 2 | Random numbers and shuffling | |
+| 3 | A tiny runnable game | |
+| 4 | The general turn-game layer | |
+| 5 | Cards, mana and turns | |
+| 6 | Combat and spells | |
+| 7 | Card mechanics, in three parts | |
+| 8 | Strategy files and lookahead | |
+| 9 | Parallel runs, error bars and the full command line | |
+| 10 | Performance | |
+
+Seeded games must come out the same in every version and in the Dafny solver,
+which serves as the check until it is retired. Fixes to the game rules come
+after all three reach that point.
+
+## Guarantees
+
+A chapter may list guarantees, each with an ID such as `SHUFFLE-1`. Lean proves
+each one. Haskell and C++ test it. Every version names the ID where it does so,
+and its checks fail if an ID from a finished milestone is missing. C++ has no
+proofs.
+
+## Rules of the comparison
+
+- A fresh agent builds each version from this directory and the files a chapter
+  names. It does not read the other versions or the Dafny solver.
+- All agents get the same model, effort and brief.
+- A chapter that proves unclear is fixed here, for everyone.
+- [metrics.md](metrics.md) records what each milestone took.
