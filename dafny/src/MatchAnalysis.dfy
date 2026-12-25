@@ -46,7 +46,7 @@ module MatchAnalysis {
       cards: seq<TurnEngine.EngineCard>, seats: Seats): Rules
   {
     var remaining := DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening);
-    Rules(cards, seats.(aList := a.counts, bList := b.counts), ZeroCounts(|cards|), Factorials(remaining))
+    Rules(cards, seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts)), ZeroCounts(|cards|), Factorials(remaining))
   }
 
   // The value of B's ordered openings against one opening of A.
@@ -131,7 +131,7 @@ module MatchAnalysis {
     var drawA, drawB := OpeningDraw(a, requestedOpening), OpeningDraw(b, requestedOpening);
     var aOpeners := Deal.Hands(a, drawA);
     var bOpeners := Deal.Hands(b, drawB);
-    var r := Rules(cards, seats.(aList := a.counts, bList := b.counts), ZeroCounts(|cards|),
+    var r := Rules(cards, seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts)), ZeroCounts(|cards|),
       Factorials(DeckSize(a) - drawA + DeckSize(b) - drawB));
     ValidOpenings(r, a, b, requestedOpening, aOpeners, bOpeners, A, life);
     ValidOpenings(r, a, b, requestedOpening, aOpeners, bOpeners, B, life);
@@ -162,7 +162,7 @@ module MatchAnalysis {
     var drawA, drawB := OpeningDraw(a, requestedOpening), OpeningDraw(b, requestedOpening);
     var aOpeners := Deal.Hands(a, drawA);
     var bOpeners := Deal.Hands(b, drawB);
-    var r := Rules(cards, seats.(aList := a.counts, bList := b.counts), ZeroCounts(|cards|),
+    var r := Rules(cards, seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts)), ZeroCounts(|cards|),
       Factorials(DeckSize(a) - drawA + DeckSize(b) - drawB));
     if progress != null {
       progress.Start(2 * DeckOrders(a, b));

@@ -134,6 +134,14 @@ module TurnEngine {
   // Cards in hand, or still able to come back to it.
   function Held(state: GameState): nat { SumCounts(state.hand) + state.regrowths }
 
+  // The decklist if any card reads the graveyard, so that other decks do not derive it.
+  function Decklist(cards: seq<EngineCard>, counts: seq<nat>): seq<nat>
+  {
+    if exists card <- cards :: card.traits.returnCreature > 0 || card.traits.returnPermanent > 0 ||
+        card.traits.returnInstant > 0 || card.traits.returnAny > 0 || TotalCost(card.traits.recur) > 0
+    then counts else []
+  }
+
   // What each card has left the library for, when anything reads the graveyard.
   function Seen(deck: seq<nat>, library: seq<nat>): seq<nat>
   { seq(|deck|, i requires 0 <= i < |deck| => Difference(deck[i], if i < |library| then library[i] else 0)) }
@@ -720,11 +728,12 @@ module TurnEngine {
     decreases |cards| - i
   {
     if i == |cards| then i else
-    var lands := LandCount(state.permanents, cards, 0);
-    var spare := if cards[i].kind == Land then lands > strategy.cycleLandsAbove else TotalCost(cards[i].cost) > lands + 1;
-    if TotalCost(cards[i].traits.cycling) > 0 && i < |state.hand| && state.hand[i] > 0 && spare &&
-        CanFund(state, cards[i].traits.cycling) then i
-    else CycledCard(state, cards, strategy, i+1)
+    if TotalCost(cards[i].traits.cycling) == 0 || i >= |state.hand| || state.hand[i] == 0 ||
+        !CanFund(state, cards[i].traits.cycling) then CycledCard(state, cards, strategy, i+1)
+    else
+      var lands := LandCount(state.permanents, cards, 0);
+      var spare := if cards[i].kind == Land then lands > strategy.cycleLandsAbove else TotalCost(cards[i].cost) > lands + 1;
+      if spare then i else CycledCard(state, cards, strategy, i+1)
   }
 
   // With mana left at the end of the opponent's turn, sacrifice such a land or
@@ -988,9 +997,9 @@ module TurnEngine {
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
     decreases |cards| - i
   {
-    if i == |cards| then PhaseMove(state, Pass) else
+    if i == |cards| || state.regrowths == 0 then PhaseMove(state, Pass) else
     var cost := cards[i].traits.recur;
-    if TotalCost(cost) == 0 || Graveyard(state, i) == 0 || state.regrowths == 0 || i >= |state.hand| ||
+    if TotalCost(cost) == 0 || Graveyard(state, i) == 0 || i >= |state.hand| ||
         !CanFund(state, cost) then FirstRecursion(state, cards, i+1)
     else
       var paid := PayCost(state, cost);

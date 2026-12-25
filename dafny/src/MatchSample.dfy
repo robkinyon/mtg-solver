@@ -116,7 +116,7 @@ module MatchSample {
     requires seed < 0x1_0000_0000_0000_0000 && from + count <= 0x1_0000_0000
     ensures |winners| == count && forall winner <- winners :: winner < 2
   {
-    var r := MatchGame.Rules(cards, seats.(aList := a.counts, bList := b.counts), ZeroCounts(|cards|),
+    var r := MatchGame.Rules(cards, seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts)), ZeroCounts(|cards|),
       Factorials(DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
     var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
     winners := ParallelMap.Map(

@@ -172,7 +172,7 @@ module DealAnalysis {
       cards: seq<EngineCard>, strategy: Strategy, lookahead: nat): Rules
   {
     Rules(cards, strategy, lookahead, DeckSize(deck) + 1,
-      Factorials(DeckSize(deck) - OpeningDraw(deck, requestedOpening)), deck.counts)
+      Factorials(DeckSize(deck) - OpeningDraw(deck, requestedOpening)), TurnEngine.Decklist(cards, deck.counts))
   }
 
   // Every ordered opening with the reference recurrence for one outcome.
@@ -213,7 +213,7 @@ module DealAnalysis {
   {
     var draw := OpeningDraw(deck, requestedOpening);
     var openers := Deal.Hands(deck, draw);
-    var r := Rules(cards, strategy, lookahead, DeckSize(deck) + 1, Factorials(DeckSize(deck) - draw), deck.counts);
+    var r := Rules(cards, strategy, lookahead, DeckSize(deck) + 1, Factorials(DeckSize(deck) - draw), TurnEngine.Decklist(cards, deck.counts));
     assert r == GoldfishRules(deck, requestedOpening, cards, strategy, lookahead);
     ValidOpenings(r, deck, requestedOpening, openers, life);
     var turns: seq<nat> := [];
@@ -331,7 +331,7 @@ module DealAnalysis {
     var openers := Deal.Hands(deck, draw);
     var remaining := DeckSize(deck) - draw;
     var lastTurn := DeckSize(deck) + 1;
-    var r := Rules(cards, strategy, lookahead, lastTurn, Factorials(remaining), deck.counts);
+    var r := Rules(cards, strategy, lookahead, lastTurn, Factorials(remaining), TurnEngine.Decklist(cards, deck.counts));
     if progress != null {
       progress.Start(Factorial(DeckSize(deck)));
     }
