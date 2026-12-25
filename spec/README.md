@@ -31,10 +31,10 @@ after all three reach that point.
 
 ## Guarantees
 
-A chapter may list guarantees, each with an ID such as `SHUFFLE-1`. Lean proves
-each one. Haskell and C++ test it. Every version names the ID where it does so,
-and its checks fail if an ID from a finished milestone is missing. C++ has no
-proofs.
+[guarantees.md](guarantees.md) lists what every version has to demonstrate, each
+with an ID such as `SHUFFLE-1`. Lean proves each one. Haskell and C++ test it; C++
+has no proofs. Every version names the ID where it does so, and its checks fail
+if an ID from a finished milestone is missing.
 
 ## Rules of the comparison
 
