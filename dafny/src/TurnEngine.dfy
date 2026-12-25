@@ -31,11 +31,12 @@ module TurnEngine {
   { if dealer.traits.deathtouch && toughness > 0 then 1 else toughness }
 
   // The damage an attacker and its blocker deal each other, and which of them die.
-  datatype Clash = Clash(toAttacker: nat, toBlocker: nat, attackerDies: bool, blockerDies: bool)
+  datatype Clash = Clash(toAttacker: nat, toBlocker: nat, attackerDies: bool, blockerDies: bool, through: nat)
 
   // The times an unblocked creature deals its combat damage.
   function Strikes(card: EngineCard): nat { if card.traits.doubleStrike then 2 else 1 }
 
+  // A trampling attacker assigns lethal damage to its blocker and the rest to the player.
   // A creature that kills as it strikes first takes no damage from one that strikes
   // later, and a blocker killed by the first strike leaves nothing for a second one.
   function Fight(attacker: EngineCard, power: nat, toughness: nat,
@@ -51,12 +52,13 @@ module TurnEngine {
     var attackerFirst: nat := if attackerEarly then power else 0;
     var blockerFirst: nat := if blockerEarly then blockerPower else 0;
     var attackerLater := !attackerFalls && blockerFirst < attackerLethal &&
-      (!attackerEarly || (attacker.traits.doubleStrike && attackerFirst < blockerLethal));
+      (!attackerEarly || (attacker.traits.doubleStrike && (attacker.traits.trample || attackerFirst < blockerLethal)));
     var blockerLater := !blockerFalls && attackerFirst < blockerLethal &&
       (!blockerEarly || (blocker.traits.doubleStrike && blockerFirst < attackerLethal));
     var toBlocker: nat := attackerFirst + (if attackerLater then power else 0);
     var toAttacker: nat := blockerFirst + (if blockerLater then blockerPower else 0);
-    Clash(toAttacker, toBlocker, toAttacker >= attackerLethal, toBlocker >= blockerLethal)
+    var through: nat := if attacker.traits.trample && toBlocker > blockerLethal then toBlocker - blockerLethal else 0;
+    Clash(toAttacker, toBlocker - through, toAttacker >= attackerLethal, toBlocker >= blockerLethal, through)
   }
 
   // When to pay life for an advantage: only when it costs no turn of the race, whenever
@@ -143,7 +145,8 @@ module TurnEngine {
     deathtouch: bool := false,
     vigilance: bool := false,
     firstStrike: bool := false,
-    doubleStrike: bool := false)
+    doubleStrike: bool := false,
+    trample: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its

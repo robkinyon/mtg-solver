@@ -1835,5 +1835,35 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "trample_wurm_vs_chumping_spiders",
+    "args": [
+      "match",
+      "--strategy-b",
+      "dafny/tests/fixtures/strategies/block-always.toml",
+      "--deck-a",
+      "decks/mountain-8-wurm-4.txt",
+      "--deck-b",
+      "decks/mountain-4-spider-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 97.13%, B 2.87%",
+      "Average: A 98.56%, B 1.44%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "8773263360",
+        "b_wins": "259338240"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]

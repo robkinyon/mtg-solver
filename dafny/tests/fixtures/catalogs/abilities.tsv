@@ -10,4 +10,5 @@ Test Viper	Creature	R	0	0	0	0	1	1	0	0	0	0	0	R	deathtouch
 Test Sentry	Creature	R	R	0	0	0	2	2	0	0	0	0	0	R	vigilance
 Test Fencer	Creature	R	0	0	0	0	2	1	0	0	0	0	0	R	first_strike
 Test Duelist	Creature	R	0	0	0	0	2	3	0	0	0	0	0	R	double_strike
+Test Wurm	Creature	R	0	0	0	0	5	5	0	0	0	0	0	R	trample
 Test Spider	Creature	R	0	0	0	0	1	4	0	0	0	0	0	R	reach

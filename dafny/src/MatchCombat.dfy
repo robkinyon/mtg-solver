@@ -28,7 +28,7 @@ module MatchCombat {
 
   // Intermediate result of pairing one attacking group with defenders.
   datatype BlockResolution = BlockResolution(blockers: seq<nat>, available: seq<nat>,
-    killed: nat, unblocked: nat, attackingDamage: nat, defendingDamage: nat)
+    killed: nat, unblocked: nat, attackingDamage: nat, defendingDamage: nat, through: nat)
 
   function PairBlockers(cards: seq<EngineCard>, stride: nat, attacker: EngineCard, power: nat,
       attackerBoost: nat, defenseBoost: CombatBoost, style: CombatStyle, j: nat, current: BlockResolution): (result: BlockResolution)
@@ -53,6 +53,7 @@ module MatchCombat {
       attackingDamage := current.attackingDamage+paired*attacker.DamageToController(clash.toAttacker),
       defendingDamage := current.defendingDamage+paired*blocker.DamageToController(clash.toBlocker),
       blockers := if clash.blockerDies then current.blockers[j := current.blockers[j]-paired] else current.blockers,
+      through := current.through+paired*clash.through,
       killed := if clash.attackerDies then current.killed+paired else current.killed);
     PairBlockers(cards,stride,attacker,power,attackerBoost,defenseBoost,style,j+1,next)
   }
@@ -77,10 +78,10 @@ module MatchCombat {
     var boost := if stride == 2 && i%2 == 1 then attackBoost.amount else 0;
     var power := AttackPower(attacker,bonus)+boost;
     var blocks := PairBlockers(cards,stride,attacker,power,boost,defenseBoost,style,0,
-      BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage));
+      BlockResolution(current.blockers,current.available,0,declared[i],current.attackingDamage,current.defendingDamage,0));
     var powerBonus := Utilities.Max(0,power-attacker.power) as nat;
     var next := CombatGroups(current.survivors[i := attacking[i]-blocks.killed],blocks.blockers,blocks.available,
-      current.tapped[i := if attacker.traits.vigilance then 0 else declared[i]-blocks.killed], current.damage+blocks.unblocked*power*Strikes(attacker),
+      current.tapped[i := if attacker.traits.vigilance then 0 else declared[i]-blocks.killed], current.damage+blocks.unblocked*power*Strikes(attacker)+blocks.through,
       blocks.attackingDamage,blocks.defendingDamage,
       if declared[i]>blocks.killed && (powerBonus>0 || boost>0) then
         current.modifiers+[CreatureModifier(i/stride,powerBonus,boost,declared[i]-blocks.killed,true)] else current.modifiers);
