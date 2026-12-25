@@ -9,7 +9,6 @@ module MatchAnalysis {
   import opened Deal
   import opened ExactFractions
   import opened Weighted
-  import opened Lookahead
   import TurnEngine
   import opened MatchGame
   import MatchSolver
@@ -44,10 +43,10 @@ module MatchAnalysis {
   }
 
   ghost function MatchRules(a: Deck, b: Deck, requestedOpening: nat,
-      cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy, lookahead: nat): Rules
+      cards: seq<TurnEngine.EngineCard>, seats: Seats): Rules
   {
     var remaining := DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening);
-    Rules(cards, strategy, lookahead, ZeroCounts(|cards|), Factorials(remaining))
+    Rules(cards, seats, ZeroCounts(|cards|), Factorials(remaining))
   }
 
   // The value of B's ordered openings against one opening of A.
@@ -58,9 +57,9 @@ module MatchAnalysis {
 
   // Every pair of ordered openings, with the reference recurrence for each.
   ghost function ReferenceWin(a: Deck,b: Deck,requestedOpening: nat,life: nat,first: Side,
-      cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy,lookahead: nat,winner: Side): nat
+      cards: seq<TurnEngine.EngineCard>, seats: Seats,winner: Side): nat
   {
-    var r := MatchRules(a, b, requestedOpening, cards, strategy, lookahead);
+    var r := MatchRules(a, b, requestedOpening, cards, seats);
     DealValue(Undealt(a), OpeningDraw(a, requestedOpening),
       Against(b, OpeningDraw(b, requestedOpening), Join(r, first, life), MatchSolver.Measure(r, Only(winner))))
   }
@@ -79,31 +78,31 @@ module MatchAnalysis {
 
   // Both seatings count every deal, with the reference value for each winner.
   ghost predicate Counted(a: Deck, b: Deck, requestedOpening: nat, life: nat,
-      cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy, lookahead: nat, first: Side, wins: MatchWins)
+      cards: seq<TurnEngine.EngineCard>, seats: Seats, first: Side, wins: MatchWins)
   {
     var orders := OpeningOrders(a, b, requestedOpening);
     forall winner: Side :: WinnerCount(wins,winner) * orders ==
-      ReferenceWin(a,b,requestedOpening,life,first,cards,strategy,lookahead,winner)
+      ReferenceWin(a,b,requestedOpening,life,first,cards,seats,winner)
   }
 
   // Evaluate both starting-player assignments over the same weighted openings.
   method AnalyzeDeckMatch(a: Deck, b: Deck, requestedOpening: nat, life: nat,
-      cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy, lookahead: nat := DefaultHorizon) returns (result: Matchup)
+      cards: seq<TurnEngine.EngineCard>, seats: Seats) returns (result: Matchup)
     requires |a.counts| == |cards| == |b.counts|
     ensures (result.aStarts.a + result.aStarts.b) * OpeningOrders(a, b, requestedOpening) == DeckOrders(a, b)
     ensures (result.bStarts.a + result.bStarts.b) * OpeningOrders(a, b, requestedOpening) == DeckOrders(a, b)
-    ensures Counted(a,b,requestedOpening,life,cards,strategy,lookahead,A,result.aStarts)
-    ensures Counted(a,b,requestedOpening,life,cards,strategy,lookahead,B,result.bStarts)
+    ensures Counted(a,b,requestedOpening,life,cards,seats,A,result.aStarts)
+    ensures Counted(a,b,requestedOpening,life,cards,seats,B,result.bStarts)
   {
     var aUnknown, bUnknown;
     result, aUnknown, bUnknown :=
-      AnalyzeDeckMatchWithProgress(a, b, requestedOpening, life, cards, strategy, lookahead, 0, null);
+      AnalyzeDeckMatchWithProgress(a, b, requestedOpening, life, cards, seats, 0, null);
     var orders := OpeningOrders(a, b, requestedOpening);
     forall winner: Side
       ensures WinnerCount(result.aStarts,winner) * orders ==
-          ReferenceWin(a,b,requestedOpening,life,A,cards,strategy,lookahead,winner)
+          ReferenceWin(a,b,requestedOpening,life,A,cards,seats,winner)
       ensures WinnerCount(result.bStarts,winner) * orders ==
-          ReferenceWin(a,b,requestedOpening,life,B,cards,strategy,lookahead,winner)
+          ReferenceWin(a,b,requestedOpening,life,B,cards,seats,winner)
     {}
   }
 
@@ -111,28 +110,28 @@ module MatchAnalysis {
   // the reference value for each winner lies between its count and that plus
   // the remainder.
   ghost predicate Bounded(a: Deck, b: Deck, requestedOpening: nat, life: nat,
-      cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy, lookahead: nat, first: Side,
+      cards: seq<TurnEngine.EngineCard>, seats: Seats, first: Side,
       wins: MatchWins, unknown: nat)
   {
     var orders := OpeningOrders(a, b, requestedOpening);
     (wins.a + wins.b + unknown) * orders == DeckOrders(a, b) &&
     forall winner: Side :: WinnerCount(wins,winner) * orders <=
-      ReferenceWin(a,b,requestedOpening,life,first,cards,strategy,lookahead,winner) <=
+      ReferenceWin(a,b,requestedOpening,life,first,cards,seats,winner) <=
       (WinnerCount(wins,winner) + unknown) * orders
   }
 
   // Count each winner with the depth-first reference recurrence, which shares
   // only the dealt openings with the solver.
   method AnalyzeDeckMatchReference(a: Deck,b: Deck,requestedOpening: nat,life: nat,
-      cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy,lookahead: nat) returns (result: Matchup)
+      cards: seq<TurnEngine.EngineCard>, seats: Seats) returns (result: Matchup)
     requires |a.counts| == |cards| == |b.counts|
-    ensures Counted(a,b,requestedOpening,life,cards,strategy,lookahead,A,result.aStarts)
-    ensures Counted(a,b,requestedOpening,life,cards,strategy,lookahead,B,result.bStarts)
+    ensures Counted(a,b,requestedOpening,life,cards,seats,A,result.aStarts)
+    ensures Counted(a,b,requestedOpening,life,cards,seats,B,result.bStarts)
   {
     var drawA, drawB := OpeningDraw(a, requestedOpening), OpeningDraw(b, requestedOpening);
     var aOpeners := Deal.Hands(a, drawA);
     var bOpeners := Deal.Hands(b, drawB);
-    var r := Rules(cards, strategy, lookahead, ZeroCounts(|cards|),
+    var r := Rules(cards, seats, ZeroCounts(|cards|),
       Factorials(DeckSize(a) - drawA + DeckSize(b) - drawB));
     ValidOpenings(r, a, b, requestedOpening, aOpeners, bOpeners, A, life);
     ValidOpenings(r, a, b, requestedOpening, aOpeners, bOpeners, B, life);
@@ -152,18 +151,18 @@ module MatchAnalysis {
   // progress in ordered deals. A nonzero budget limits the states a layer
   // stores, and each seating's deals set aside are returned as unknown.
   method AnalyzeDeckMatchWithProgress(a: Deck, b: Deck, requestedOpening: nat,
-      life: nat, cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy, lookahead: nat,
+      life: nat, cards: seq<TurnEngine.EngineCard>, seats: Seats,
       budget: nat, progress: AnalysisProgress?)
       returns (result: Matchup, aUnknown: nat, bUnknown: nat)
     requires |a.counts| == |cards| == |b.counts|
-    ensures Bounded(a,b,requestedOpening,life,cards,strategy,lookahead,A,result.aStarts,aUnknown)
-    ensures Bounded(a,b,requestedOpening,life,cards,strategy,lookahead,B,result.bStarts,bUnknown)
+    ensures Bounded(a,b,requestedOpening,life,cards,seats,A,result.aStarts,aUnknown)
+    ensures Bounded(a,b,requestedOpening,life,cards,seats,B,result.bStarts,bUnknown)
     ensures budget == 0 ==> aUnknown == 0 && bUnknown == 0
   {
     var drawA, drawB := OpeningDraw(a, requestedOpening), OpeningDraw(b, requestedOpening);
     var aOpeners := Deal.Hands(a, drawA);
     var bOpeners := Deal.Hands(b, drawB);
-    var r := Rules(cards, strategy, lookahead, ZeroCounts(|cards|),
+    var r := Rules(cards, seats, ZeroCounts(|cards|),
       Factorials(DeckSize(a) - drawA + DeckSize(b) - drawB));
     if progress != null {
       progress.Start(2 * DeckOrders(a, b));
@@ -176,7 +175,7 @@ module MatchAnalysis {
   lemma ValidOpenings(r: Rules, a: Deck, b: Deck, requestedOpening: nat,
       aOpeners: seq<(nat, Opening)>, bOpeners: seq<(nat, Opening)>, first: Side, life: nat)
     requires |a.counts| == |r.cards| == |b.counts|
-    requires r == MatchRules(a, b, requestedOpening, r.cards, r.strategy, r.lookahead)
+    requires r == MatchRules(a, b, requestedOpening, r.cards, r.seats)
     requires forall p <- aOpeners :: Fits(a, OpeningDraw(a, requestedOpening), p.1)
     requires forall p <- bOpeners :: Fits(b, OpeningDraw(b, requestedOpening), p.1)
     ensures forall x <- aOpeners, y <- bOpeners :: var key := Join(r, first, life)(x.1, y.1);
@@ -266,14 +265,14 @@ module MatchAnalysis {
       aOpeners: seq<(nat, Opening)>, bOpeners: seq<(nat, Opening)>, first: Side, life: nat,
       budget: nat, progress: AnalysisProgress?) returns (wins: MatchWins, unknown: nat)
     requires |a.counts| == |r.cards| == |b.counts|
-    requires r == MatchRules(a, b, requestedOpening, r.cards, r.strategy, r.lookahead)
+    requires r == MatchRules(a, b, requestedOpening, r.cards, r.seats)
     requires forall f: Opening -> nat :: Sum(aOpeners, f) == DealValue(Undealt(a), OpeningDraw(a, requestedOpening), f)
     requires forall f: Opening -> nat :: Sum(bOpeners, f) == DealValue(Undealt(b), OpeningDraw(b, requestedOpening), f)
     requires Sum(aOpeners, LibraryOrders) == Factorial(DeckSize(a))
     requires Sum(bOpeners, LibraryOrders) == Factorial(DeckSize(b))
     requires forall p <- aOpeners :: Fits(a, OpeningDraw(a, requestedOpening), p.1)
     requires forall p <- bOpeners :: Fits(b, OpeningDraw(b, requestedOpening), p.1)
-    ensures Bounded(a,b,requestedOpening,life,r.cards,r.strategy,r.lookahead,first,wins,unknown)
+    ensures Bounded(a,b,requestedOpening,life,r.cards,r.seats,first,wins,unknown)
     ensures budget == 0 ==> unknown == 0
   {
     var join := Join(r, first, life);
@@ -293,7 +292,7 @@ module MatchAnalysis {
       aOpeners: seq<(nat, Opening)>, bOpeners: seq<(nat, Opening)>, first: Side, life: nat,
       wins: MatchWins, unknown: nat, tally: seq<nat>, missing: nat)
     requires |a.counts| == |r.cards| == |b.counts|
-    requires r == MatchRules(a, b, requestedOpening, r.cards, r.strategy, r.lookahead)
+    requires r == MatchRules(a, b, requestedOpening, r.cards, r.seats)
     requires forall f: Opening -> nat :: Sum(aOpeners, f) == DealValue(Undealt(a), OpeningDraw(a, requestedOpening), f)
     requires forall f: Opening -> nat :: Sum(bOpeners, f) == DealValue(Undealt(b), OpeningDraw(b, requestedOpening), f)
     requires forall x <- aOpeners, y <- bOpeners :: Valid(r, Join(r, first, life)(x.1, y.1))
@@ -305,13 +304,13 @@ module MatchAnalysis {
     requires unknown * OpeningOrders(a, b, requestedOpening) == missing
     requires forall winner: Side ::
       WinnerCount(wins, winner) * OpeningOrders(a, b, requestedOpening) == Tally(tally, Only(winner))
-    ensures Bounded(a,b,requestedOpening,life,r.cards,r.strategy,r.lookahead,first,wins,unknown)
+    ensures Bounded(a,b,requestedOpening,life,r.cards,r.seats,first,wins,unknown)
   {
     var orders := OpeningOrders(a, b, requestedOpening);
     var join := Join(r, first, life);
     forall winner: Side
       ensures WinnerCount(wins,winner) * orders <=
-        ReferenceWin(a,b,requestedOpening,life,first,r.cards,r.strategy,r.lookahead,winner) <=
+        ReferenceWin(a,b,requestedOpening,life,first,r.cards,r.seats,winner) <=
         (WinnerCount(wins,winner) + unknown) * orders
     {
       var f := Only(winner);
@@ -320,7 +319,7 @@ module MatchAnalysis {
       PairsAreDeals(a, b, OpeningDraw(a, requestedOpening), OpeningDraw(b, requestedOpening),
         aOpeners, bOpeners, join, m);
       var value := Sum(aOpeners, MatchSolver.Pairs(bOpeners, join, m));
-      assert value == ReferenceWin(a,b,requestedOpening,life,first,r.cards,r.strategy,r.lookahead,winner);
+      assert value == ReferenceWin(a,b,requestedOpening,life,first,r.cards,r.seats,winner);
       ScaledBounds(WinnerCount(wins,winner), unknown, orders, value, Tally(tally, f), missing);
     }
   }
@@ -329,7 +328,7 @@ module MatchAnalysis {
   lemma PairMass(r: Rules, a: Deck, b: Deck, requestedOpening: nat,
       aOpeners: seq<(nat, Opening)>, bOpeners: seq<(nat, Opening)>, first: Side, life: nat)
     requires |a.counts| == |r.cards| == |b.counts|
-    requires r == MatchRules(a, b, requestedOpening, r.cards, r.strategy, r.lookahead)
+    requires r == MatchRules(a, b, requestedOpening, r.cards, r.seats)
     requires Sum(aOpeners, LibraryOrders) == Factorial(DeckSize(a))
     requires Sum(bOpeners, LibraryOrders) == Factorial(DeckSize(b))
     requires forall p <- aOpeners :: Fits(a, OpeningDraw(a, requestedOpening), p.1)
@@ -359,10 +358,10 @@ module MatchAnalysis {
   {}
 
   // Reference counts for one specified turn-boundary state.
-  function AnalyzeMatch(start: MatchState,cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy,lookahead: nat := DefaultHorizon): MatchWins
+  function AnalyzeMatch(start: MatchState,cards: seq<TurnEngine.EngineCard>, seats: Seats): MatchWins
     requires PlayerWidth(start.a,|cards|) && PlayerWidth(start.b,|cards|) && CanonicalActive(start)
   {
-    var r := Rules(cards, strategy, lookahead, ZeroCounts(|cards|), Factorials(DeckSize(start.a.library) + DeckSize(start.b.library)));
+    var r := Rules(cards, seats, ZeroCounts(|cards|), Factorials(DeckSize(start.a.library) + DeckSize(start.b.library)));
     var key := MatchKeyOf(start);
     assert Valid(r, key);
     MatchWins(MatchSolver.Value(r, key, Only(A)), MatchSolver.Value(r, key, Only(B)))

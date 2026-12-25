@@ -12,7 +12,7 @@ module MatchGame refines Game {
   import Deal
 
   // `untapped` is one shared zero vector for every restored active seat.
-  datatype Rules = Rules(cards: seq<TurnEngine.EngineCard>, strategy: TurnEngine.Strategy, lookahead: nat,
+  datatype Rules = Rules(cards: seq<TurnEngine.EngineCard>, seats: Seats,
     untapped: seq<nat>, factorials: seq<nat>)
 
   type State = MatchKey
@@ -60,7 +60,7 @@ module MatchGame refines Game {
       StepCompletions(r)(step) == Factorial(if s.skipDraw || n == 0 then n else n - 1) * Factorial(DeckSize(s.defender.library))
   {
     var state := RestoreMatchKey(s, r.untapped);
-    match TakeMatchTurn(state, r.cards, r.strategy, draw, r.lookahead)
+    match TakeMatchTurn(state, r.cards, r.seats, draw)
     case Continues(next) =>
       RestoreCanonical(next);
       Pending(MatchKeyOf(next))

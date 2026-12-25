@@ -23,10 +23,12 @@ module MatchSpells {
 
   datatype TargetChoice = TargetChoice(target: CreatureTarget, power: nat)
 
-  // Preserve catalog order when a target has equal power, or the policy prefers the first target.
+  // Ignore creatures too small to spend a kill on. Preserve catalog order when a target has
+  // equal power, or the policy prefers the first target.
   function BetterTarget(choice: TargetChoice, candidate: CreatureTarget, power: nat, cards: seq<EngineCard>, strategy: Strategy): TargetChoice
   {
-    if choice.target.index == |cards| || (strategy.preferStrongestTarget && power > choice.power)
+    if power >= strategy.killMinPower &&
+      (choice.target.index == |cards| || (strategy.preferStrongestTarget && power > choice.power))
     then TargetChoice(candidate,power) else choice
   }
 
@@ -88,7 +90,8 @@ module MatchSpells {
   }
 
   // Redirect the already-paid damage from the player to a creature when it can remove one.
-  // Immediate lethal damage on the player takes precedence.
+  // Immediate lethal damage on the player takes precedence, and a player low enough to
+  // go for the face takes all damage.
   opaque function ApplySpellTarget(before: GameState, move: PhaseMove,
       board: Defense, cards: seq<EngineCard>, strategy: Strategy): (result: (GameState,Defense))
     requires IsPhaseMove(before, move, |cards|)
@@ -99,7 +102,7 @@ module MatchSpells {
   {
     var damage := MoveDamage(move,cards);
     var destroy := move.action.Cast? && cards[move.action.index].destroy;
-    if move.next.life > 0 && ((damage > 0 && strategy.redirectDamage) || destroy) then
+    if move.next.life > 0 && ((damage > 0 && strategy.redirectDamage && before.life > strategy.goFaceAtLife) || destroy) then
       var target := TargetCreature(board,cards,strategy,damage,destroy);
       if target.index < |cards| then
         (move.next.(life := CreatureHitLife(before.life,cards[target.index],damage)),RemoveTarget(board,target))
@@ -314,7 +317,7 @@ module MatchSpells {
 
   // Resolve one decision at a time, applying a defensive reply before each active cast.
   opaque function ResolveMatchSpells(priorTurn: GameState, start: SpellSide,
-      defender: SpellSide, cards: seq<EngineCard>, strategy: Strategy, horizon: nat): (result: (SpellSide,SpellSide))
+      defender: SpellSide, cards: seq<EngineCard>, strategy: Strategy, opposing: Strategy, horizon: nat): (result: (SpellSide,SpellSide))
     requires |start.game.hand| == |start.game.permanents| == |start.tapped| == |cards|
     requires |defender.game.hand| == |defender.game.permanents| == |defender.tapped| == |cards|
     requires start.game.phase == SpellPhase && defender.game.phase == SpellPhase
@@ -325,19 +328,19 @@ module MatchSpells {
     if start.game.life == 0 || defender.game.life == 0 then (start,defender) else
     var move := SpellMove(priorTurn,start.game,Board(defender),cards,strategy,horizon);
     if move.action.Pass? then (start,defender) else
-    var (reply,hit) := if move.action.Cast? && HasReply(defender.game,cards,strategy) then ReplyFrom(defender,Board(start),cards,strategy,0) else (defender,CreatureTarget(|cards|,0));
+    var (reply,hit) := if move.action.Cast? && HasReply(defender.game,cards,opposing) then ReplyFrom(defender,Board(start),cards,opposing,0) else (defender,CreatureTarget(|cards|,0));
     if reply.game.life == 0 then (start,reply) else
     var targets := (MoveDamage(move,cards)>0 || (move.action.Cast? && cards[move.action.index].destroy)) && move.next.life>0;
-    var (played,opposing) := if targets
+    var (played,targeted) := if targets
       then ApplySpellTarget(start.game,move,Board(reply),cards,strategy) else (move.next,Board(reply));
     var defense := if targets
-      then reply.(game := ReconcilePermanents(reply.game,opposing.permanents),tapped := opposing.tapped,modifiers := opposing.modifiers) else reply;
+      then reply.(game := ReconcilePermanents(reply.game,targeted.permanents),tapped := targeted.tapped,modifiers := targeted.modifiers) else reply;
     var after := AfterMove(start,PhaseMove(played,move.action));
     var next := if hit.index < |cards| then
       var own := RemoveTarget(Board(after),hit);
       assert SumCounts(own.permanents)<=SumCounts(played.permanents);
       after.(game := ReconcilePermanents(played,own.permanents),tapped := own.tapped,modifiers := own.modifiers)
       else after;
-    ResolveMatchSpells(priorTurn,next,defense,cards,strategy,horizon)
+    ResolveMatchSpells(priorTurn,next,defense,cards,strategy,opposing,horizon)
   }
 }

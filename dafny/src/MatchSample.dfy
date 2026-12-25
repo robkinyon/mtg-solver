@@ -71,7 +71,7 @@ module MatchSample {
   function PlayDeal(r: MatchGame.Rules, a: Deck, b: Deck, requestedOpening: nat, life: nat, first: Side,
       aOrder: seq<CardIndex>, bOrder: seq<CardIndex>): (outcome: nat)
     requires |a.counts| == |r.cards| == |b.counts| && Arranges(aOrder, a) && Arranges(bOrder, b)
-    requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.strategy, r.lookahead)
+    requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
     ensures outcome < 2
   {
     var (aOpening, aRest) := DealHand(Deal.Undealt(a), aOrder, OpeningDraw(a, requestedOpening));
@@ -83,12 +83,12 @@ module MatchSample {
   // games B. Each game shuffles both decks from its own streams, so a result
   // depends only on the seed and the game's number.
   method PlayGames(a: Deck, b: Deck, requestedOpening: nat, life: nat, cards: seq<TurnEngine.EngineCard>,
-      strategy: TurnEngine.Strategy, lookahead: nat, seed: nat, from: nat, count: nat) returns (winners: seq<nat>)
+      seats: Seats, seed: nat, from: nat, count: nat) returns (winners: seq<nat>)
     requires |a.counts| == |cards| == |b.counts|
     requires seed < 0x1_0000_0000_0000_0000 && from + count <= 0x1_0000_0000
     ensures |winners| == count && forall winner <- winners :: winner < 2
   {
-    var r := MatchGame.Rules(cards, strategy, lookahead, ZeroCounts(|cards|),
+    var r := MatchGame.Rules(cards, seats, ZeroCounts(|cards|),
       Factorials(DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
     var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
     winners := ParallelMap.Map(

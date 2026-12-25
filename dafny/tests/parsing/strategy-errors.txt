@@ -3,26 +3,26 @@ lookahead
 > 2: expected key = value
 # comment
 attack = true = false
-> 2: duplicate strategy key
+> 2: duplicate strategy key attack, first set on line 1
 attack = true
  attack = maybe
-> 1: lookahead must be a natural number
+> 1: lookahead must be a natural number, got -1
 lookahead = -1
-> 1: lookahead must be a natural number
+> 1: lookahead must be a natural number, got +2
 lookahead = +2
-> 1: lookahead must be a natural number
-lookahead = 1_000
-> 1: lookahead must be a natural number
-lookahead =
-> 1: expected boolean
+> 1: go_face_at_life must be a natural number, got 1_000
+go_face_at_life = 1_000
+> 1: kill_min_power must be a natural number, got 
+kill_min_power =
+> 1: attack must be "always", "trade", "safe" or "never", got 1
 attack = 1
-> 1: expected boolean
-unknown = 1
-> 1: unknown strategy key
-unknown = true
-> 1: unknown strategy key
+> 1: block must be "always", "trade", "safe" or "never", got trade
+block = trade
+> 1: pump_combat must be true or false, got "yes"
+pump_combat = "yes"
+> 1: unknown strategy key [strategy]; the keys are lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana
+[strategy] = 1
+> 1: unknown strategy key "attack"; the keys are lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana
 "attack" = true
-> 1: unknown strategy key
-= true
 > 1: expected key = value
 [strategy]

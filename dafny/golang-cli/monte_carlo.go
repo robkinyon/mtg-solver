@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"MatchPlay"
 	"MatchSample"
-	"TurnEngine"
 	"dafny"
 )
 
@@ -179,10 +179,10 @@ func sampleMatch(stderr io.Writer, s sampling, show bool, workers int, clock fun
 }
 
 // Play sampled games with the generated solver on every available CPU.
-func matchPlayer(a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, lookahead dafny.Int, seed uint64) player {
+func matchPlayer(a, b, cards dafny.Sequence, seats MatchPlay.Seats, seed uint64) player {
 	return func(from, to int, wins *[2]int) {
 		winners := MatchSample.Companion_Default___.PlayGames(a, b, dafny.IntOfInt(7), dafny.IntOfInt(20),
-			cards, strategy, lookahead, dafny.IntOfUint64(seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
+			cards, seats, dafny.IntOfUint64(seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
 		for i := from; i < to; i++ {
 			if winners.Select(uint32(i-from)).(dafny.Int).Sign() == 0 {
 				wins[i%2]++
@@ -239,8 +239,8 @@ func printSample(stdout io.Writer, s sampling, games int, wins [2]int, jsonOutpu
 
 // Estimate the match and report it.
 func runSample(stdout, stderr io.Writer, s sampling, show, jsonOutput bool,
-	a, b, cards dafny.Sequence, strategy TurnEngine.Strategy, lookahead dafny.Int) error {
+	a, b, cards dafny.Sequence, seats MatchPlay.Seats) error {
 	games, wins := sampleMatch(stderr, s, show, runtime.GOMAXPROCS(0), time.Now,
-		matchPlayer(a, b, cards, strategy, lookahead, s.seed))
+		matchPlayer(a, b, cards, seats, s.seed))
 	return printSample(stdout, s, games, wins, jsonOutput)
 }

@@ -1,12 +1,21 @@
-# Existing aggressive policy. Every option is independent of game legality.
-lookahead = 2
+# The default aggressive player. Every setting chooses among legal plays.
+# STRATEGIES.md explains each one; `strategy FILE` reads a file back in plain words.
+lookahead = 2                  # future turns considered; 0 plays by card priority
+
+# Combat: "always", "trade", "safe" or "never"
+attack = "always"
+block = "always"
+
+# Racing and removal
+go_face_at_life = 0            # at or below this opposing life, stop holding back
+kill_min_power = 0             # smallest creature worth a kill
+redirect_damage = true         # false sends burn to the face
+prefer_strongest_target = true
+pump_combat = true
+defensive_replies = true
+
+# Sequencing and mana
 prefer_creatures = true
 prefer_affordable_lands = true
 reserve_mana_creatures = true
 conserve_sacrifice_mana = true
-attack = true
-block = true
-pump_combat = true
-prefer_strongest_target = true
-redirect_damage = true
-defensive_replies = true

@@ -517,3 +517,30 @@ fn rejects_sampling_where_it_does_not_apply() {
         assert!(error.contains(diagnostic), "{arguments:?}: {error}");
     }
 }
+
+// In a mirror match, moving one player's strategy to the other seat swaps the results.
+#[test]
+fn each_seat_takes_its_own_strategy() {
+    let passive = std::env::temp_dir().join(format!("mtg-passive-{}.toml", std::process::id()));
+    std::fs::write(&passive, "block = \"never\"").unwrap();
+    let deck = "4 Mountain\n12 Jackal Pup\n";
+    let average = |option| {
+        let options = [
+            "match",
+            "--lookahead",
+            "0",
+            option,
+            passive.to_str().unwrap(),
+        ];
+        let output = cli_decks(&options, &[deck, deck]);
+        assert!(output.status.success());
+        let report = String::from_utf8(output.stdout).unwrap();
+        let last = report.lines().last().unwrap().replace(',', "");
+        let fields: Vec<_> = last.split(' ').map(str::to_owned).collect();
+        (fields[2].clone(), fields[4].clone())
+    };
+    let (a, b) = (average("--strategy-a"), average("--strategy-b"));
+    assert_eq!(a, (b.1.clone(), b.0.clone()));
+    assert_ne!(a.0, a.1);
+    std::fs::remove_file(passive).unwrap();
+}

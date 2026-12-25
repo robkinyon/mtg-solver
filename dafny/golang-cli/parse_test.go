@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,17 +120,20 @@ func TestParseCatalogErrors(t *testing.T) {
 	}
 }
 
+// The plain-language reading shows every parsed value.
 func TestParseStrategy(t *testing.T) {
-	s, err := parseStrategy(parsingFile(t, "strategy.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := fmt.Sprintf("lookahead = %s\nprefer_creatures = %t\nprefer_affordable_lands = %t\nreserve_mana_creatures = %t\nconserve_sacrifice_mana = %t\nattack = %t\nblock = %t\npump_combat = %t\nprefer_strongest_target = %t\nredirect_damage = %t\ndefensive_replies = %t\n",
-		s.Dtor_lookahead(), s.Dtor_preferCreatures(), s.Dtor_preferAffordableLands(), s.Dtor_reserveManaCreatures(),
-		s.Dtor_conserveSacrificeMana(), s.Dtor_attack(), s.Dtor_block(), s.Dtor_pumpCombat(),
-		s.Dtor_preferStrongestTarget(), s.Dtor_redirectDamage(), s.Dtor_defensiveReplies())
-	if want := parsingFile(t, "strategy.out"); got != want {
-		t.Errorf("parsed strategy:\n%s\nwant:\n%s", got, want)
+	for _, test := range []struct{ contents, want string }{
+		{parsingFile(t, "strategy.toml"), parsingFile(t, "strategy.out")},
+		{"lookahead = 0\nattack = false\nblock = \"safe\"", "without looking ahead.\nNever attacks.\nBlocks when its blocker survives,"},
+		{`attack = "trade"` + "\nblock = true", "block, kill and survive.\nBlocks every attacker"},
+	} {
+		s, err := parseStrategy(test.contents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := describeStrategy(s); !strings.Contains(got, test.want) {
+			t.Errorf("described strategy:\n%s\nwant:\n%s", got, test.want)
+		}
 	}
 }
 

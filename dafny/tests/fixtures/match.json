@@ -931,5 +931,329 @@
       "decks/mountain-8.txt"
     ],
     "expected_error": "--monte-carlo requires match"
+  },
+  {
+    "name": "giants_vs_pups",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/mountain-5-hill-giant-7.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 0.20%, B 99.80%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 0.10%, B 99.90%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "18247680",
+        "b_wins": "9014353920"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "giants_vs_pups_attack_trade",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/mountain-5-hill-giant-7.txt",
+      "decks/mountain-4-pup-8.txt",
+      "--strategy",
+      "dafny/tests/fixtures/strategies/attack-trade.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 86.23%, B 13.77%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 43.11%, B 56.89%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "7788441600",
+        "b_wins": "1244160000"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_attack_safe",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy",
+      "dafny/tests/fixtures/strategies/attack-safe.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 99.38%, B 0.62%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 49.69%, B 50.31%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8976863232",
+        "b_wins": "55738368"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_block_trade",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy",
+      "dafny/tests/fixtures/strategies/block-trade.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 93.64%, B 6.36%",
+      "B on the play: A 41.33%, B 58.67%",
+      "Average: A 67.48%, B 32.52%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8458186752",
+        "b_wins": "574414848"
+      },
+      "b_on_play": {
+        "a_wins": "3732811776",
+        "b_wins": "5299789824"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_block_safe",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy",
+      "dafny/tests/fixtures/strategies/block-safe.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 18.71%, B 81.29%",
+      "B on the play: A 19.62%, B 80.38%",
+      "Average: A 19.17%, B 80.83%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "1689808896",
+        "b_wins": "7342792704"
+      },
+      "b_on_play": {
+        "a_wins": "1772457984",
+        "b_wins": "7260143616"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_face_at_10",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy",
+      "dafny/tests/fixtures/strategies/face-at-10.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 93.62%, B 6.38%",
+      "B on the play: A 43.82%, B 56.18%",
+      "Average: A 68.72%, B 31.28%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8456196096",
+        "b_wins": "576405504"
+      },
+      "b_on_play": {
+        "a_wins": "3958032384",
+        "b_wins": "5074569216"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_big_threats",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy",
+      "dafny/tests/fixtures/strategies/big-threats.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 93.62%, B 6.38%",
+      "B on the play: A 44.69%, B 55.31%",
+      "Average: A 69.15%, B 30.85%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8456196096",
+        "b_wins": "576405504"
+      },
+      "b_on_play": {
+        "a_wins": "4036276224",
+        "b_wins": "4996325376"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_careful_growth",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/block-safe.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 49.24%, B 50.76%",
+      "B on the play: A 18.78%, B 81.22%",
+      "Average: A 34.01%, B 65.99%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "4447309824",
+        "b_wins": "4585291776"
+      },
+      "b_on_play": {
+        "a_wins": "1696149504",
+        "b_wins": "7336452096"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "growth_vs_bolt_burn_big_threats",
+    "args": [
+      "match",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy-b",
+      "dafny/tests/fixtures/strategies/big-threats.toml"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 93.62%, B 6.38%",
+      "B on the play: A 44.69%, B 55.31%",
+      "Average: A 69.15%, B 30.85%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "8456196096",
+        "b_wins": "576405504"
+      },
+      "b_on_play": {
+        "a_wins": "4036276224",
+        "b_wins": "4996325376"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "sampled_growth_vs_bolt_careful_growth",
+    "args": [
+      "match",
+      "--monte-carlo",
+      "8",
+      "--seed",
+      "5",
+      "--lookahead",
+      "0",
+      "decks/forest-4-bears-4-growth-4.txt",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/block-safe.toml"
+    ],
+    "expected": [
+      "Sampled games per seating: 206; seed 5",
+      "A on the play: A 51.46% [43.44%, 59.42%], B 48.54% [40.58%, 56.56%]",
+      "B on the play: A 18.45% [12.76%, 25.31%], B 81.55% [74.69%, 87.24%]",
+      "Average: A 34.95% [28.10%, 42.36%], B 65.05% [57.64%, 71.90%]",
+      "With at least 95% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          43.4426,
+          59.4163
+        ],
+        "a_wins": "106",
+        "b_interval": [
+          40.5837,
+          56.5574
+        ],
+        "b_wins": "100"
+      },
+      "average": {
+        "a_interval": [
+          28.1055,
+          42.359
+        ],
+        "a_wins": "144",
+        "b_interval": [
+          57.641,
+          71.8945
+        ],
+        "b_wins": "268"
+      },
+      "b_on_play": {
+        "a_interval": [
+          12.7685,
+          25.3018
+        ],
+        "a_wins": "38",
+        "b_interval": [
+          74.6982,
+          87.2315
+        ],
+        "b_wins": "168"
+      },
+      "confidence": 95,
+      "games_per_seating": "206",
+      "half_width": 8,
+      "seed": "5"
+    }
   }
 ]

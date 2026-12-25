@@ -200,25 +200,51 @@ func parseCost(text string) (Mana.ManaCost, bool) {
 
 const strategySpace = " \t\r"
 
-// Parse the flat TOML subset used by strategies: one integer and several boolean
-// keys, with comments and whitespace. Unset keys keep their defaults. Errors read
-// "line: reason".
+// Every strategy key, in the order the documentation lists them.
+const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
+
+// The written form of a combat style. The booleans that attack and block once took
+// still read as "always" and "never".
+func parseStyle(text string) (TurnEngine.CombatStyle, bool) {
+	styles := TurnEngine.Companion_CombatStyle_
+	switch text {
+	case `"always"`, "true":
+		return styles.Create_AlwaysFight_(), true
+	case `"trade"`:
+		return styles.Create_TradeOrBetter_(), true
+	case `"safe"`:
+		return styles.Create_SurviveOnly_(), true
+	case `"never"`, "false":
+		return styles.Create_NeverFight_(), true
+	}
+	return TurnEngine.CombatStyle{}, false
+}
+
+// Parse the flat TOML subset used by strategies: natural numbers, booleans and the
+// quoted combat styles, with comments and whitespace. Unset keys keep their
+// defaults. Errors read "line: reason".
 func parseStrategy(text string) (TurnEngine.Strategy, error) {
 	defaults := TurnEngine.Companion_Default___.DefaultStrategy()
-	lookahead := defaults.Dtor_lookahead()
+	numbers := map[string]dafny.Int{
+		"lookahead":       defaults.Dtor_lookahead(),
+		"go_face_at_life": defaults.Dtor_goFaceAtLife(),
+		"kill_min_power":  defaults.Dtor_killMinPower(),
+	}
+	styles := map[string]TurnEngine.CombatStyle{
+		"attack": defaults.Dtor_attack(),
+		"block":  defaults.Dtor_block(),
+	}
 	flags := map[string]bool{
 		"prefer_creatures":        defaults.Dtor_preferCreatures(),
 		"prefer_affordable_lands": defaults.Dtor_preferAffordableLands(),
 		"reserve_mana_creatures":  defaults.Dtor_reserveManaCreatures(),
 		"conserve_sacrifice_mana": defaults.Dtor_conserveSacrificeMana(),
-		"attack":                  defaults.Dtor_attack(),
-		"block":                   defaults.Dtor_block(),
 		"pump_combat":             defaults.Dtor_pumpCombat(),
 		"prefer_strongest_target": defaults.Dtor_preferStrongestTarget(),
 		"redirect_damage":         defaults.Dtor_redirectDamage(),
 		"defensive_replies":       defaults.Dtor_defensiveReplies(),
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]int)
 	for i, line := range strings.Split(text, "\n") {
 		fail := func(reason string) (TurnEngine.Strategy, error) {
 			return TurnEngine.Strategy{}, fmt.Errorf("%d: %s", i+1, reason)
@@ -233,28 +259,87 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 			return fail("expected key = value")
 		}
 		key, value := strings.Trim(fields[0], strategySpace), strings.Trim(fields[1], strategySpace)
-		if seen[key] {
-			return fail("duplicate strategy key")
+		if first, ok := seen[key]; ok {
+			return fail(fmt.Sprintf("duplicate strategy key %s, first set on line %d", key, first))
 		}
-		seen[key] = true
-		if key == "lookahead" {
-			horizon, ok := parseNumber(value)
-			if !ok {
-				return fail("lookahead must be a natural number")
+		seen[key] = i + 1
+		var ok bool
+		if _, known := numbers[key]; known {
+			if numbers[key], ok = parseNumber(value); !ok {
+				return fail(key + " must be a natural number, got " + value)
 			}
-			lookahead = horizon
-			continue
+		} else if _, known := styles[key]; known {
+			if styles[key], ok = parseStyle(value); !ok {
+				return fail(key + ` must be "always", "trade", "safe" or "never", got ` + value)
+			}
+		} else if _, known := flags[key]; known {
+			if value != "true" && value != "false" {
+				return fail(key + " must be true or false, got " + value)
+			}
+			flags[key] = value == "true"
+		} else {
+			return fail("unknown strategy key " + key + "; the keys are " + strategyKeys)
 		}
-		if value != "true" && value != "false" {
-			return fail("expected boolean")
-		}
-		if _, known := flags[key]; !known {
-			return fail("unknown strategy key")
-		}
-		flags[key] = value == "true"
 	}
-	return TurnEngine.Companion_Strategy_.Create_Strategy_(lookahead,
+	return TurnEngine.Companion_Strategy_.Create_Strategy_(numbers["lookahead"],
 		flags["prefer_creatures"], flags["prefer_affordable_lands"], flags["reserve_mana_creatures"],
-		flags["conserve_sacrifice_mana"], flags["attack"], flags["block"], flags["pump_combat"],
-		flags["prefer_strongest_target"], flags["redirect_damage"], flags["defensive_replies"]), nil
+		flags["conserve_sacrifice_mana"], styles["attack"], styles["block"], flags["pump_combat"],
+		flags["prefer_strongest_target"], flags["redirect_damage"], flags["defensive_replies"],
+		numbers["go_face_at_life"], numbers["kill_min_power"]), nil
+}
+
+// Say in plain language what a player with this strategy does, one setting a line.
+func describeStrategy(s TurnEngine.Strategy) string {
+	choose := func(flag bool, yes, no string) string {
+		if flag {
+			return yes
+		}
+		return no
+	}
+	style := func(style TurnEngine.CombatStyle, always, trade, safe, never string) string {
+		switch {
+		case style.Is_AlwaysFight():
+			return always
+		case style.Is_TradeOrBetter():
+			return trade
+		case style.Is_SurviveOnly():
+			return safe
+		}
+		return never
+	}
+	lookahead := "Plays each turn by fixed card priorities, without looking ahead."
+	if s.Dtor_lookahead().Sign() > 0 {
+		lookahead = fmt.Sprintf("Looks %s turn(s) ahead for the play that wins soonest.", s.Dtor_lookahead())
+	}
+	goFace := "Never abandons its attack and targeting choices to race."
+	if s.Dtor_goFaceAtLife().Sign() > 0 {
+		goFace = fmt.Sprintf("Once the opponent is at %s life or less, goes for the face: burn hits the player and no attacker is held back.", s.Dtor_goFaceAtLife())
+	}
+	kill := "Spends a kill on a creature of any size."
+	if s.Dtor_killMinPower().Sign() > 0 {
+		kill = fmt.Sprintf("Spends burn, removal and abilities only on creatures with power %s or more.", s.Dtor_killMinPower())
+	}
+	return strings.Join([]string{
+		lookahead,
+		style(s.Dtor_attack(),
+			"Attacks with every creature that can.",
+			"Attacks, but holds back any creature an untapped defender could block, kill and survive.",
+			"Attacks only with creatures that no untapped defender could kill.",
+			"Never attacks."),
+		style(s.Dtor_block(),
+			"Blocks every attacker it can, chump blocks included.",
+			"Blocks when its blocker survives or trades, and with everything when it would otherwise die.",
+			"Blocks when its blocker survives, and with everything when it would otherwise die.",
+			"Never blocks."),
+		goFace,
+		kill,
+		choose(s.Dtor_redirectDamage(), "On its own turn, turns burn on a creature it can kill, otherwise on the opponent.", "On its own turn, sends all burn to the opponent's face."),
+		choose(s.Dtor_preferStrongestTarget(), "Aims kills at the strongest creature it can.", "Aims kills at the first creature it can, strongest or not."),
+		choose(s.Dtor_pumpCombat(), "Casts pump spells on a creature in combat.", "Never casts pump spells."),
+		choose(s.Dtor_defensiveReplies(), "Responds on the opponent's turn with burn, removal or abilities.", "Never responds on the opponent's turn."),
+		choose(s.Dtor_preferCreatures(), "Casts creatures before burn spells.", "Weighs creatures and burn spells together by how soon each wins."),
+		choose(s.Dtor_preferAffordableLands(), "Plays the land that enables the most spells in hand.", "Plays the first land available, whatever the hand needs."),
+		choose(s.Dtor_reserveManaCreatures(), "Keeps mana creatures home while it has colored spells to cast.", "Attacks with mana creatures even when their mana is wanted."),
+		choose(s.Dtor_conserveSacrificeMana(), "Saves sacrifice-for-mana cards until the mana is useful.", "Sacrifices cards for mana as soon as it can."),
+	}, "\n") + "\n"
 }
