@@ -188,22 +188,31 @@ module MatchGame refines Game {
     AssociateWeights(n, Factorial(n - 1), other);
   }
 
-  lemma Conserves(r: Rules, s: State)
+  lemma DrawConserves(r: Rules, s: State)
+    requires Valid(r, s) && !(s.milling > 0 && DeckSize(s.defender.library) > 0) && !Searching(r, s)
+    requires !((s.owed == 0 || DeckSize(s.position.library) == 0) && (s.skipDraw || DeckSize(s.position.library) == 0))
+    ensures Sum(Expand(r, s), StepCompletions(r)) == Completions(r, s)
   {
-    var steps: seq<(nat, Step)> := Expand(r, s);
     var n := DeckSize(s.position.library);
     var other := Factorial(DeckSize(s.defender.library));
+    Deal.DrawEach(Expand(r, s), StepCompletions(r), s.position.library.counts, Factorial(n - 1) * other);
+    assert Factorial(n) == n * Factorial(n - 1);
+    AssociateWeights(n, Factorial(n - 1), other);
+  }
+
+  lemma Conserves(r: Rules, s: State)
+  {
+    var n := DeckSize(s.position.library);
     if s.milling > 0 && DeckSize(s.defender.library) > 0 {
       MillConserves(r, s);
     } else if Searching(r, s) {
       SearchConserves(r, s);
     } else if (s.owed == 0 || n == 0) && (s.skipDraw || n == 0) {
+      var steps: seq<(nat, Step)> := Expand(r, s);
       assert steps == [(1, Turn(r, s, 0))];
       assert Sum(steps, StepCompletions(r)) == StepCompletions(r)(Turn(r, s, 0));
     } else {
-      Deal.DrawEach(steps, StepCompletions(r), s.position.library.counts, Factorial(n - 1) * other);
-      assert Factorial(n) == n * Factorial(n - 1);
-      AssociateWeights(n, Factorial(n - 1), other);
+      DrawConserves(r, s);
     }
   }
 }

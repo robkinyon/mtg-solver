@@ -269,8 +269,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("return_permanent", Some(Some(value))) if value > DafnyInt::from(0) => return_permanent = value,
             ("return_instant", Some(Some(value))) if value > DafnyInt::from(0) => return_instant = value,
             ("return_any", Some(Some(value))) if value > DafnyInt::from(0) => return_any = value,
-            ("recur", _) => recur = Some(parse_cost(ability.strip_prefix("recur=")?)?),
-            ("cycling", _) => cycling = Some(parse_cost(ability.strip_prefix("cycling=")?)?),
+            ("recur", _) => recur = Some(parse_payment(ability.strip_prefix("recur=")?)?),
+            ("cycling", _) => cycling = Some(parse_payment(ability.strip_prefix("cycling=")?)?),
             _ => return None,
         }
     }
@@ -358,6 +358,11 @@ fn no_cost() -> ManaCost {
         generic: DafnyInt::from(0),
         colored: Mana::_default::EmptyMana(),
     }
+}
+
+/// A cost that must be paid for, so not nothing.
+fn parse_payment(text: &str) -> Option<ManaCost> {
+    parse_cost(text).filter(|cost| *cost != no_cost())
 }
 
 /// Optional leading generic mana followed by colored or colorless symbols.

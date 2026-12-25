@@ -122,3 +122,9 @@ A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	enters_tapped=1
 > 2: invalid card abilities
 HEADER
 A	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	gain_life=1 gain_life=2
+> 2: invalid card abilities
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0	recur=x
+> 2: invalid card abilities
+HEADER
+A	Creature	0	0	0	0	0	0	0	0	0	0	0	0	0	cycling=0
