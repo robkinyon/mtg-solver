@@ -1,10 +1,11 @@
--- | Tests of the built program.
+-- | Tests of the built program, and the run of those of the game.
 module Main (main) where
 
 import Control.Monad (forM_)
 import Data.List (intercalate)
 import Data.Text qualified as Text
 import Data.Word (Word64)
+import GameSpec (deckEntries, gameSpec)
 import SeededShuffle (shuffle)
 import System.Directory (doesDirectoryExist)
 import System.Exit (ExitCode (..))
@@ -12,6 +13,7 @@ import System.Process (readProcessWithExitCode)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck hiding (shuffle)
+import Test.QuickCheck qualified as Gen (shuffle)
 
 mtg :: [String] -> IO (ExitCode, String, String)
 mtg args = readProcessWithExitCode "mtg" args ""
@@ -20,7 +22,13 @@ main :: IO ()
 main = do
   -- spec/ is beside the project in CI, and inside it otherwise.
   inside <- doesDirectoryExist "../spec"
-  vectors <- readFile ((if inside then "../spec" else "../../spec") <> "/vectors/shuffle.txt")
+  let vectors name = do
+        text <- readFile ((if inside then "../spec" else "../../spec") <> "/vectors/" <> name)
+        pure [line | line <- lines text, take 1 line /= "#"]
+      fields = map Text.unpack . Text.splitOn (Text.pack "|") . Text.pack
+  shuffles <- vectors "shuffle.txt"
+  games <- vectors "play.txt"
+  hspec gameSpec
   hspec . describe "mtg" $ do
     it "prints its version" $
       mtg ["--version"] `shouldReturn` (ExitSuccess, "mtg 0.1.0\n", "")
@@ -36,11 +44,10 @@ main = do
       out `shouldContain` "Usage: mtg shuffle"
 
     describe "shuffle" $ do
-      let cases = [line | line <- lines vectors, take 1 line /= "#"]
-      it "has vectors to reproduce" $ cases `shouldNotBe` []
-      forM_ cases $ \line ->
+      it "has vectors to reproduce" $ shuffles `shouldNotBe` []
+      forM_ shuffles $ \line ->
         it ("reproduces " <> line) $
-          case map Text.unpack (Text.splitOn (Text.pack "|") (Text.pack line)) of
+          case fields line of
             [cards, seed, stream, order] ->
               mtg (shuffleArgs cards seed stream) `shouldReturn` (ExitSuccess, order <> "\n", "")
             _ -> expectationFailure "not a vector"
@@ -69,6 +76,39 @@ main = do
         (code, out, err) <- mtg (shuffleArgs "4000,6000" "0" "0")
         (code, length (words out), err) `shouldBe` (ExitSuccess, 10000, "")
 
+    describe "play" $ do
+      it "has vectors to reproduce" $ games `shouldNotBe` []
+      forM_ games $ \line ->
+        it ("reproduces " <> line) $
+          case fields line of
+            [deckA, deckB, seed, count, winners] ->
+              mtg (playArgs deckA deckB seed count) `shouldReturn` (ExitSuccess, winners <> "\n", "")
+            _ -> expectationFailure "not a vector"
+
+      it "prints the usage when asked for help" $ do
+        (code, out, err) <- mtg ["play", "--help"]
+        (code, err) `shouldBe` (ExitSuccess, "")
+        out `shouldContain` "Usage: mtg play"
+
+      modifyMaxSuccess (const 200) $
+        prop "SAMPLE-1: a game's winner depends on neither the number of games nor the order of a deck's entries" $
+          forAll deckEntries $ \deckA -> forAll deckEntries $ \deckB ->
+            forAll (Gen.shuffle deckA) $ \deckA' -> forAll (Gen.shuffle deckB) $ \deckB' seed ->
+              forAll (choose (1, 30)) $ \fewer -> forAll (choose (fewer, 60)) $ \more ->
+                let run a b count =
+                      mtg (playArgs (entries a) (entries b) (show (seed :: Word64)) (show (count :: Int)))
+                 in ioProperty $ do
+                      (code, out, err) <- run deckA deckB more
+                      (code', out', err') <- run deckA' deckB' fewer
+                      pure $
+                        (code, err, length out, all (`elem` "AB") (take more out))
+                          === (ExitSuccess, "", more + 1, True)
+                          .&&. (code', out', err') === (ExitSuccess, take fewer out <> "\n", "")
+
+      it "takes 10000 cards, powers of 20 and seeds up to 2^64 - 1" $
+        mtg (playArgs "20=4000,0=6000" "0=10000" "18446744073709551615" "2")
+          `shouldReturn` (ExitSuccess, "AA\n", "")
+
     forM_ rejected $ \(args, problem) ->
       it ("rejects the arguments " <> show args) $ rejects args problem
   where
@@ -83,13 +123,18 @@ main = do
 
     commas = intercalate "," . map show
 
+    playArgs deckA deckB seed count =
+      ["play", "--deck-a", deckA, "--deck-b", deckB, "--seed", seed, "--games", count]
+
+    entries list = intercalate "," [show power <> "=" <> show count | (power, count) <- list]
+
     -- Up to 8 cards, each with up to 8 copies.
     decks = choose (1, 8) >>= \count -> vectorOf count (choose (0, 8 :: Int))
 
     rejected =
       [ ([], "Missing: (--version | --help | COMMAND)")
       , (["--bogus"], "Invalid option `--bogus'")
-      , (["play"], "Invalid argument `play'")
+      , (["solve"], "Invalid argument `solve'")
       , (["--version", "play"], "Invalid argument `play'")
       , (["--version", "--bogus"], "Invalid option `--bogus'")
       , (["--help", "--bogus"], "Invalid option `--bogus'")
@@ -116,4 +161,29 @@ main = do
       , (shuffleArgs "1" "0x1" "1", "option --seed: not a number")
       , (shuffleArgs "1" "1" "1.5", "option --stream: not a number")
       , (shuffleArgs "1" "1" "", "option --stream: not a number")
+      , (["play"], "Missing: (--help | --deck-a DECK --deck-b DECK --seed SEED --games GAMES)")
+      , (["play", "--deck-b", "0=1", "--seed", "1", "--games", "1"], "Missing: --deck-a DECK")
+      , (["play", "--deck-a", "0=1", "--seed", "1", "--games", "1"], "Missing: --deck-b DECK")
+      , (["play", "--deck-a", "0=1", "--deck-b", "0=1", "--games", "1"], "Missing: --seed SEED")
+      , (["play", "--deck-a", "0=1", "--deck-b", "0=1", "--seed", "1"], "Missing: --games GAMES")
+      , (playArgs "0=1" "0=1" "1" "1" <> ["--games", "1"], "Invalid option `--games'")
+      , (playArgs "0=1" "0=1" "1" "1" <> ["extra"], "Invalid argument `extra'")
+      , (playArgs "" "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "0=1" "" "1" "1", "option --deck-b: not power=count entries")
+      , (playArgs "1" "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "1=" "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "=1" "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "1=1=1" "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "1=1," "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "1=-1" "0=1" "1" "1", "option --deck-a: not power=count entries")
+      , (playArgs "21=1" "0=1" "1" "1", "option --deck-a: a power is above 20")
+      , (playArgs "18446744073709551617=1" "0=1" "1" "1", "option --deck-a: a power is above 20")
+      , (playArgs "1=1,1=0" "0=1" "1" "1", "option --deck-a: a power appears twice")
+      , (playArgs "0=1" "1=10000,0=1" "1" "1", "option --deck-b: counts total more than 10000")
+      , (playArgs "1=18446744073709551617" "0=1" "1" "1", "option --deck-a: counts total more than 10000")
+      , (playArgs "0=1" "0=1" "-1" "1", "option --seed: not a number")
+      , (playArgs "0=1" "0=1" "1" "0", "option --games: not a number from 1 to 100000")
+      , (playArgs "0=1" "0=1" "1" "100001", "option --games: not a number from 1 to 100000")
+      , (playArgs "0=1" "0=1" "1" "1e3", "option --games: not a number from 1 to 100000")
+      , (playArgs "0=1" "0=1" "1" "18446744073709551617", "option --games: not a number from 1 to 100000")
       ]

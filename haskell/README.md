@@ -1,7 +1,8 @@
 # mtg (Haskell)
 
 Estimates Magic: The Gathering matchups by playing sampled games. So far the
-program only shuffles a deck. The specification is in [spec/](spec/).
+program shuffles a deck, and plays games between decks of creatures and blank
+cards. The specification is in [spec/](spec/).
 
 ## Commands
 
@@ -13,6 +14,7 @@ cabal build all              # build, with warnings as errors
 cabal test all               # run the tests
 cabal run mtg -- --version   # run the program
 cabal run mtg -- shuffle --cards 3,2,2 --seed 42 --stream 7
+cabal run mtg -- play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 40
 ./check.sh                   # everything CI runs (x86-64 Linux)
 ```
 
@@ -21,7 +23,7 @@ run `cabal update` and then `cabal freeze`.
 
 ## Layout
 
-- `mtg/` is the program.
+- `mtg/` is the program, and in `mtg/src/` the game it plays.
 - `seeded-shuffle/` is the generator and the shuffle, for any list: a package
   for other projects too.
 
