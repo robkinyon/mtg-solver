@@ -114,6 +114,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.indestructible() {
         names.push("indestructible".to_owned());
     }
+    if *traits.hexproof() {
+        names.push("hexproof".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

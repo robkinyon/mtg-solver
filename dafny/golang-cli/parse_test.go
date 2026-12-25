@@ -155,6 +155,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_indestructible() {
 		names = append(names, "indestructible")
 	}
+	if traits.Dtor_hexproof() {
+		names = append(names, "hexproof")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

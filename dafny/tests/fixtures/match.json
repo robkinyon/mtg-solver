@@ -1925,5 +1925,33 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "hexproof_sphinx_vs_bolt",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-4-sphinx-8.txt",
+      "--deck-b",
+      "decks/mountain-8-bolt-7.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 24659002368000",
+      "A on the play: A 97.44%, B 2.56%",
+      "B on the play: A 97.85%, B 2.15%",
+      "Average: A 97.65%, B 2.35%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "24027486658560",
+        "b_wins": "631515709440"
+      },
+      "b_on_play": {
+        "a_wins": "24129487872000",
+        "b_wins": "529514496000"
+      },
+      "deals_per_seating": "24659002368000"
+    }
   }
 ]

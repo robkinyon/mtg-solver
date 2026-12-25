@@ -150,7 +150,8 @@ module TurnEngine {
     trample: bool := false,
     lifelink: bool := false,
     defender: bool := false,
-    indestructible: bool := false)
+    indestructible: bool := false,
+    hexproof: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -620,11 +621,11 @@ module TurnEngine {
   predicate CanBlock(blocker: EngineCard, attacker: EngineCard)
   { !attacker.traits.flying || blocker.traits.flying || blocker.traits.reach }
 
-  // Whether a removal or damage effect may kill a creature of this current toughness.
+  // Whether an opposing removal or damage effect may kill a creature of this current toughness.
   // A removal spell spares black and artifact creatures unless it says otherwise.
   predicate Kills(spell: Traits, destroy: bool, damage: nat, creature: EngineCard, toughness: nat)
   {
-    !creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
+    !creature.traits.hexproof && !creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
     (spell.maxToughness == 0 || toughness <= spell.maxToughness) &&
     (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)
   }

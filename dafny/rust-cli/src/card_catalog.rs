@@ -211,6 +211,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut lifelink = false;
     let mut defender = false;
     let mut indestructible = false;
+    let mut hexproof = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -246,6 +247,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("lifelink", None) => lifelink = true,
             ("defender", None) => defender = true,
             ("indestructible", None) => indestructible = true,
+            ("hexproof", None) => hexproof = true,
             _ => return None,
         }
     }
@@ -269,6 +271,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         lifelink: lifelink,
         defender: defender,
         indestructible: indestructible,
+        hexproof: hexproof,
     })
 }
 
