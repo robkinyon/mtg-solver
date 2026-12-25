@@ -499,6 +499,12 @@ pub fn describe_strategy(s: &Strategy) -> String {
             "Responds on the opponent's turn with burn, removal or abilities.",
             "Never responds on the opponent's turn.",
         ),
+        match &**s.payLife() {
+            PayStyle::PaySafely {} => "Pays life for an advantage used this turn only if that brings no death closer against the opposing creatures, or it still expects to win first.",
+            PayStyle::PayAlways {} => "Pays life for an advantage used this turn whenever it survives the payment.",
+            PayStyle::PayNever {} => "Never pays life, so a land that asks for it enters tapped.",
+        }
+        .to_owned(),
         choose(
             s.preferCreatures(),
             "Casts creatures before burn spells.",
