@@ -12,6 +12,24 @@ for tool in clang-format clang-tidy cmake gcovr ninja; do
     }
 done
 
+# The latest finished milestone. A test must name each guarantee up to it.
+milestone=2
+guarantees=spec/guarantees.md
+[ -f "$guarantees" ] || guarantees=../spec/guarantees.md
+# Its table rows read "| ID | milestone | guarantee |".
+mapfile -t ids < <(awk -F '|' -v latest="$milestone" \
+    '$2 ~ /-[0-9]+ *$/ && $3 + 0 <= latest { gsub(/ /, "", $2); print $2 }' "$guarantees")
+[ "${#ids[@]}" -gt 0 ] || {
+    echo "no guarantees found in $guarantees" >&2
+    exit 1
+}
+for id in "${ids[@]}"; do
+    grep -rqwF -- "$id" apps/*/tests packages/*/tests || {
+        echo "no test names guarantee $id" >&2
+        exit 1
+    }
+done
+
 mapfile -t files < <(git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 mapfile -t sources < <(printf '%s\n' "${files[@]}" | grep '\.cpp$')
 
@@ -26,11 +44,14 @@ for preset in release coverage sanitize; do
 done
 
 # clang has to be told where the pinned g++ keeps its standard library, and
-# does not know all of g++'s warning flags.
+# does not know all of g++'s warning flags. It also reports what RapidCheck's
+# headers use that C++23 deprecates; the g++ builds still refuse deprecations.
 clang-tidy -p build/release --quiet \
     --extra-arg=--gcc-install-dir="$(dirname "$(g++ -print-libgcc-file-name)")" \
     --extra-arg=-Wno-unknown-warning-option \
+    --extra-arg=-Wno-deprecated-declarations \
     "${sources[@]}"
 
-gcovr --root . --filter '(apps|packages)/.*/(src|include)/' --fail-under-line 100 \
+# A line of a template counts as run if any instance of it runs.
+gcovr --root . --filter '(apps|packages)/.*/(src|include)/' --merge-lines --fail-under-line 100 \
     --print-summary build/coverage

@@ -1,7 +1,7 @@
 # mtg, in C++
 
-Estimates Magic: The Gathering matchups by playing sampled games. For now the
-program only identifies itself. The specification is in `spec/`.
+Estimates Magic: The Gathering matchups by playing sampled games. For now it only
+shuffles. The specification is in `spec/`.
 
 ## Setup
 
@@ -23,14 +23,25 @@ program only identifies itself. The specification is in `spec/`.
     cmake --build build/release      # build
     ctest --test-dir build/release   # test
     build/release/apps/mtg/mtg --help
+    build/release/apps/mtg/mtg shuffle --cards 3,2,2 --seed 42 --stream 7
 
 `check.sh` checks formatting, builds with warnings as errors and tests in three
 configurations (release, coverage, address and undefined-behavior sanitizers),
-runs `clang-tidy`, and requires 100% line coverage. No line is excluded.
+runs `clang-tidy`, and requires 100% line coverage. No line is excluded. It also
+fails unless a test names each guarantee of `guarantees.md` up to the latest
+finished milestone. The sanitizer build turns on the standard library's bounds
+checks as well.
+
+## Guarantees
+
+Tests show them; nothing is proved. Property tests use RapidCheck, with new
+random inputs on each run; a failure prints how to repeat it.
 
 ## Layout
 
 - `apps/mtg/`: the program and its tests.
 - `packages/<name>/`: a library meant for other projects, with its own
-  `CMakeLists.txt`, `include/`, `src/` and `tests/`, added from the top-level
-  `CMakeLists.txt`. There are none yet.
+  `CMakeLists.txt`, `include/` and `tests/` (and `src/` if it has something to
+  compile), added from the top-level `CMakeLists.txt`.
+- `packages/seeded-shuffle/`: header-only shuffles of any list, fixed by a seed
+  and a stream.
