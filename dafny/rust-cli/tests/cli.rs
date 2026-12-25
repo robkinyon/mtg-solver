@@ -283,7 +283,7 @@ fn subcommands_explain_their_usage() {
 fn decklist_normalizes_names_and_merges_counts() {
     let normalized = report(
         &["decklist"],
-        &["\u{feff}Deck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n9 Mountain\n"],
+        &["\u{feff}Deck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n15 Mountain\n"],
     );
     let mut lines: Vec<_> = normalized.lines().collect();
     lines.sort_unstable();
@@ -591,7 +591,10 @@ fn mill_cannot_mix_with_graveyard_returns() {
         .args(["--deck", path.to_str().unwrap()])
         .env(
             "MTG_CARD_CATALOG",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/catalogs/abilities.tsv"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/fixtures/catalogs/abilities.tsv"
+            ),
         )
         .output()
         .unwrap();
@@ -765,7 +768,7 @@ fn merged_shards_report_what_one_run_does() {
 #[test]
 fn samples_a_sideboarded_match() {
     let decks = [
-        "3 Black Lotus\n9 Jackal Pup\nSideboard\n1 Lightning Bolt\n",
+        "3 Black Lotus\n9 Jackal Pup\nSideboard\n1 Lightning Bolt\n14 Mountain\n",
         "3 Black Lotus\n9 Lightning Bolt\n",
     ];
     let file = |name: &str, contents: &str| {
@@ -810,7 +813,17 @@ fn samples_a_sideboarded_match() {
         assert!(text.contains(&format!("\nBest of {games}: A ")), "{text}");
     }
     let extra = file("extra", "3 Black Lotus\n9 Lightning Bolt\n");
+    let larger = file("larger", "3 Black Lotus\n9 Jackal Pup\n1 Lightning Bolt\n");
+    let short = file("short", "12 Mountain\nSideboard\n14 Mountain\n");
     for (arguments, diagnostic) in [
+        (
+            [&settings[..], &["--sideboarded-deck-a", &larger]].concat(),
+            "one for one",
+        ),
+        (
+            [&settings[..], &["--sideboarded-deck-a", &short]].concat(),
+            "a sideboard of 14 cards",
+        ),
         (
             [&settings[..], &["--sideboarded-deck-a", &extra]].concat(),
             "copies of \"Lightning Bolt\"",
@@ -837,15 +850,14 @@ fn samples_a_sideboarded_match() {
         let error = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(error.contains(diagnostic), "{arguments:?}: {error}");
     }
-    [boarded, passive, extra]
+    [boarded, passive, extra, larger, short]
         .into_iter()
         .for_each(|path| std::fs::remove_file(path).unwrap());
 }
 
 // MTG_MAX_RAM is what resource_limits.py sets for --max-ram.
 fn limited(limit: &str, arguments: &[&str]) -> Output {
-    let deck =
-        std::env::temp_dir().join(format!("mtg-limit-{}-{limit}.txt", std::process::id()));
+    let deck = std::env::temp_dir().join(format!("mtg-limit-{}-{limit}.txt", std::process::id()));
     std::fs::write(&deck, "20 Mountain\n40 Lightning Bolt\n").unwrap();
     let flags: &[&str] = if arguments.contains(&"--deck") {
         &[]
@@ -871,7 +883,10 @@ fn memory_limits_end_in_a_report_or_a_message() {
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
     let message = String::from_utf8(output.stderr).unwrap();
-    assert!(message.contains("Raise --max-ram to about 64 MiB"), "{message}");
+    assert!(
+        message.contains("Raise --max-ram to about 64 MiB"),
+        "{message}"
+    );
 
     // Enough to finish, with or without a state budget of the caller's own.
     let plenty = stdout(limited("0", &[]));

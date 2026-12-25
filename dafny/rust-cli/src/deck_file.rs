@@ -14,9 +14,7 @@ pub struct DeckList {
     lines: Vec<Line>,
     /// The first unreadable line or file, reported after any bad card name before it.
     error: Option<String>,
-    /// The sideboard matters only to a sideboarded deck, so its errors wait for one.
     side: Vec<Line>,
-    side_error: Option<String>,
 }
 
 fn parse_line(line: &str) -> Result<(usize, String), String> {
@@ -42,7 +40,6 @@ impl DeckList {
             lines: Vec::new(),
             error: None,
             side: Vec::new(),
-            side_error: None,
         };
         match fs::read_to_string(path) {
             Ok(contents) => deck.read_lines(&contents),
@@ -52,7 +49,7 @@ impl DeckList {
     }
 
     fn read_lines(&mut self, contents: &str) {
-        let (mut lines, mut failed) = (&mut self.lines, &mut self.error);
+        let mut lines = &mut self.lines;
         for (index, line) in contents.lines().enumerate() {
             let line_number = index + 1;
             let line = line.trim_start_matches('\u{feff}').trim();
@@ -60,13 +57,13 @@ impl DeckList {
                 continue;
             }
             if line.eq_ignore_ascii_case("Sideboard") {
-                (lines, failed) = (&mut self.side, &mut self.side_error);
+                lines = &mut self.side;
                 continue;
             }
             match parse_line(line) {
                 Ok((count, name)) => lines.push((line_number, count, name)),
                 Err(error) => {
-                    *failed = Some(format!("{}:{line_number}: {error}", self.path));
+                    self.error = Some(format!("{}:{line_number}: {error}", self.path));
                     return;
                 }
             }
@@ -75,9 +72,6 @@ impl DeckList {
 
     /// Check that `sideboarded`'s main deck can be made from this deck and sideboard.
     pub fn check_sideboarded(&self, sideboarded: &DeckList) -> Result<(), String> {
-        if let Some(error) = &self.side_error {
-            return Err(error.clone());
-        }
         // Cards are matched by name, so a card left in the sideboard needs no support.
         let mut indices = HashMap::new();
         let mut names = Vec::new();
@@ -116,7 +110,7 @@ impl DeckList {
         }
         if !BestOf::_default::Legal(&main, &side, &boarded) {
             return Err(format!(
-                "{} has fewer cards than the deck in {}.",
+                "{} must swap cards one for one, keeping the size of the deck in {}.",
                 sideboarded.path, self.path
             ));
         }
@@ -149,10 +143,22 @@ impl DeckList {
                 .checked_add(*count)
                 .ok_or_else(|| format!("{path}:{line_number}: The deck size is too large."))?;
         }
-        match &self.error {
-            Some(error) => Err(error.clone()),
-            None => Ok(counts),
+        if let Some(error) = &self.error {
+            return Err(error.clone());
         }
+        // Sideboard cards need no support, so only their number is checked.
+        let side = self
+            .side
+            .iter()
+            .fold(DafnyInt::from(0_usize), |total, line| {
+                total + DafnyInt::from(line.1)
+            });
+        if !BestOf::_default::SideboardSize(&side) {
+            return Err(format!(
+                "{path} has a sideboard of {side:?} cards; a sideboard holds 15 cards or none."
+            ));
+        }
+        Ok(counts)
     }
 }
 
@@ -175,7 +181,7 @@ mod tests {
             read(
                 "counts",
                 "\u{feff}Deck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n3 mountain\n\
-                 Sideboard\n9 Mountain\n"
+                 Sideboard\n15 Mountain\n"
             ),
             Ok(vec![2, 4])
         );
@@ -214,12 +220,12 @@ mod tests {
         };
         let deck = list(
             "deck",
-            "2 Mountain\n1 Jackal Pup\nSideboard\n2 Unprinted (TMP) 1\n",
+            "2 Mountain\n1 Jackal Pup\nSideboard\n2 Unprinted (TMP) 1\n13 Mountain\n",
         );
         let check = |name, contents| deck.check_sideboarded(&list(name, contents));
         assert_eq!(check("same", "2 Mountain\n1 Jackal Pup\n"), Ok(()));
         assert_eq!(
-            check("swap", "1 mountain\n2 unprinted\n1 Jackal PUP\n"),
+            check("swap", "1 mountain\n1 unprinted\n1 Jackal PUP\n"),
             Ok(())
         );
         let extra = check("extra", "1 Mountain\n2 Jackal Pup\n").unwrap_err();
@@ -228,9 +234,9 @@ mod tests {
             "{extra}"
         );
         let fewer = check("fewer", "2 Mountain\n").unwrap_err();
-        assert!(fewer.contains("has fewer cards"), "{fewer}");
+        assert!(fewer.contains("must swap cards one for one"), "{fewer}");
         let broken = list("broken", "1 Mountain\nSideboard\nMountain\n");
-        let error = broken.check_sideboarded(&deck).unwrap_err();
+        let error = broken.counts(&["Mountain".to_owned()]).unwrap_err();
         assert!(
             error.contains(":3: expected a card count and name"),
             "{error}"

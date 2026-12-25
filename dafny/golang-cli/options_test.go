@@ -128,7 +128,7 @@ type closedPipe struct{}
 func (closedPipe) Write([]byte) (int, error) { return 0, errors.New("closed pipe") }
 
 func TestDecklistNormalizesNamesAndReportsWriteFailures(t *testing.T) {
-	deck := writeDeck(t, "\uFEFFDeck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n9 Mountain\n")
+	deck := writeDeck(t, "\uFEFFDeck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n15 Mountain\n")
 	got := output(t, "decklist", "--deck", deck)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
 	if len(lines) != 2 || !strings.Contains(got, "4 Mountain\n") || !strings.Contains(got, "2 Jackal Pup\n") {

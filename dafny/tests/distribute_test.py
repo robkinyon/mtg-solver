@@ -27,6 +27,7 @@ flaky*--from-game*)
     if [ -e played ]; then echo "connection lost" >&2; exit 255; fi
     touch played ;;
 esac
+echo "$2" >> "$STUB_HOSTS/commands"
 exec sh -c "$2"
 """
 
@@ -82,6 +83,29 @@ class DistributedSampling(unittest.TestCase):
                 self.assertEqual(result.stdout, self.one_run(options))
                 self.assertIn("Dropping down: cannot reach down", result.stderr)
                 self.assertIn("Dropping flaky: connection lost", result.stderr)
+
+    def test_hosts_get_the_limits_and_their_own_files(self):
+        options = ["--max-ram", "1G", "--num-cpus", "1", *self.match[2:], "--errorbar", "20", "--best-of", "3",
+                   "--sideboarded-deck-a", self.a, "--sideboarded-strategy-b", str(ROOT / "strategies/aggro.toml")]
+        self.distribute(["one"], options)
+        played = [line for line in (self.work / "hosts/commands").read_text().splitlines()
+                  if " ./cli " in line]
+        self.assertTrue(played)
+        for line in played:
+            self.assertIn("resource_limits.py ./cli --max-ram 1G --num-cpus 1 montecarlo", line)
+            # A host has none of this machine's paths.
+            self.assertNotIn(str(self.work), line)
+            self.assertNotIn(str(ROOT), line)
+
+    def test_unreasonable_limits_are_refused(self):
+        for limit, diagnostic in [("lots", "--max-ram: expected a positive size"),
+                                  ("1000000T", "exceeding the available limit"),
+                                  ("1M", "Raise --max-ram")]:
+            with self.subTest(limit):
+                result = self.distribute(["one"], ["--max-ram", limit, *self.match],
+                                         status=2 if limit == "lots" else 1)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_no_host_left(self):
         result = self.distribute(["down"], self.match, status=1)

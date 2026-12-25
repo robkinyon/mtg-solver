@@ -19,21 +19,28 @@ module BestOf {
     else FirstExcess(main, side, sideboarded, from + 1)
   }
 
-  // Sideboarding may take no card from nowhere and may not shrink the deck.
+  // A sideboard holds fifteen cards or none, whatever the size of the deck.
+  predicate SideboardSize(cards: nat)
+  {
+    cards == 0 || cards == 15
+  }
+
+  // Sideboarding swaps cards one for one: it takes no card from nowhere and
+  // leaves the deck the size it was.
   predicate Legal(main: seq<nat>, side: seq<nat>, sideboarded: seq<nat>)
     requires |main| == |side| == |sideboarded|
   {
-    FirstExcess(main, side, sideboarded, 0) == |main| && SumCounts(sideboarded, 0) >= SumCounts(main, 0)
+    FirstExcess(main, side, sideboarded, 0) == |main| && SumCounts(sideboarded, 0) == SumCounts(main, 0)
   }
 
   // A legal sideboarded deck leaves a sideboard that, with it, holds exactly the cards
-  // there were before, and is no larger than the old one.
+  // there were before, and is as large as the old one.
   lemma LegalPreservesCards(main: seq<nat>, side: seq<nat>, sideboarded: seq<nat>)
     requires |main| == |side| == |sideboarded|
     requires Legal(main, side, sideboarded)
     ensures forall i | 0 <= i < |main| :: sideboarded[i] <= main[i] + side[i]
     ensures var rest := seq(|main|, i requires 0 <= i < |main| => main[i] + side[i] - sideboarded[i] as nat);
-      SumCounts(rest, 0) <= SumCounts(side, 0)
+      SumCounts(rest, 0) == SumCounts(side, 0)
   {
     var rest := seq(|main|, i requires 0 <= i < |main| => main[i] + side[i] - sideboarded[i] as nat);
     var all := seq(|main|, i requires 0 <= i < |main| => main[i] + side[i]);

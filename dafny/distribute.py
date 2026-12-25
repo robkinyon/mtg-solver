@@ -3,7 +3,9 @@
 
 Options not listed below go to `montecarlo` as they are. The binary, decks,
 strategies and card catalog are copied to each host, so hosts need only an SSH
-login and the same operating system and processor type as the binary.
+login, Python 3 and the same operating system and processor type as the binary.
+Every host runs under the limits of resource_limits.py: --max-ram and --num-cpus
+apply to each, and without --max-ram each takes its own default.
 """
 
 import argparse
@@ -19,6 +21,8 @@ import sys
 import tarfile
 import tempfile
 import time
+
+import resource_limits
 
 FILE_OPTIONS = ("--deck", "--deck-a", "--deck-b", "--strategy", "--strategy-a", "--strategy-b",
                 "--compare-deck", "--compare-strategy", "--sideboarded-deck-a", "--sideboarded-deck-b",
@@ -40,7 +44,8 @@ def data_file(cli, variable, name):
 
 def bundle(cli, options):
     """The files a host needs, as a gzipped tar, and the options naming them there."""
-    files = {"cli": cli, "cards.tsv": data_file(cli, "MTG_CARD_CATALOG", "cards.tsv"),
+    files = {"cli": cli, "resource_limits.py": Path(resource_limits.__file__),
+             "cards.tsv": data_file(cli, "MTG_CARD_CATALOG", "cards.tsv"),
              "strategy.toml": data_file(cli, "MTG_STRATEGY", "strategies/aggro.toml")}
     remote = list(options)
     for index, option in enumerate(options[:-1]):
@@ -60,8 +65,8 @@ def bundle(cli, options):
 
 
 class Host:
-    def __init__(self, name, ssh, directory):
-        self.name, self.ssh, self.directory = name, ssh, directory
+    def __init__(self, name, ssh, directory, limits):
+        self.name, self.ssh, self.directory, self.limits = name, ssh, directory, limits
         self.rate = None  # games per second
 
     def shell(self, script, **keywords):
@@ -76,7 +81,8 @@ class Host:
     def play(self, options, first, games):
         """Return the shard text for `games` games from `first`."""
         command = shlex.join(["env", "MTG_CARD_CATALOG=cards.tsv", "MTG_STRATEGY=strategy.toml",
-                              "./cli", "montecarlo", *options,
+                              "python3", "resource_limits.py", "./cli", *self.limits,
+                              "montecarlo", *options,
                               "--from-game", str(first), "--games", str(games)])
         start = time.monotonic()
         result = self.shell(f"cd {shlex.quote(self.directory)} && {command}")
@@ -123,7 +129,18 @@ def main():
     parser.add_argument("--ssh", default=SSH, help="the SSH command (default: %(default)s)")
     parser.add_argument("--probe-games", type=int, default=256,
                         help="games that time each host before the rest is shared (default %(default)s)")
+    parser.add_argument("--max-ram", help="memory limit on every host, e.g. 8G")
+    parser.add_argument("--num-cpus", type=resource_limits.positive_count, help="CPU limit on every host")
     arguments, options = parser.parse_known_args()
+    limits = []
+    if arguments.max_ram is not None:
+        try:
+            resource_limits.memory_bytes(arguments.max_ram)
+        except argparse.ArgumentTypeError as error:
+            parser.error(f"--max-ram: {error}")
+        limits += ["--max-ram", arguments.max_ram]
+    if arguments.num_cpus is not None:
+        limits += ["--num-cpus", str(arguments.num_cpus)]
     if "--seed" not in options:
         options += ["--seed", str(secrets.randbits(63))]
     names = [line.split("#")[0].strip() for line in arguments.hosts.read_text().splitlines()]
@@ -133,7 +150,7 @@ def main():
     cli = arguments.cli.resolve()
     archive, remote_options, digest = bundle(cli, options)
     ssh = shlex.split(arguments.ssh)
-    hosts = [Host(name, ssh, f"{arguments.remote_dir}/{digest}") for name in names]
+    hosts = [Host(name, ssh, f"{arguments.remote_dir}/{digest}", limits) for name in names]
 
     def local(*extra):
         return subprocess.run([str(cli), "montecarlo", *options, *extra], capture_output=True)
