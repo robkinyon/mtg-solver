@@ -15,7 +15,7 @@ milestone has a chapter here, merged before the work starts.
 | | Milestone | Chapter |
 |---|---|---|
 | 1 | Project setup | [01-setup.md](01-setup.md) |
-| 2 | Random numbers and shuffling | |
+| 2 | Random numbers and shuffling | [02-shuffling.md](02-shuffling.md) |
 | 3 | A tiny runnable game | |
 | 4 | The general turn-game layer | |
 | 5 | Cards, mana and turns | |
