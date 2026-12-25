@@ -1,7 +1,7 @@
 # mtg (Haskell)
 
 Estimates Magic: The Gathering matchups by playing sampled games. So far the
-program only identifies itself. The specification is in [spec/](spec/).
+program only shuffles a deck. The specification is in [spec/](spec/).
 
 ## Commands
 
@@ -12,6 +12,7 @@ once.
 cabal build all              # build, with warnings as errors
 cabal test all               # run the tests
 cabal run mtg -- --version   # run the program
+cabal run mtg -- shuffle --cards 3,2,2 --seed 42 --stream 7
 ./check.sh                   # everything CI runs (x86-64 Linux)
 ```
 
@@ -20,8 +21,12 @@ run `cabal update` and then `cabal freeze`.
 
 ## Layout
 
-`mtg/` is the program. Code meant for other projects gets a package in a
-directory beside it, which `cabal.project` picks up by itself.
+- `mtg/` is the program.
+- `seeded-shuffle/` is the generator and the shuffle, for any list: a package
+  for other projects too.
+
+Another such package gets a directory beside these, which `cabal.project` picks
+up by itself, and a coverage line in `check.sh`.
 
 ## Checks
 
@@ -30,5 +35,7 @@ directory beside it, which `cabal.project` picks up by itself.
   partial functions of the standard libraries.
 - Line coverage is measured with GHC's HPC, which is finer than lines: it counts
   expressions, alternatives, guards and declarations, and `check.sh` requires
-  100% of each. No code of the program is excluded. The tests' own modules are
-  not measured.
+  100% of each, of the program as the tests run it and of each library under its
+  own tests. No code is excluded. The tests' own modules are not measured.
+- Every guarantee in `spec/guarantees.md` up to the milestone `check.sh` names
+  must appear in the name of a test that ran.

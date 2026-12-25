@@ -1,0 +1,33 @@
+cabal-version: 3.8
+name:          seeded-shuffle
+version:       0.1.0
+synopsis:      Shuffles that a seed and a stream number replay exactly
+license:       MIT
+build-type:    Simple
+
+common shared
+  default-language: GHC2024
+  build-depends:    base ^>=4.21
+
+library
+  import:          shared
+  hs-source-dirs:  src
+  -- Safe Haskell does not allow this part of GHC2024.
+  default-extensions: NoGeneralizedNewtypeDeriving
+  exposed-modules:
+    SeededShuffle
+    SeededShuffle.SplitMix
+  build-depends:
+    , containers   ^>=0.7
+    , transformers ^>=0.6
+
+test-suite seeded-shuffle-test
+  import:         shared
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Spec.hs
+  build-depends:
+    , hspec          ^>=2.11
+    , QuickCheck     ^>=2.19
+    , seeded-shuffle
+    , transformers   ^>=0.6
