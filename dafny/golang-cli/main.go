@@ -91,7 +91,9 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if len(arguments) > 0 && (arguments[0] == "match" || arguments[0] == "montecarlo") {
 		command, arguments = arguments[0], arguments[1:]
 	}
-	matchMode, sampled := command != "", command == "montecarlo"
+	sampled := command == "montecarlo"
+	// Sampling takes one deck or two, as its deck options say.
+	matchMode := command == "match" || sampled && !slices.Contains(arguments, "--deck")
 	seats, deckOptions := 1, []string{"--deck"}
 	if matchMode {
 		seats, deckOptions = 2, []string{"--deck-a", "--deck-b"}
@@ -104,6 +106,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	progressRequested, checkReference, jsonOutput := false, false, false
 	paths, maxStates := map[string]string{}, ""
 	var errorBar, confidence, seed string
+	var shards shardOptions
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
 		if !strings.HasPrefix(option, "-") {
@@ -125,7 +128,8 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			continue
 		}
 		if option == "--strategy" || slices.Contains(deckOptions, option) ||
-			matchMode && (option == "--strategy-a" || option == "--strategy-b") {
+			matchMode && (option == "--strategy-a" || option == "--strategy-b") ||
+			sampled && matchMode && (option == "--compare-deck" || option == "--compare-strategy") {
 			if paths[option] != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one file", option)
 			}
@@ -141,7 +145,21 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			index += 2
 			continue
 		}
-		if target := map[string]*string{"--errorbar": &errorBar, "--confidence": &confidence, "--seed": &seed}[option]; target != nil && sampled {
+		if option == "--plan" && sampled {
+			shards.plan = true
+			index++
+			continue
+		}
+		if option == "--merge" && sampled {
+			if index+1 == len(arguments) || arguments[index+1] == "" {
+				return fmt.Errorf("--merge requires one file")
+			}
+			shards.merge = append(shards.merge, arguments[index+1])
+			index += 2
+			continue
+		}
+		if target := map[string]*string{"--errorbar": &errorBar, "--confidence": &confidence, "--seed": &seed,
+			"--from-game": &shards.from, "--games": &shards.games}[option]; target != nil && sampled {
 			if *target != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one value", option)
 			}
@@ -180,7 +198,19 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if err := shards.check(seed); err != nil {
+			return err
+		}
 		sample = &parsed
+	}
+	// A comparison's variant of deck A takes a third seat of counts.
+	compared := paths["--compare-deck"] != "" || paths["--compare-strategy"] != ""
+	if compared {
+		option := "--compare-deck"
+		if paths[option] == "" {
+			option = "--deck-a"
+		}
+		seats, deckOptions = seats+1, append(deckOptions, option)
 	}
 	decks := make([]deckList, seats)
 	for seat, option := range deckOptions {
@@ -201,6 +231,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		copy(counts[seat*len(cardNames):], loaded)
 	}
 
+	// A comparison's variant of deck A takes a third set of counts.
 	var deckSize uint
 	for _, count := range counts {
 		if count > ^uint(0)-deckSize {
@@ -217,7 +248,11 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	var activeDefinitions []interface{}
 	activeCounts := make([][]uint, seats)
 	for i := 0; i < cardCount; i++ {
-		if counts[i] == 0 && (!matchMode || counts[cardCount+i] == 0) {
+		used := false
+		for seat := 0; seat < seats; seat++ {
+			used = used || counts[seat*cardCount+i] > 0
+		}
+		if !used {
 			continue
 		}
 		activeDefinitions = append(activeDefinitions, definitions.Select(uint32(i)))
@@ -250,7 +285,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	// A seat's own file replaces the shared one for that player.
-	var players MatchPlay.Seats
+	var players, variant MatchPlay.Seats
 	if matchMode {
 		policies := []TurnEngine.Strategy{policy, policy}
 		for seat, option := range []string{"--strategy-a", "--strategy-b"} {
@@ -261,8 +296,15 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			}
 		}
 		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf())
+		if path := paths["--compare-strategy"]; path != "" {
+			if policies[0], err = loadStrategy(path); err != nil {
+				return err
+			}
+		}
+		variant = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf())
 		if lookaheadSpecified {
 			players = MatchPlay.Companion_Default___.WithLookahead(players, lookahead)
+			variant = MatchPlay.Companion_Default___.WithLookahead(variant, lookahead)
 		}
 	}
 	if !lookaheadSpecified {
@@ -273,8 +315,26 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players, experimentMethod, experimentValue, experimentSeed)
 	}
 	if sample != nil {
-		return runSample(stdout, stderr, *sample, progressRequested || terminalOutput(stderr), jsonOutput,
-			deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players)
+		var sampledRun job
+		switch {
+		case compared:
+			sampledRun = comparisonJob(*sample, comparison{deckCounts(activeCounts[0]), deckCounts(activeCounts[2]),
+				deckCounts(activeCounts[1]), cards, players, variant})
+		case matchMode:
+			sampledRun = matchJob(*sample, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players)
+		default:
+			sampledRun = goldfishJob(*sample, deckCounts(activeCounts[0]), cards, policy, lookahead,
+				int(deckSize-min(7, deckSize))+1, int(deckSize)+2)
+		}
+		r := newRunner(stderr, progressRequested || terminalOutput(stderr))
+		if !shards.requested() {
+			return sampledRun.run(r, stdout, jsonOutput)
+		}
+		identity, err := shardIdentity(sampledRun, *sample, cardNames, counts)
+		if err != nil {
+			return err
+		}
+		return shards.run(sampledRun, identity, r, stdout, jsonOutput)
 	}
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
@@ -467,11 +527,14 @@ func printUsage(stderr io.Writer, command string) {
 		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] --deck-a FILE --deck-b FILE")
 		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate by sampling instead.")
 	case "montecarlo":
-		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE")
+		fmt.Fprintln(stderr, "       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.")
+		fmt.Fprintln(stderr, "To split a run across machines, with --seed N: --plan lists the games still to play, --from-game N --games COUNT plays some and prints their counts, and --merge FILE (repeated) combines them.")
 	default:
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")
-		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate a match by sampling.")
+		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate by sampling.")
 		fmt.Fprintln(stderr, "Use dafny-cli decklist --deck FILE to validate and normalize a decklist.")
 		fmt.Fprintln(stderr, "Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language.")
 	}

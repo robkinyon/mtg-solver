@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Find the shared catalog beside the repository's build tree, or use the configured file.
-fn catalog_path() -> Result<PathBuf, String> {
+pub fn catalog_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("MTG_CARD_CATALOG") {
         return Ok(PathBuf::from(path));
     }

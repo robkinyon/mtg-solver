@@ -105,17 +105,52 @@ module MatchPlay {
       DeckSize(Seat(step.state, state.active).library) + (if state.skipDraw then 0 else 1) ==
         DeckSize(Seat(state, state.active).library)
   {
+    var active := Position(Seat(state,state.active));
+    if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
+    var library := if state.skipDraw then active.library else RemoveAvailableCard(active.library,draw);
+    // What has left the library, the drawn card included, tells the graveyard.
+    var seen := Seen(if state.active == A then seats.aList else seats.bList,library.counts);
+    var initial := GameState(active.hand,active.permanents,EmptyMana,Seat(state,Opponent(state.active)).life,
+      active.turn,0,SpellPhase).(seen := seen,regrowths := TurnEngine.SumCounts(seen));
+    var turn := if state.skipDraw then initial else AddDrawnCardToHand(initial,draw);
+    var strategy := if state.active == A then seats.a else seats.b;
+    var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
+    var cycles := DeckSize(Seat(state,Opponent(state.active)).library) >= 2;
+    match PlayDrawnTurn(HideLibraries(state),turn,horizon,cycles,cards,seats)
+    case Won(winner) => Won(winner)
+    case Continues(next) => Continues(WithLibraries(next,
+      if state.active == A then library else state.a.library,
+      if state.active == B then library else state.b.library))
+  }
+
+  function WithLibraries(state: MatchState, a: Deck, b: Deck): MatchState
+  {
+    state.(a := state.a.(library := a), b := state.b.(library := b))
+  }
+
+  // The state without either library's contents.
+  function HideLibraries(state: MatchState): MatchState
+  {
+    WithLibraries(state,Deck(ZeroCounts(|state.a.hand|)),Deck(ZeroCounts(|state.b.hand|)))
+  }
+
+  // Play the turn once the card is drawn. It is not given the libraries, only
+  // how far ahead the player taking the turn can look and whether the defender's
+  // library can spare a card.
+  opaque function {:isolate_assertions} PlayDrawnTurn(state: MatchState, turn: GameState, horizon: nat, cycles: bool,
+      cards: seq<EngineCard>, seats: Seats): (step: MatchStep)
+    requires PlayerWidth(state.a, |cards|) && PlayerWidth(state.b, |cards|)
+    requires |turn.hand| == |turn.permanents| == |cards|
+    ensures step.Continues? ==> PlayerWidth(step.state.a, |cards|) && PlayerWidth(step.state.b, |cards|)
+    ensures step.Continues? ==> step.state.active == Opponent(state.active) && !step.state.skipDraw
+    ensures step.Continues? ==> CanonicalActive(step.state)
+    ensures step.Continues? ==>
+      step.state.a.library == state.a.library && step.state.b.library == state.b.library
+  {
     // `strategy` belongs to the player taking the turn, `opposing` to the defender.
     var (strategy,opposing) := if state.active == A then (seats.a,seats.b) else (seats.b,seats.a);
     var active := Position(Seat(state,state.active));
     var defending := Seat(state,Opponent(state.active));
-    var seen := Seen(if state.active == A then seats.aList else seats.bList,active.library.counts);
-    var initial := GameState(active.hand,active.permanents,EmptyMana,defending.life,active.turn,0,SpellPhase)
-      .(seen := seen,regrowths := TurnEngine.SumCounts(seen));
-    if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
-    var (library,turn) := if state.skipDraw then (active.library,initial) else
-      (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
-    var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
     // Life to pay is judged against the creatures now on the battlefield.
     var budget := LifeBudget(strategy.payLife,active.life,
       SumAttackDamage(defending.permanents,cards,0,0),SumAttackDamage(active.permanents,cards,0,0),defending.life);
@@ -176,11 +211,10 @@ module MatchPlay {
     if defense.game.life == 0 then Won(Opponent(state.active)) else
     if played.game.life == 0 then Won(state.active) else
     var ended := DeployIdleLand(played.game.(landPlaysThisTurn := land.landPlaysThisTurn),cards,0);
-    var updated := WithSeat(state,state.active,Player(ended.hand,ended.permanents,library,defense.game.life,
+    var updated := WithSeat(state,state.active,Player(ended.hand,ended.permanents,active.library,defense.game.life,
       ended.turn,played.tapped,ended.sources));
     // The defender's leftover mana may buy a card; one is kept for the draw step.
-    var waiting := if DeckSize(defending.library) < 2 then defense.game
-      else CycleLand(defense.game,cards,opposing);
+    var waiting := if !cycles then defense.game else CycleLand(defense.game,cards,opposing);
     var updated := WithSeat(updated,Opponent(state.active),defending.(hand := waiting.hand,permanents := waiting.permanents,
       tapped := ZeroCounts(|cards|),life := played.game.life,readySources := []));
     Continues(updated.(active := Opponent(state.active),skipDraw := false,owed := waiting.owed,

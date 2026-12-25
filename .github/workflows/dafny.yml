@@ -107,6 +107,7 @@ jobs:
           python3 dafny/tests/e2e.py "$CLI" --shuffle-catalog 1 --timeout 360
           python3 dafny/tests/e2e.py "$CLI" --check-goldfish-reference --case pup_lotus_two --case green_black_lookahead_0 --case empty --timeout 180
           python3 dafny/tests/e2e.py "$CLI" --num-cpus 1 --max-ram 2G --case bolt_mixed --progress
+          python3 dafny/tests/distribute_test.py "$CLI"
 
       - name: Run match performance regression
         run: python3 dafny/tests/e2e.py "$CLI" dafny/tests/performance.json --exact-counts --progress --timeout 600

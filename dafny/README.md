@@ -287,35 +287,93 @@ solver process after the build. Match analysis currently evaluates states serial
 
 ## Sampled estimates
 
-For matchups too large to solve exactly, `montecarlo` estimates the win rates
-from sampled games. It requires `--errorbar POINTS`, the half-width wanted for
-each interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50
-to 99.9999), the chance that all reported intervals hold their true values
-together.
+For decks too large to solve exactly, `montecarlo` estimates the results from
+sampled games. It requires `--errorbar POINTS`, the half-width wanted for each
+interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50 to
+99.9999), the chance that all reported intervals hold their true values
+together. Name one deck with `--deck`, or two with `--deck-a` and `--deck-b`.
 
 ```sh
+./dafny/run.sh montecarlo --errorbar 1 --confidence 95 \
+  --deck decks/red-aggro-40.txt
 ./dafny/run.sh montecarlo --errorbar 1 --confidence 95 \
   --deck-a decks/mountain-8-bolt-7.txt --deck-b decks/mox-5-pup-9.txt
 ```
 
 The number of games is fixed before any is played, from the widest case of the
 exact binomial (Clopper-Pearson) interval, so results never stop a run early.
-At ±1 point and 95% it is about 12,500 games for each starting player. The
-command prints that number, times a first batch, prints the estimated duration,
-and carries on without asking. Each seating gets its own interval at half the
-allowed failure chance. The average's limits are the means of the two seatings'
-limits, so it holds whenever they do.
+The command prints that number, times a first batch, prints the estimated
+duration, and carries on without asking. Every interval is an exact binomial one
+at its share of the allowed failure chance.
+
+For one deck the report gives the chance of winning on each turn and of
+exhaustion. Turns that no sampled game won are summed up in one line giving the
+most each could be. All turns share the failure chance, so a 40-card deck needs
+about three times the games of a single interval.
+
+For a match each seating gets an interval, about 12,500 games for each starting
+player at ±1 point and 95%. The average's limits are the means of the two
+seatings' limits, so it holds whenever they do.
+
+### Comparing two decks or strategies
+
+Add `--compare-deck FILE`, `--compare-strategy FILE`, or both, to report how
+much that change to deck A moves its win rate against deck B. `--compare-deck`
+replaces deck A, and `--compare-strategy` replaces the strategy A plays. To
+compare deck A with a copy of it that has some cards changed:
+
+```sh
+./dafny/run.sh montecarlo --errorbar 2 --confidence 95 \
+  --deck-a decks/red-aggro-40.txt --deck-b decks/green-black-aggro-20.txt \
+  --compare-deck my-variant.txt
+```
+
+`--errorbar` is then the half-width of the *difference*, variant less original.
+Both play the same shuffles: cards the two decks share are drawn at the same
+time by both. A pilot chooses the number of pairs, and the less often the two
+disagree, the fewer are needed. The second game of a pair is left unplayed when
+it is proven identical to the first. The report ends with the games played and
+the number that two separate estimates, with the same guarantee, would have
+needed. The [design](DESIGN.md#paired-comparisons) states what is guaranteed.
 
 `--seed N` repeats a run: the same seed, decks and settings give the same report
 on both targets, with any number of CPUs and any catalog row order. Without it
 the seed comes from the clock and is printed with the report. `--json`,
-`--progress`, `--lookahead`, `--strategy`, `--strategy-a`, `--strategy-b`,
-`--num-cpus` and `--max-ram` apply.
-`--check-reference` and `--max-states` belong to exact solves and are rejected.
-Goldfish sampling is not supported.
+`--progress`, `--lookahead`, `--strategy`, `--num-cpus` and `--max-ram` apply,
+and `--strategy-a` and `--strategy-b` with two decks. `--check-reference` and
+`--max-states` belong to exact solves and are rejected.
 
 The intervals are statistical statements about the deterministic strategy's win
 rates, not proven bounds like those of a state budget.
+
+### Running on several machines
+
+`distribute.py` spreads one `montecarlo` run across machines you can log in to
+with SSH. List one destination per line, as `ssh` takes it, in a file of your
+own (`#` starts a comment), and pass the usual options:
+
+```sh
+python3 dafny/distribute.py --hosts ~/mtg-hosts.txt --cli dafny/build/dafny-cli-go \
+  --errorbar 0.5 --confidence 95 \
+  --deck-a decks/red-aggro-40.txt --deck-b decks/green-black-aggro-20.txt
+```
+
+It copies the binary, decks, strategies and card catalog to each host under
+`--remote-dir` (default `.cache/mtg-montecarlo` in the remote home), times each
+host on `--probe-games` games, shares the rest in proportion to speed, gives a
+failed host's games to the others, and prints the same report as one machine
+with that `--seed` would. Hosts need the same operating system and processor
+type as the binary, Python is needed only here, and SSH must log in without a
+password prompt. Name this machine in the hosts file to use it too, if you can
+SSH to it. Each host uses all its CPUs.
+
+The pieces also work by hand. All take the run's own options and `--seed`:
+`--plan` lists the ranges of games still to play, `--from-game N --games COUNT`
+plays one range and prints its counts, and `--merge FILE`, repeated, combines
+such files. Merging rejects files from another binary, card catalog, deck,
+strategy, seed or setting, and ranges that overlap or leave a gap. A comparison
+takes two rounds, because its pilot fixes the number of pairs: `--plan` lists
+the pilot's games first and the rest once the pilot's files are merged in.
 
 ## State budget and error bounds
 
@@ -339,8 +397,10 @@ Without `--max-states`, the budget is read from `MTG_MAX_STATES`, and 0 means
 unlimited. `run.sh` and the test runner set that variable from the memory limit
 when it is not already set, so `--max-ram` also sizes the budget. A compiled
 binary run directly is unlimited unless given either one. The budget is an
-estimate from typical state sizes, not a memory guarantee; lower `--max-states`
-if a run still fails to allocate. A tighter budget widens the ranges, and very
+estimate, not a memory guarantee: opening hands are dealt before any state and
+are not covered by it, so a matchup with many different cards can run out of
+memory at any budget. Lower `--max-states`, or raise `--max-ram`, if a run fails
+to allocate. A tighter budget widens the ranges, and very
 large decks can leave most deals unknown.
 
 ## Heuristic deck search

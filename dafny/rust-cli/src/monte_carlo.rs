@@ -1,5 +1,6 @@
-//! Monte Carlo estimates of match win rates, over games sampled by the verified
-//! MatchSample module. The number of games is fixed before any is played.
+//! Monte Carlo estimates of win rates, over games sampled by the verified
+//! MatchSample module. The number of games behind an interval is fixed before
+//! any of them is played.
 
 use dafny_generated::{Decks, MatchPlay, MatchSample, TurnEngine};
 use dafny_runtime::{DafnyInt, Rc, Sequence};
@@ -8,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug)]
 pub struct Sampling {
-    half_width: f64, // percentage points
-    confidence: f64, // percent
-    seed: u64,
+    pub(crate) half_width: f64, // percentage points
+    pub(crate) confidence: f64, // percent
+    pub(crate) seed: u64,
 }
 
 fn parse_within(option: &str, text: &str, low: f64, high: f64) -> Result<f64, String> {
@@ -39,11 +40,11 @@ impl Sampling {
         })
     }
 
-    /// The chance each side of one seating's interval may miss. Two seatings with
-    /// two sides each share the total, so all intervals hold together. The small
-    /// reduction covers floating-point error in the binomial sums.
-    fn tail(&self) -> f64 {
-        (1.0 - self.confidence / 100.0) / 4.0 * (1.0 - 1e-4)
+    /// The chance one side of one interval may miss, when `sides` of them share
+    /// the total so that all hold together. The small reduction covers
+    /// floating-point error in the binomial sums.
+    pub(crate) fn tail(&self, sides: usize) -> f64 {
+        (1.0 - self.confidence / 100.0) / sides as f64 * (1.0 - 1e-4)
     }
 }
 
@@ -79,7 +80,7 @@ fn binomial_at_most(k: usize, n: usize, p: f64) -> f64 {
 }
 
 /// The Clopper-Pearson upper limit for k successes in n trials.
-fn upper_limit(k: usize, n: usize, tail: f64) -> f64 {
+pub(crate) fn upper_limit(k: usize, n: usize, tail: f64) -> f64 {
     if k == n {
         return 1.0;
     }
@@ -96,13 +97,13 @@ fn upper_limit(k: usize, n: usize, tail: f64) -> f64 {
 }
 
 #[derive(Clone, Copy)]
-struct Interval {
-    low: f64,
-    high: f64,
+pub(crate) struct Interval {
+    pub(crate) low: f64,
+    pub(crate) high: f64,
 }
 
 impl Interval {
-    fn complement(self) -> Interval {
+    pub(crate) fn complement(self) -> Interval {
         Interval {
             low: 1.0 - self.high,
             high: 1.0 - self.low,
@@ -110,7 +111,7 @@ impl Interval {
     }
 
     /// Round a fraction outward to a whole number of the given units.
-    fn outward(self, units: f64) -> Interval {
+    pub(crate) fn outward(self, units: f64) -> Interval {
         Interval {
             low: (self.low * units).floor(),
             high: (self.high * units).ceil(),
@@ -120,7 +121,7 @@ impl Interval {
 
 /// The exact binomial (Clopper-Pearson) interval. The lower limit mirrors the
 /// upper limit of the failures.
-fn clopper_pearson(k: usize, n: usize, tail: f64) -> Interval {
+pub(crate) fn clopper_pearson(k: usize, n: usize, tail: f64) -> Interval {
     Interval {
         low: 1.0 - upper_limit(n - k, n, tail),
         high: upper_limit(k, n, tail),
@@ -128,10 +129,13 @@ fn clopper_pearson(k: usize, n: usize, tail: f64) -> Interval {
 }
 
 /// The fewest games, up to the parity of the middle count, whose widest
-/// interval, at half successes, has at most the wanted half-width.
-fn games_needed(half_width: f64, tail: f64) -> usize {
+/// interval has at most the wanted half-width. `share` bounds the fraction of
+/// games that can count: the interval is widest at half of them, and never
+/// wider than at half successes.
+pub(crate) fn games_needed(half_width: f64, tail: f64, share: f64) -> usize {
     let wide = |n: usize| {
-        let limits = clopper_pearson(n / 2, n, tail);
+        let counted = (share * n as f64 / 2.0).ceil() as usize;
+        let limits = clopper_pearson(counted.min(n / 2), n, tail);
         (limits.high - limits.low) / 2.0 > half_width / 100.0
     };
     let (mut low, mut high) = (0, 1);
@@ -158,59 +162,153 @@ fn format_duration(seconds: f64) -> String {
     }
 }
 
-/// Fix the number of games, say how long they will take, and play them all.
-/// `play` plays games `from` up to `to`, adding A's wins to its seating: even
-/// games have A on the play.
-fn sample_match(
-    log: &mut impl Write,
-    sampling: &Sampling,
+/// How sampled games are run and reported while they run.
+pub(crate) struct Runner<'a> {
+    log: &'a mut dyn Write,
     show: bool,
     workers: usize,
-    mut clock: impl FnMut() -> Instant,
-    mut play: impl FnMut(usize, usize, &mut [usize; 2]),
-) -> (usize, [usize; 2]) {
-    let games = games_needed(sampling.half_width, sampling.tail());
-    let total = 2 * games;
-    let mut wins = [0; 2];
-    let _ = writeln!(
-        log,
-        "Monte Carlo: {games} games per seating, {total} in total, for intervals within ±{} points at {}% joint confidence. Seed {}.",
-        sampling.half_width, sampling.confidence, sampling.seed
-    );
-    // A first batch, large enough to occupy every worker, times the rest.
-    let first = total.min(32.max(8 * workers));
-    let start = clock();
-    play(0, first, &mut wins);
-    let _ = writeln!(
-        log,
-        "Estimated time: {}",
-        format_duration((clock() - start).as_secs_f64() * total as f64 / first as f64)
-    );
-    let (mut done, mut reported) = (first, start);
-    loop {
-        let now = clock();
-        let rate = done as f64 / (now - start).as_secs_f64().max(1e-6);
-        if show && (done == total || now - reported >= Duration::from_secs(5)) {
-            let left = format_duration((total - done) as f64 / rate);
-            let _ = writeln!(log, "Sampling progress: {done}/{total} games, {left} left");
-            reported = now;
-        }
-        if done == total {
-            return (games, wins);
-        }
-        // About two seconds of games, within bounds on the memory a batch holds.
-        let batch = (total - done).min(first.max((2.0 * rate).min(16384.0) as usize));
-        play(done, done + batch, &mut wins);
-        done += batch;
+    clock: &'a mut dyn FnMut() -> Instant,
+}
+
+/// Run `body` with a runner on this process's clock and every available CPU.
+pub(crate) fn with_runner<T>(show: bool, body: impl FnOnce(&mut Runner) -> T) -> T {
+    body(&mut Runner {
+        log: &mut std::io::stderr(),
+        show,
+        workers: std::thread::available_parallelism().map_or(1, |count| count.get()),
+        clock: &mut Instant::now,
+    })
+}
+
+impl Runner<'_> {
+    pub(crate) fn say(&mut self, line: std::fmt::Arguments) {
+        let _ = writeln!(self.log, "{line}");
     }
+
+    /// Write lines that already end with their newlines.
+    pub(crate) fn log(&mut self, lines: &str) {
+        let _ = write!(self.log, "{lines}");
+    }
+
+    /// Play games `from` to `from + total` in batches, saying how long they will take.
+    pub(crate) fn play_all(
+        &mut self,
+        from: usize,
+        total: usize,
+        mut play: impl FnMut(usize, usize),
+    ) {
+        // A first batch, large enough to occupy every worker, times the rest.
+        let first = total.min(32.max(8 * self.workers));
+        let start = (self.clock)();
+        play(from, from + first);
+        let estimate = ((self.clock)() - start).as_secs_f64() * total as f64 / first as f64;
+        self.say(format_args!(
+            "Estimated time: {}",
+            format_duration(estimate)
+        ));
+        let (mut done, mut reported) = (first, start);
+        loop {
+            let now = (self.clock)();
+            let rate = done as f64 / (now - start).as_secs_f64().max(1e-6);
+            if self.show && (done == total || now - reported >= Duration::from_secs(5)) {
+                let left = format_duration((total - done) as f64 / rate);
+                self.say(format_args!(
+                    "Sampling progress: {done}/{total} games, {left} left"
+                ));
+                reported = now;
+            }
+            if done == total {
+                return;
+            }
+            // About two seconds of games, within bounds on the memory a batch holds.
+            let batch = (total - done).min(first.max((2.0 * rate).min(16384.0) as usize));
+            play(from + done, from + done + batch);
+            done += batch;
+        }
+    }
+}
+
+/// A sampled run: stages of games whose counts add up, so any split of a
+/// stage's games into ranges gives the same report.
+pub struct Job<'a> {
+    pub(crate) mode: &'static str,
+    pub(crate) strategies: String,
+    pub(crate) width: usize,
+    pub(crate) stages: usize,
+    /// The games of the next stage, given the counts of those before it, and
+    /// what to say about them.
+    pub(crate) stage: Box<dyn Fn(&[Vec<usize>]) -> (usize, usize, String) + 'a>,
+    pub(crate) play: Box<dyn FnMut(usize, usize, &mut [usize]) + 'a>,
+    pub(crate) report: Box<dyn Fn(&[Vec<usize>], bool) -> String + 'a>,
+}
+
+impl Job<'_> {
+    /// Play every stage here and return the report.
+    pub(crate) fn run(mut self, runner: &mut Runner, json_output: bool) -> String {
+        let mut done = Vec::new();
+        while done.len() < self.stages {
+            let (from, total, plan) = (self.stage)(&done);
+            runner.log(&plan);
+            let mut counts = vec![0; self.width];
+            runner.play_all(from, total, |from, to| (self.play)(from, to, &mut counts));
+            done.push(counts);
+        }
+        (self.report)(&done, json_output)
+    }
+}
+
+/// The match between `a` and `b`, playing games `from` up to `to` with `play`,
+/// which adds A's wins to its seating: even games have A on the play.
+fn match_stages<'a>(
+    sampling: &'a Sampling,
+    strategies: String,
+    play: impl FnMut(usize, usize, &mut [usize]) + 'a,
+) -> Job<'a> {
+    let games = games_needed(sampling.half_width, sampling.tail(4), 1.0);
+    Job {
+        mode: "match",
+        strategies,
+        width: 2,
+        stages: 1,
+        stage: Box::new(move |_| {
+            (0, 2 * games, format!(
+                "Monte Carlo: {games} games per seating, {} in total, for intervals within ±{} points at {}% joint confidence. Seed {}.\n",
+                2 * games, sampling.half_width, sampling.confidence, sampling.seed
+            ))
+        }),
+        play: Box::new(play),
+        report: Box::new(move |done, json_output| {
+            sample_report(sampling, games, [done[0][0], done[0][1]], json_output)
+        }),
+    }
+}
+
+/// An interval in percent, rounded outward, as a JSON array.
+pub(crate) fn percent(limits: Interval) -> String {
+    let rounded = limits.outward(1e6);
+    format!("[{},{}]", rounded.low / 1e4, rounded.high / 1e4)
+}
+
+/// An observed rate with its interval.
+pub(crate) fn estimate(count: usize, total: usize, limits: Interval) -> String {
+    let rounded = limits.outward(1e4);
+    let (low, high) = (rounded.low as usize, rounded.high as usize);
+    format!(
+        "{} [{}.{:02}%, {}.{:02}%]",
+        crate::format_percentage(&DafnyInt::from(count), &DafnyInt::from(total)),
+        low / 100,
+        low % 100,
+        high / 100,
+        high % 100
+    )
 }
 
 /// Report each seating and their average: the observed rates and their intervals.
 /// The average's limits are the means of the seatings' limits, so it holds
 /// whenever they do.
 fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_output: bool) -> String {
-    let first = clopper_pearson(wins[0], games, sampling.tail());
-    let second = clopper_pearson(wins[1], games, sampling.tail());
+    let first = clopper_pearson(wins[0], games, sampling.tail(4));
+    let second = clopper_pearson(wins[1], games, sampling.tail(4));
     let average = Interval {
         low: (first.low + second.low) / 2.0,
         high: (first.high + second.high) / 2.0,
@@ -221,10 +319,6 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
         ("average", "Average", wins[0] + wins[1], 2 * games, average),
     ];
     if json_output {
-        let percent = |limits: Interval| {
-            let rounded = limits.outward(1e6);
-            format!("[{},{}]", rounded.low / 1e4, rounded.high / 1e4)
-        };
         let seatings = results.map(|(key, _, a_wins, total, limits)| {
             format!(
                 "\"{key}\":{{\"a_wins\":\"{a_wins}\",\"b_wins\":\"{}\",\"a_interval\":{},\"b_interval\":{}}}",
@@ -241,18 +335,6 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
             seatings.join(",")
         );
     }
-    let text = |count: usize, total: usize, limits: Interval| {
-        let rounded = limits.outward(1e4);
-        let (low, high) = (rounded.low as usize, rounded.high as usize);
-        format!(
-            "{} [{}.{:02}%, {}.{:02}%]",
-            crate::format_percentage(&DafnyInt::from(count), &DafnyInt::from(total)),
-            low / 100,
-            low % 100,
-            high / 100,
-            high % 100
-        )
-    };
     let mut report = format!(
         "Sampled games per seating: {games}; seed {}\n",
         sampling.seed
@@ -260,8 +342,8 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
     for (_, label, a_wins, total, limits) in results {
         report += &format!(
             "{label}: A {}, B {}\n",
-            text(a_wins, total, limits),
-            text(total - a_wins, total, limits.complement())
+            estimate(a_wins, total, limits),
+            estimate(total - a_wins, total, limits.complement())
         );
     }
     report
@@ -271,15 +353,15 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
         )
 }
 
-/// Play sampled games with the generated solver on every available CPU.
-fn match_player<'a>(
+/// The match, played by the generated solver on every available CPU.
+pub fn match_job<'a>(
+    sampling: &'a Sampling,
     a: &'a Rc<Decks::Deck>,
     b: &'a Rc<Decks::Deck>,
     cards: &'a Sequence<Rc<TurnEngine::EngineCard>>,
     players: &'a Rc<MatchPlay::Seats>,
-    seed: u64,
-) -> impl FnMut(usize, usize, &mut [usize; 2]) + 'a {
-    move |from, to, wins| {
+) -> Job<'a> {
+    match_stages(sampling, format!("{players:?}"), move |from, to, wins| {
         let winners = MatchSample::_default::PlayGames(
             a,
             b,
@@ -287,7 +369,7 @@ fn match_player<'a>(
             &DafnyInt::from(20_usize),
             cards,
             players,
-            &DafnyInt::from(seed as usize),
+            &DafnyInt::from(sampling.seed as usize),
             &DafnyInt::from(from),
             &DafnyInt::from(to - from),
         );
@@ -296,29 +378,7 @@ fn match_player<'a>(
                 wins[game % 2] += 1;
             }
         }
-    }
-}
-
-/// Estimate the match and report it.
-pub fn run_sample(
-    sampling: &Sampling,
-    show: bool,
-    json_output: bool,
-    a: &Rc<Decks::Deck>,
-    b: &Rc<Decks::Deck>,
-    cards: &Sequence<Rc<TurnEngine::EngineCard>>,
-    players: &Rc<MatchPlay::Seats>,
-) {
-    let workers = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let (games, wins) = sample_match(
-        &mut std::io::stderr(),
-        sampling,
-        show,
-        workers,
-        Instant::now,
-        match_player(a, b, cards, players, sampling.seed),
-    );
-    print!("{}", sample_report(sampling, games, wins, json_output));
+    })
 }
 
 #[cfg(test)]
@@ -373,10 +433,14 @@ mod tests {
         for n in [1, 2, 9, 100, 1001] {
             assert!((0..=n).all(|k| width(k, n, 0.0125) <= width(n / 2, n, 0.0125) + 1e-12));
         }
-        let tail = Sampling::parse("1", "95", None).unwrap().tail();
-        let n = games_needed(1.0, tail);
+        let tail = Sampling::parse("1", "95", None).unwrap().tail(4);
+        let n = games_needed(1.0, tail, 1.0);
         assert!((11_000..13_000).contains(&n), "{n}");
         assert!(width(n / 2, n, tail) <= 0.02 && width((n - 1) / 2, n - 1, tail) > 0.02);
+        // When at most a tenth of games can count, far fewer are needed.
+        let fewer = games_needed(1.0, tail, 0.1);
+        let counted = (0.1 * fewer as f64 / 2.0).ceil() as usize;
+        assert!(5 * fewer < 2 * n && width(counted, fewer, tail) <= 0.02);
     }
 
     #[test]
@@ -423,21 +487,25 @@ mod tests {
         let elapsed = std::cell::Cell::new(Duration::ZERO);
         let mut next = 0;
         let mut log = Vec::new();
-        let (games, wins) = sample_match(
-            &mut log,
-            &sampling,
-            true,
-            2,
-            || start + elapsed.get(),
-            |from, to, wins| {
-                assert_eq!(from, next);
-                next = to;
-                // A game takes a twentieth of a second.
-                elapsed.set(elapsed.get() + Duration::from_millis(50) * (to - from) as u32);
-                wins[0] += to - from;
-            },
-        );
-        assert_eq!((next, wins), (2 * games, [2 * games, 0]));
+        let mut clock = || start + elapsed.get();
+        let mut runner = Runner {
+            log: &mut log,
+            show: true,
+            workers: 2,
+            clock: &mut clock,
+        };
+        let job = match_stages(&sampling, String::new(), |from, to, wins| {
+            assert_eq!(from, next);
+            next = to;
+            // A game takes a twentieth of a second.
+            elapsed.set(elapsed.get() + Duration::from_millis(50) * (to - from) as u32);
+            for game in from..to {
+                wins[game % 2] += 1;
+            }
+        });
+        let report = job.run(&mut runner, false);
+        assert_eq!(next, 2852);
+        assert!(report.contains("A on the play: A 100.00%"), "{report}");
         let log = String::from_utf8(log).unwrap();
         for line in [
             "Monte Carlo: 1426 games per seating, 2852 in total, for intervals within ±3 points at 95% joint confidence. Seed 9.\n",

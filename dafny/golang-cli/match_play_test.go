@@ -592,3 +592,27 @@ func TestCatalogAllowsIndependentCardProperties(t *testing.T) {
 		t.Fatalf("Terror must skip both the artifact creature and the black creature: %v", target)
 	}
 }
+
+// The card just drawn has left the library, so it does not hide a copy in the graveyard.
+func TestDrawnCopyLeavesGraveyardCopyRecurring(t *testing.T) {
+	t.Setenv("MTG_CARD_CATALOG", "../tests/fixtures/catalogs/abilities.tsv")
+	cards := testCatalog(t)
+	mountain, revenant := cardPosition(t, "Mountain"), cardPosition(t, "Test Revenant")
+	counts := func(mountains, revenants uint) dafny.Sequence {
+		values := make([]uint, cards.Cardinality())
+		values[mountain], values[revenant] = mountains, revenants
+		return deckCounts(values)
+	}
+	player := func(permanents, library dafny.Sequence) MatchPlay.Player {
+		return testPlayer(counts(0, 0), permanents, library, dafny.IntOfInt(20), dafny.One, counts(0, 0), dafny.Zero)
+	}
+	// Of two Revenants one is in the library, so the other is in the graveyard.
+	seats := MatchPlay.Companion_Seats_.Create_Seats_(defaultStrategy(), defaultStrategy(), counts(5, 2), counts(5, 0))
+	a, b := player(counts(5, 0), counts(0, 1)), player(counts(0, 0), counts(5, 0))
+	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), false, dafny.Zero, dafny.Zero)
+	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, seats, dafny.IntOfInt(revenant))
+	after := step.Dtor_state().Dtor_a()
+	if got := after.Dtor_permanents().Select(uint32(revenant)).(dafny.Int).Int64(); got != 2 {
+		t.Fatalf("both Revenants should be on the battlefield, got %d", got)
+	}
+}

@@ -12,9 +12,11 @@ module {:extern "Shuffle"} Shuffle {
     forall card: nat :: multiset(order)[card] == if card < |deck.counts| then deck.counts[card] else 0
   }
 
-  // An order of the deck's cards that depends only on the arguments. That it is
-  // uniformly random over all orders, independently for each stream, is assumed.
-  function {:extern} {:axiom} Order(deck: Deck, seed: nat, stream: nat): (order: seq<CardIndex>)
+  // The same cards in an order that depends only on the arguments. That every
+  // arrangement of the positions is equally likely, independently for each
+  // stream, and that the positions moved depend only on the seed, the stream and
+  // the number of cards, is assumed.
+  function {:extern} {:axiom} Shuffled(cards: seq<CardIndex>, seed: nat, stream: nat): (order: seq<CardIndex>)
     requires seed < 0x1_0000_0000_0000_0000 && stream < 0x1_0000_0000_0000_0000
-    ensures Arranges(order, deck)
+    ensures multiset(order) == multiset(cards)
 }

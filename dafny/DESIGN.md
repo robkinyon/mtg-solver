@@ -452,20 +452,89 @@ that every draw is a card still in the library and that play ends. It never
 builds the lists of opening hands, so its cost does not grow with the number of
 distinct hands.
 
-The orders come from the native [Shuffle](src/Shuffle.dfy) contract. Dafny
-assumes that each order lists exactly the deck's cards and depends only on the
-deck, seed and stream. That it is uniform is assumed outside Dafny: the next
+`PlayOut` does the same for one deck alone with `GoldfishGame.Successor`.
+Owed and milled cards come off the front of the order like any draw. The
+graveyard is what has left the library and is neither in hand nor on the
+battlefield, so it follows from the orders too. After a search takes a
+land out of a library, both shuffle what is left again, with a stream set by the
+deck's stream and the number of cards left.
+
+The orders come from the native [Shuffle](src/Shuffle.dfy) contract: the same
+cards in an order that depends only on the cards, seed and stream. Dafny lists a
+deck's cards and asks for them shuffled. That the order is uniform is assumed
+outside Dafny: the next
 card of a uniformly shuffled library has each type with probability proportional
 to its remaining copies, which are the solver's draw weights, so a sampled
 winner has the exact solver's distribution. Both targets shuffle the physical
-cards, listed in canonical card order, by Fisher-Yates with SplitMix64 and
-rejection sampling. The positions swapped depend only on the seed, stream and
-deck size, which leaves room to give two similar decks the same shuffles.
+cards by Fisher-Yates with SplitMix64 and rejection sampling. The positions
+swapped depend only on the seed, stream and number of cards.
 
 Game `g` uses streams `2g` and `2g + 1` for the two decks, and A is on the play
-in the even games. The native CLIs choose the number of games and compute the
-intervals; see [sampled estimates](README.md#sampled-estimates). Those
-statistics are not verified.
+in the even games. A goldfish game uses stream `g`. The native CLIs choose the
+number of games and compute the intervals; see
+[sampled estimates](README.md#sampled-estimates). Those statistics are not
+verified.
+
+### Paired comparisons
+
+A comparison plays an original and a variant of deck A (other cards, another
+strategy, or both) against one opponent. `PairedOrder` lists the cards the two
+decks share first, in canonical card order, and the rest last. Equally large
+decks then get the same positions swapped, so each shared card is drawn at the
+same time by both, and a replaced card's slot holds its replacement. Each order
+is still a uniform shuffle of its own deck, so each arrangement's games have the
+same distribution as when sampled alone. Decks of different sizes are compared
+too, but share much less.
+
+The second game of a pair is skipped only when nothing but A's deck differs, the
+sizes are equal, and the two orders agree on every card A drew in the first
+game. `UndrawnCardsAreUnread` proves that the variant's game is then identical,
+so skipping cannot change a result. It rests on a turn reading nothing of a
+library but its size and the card drawn: `TakeMatchTurn` hands
+`PlayDrawnTurn` a state without library contents, only how far ahead the active
+player can look and whether the defender can spare a card. A search does read
+the contents, and the shuffle after it depends on all of them, so once A has a
+searching land at the start of its turn, `Winner` counts every card of A's order
+as read and the second game is always played. A card that reads its graveyard
+tells it from the library's contents, so a deck with one is counted the same
+way. A new rule that reads a library
+has to be counted the same way. After a search the two decks of a pair shuffle
+separately, which keeps each one uniform and only weakens the pairing.
+
+For each seating let `p+` be the chance that only the variant wins a pair and
+`p-` that only the original wins. The difference of the two win rates is exactly
+`p+ - p-`. Over a number of pairs fixed in advance, each count is binomial, so
+each gets a Clopper-Pearson interval, and the difference lies between the lower
+limit of one less the upper limit of the other. The two seatings have eight
+limits in all, and each may fail with an eighth of the allowed chance.
+
+The interval is narrow when the two rarely differ, which is not known
+beforehand. A pilot of separate games bounds `p+ + p-` from above and the number
+of pairs is chosen from that bound. The pilot games are then discarded: the
+number of pairs depends on no game that is counted, so the intervals stay exact
+binomial ones. A pilot that underestimates the differences only leaves them
+wider than asked, which the report says. The pair count never exceeds what one
+separate estimate to half the half-width would take.
+
+Each sampled result holds with its own failure chance, whatever else is sampled.
+Results from several matchups, such as before and after sideboarding, can
+therefore be combined by giving each a share of the failure chance and combining
+their limits.
+
+### Split runs
+
+A sampled run is a sequence of stages, each a range of game numbers fixed by
+the settings and the counts of earlier stages: one stage for a match or a
+single deck, and the pilot then the pairs for a comparison. A game depends only
+on the seed and its number, so a stage's counts are the sum of the counts over
+any partition of its range. A single machine and a merge build their reports
+from the same per-stage sums, which is why the reports are identical and the
+guarantees above are unchanged. The number of games is still fixed in advance.
+
+A shard file carries digests of the binary, catalog rows (order ignored), deck
+counts and strategies, and the seed and settings, so files from different runs
+are not added together. The digests catch mistakes, not forgery. This is all
+native code; nothing in it is proved.
 
 ## Layer storage and verification
 
