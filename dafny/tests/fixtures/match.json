@@ -1348,7 +1348,9 @@
     "name": "tapped_guildgate_vs_plains",
     "args": [
       "match",
+      "--deck-a",
       "decks/guildgate-4-lions-8.txt",
+      "--deck-b",
       "decks/plains-4-lions-8.txt"
     ],
     "expected": [
@@ -1373,7 +1375,9 @@
     "name": "gain_land_vs_tapped_land",
     "args": [
       "match",
+      "--deck-a",
       "decks/gain-crag-4-lions-8.txt",
+      "--deck-b",
       "decks/guildgate-4-lions-8.txt"
     ],
     "expected": [
@@ -1398,7 +1402,9 @@
     "name": "creature_lifegain_vs_pups",
     "args": [
       "match",
+      "--deck-a",
       "decks/mountain-4-healer-8.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1424,7 +1430,9 @@
     "name": "flying_drake_vs_pup",
     "args": [
       "match",
+      "--deck-a",
       "decks/mountain-4-drake-8.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1450,7 +1458,9 @@
     "name": "flying_drake_vs_spider",
     "args": [
       "match",
+      "--deck-a",
       "decks/mountain-4-drake-8.txt",
+      "--deck-b",
       "decks/mountain-4-spider-8.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1476,7 +1486,9 @@
     "name": "etb_discard_vs_pups",
     "args": [
       "match",
+      "--deck-a",
       "decks/swamp-4-rat-8.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [
@@ -1501,7 +1513,9 @@
     "name": "creature_only_kill_vs_pups",
     "args": [
       "match",
+      "--deck-a",
       "decks/swamp-gasp-corpse-12.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [
@@ -1526,7 +1540,9 @@
     "name": "ally_lifegain_vs_pups",
     "args": [
       "match",
+      "--deck-a",
       "decks/plains-3-sanctifier-9.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [
@@ -1550,12 +1566,16 @@
   {
     "name": "sampled_flying_drake_vs_pup",
     "args": [
-      "match",
-      "--monte-carlo",
+      "montecarlo",
+      "--errorbar",
       "8",
+      "--confidence",
+      "95",
       "--seed",
       "1",
+      "--deck-a",
       "decks/mountain-4-drake-8.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1612,12 +1632,16 @@
   {
     "name": "sampled_flying_drake_vs_spider",
     "args": [
-      "match",
-      "--monte-carlo",
+      "montecarlo",
+      "--errorbar",
       "8",
+      "--confidence",
+      "95",
       "--seed",
       "1",
+      "--deck-a",
       "decks/mountain-4-drake-8.txt",
+      "--deck-b",
       "decks/mountain-4-spider-8.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1677,7 +1701,9 @@
       "match",
       "--strategy-a",
       "dafny/tests/fixtures/strategies/pay-always.toml",
+      "--deck-a",
       "decks/foundry-5-lions-7.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [
@@ -1702,7 +1728,9 @@
     "name": "pay_life_safe_vs_pups",
     "args": [
       "match",
+      "--deck-a",
       "decks/foundry-5-lions-7.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [
@@ -1729,7 +1757,9 @@
       "match",
       "--strategy-a",
       "dafny/tests/fixtures/strategies/pay-never.toml",
+      "--deck-a",
       "decks/foundry-5-lions-7.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [

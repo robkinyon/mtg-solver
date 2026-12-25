@@ -1722,6 +1722,7 @@
   {
     "name": "guildgate_lions",
     "args": [
+      "--deck",
       "decks/guildgate-4-lions-8.txt"
     ],
     "expected": [
@@ -1756,6 +1757,7 @@
   {
     "name": "plains_lions",
     "args": [
+      "--deck",
       "decks/plains-4-lions-8.txt"
     ],
     "expected": [
@@ -1791,6 +1793,7 @@
   {
     "name": "glade_giant",
     "args": [
+      "--deck",
       "decks/glade-7-giant-5.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1825,6 +1828,7 @@
   {
     "name": "guildgate_giant",
     "args": [
+      "--deck",
       "decks/guildgate-7-giant-5.txt"
     ],
     "catalog": "catalogs/abilities.tsv",
@@ -1859,6 +1863,7 @@
   {
     "name": "legend_rule_tyrox",
     "args": [
+      "--deck",
       "decks/mountain-6-tyrox-10.txt"
     ],
     "expected": [
@@ -1899,6 +1904,7 @@
   {
     "name": "shock_land_pays",
     "args": [
+      "--deck",
       "decks/foundry-5-lions-7.txt"
     ],
     "expected": [
@@ -1935,6 +1941,7 @@
     "args": [
       "--strategy",
       "dafny/tests/fixtures/strategies/pay-never.toml",
+      "--deck",
       "decks/foundry-5-lions-7.txt"
     ],
     "expected": [
