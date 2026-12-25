@@ -1,0 +1,43 @@
+name: cpp
+
+on:
+  pull_request:
+    paths: ["cpp/**", "spec/**", ".github/workflows/cpp.yml"]
+  push:
+    branches: [main]
+    paths: ["cpp/**", "spec/**", ".github/workflows/cpp.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: gcc:15.2.0@sha256:3ae15afe768b06d0c0fe088d822ba5f8045c26630bdacc8d8e7713cf5d8e7289
+    defaults:
+      run:
+        working-directory: cpp
+    env:
+      VCPKG_ROOT: /opt/vcpkg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system packages
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends pkg-config python3-venv unzip zip
+      - name: Install the pinned tools
+        run: |
+          python3 -m venv /opt/tools
+          /opt/tools/bin/pip install -r requirements.txt
+          echo /opt/tools/bin >> "$GITHUB_PATH"
+      - name: Install vcpkg at the baseline in vcpkg.json
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')
+          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout --quiet "$baseline"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Check
+        run: |
+          # The checkout belongs to another user than the container runs as.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./check.sh
