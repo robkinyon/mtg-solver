@@ -19,7 +19,7 @@ my-strategy.toml:3: attack must be "always", "trade", "safe" or "never", got "ca
 `strategy` prints what a player with a file will do, one setting per line:
 
 ```sh
-./dafny/run.sh strategy my-strategy.toml
+./dafny/run.sh strategy --strategy my-strategy.toml
 ```
 
 For the control example below it prints:
@@ -45,8 +45,8 @@ Saves sacrifice-for-mana cards until the mana is useful.
 ```sh
 cp dafny/strategies/aggro.toml my-strategy.toml
 ./dafny/run.sh match --strategy my-strategy.toml \
-  decks/mountain-4-pup-8.txt decks/mountain-5-pup-7.txt
-./dafny/run.sh --target rust --strategy my-strategy.toml decks/mox-3-pup-7.txt
+  --deck-a decks/mountain-4-pup-8.txt --deck-b decks/mountain-5-pup-7.txt
+./dafny/run.sh --target rust --strategy my-strategy.toml --deck decks/mox-3-pup-7.txt
 ./dafny/deck_search.py dafny/cards.tsv --strategy my-strategy.toml
 ```
 
@@ -55,8 +55,8 @@ the other keeps the `--strategy` or default file. This is how one deck uses a
 different plan against each opponent:
 
 ```sh
-./dafny/run.sh match --strategy-a against-red.toml deck.txt red.txt
-./dafny/run.sh match --strategy-a against-green.toml deck.txt green.txt
+./dafny/run.sh match --strategy-a against-red.toml --deck-a deck.txt --deck-b red.txt
+./dafny/run.sh match --strategy-a against-green.toml --deck-a deck.txt --deck-b green.txt
 ```
 
 Each player looks ahead as far as their own file says. `--lookahead` overrides

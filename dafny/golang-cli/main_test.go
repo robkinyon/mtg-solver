@@ -255,7 +255,7 @@ func TestHelpFlags(t *testing.T) {
 			if code := runCLI([]string{flag}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 				t.Fatalf("got exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
 			}
-			for _, option := range []string{"DECK.txt", "--lookahead", "--progress"} {
+			for _, option := range []string{"--deck FILE", "--lookahead", "--progress"} {
 				if !strings.Contains(stderr.String(), option) {
 					t.Errorf("help is missing %q in %q", option, &stderr)
 				}
@@ -266,7 +266,7 @@ func TestHelpFlags(t *testing.T) {
 
 func TestMatchReportsBothSeatingsAndAverage(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	args := []string{"match", writeDeck(t, "8 Mountain\n"), writeDeck(t, "8 Mountain\n")}
+	args := []string{"match", "--deck-a", writeDeck(t, "8 Mountain\n"), "--deck-b", writeDeck(t, "8 Mountain\n")}
 	if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
@@ -282,7 +282,7 @@ Average: A 50.00%, B 50.00%
 
 func TestMatchProgressGoesToStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"match", "--progress", writeDeck(t, "8 Mountain\n"), writeDeck(t, "8 Mountain\n")},
+	if code := runCLI([]string{"match", "--progress", "--deck-a", writeDeck(t, "8 Mountain\n"), "--deck-b", writeDeck(t, "8 Mountain\n")},
 		&stdout, &stderr); code != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
@@ -298,7 +298,7 @@ func TestMatchProgressGoesToStderr(t *testing.T) {
 
 func TestGoldfishProgressGoesToStderr(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"--progress", writeDeck(t, "8 Mountain\n")}, &stdout, &stderr); code != 0 {
+	if code := runCLI([]string{"--progress", "--deck", writeDeck(t, "8 Mountain\n")}, &stdout, &stderr); code != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	for _, needle := range []string{"Goldfish progress: turn 1, 0/1 states", "layer ETA unknown", "1/1 states, 100.00% of weighted deals", "layer ETA ~0s"} {
@@ -341,8 +341,8 @@ func TestInvalidArguments(t *testing.T) {
 		args       []string
 		diagnostic string
 	}{
-		{[]string{"deck.txt", "--mountain", "1"}, "Unknown option"},
-		{[]string{"match", "deck.txt"}, "Expected 2 deck file(s)"},
+		{[]string{"--deck", "deck.txt", "--mountain", "1"}, "Unknown option"},
+		{[]string{"match", "--deck-a", "deck.txt"}, "--deck-b is required."},
 		{[]string{"--progress", "--progress"}, "was specified more than once"},
 		{[]string{"match", "--mountain", "1"}, "Unknown option '--mountain'."},
 		{[]string{"match", "--a-mountain", "1"}, "Unknown option"},
@@ -350,10 +350,10 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"--lookahead", "-1"}, "must be a non-negative integer"},
 		{[]string{"--lookahead", "0", "--lookahead", "2"}, "was specified more than once"},
 		{[]string{"--unknown"}, "Unknown option '--unknown'."},
-		{[]string{}, "Expected 1 deck file(s)"},
-		{[]string{"a.txt", "b.txt"}, "Expected 1 deck file(s)"},
-		{[]string{writeDeck(t, maximum+" Mountain\n1 Mox Ruby\n")}, "The deck size is too large."},
-		{[]string{writeDeck(t, "4294967294 Mountain\n")}, "The deck size is too large."},
+		{[]string{}, "--deck is required."},
+		{[]string{"a.txt", "b.txt"}, "Unexpected argument 'a.txt'"},
+		{[]string{"--deck", writeDeck(t, maximum+" Mountain\n1 Mox Ruby\n")}, "The deck size is too large."},
+		{[]string{"--deck", writeDeck(t, "4294967294 Mountain\n")}, "The deck size is too large."},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := runCLI(test.args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), test.diagnostic) {
@@ -388,7 +388,7 @@ Turn 4: 100.00%
 Exhausted: 0.00%
 `
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{writeDeck(t, "3 Black Lotus\n7 Lightning Bolt\n")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := runCLI([]string{"--deck", writeDeck(t, "3 Black Lotus\n7 Lightning Bolt\n")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {
@@ -403,7 +403,7 @@ Complete deals processed: 1.00e+0
 Exhausted: 100.00%
 `
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{writeDeck(t, "")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := runCLI([]string{"--deck", writeDeck(t, "")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {
@@ -431,7 +431,7 @@ Turn 4: 87.50%
 Exhausted: 12.50%
 `
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{writeDeck(t, "3 Mox Ruby\n7 Jackal Pup\n")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := runCLI([]string{"--deck", writeDeck(t, "3 Mox Ruby\n7 Jackal Pup\n")}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
 	if got := stdout.String(); got != want {
@@ -451,7 +451,7 @@ func TestLookaheadHorizon(t *testing.T) {
 		{[]string{"--lookahead", "0"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
-		args := append([]string{writeDeck(t, "2 Black Lotus\n7 Jackal Pup\n")}, tc.option...)
+		args := append([]string{"--deck", writeDeck(t, "2 Black Lotus\n7 Jackal Pup\n")}, tc.option...)
 		if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 			t.Fatalf("args %v: got exit %d, stderr %q", args, code, &stderr)
 		}

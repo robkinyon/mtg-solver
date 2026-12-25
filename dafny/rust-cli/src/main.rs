@@ -40,14 +40,13 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         .first()
         .is_some_and(|argument| argument == "decklist")
     {
-        if arguments.len() != 2 {
-            return Err("Usage: dafny-cli decklist DECK.txt".to_owned());
-        }
-        if arguments[1] == "--help" || arguments[1] == "-h" {
-            eprintln!("Usage: dafny-cli decklist DECK.txt");
+        const USAGE: &str = "Usage: dafny-cli decklist --deck FILE";
+        if arguments.len() == 2 && (arguments[1] == "--help" || arguments[1] == "-h") {
+            eprintln!("{USAGE}");
             return Ok(());
         }
-        let counts = deck_file::read_deck_file(&arguments[1], &card_names)?;
+        let path = file_argument(&arguments[1..], "--deck", USAGE)?.ok_or(USAGE)?;
+        let counts = deck_file::read_deck_file(path, &card_names)?;
         for (name, count) in card_names.iter().zip(counts) {
             if count > 0 {
                 println!("{count} {name}");
@@ -55,38 +54,41 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         }
         return Ok(());
     }
-    let match_mode = arguments
-        .first()
-        .is_some_and(|argument| argument == "match");
-    let arguments = if match_mode {
-        &arguments[1..]
-    } else {
-        &arguments[..]
+    let command = match arguments.first().map(String::as_str) {
+        Some("match") => "match",
+        Some("montecarlo") => "montecarlo",
+        _ => "",
     };
-    let seats = if match_mode { 2 } else { 1 };
+    let match_mode = !command.is_empty();
+    let sampled = command == "montecarlo";
+    let arguments = &arguments[usize::from(match_mode)..];
+    let deck_options: &[&str] = if match_mode {
+        &["--deck-a", "--deck-b"]
+    } else {
+        &["--deck"]
+    };
+    let seats = deck_options.len();
     if arguments.len() == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
-        print_usage(match_mode);
+        print_usage(command);
         return Ok(());
     }
 
     let mut counts = vec![0_usize; seats * card_count];
     let mut lookahead = None;
-    let mut strategy_paths = std::collections::HashMap::new();
+    let mut paths = std::collections::HashMap::new();
     let mut max_states = None;
-    let [mut half_width, mut confidence, mut seed] = [None; 3];
+    let [mut error_bar, mut confidence, mut seed] = [None; 3];
     let mut progress_requested = false;
     let mut check_reference = false;
     let mut json_output = false;
-    let mut deck_files = Vec::new();
     let mut index = 0;
     while index < arguments.len() {
         let option = &arguments[index];
         if !option.starts_with('-') {
-            deck_files.push(option.as_str());
-            index += 1;
-            continue;
+            return Err(unexpected_argument(option, &deck_options.join(" and ")));
         }
-        if option == "--progress" || option == "--check-reference" || option == "--json" {
+        if option == "--progress" || option == "--check-reference" && !sampled || option == "--json"
+        {
             if (option == "--progress" && progress_requested)
                 || (option == "--check-reference" && check_reference)
                 || (option == "--json" && json_output)
@@ -102,22 +104,20 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             continue;
         }
         if option == "--strategy"
+            || deck_options.contains(&option.as_str())
             || match_mode && (option == "--strategy-a" || option == "--strategy-b")
         {
             let path = arguments
                 .get(index + 1)
                 .filter(|path| !path.is_empty())
                 .ok_or_else(|| format!("{option} requires a file"))?;
-            if strategy_paths
-                .insert(option.as_str(), path.as_str())
-                .is_some()
-            {
+            if paths.insert(option.as_str(), path.as_str()).is_some() {
                 return Err(format!("{option} was specified more than once"));
             }
             index += 2;
             continue;
         }
-        if option == "--max-states" {
+        if option == "--max-states" && !sampled {
             if max_states.is_some() {
                 return Err("--max-states was specified more than once".to_owned());
             }
@@ -132,9 +132,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             continue;
         }
         if let Some(target) = match option.as_str() {
-            "--monte-carlo" => Some(&mut half_width),
-            "--confidence" => Some(&mut confidence),
-            "--seed" => Some(&mut seed),
+            "--errorbar" if sampled => Some(&mut error_bar),
+            "--confidence" if sampled => Some(&mut confidence),
+            "--seed" if sampled => Some(&mut seed),
             _ => None,
         } {
             let value = arguments
@@ -146,7 +146,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             continue;
         }
         if option != "--lookahead" {
-            print_usage(match_mode);
+            print_usage(command);
             return Err(format!("Unknown option '{option}'."));
         }
         if lookahead.is_some() {
@@ -159,26 +159,21 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         index += 2;
     }
 
-    if deck_files.len() != seats {
-        return Err(format!(
-            "Expected {seats} deck file(s), got {}.",
-            deck_files.len()
-        ));
-    }
-    let sample = match half_width {
-        Some(half_width) => {
-            if !match_mode || check_reference || max_states.is_some() {
-                return Err(
-                    "--monte-carlo requires match, without --check-reference or --max-states."
-                        .to_owned(),
-                );
-            }
-            Some(monte_carlo::Sampling::parse(half_width, confidence, seed)?)
-        }
-        None if confidence.is_some() || seed.is_some() => {
-            return Err("--confidence and --seed require --monte-carlo.".to_owned());
-        }
-        None => None,
+    let deck_files = deck_options
+        .iter()
+        .map(|option| {
+            paths
+                .get(option)
+                .ok_or_else(|| format!("{option} is required."))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let sample = if sampled {
+        let (Some(error_bar), Some(confidence)) = (error_bar, confidence) else {
+            return Err("montecarlo requires --errorbar and --confidence.".to_owned());
+        };
+        Some(monte_carlo::Sampling::parse(error_bar, confidence, seed)?)
+    } else {
+        None
     };
     for (seat, path) in deck_files.into_iter().enumerate() {
         let loaded = deck_file::read_deck_file(path, &card_names)?;
@@ -206,9 +201,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         }
     }
     let budget = bounds::state_budget(max_states)?;
-    let policy = card_catalog::load_strategy(strategy_paths.get("--strategy").copied())?;
+    let policy = card_catalog::load_strategy(paths.get("--strategy").copied())?;
     // A seat's own file replaces the shared one for that player.
-    let seat_policy = |option| match strategy_paths.get(option) {
+    let seat_policy = |option| match paths.get(option) {
         Some(path) => card_catalog::load_strategy(Some(path)),
         None => Ok(policy.clone()),
     };
@@ -337,19 +332,39 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 
 /// Print what the strategy in a file, or the default one, tells a player to do.
 fn show_strategy(arguments: &[String]) -> Result<(), String> {
-    const USAGE: &str = "Usage: dafny-cli strategy [FILE]";
-    let path = match arguments {
-        [] => None,
-        [help] if help == "--help" || help == "-h" => {
-            eprintln!("{USAGE}");
-            return Ok(());
-        }
-        [path] => Some(path.as_str()),
-        _ => return Err(USAGE.to_owned()),
-    };
+    const USAGE: &str = "Usage: dafny-cli strategy [--strategy FILE]";
+    if matches!(arguments, [help] if help == "--help" || help == "-h") {
+        eprintln!("{USAGE}");
+        return Ok(());
+    }
+    let path = file_argument(arguments, "--strategy", USAGE)?;
     let policy = card_catalog::load_strategy(path)?;
     print!("{}", card_catalog::describe_strategy(&policy));
     Ok(())
+}
+
+/// Read a subcommand's only argument, a named file, which may be absent.
+fn file_argument<'a>(
+    arguments: &'a [String],
+    option: &str,
+    usage: &str,
+) -> Result<Option<&'a str>, String> {
+    let (path, rest) = match arguments {
+        [name, path, rest @ ..] if name == option && !path.is_empty() => {
+            (Some(path.as_str()), rest)
+        }
+        _ => (None, arguments),
+    };
+    match rest.first() {
+        None => Ok(path),
+        Some(argument) if !argument.starts_with('-') => Err(unexpected_argument(argument, option)),
+        Some(_) => Err(usage.to_owned()),
+    }
+}
+
+/// Files are always named, so a bare argument is a mistake.
+fn unexpected_argument(argument: &str, options: &str) -> String {
+    format!("Unexpected argument '{argument}'. Name deck and strategy files with options: use {options}.")
 }
 
 /// Convert CLI card counts to the shared Dafny deck format.
@@ -443,15 +458,20 @@ fn parse_count(value: &str, name: &str) -> Result<usize, String> {
 }
 
 /// Describe the required decklists and analysis options.
-fn print_usage(match_mode: bool) {
-    if match_mode {
-        eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt");
-        eprintln!("To estimate by sampling instead: dafny-cli match --monte-carlo HALF_WIDTH_POINTS [--confidence PERCENT] [--seed N] DECK_A.txt DECK_B.txt");
-    } else {
-        eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt");
-        eprintln!("Use dafny-cli match --help for two-deck options.");
-        eprintln!("Use dafny-cli decklist DECK.txt to validate and normalize a decklist.");
-        eprintln!("Use dafny-cli strategy [FILE] to read a strategy in plain language.");
+fn print_usage(command: &str) {
+    match command {
+        "match" => {
+            eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] --deck-a FILE --deck-b FILE");
+            eprintln!("Use dafny-cli montecarlo --help to estimate by sampling instead.");
+        }
+        "montecarlo" => eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE"),
+        _ => {
+            eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE");
+            eprintln!("Use dafny-cli match --help for two-deck options.");
+            eprintln!("Use dafny-cli montecarlo --help to estimate a match by sampling.");
+            eprintln!("Use dafny-cli decklist --deck FILE to validate and normalize a decklist.");
+            eprintln!("Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language.");
+        }
     }
     eprintln!(
         "Lookahead defaults to {:?} future turns. Use 0 for the default card policy without forecasts.",
@@ -467,17 +487,38 @@ mod tests {
     fn rejects_bad_options_before_analyzing() {
         for (arguments, diagnostic) in [
             (&["decklist"][..], "Usage: dafny-cli decklist"),
-            (&["decklist", "a.txt", "b.txt"], "Usage: dafny-cli decklist"),
-            (&["decklist", "absent.txt"], "absent.txt"),
-            (&["absent.txt"], "absent.txt"),
+            (&["decklist", "--deck"], "Usage: dafny-cli decklist"),
+            (&["decklist", "--deck", ""], "Usage: dafny-cli decklist"),
+            (&["decklist", "a.txt"], "use --deck."),
+            (&["decklist", "--deck", "a.txt", "b.txt"], "use --deck."),
+            (&["decklist", "--deck", "absent.txt"], "absent.txt"),
+            (&["--deck", "absent.txt"], "absent.txt"),
+            (&["absent.txt"], "use --deck."),
+            (&[], "--deck is required."),
+            (&["match", "a", "b"], "use --deck-a and --deck-b."),
+            (&["match", "--deck-a", "a"], "--deck-b is required."),
+            (&["match", "--errorbar", "1"], "Unknown option '--errorbar'"),
+            (
+                &["montecarlo", "--max-states", "5"],
+                "Unknown option '--max-states'",
+            ),
+            (
+                &["montecarlo", "--check-reference"],
+                "Unknown option '--check-reference'",
+            ),
+            (
+                &["montecarlo", "--deck-a", "a", "--deck-b", "b"],
+                "requires --errorbar and --confidence",
+            ),
             (&["--strategy-a", "a"], "Unknown option '--strategy-a'"),
             (&["match", "--strategy-b"], "--strategy-b requires a file"),
             (
                 &["match", "--strategy-a", "a", "--strategy-a", "b"],
                 "--strategy-a was specified more than once",
             ),
-            (&["strategy", "a", "b"], "Usage: dafny-cli strategy"),
-            (&["strategy", "absent.toml"], "absent.toml"),
+            (&["strategy", "a", "b"], "use --strategy."),
+            (&["strategy", "--other"], "Usage: dafny-cli strategy"),
+            (&["strategy", "--strategy", "absent.toml"], "absent.toml"),
             (
                 &["--json", "--json"],
                 "'--json' was specified more than once",

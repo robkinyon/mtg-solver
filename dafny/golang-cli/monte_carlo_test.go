@@ -72,12 +72,12 @@ func TestSamplingOptions(t *testing.T) {
 	if err != nil || parsed != (sampling{0.5, 99, math.MaxUint64}) {
 		t.Errorf("%v %v", parsed, err)
 	}
-	if parsed, err = parseSampling("2", "", ""); err != nil || parsed.confidence != 95 || parsed.seed == 0 {
+	if parsed, err = parseSampling("2", "95", ""); err != nil || parsed.confidence != 95 || parsed.seed == 0 {
 		t.Errorf("defaults %v %v", parsed, err)
 	}
 	for _, bad := range [][3]string{
-		{"0", "", ""}, {"51", "", ""}, {"NaN", "", ""}, {"x", "", ""},
-		{"1", "49", ""}, {"1", "100", ""}, {"1", "", "-1"},
+		{"0", "95", ""}, {"51", "95", ""}, {"NaN", "95", ""}, {"x", "95", ""},
+		{"1", "49", ""}, {"1", "100", ""}, {"1", "", ""}, {"1", "95", "-1"},
 	} {
 		if _, err := parseSampling(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("accepted %v", bad)
@@ -139,14 +139,14 @@ func sampled(t *testing.T, arguments ...string) (string, string) {
 func TestSampledReportDependsOnlyOnTheSeed(t *testing.T) {
 	a := writeDeck(t, "3 Black Lotus\n9 Jackal Pup\n")
 	b := writeDeck(t, "3 Black Lotus\n9 Lightning Bolt\n")
-	arguments := []string{"match", "--monte-carlo", "10", "--seed", "4", "--progress", "--lookahead", "0", a, b}
+	arguments := []string{"montecarlo", "--errorbar", "10", "--confidence", "95", "--seed", "4", "--progress", "--lookahead", "0", "--deck-a", a, "--deck-b", b}
 	want, log := sampled(t, arguments...)
 	if !strings.Contains(log, "Estimated time: ") || !strings.Contains(log, "games, 0s left\n") ||
 		!strings.HasPrefix(want, "Sampled games per seating: ") {
 		t.Fatalf("report %q, log %q", want, log)
 	}
-	exact := decodeJSON(t, output(t, "match", "--json", "--lookahead", "0", a, b))
-	estimate, _ := sampled(t, append([]string{"match", "--json"}, arguments[1:]...)...)
+	exact := decodeJSON(t, output(t, "match", "--json", "--lookahead", "0", "--deck-a", a, "--deck-b", b))
+	estimate, _ := sampled(t, append(arguments, "--json")...)
 	for _, seating := range []string{"a_on_play", "b_on_play"} {
 		counts := exact[seating].(map[string]any)
 		limits := decodeJSON(t, estimate)[seating].(map[string]any)["a_interval"].([]any)
@@ -176,13 +176,20 @@ func TestSamplingIsRejectedWhereItDoesNotApply(t *testing.T) {
 		args       []string
 		diagnostic string
 	}{
-		{[]string{"--monte-carlo", "1", deck}, "--monte-carlo requires match"},
-		{[]string{"match", "--monte-carlo", "1", "--check-reference", deck, deck}, "--monte-carlo requires match"},
-		{[]string{"match", "--monte-carlo", "1", "--max-states", "5", deck, deck}, "--monte-carlo requires match"},
-		{[]string{"match", "--monte-carlo", "0", deck, deck}, "--monte-carlo must be a number"},
-		{[]string{"match", "--monte-carlo", "1", "--monte-carlo", "2"}, "--monte-carlo requires one value"},
-		{[]string{"match", "--seed"}, "--seed requires one value"},
-		{[]string{"match", "--seed", "1", deck, deck}, "require --monte-carlo"},
+		{[]string{"--errorbar", "1", "--deck", deck}, "Unknown option '--errorbar'"},
+		{[]string{"match", "--errorbar", "1"}, "Unknown option '--errorbar'"},
+		{[]string{"match", "--confidence", "9"}, "Unknown option '--confidence'"},
+		{[]string{"match", "--seed", "1"}, "Unknown option '--seed'"},
+		{[]string{"match", "--monte-carlo", "1"}, "Unknown option '--monte-carlo'"},
+		{[]string{"montecarlo", "--check-reference"}, "Unknown option '--check-reference'"},
+		{[]string{"montecarlo", "--max-states", "5"}, "Unknown option '--max-states'"},
+		{[]string{"montecarlo", "1", deck, deck}, "use --deck-a and --deck-b."},
+		{[]string{"montecarlo", "--errorbar", "1", "--confidence", "95"}, "--deck-a is required."},
+		{[]string{"montecarlo", "--confidence", "95", "--deck-a", deck, "--deck-b", deck}, "requires --errorbar and --confidence"},
+		{[]string{"montecarlo", "--errorbar", "1", "--deck-a", deck, "--deck-b", deck}, "requires --errorbar and --confidence"},
+		{[]string{"montecarlo", "--errorbar", "0", "--confidence", "95", "--deck-a", deck, "--deck-b", deck}, "--errorbar must be a number"},
+		{[]string{"montecarlo", "--errorbar", "1", "--errorbar", "2"}, "--errorbar requires one value"},
+		{[]string{"montecarlo", "--seed"}, "--seed requires one value"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := runCLI(test.args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), test.diagnostic) {

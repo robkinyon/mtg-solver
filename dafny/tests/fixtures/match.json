@@ -5,7 +5,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-4-pup-8.txt",
+      "--deck-b",
       "decks/mountain-5-pup-7.txt"
     ],
     "expected": [
@@ -32,7 +34,9 @@
       "match",
       "--lookahead",
       "2",
+      "--deck-a",
       "decks/mountain-4-pup-8.txt",
+      "--deck-b",
       "decks/mountain-5-pup-7.txt"
     ],
     "expected": [
@@ -59,7 +63,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-3-pup-11.txt",
+      "--deck-b",
       "decks/mountain-6-pup-8.txt"
     ],
     "expected": [
@@ -86,7 +92,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-4-pup-12.txt",
+      "--deck-b",
       "decks/mountain-5-pup-11.txt"
     ],
     "expected": [
@@ -113,7 +121,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/pup-8.txt",
+      "--deck-b",
       "decks/mountain-12.txt"
     ],
     "expected": [
@@ -140,7 +150,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/empty.txt",
+      "--deck-b",
       "decks/mountain-3-pup-7.txt"
     ],
     "expected": [
@@ -167,7 +179,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-2-pup-17.txt",
+      "--deck-b",
       "decks/mountain-6-pup-9.txt"
     ],
     "expected": [
@@ -194,7 +208,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-2-pup-18.txt",
+      "--deck-b",
       "decks/mountain-4-pup-16.txt"
     ],
     "expected": [
@@ -221,7 +237,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/empty.txt",
+      "--deck-b",
       "decks/empty.txt"
     ],
     "expected": [
@@ -246,7 +264,9 @@
     "name": "land_exhaustion",
     "args": [
       "match",
+      "--deck-a",
       "decks/mountain-8.txt",
+      "--deck-b",
       "decks/mountain-8.txt"
     ],
     "expected": [
@@ -271,7 +291,9 @@
     "name": "bolt_vs_pup",
     "args": [
       "match",
+      "--deck-a",
       "decks/mountain-8-bolt-7.txt",
+      "--deck-b",
       "decks/mox-5-pup-9.txt"
     ],
     "expected": [
@@ -296,7 +318,9 @@
     "name": "lotus_pup_vs_bolt_small",
     "args": [
       "match",
+      "--deck-a",
       "decks/lotus-3-pup-9.txt",
+      "--deck-b",
       "decks/lotus-3-bolt-9.txt"
     ],
     "expected": [
@@ -323,7 +347,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/lotus-3-pup-9.txt",
+      "--deck-b",
       "decks/lotus-3-bolt-9.txt"
     ],
     "expected": [
@@ -350,7 +376,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/red-mixed-12-lotus-1.txt",
+      "--deck-b",
       "decks/red-mixed-12-lotus-2.txt"
     ],
     "expected": [
@@ -377,7 +405,9 @@
       "match",
       "--lookahead",
       "1",
+      "--deck-a",
       "decks/mountain-4-pup-8.txt",
+      "--deck-b",
       "decks/mountain-5-pup-7.txt"
     ],
     "expected": [
@@ -404,7 +434,9 @@
       "match",
       "--lookahead",
       "1",
+      "--deck-a",
       "decks/lotus-3-pup-9.txt",
+      "--deck-b",
       "decks/lotus-3-bolt-9.txt"
     ],
     "expected": [
@@ -431,7 +463,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-8-bolt-7.txt",
+      "--deck-b",
       "decks/mox-5-pup-9.txt"
     ],
     "expected": [
@@ -458,7 +492,9 @@
       "match",
       "--lookahead",
       "1",
+      "--deck-a",
       "decks/mountain-8-bolt-7.txt",
+      "--deck-b",
       "decks/mox-5-pup-9.txt"
     ],
     "expected": [
@@ -485,7 +521,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-4-fanatic-10.txt",
+      "--deck-b",
       "decks/mountain-6-pup-8.txt"
     ],
     "expected": [
@@ -512,7 +550,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-5-wardriver-4-flunkies-5.txt",
+      "--deck-b",
       "decks/mountain-4-pup-10.txt"
     ],
     "expected": [
@@ -537,7 +577,9 @@
     "name": "deck_file_match",
     "args": [
       "match",
+      "--deck-a",
       "decks/lotus-bolt-10-plain-format.txt",
+      "--deck-b",
       "decks/lotus-bolt-10-sectioned-format.txt",
       "--lookahead",
       "0"
@@ -566,7 +608,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-swamp-3-kalonian-tusker-4-walking-corpse-3.txt",
+      "--deck-b",
       "decks/mountain-4-pup-10.txt"
     ],
     "expected": [
@@ -591,7 +635,9 @@
     "name": "dual_lands_terror_and_growth",
     "args": [
       "match",
+      "--deck-a",
       "decks/bayou-elves-growth-terror-9.txt",
+      "--deck-b",
       "decks/badlands-pup-crocodile-9.txt",
       "--lookahead",
       "0"
@@ -618,7 +664,9 @@
     "name": "dual_lands_interaction_12",
     "args": [
       "match",
+      "--deck-a",
       "decks/bayou-elves-growth-terror-12.txt",
+      "--deck-b",
       "decks/badlands-pup-crocodile-12.txt",
       "--lookahead",
       "0"
@@ -645,7 +693,9 @@
     "name": "growth_vs_bolt",
     "args": [
       "match",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--lookahead",
       "0"
@@ -674,7 +724,9 @@
       "match",
       "--lookahead",
       "2",
+      "--deck-a",
       "decks/mountain-4-pup-8.txt",
+      "--deck-b",
       "decks/mountain-5-pup-7.txt",
       "--max-states",
       "6"
@@ -717,7 +769,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/lotus-3-pup-9.txt",
+      "--deck-b",
       "decks/lotus-3-bolt-9.txt",
       "--max-states",
       "30"
@@ -760,7 +814,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/red-mixed-12-lotus-1.txt",
+      "--deck-b",
       "decks/red-mixed-12-lotus-2.txt",
       "--max-states",
       "2000"
@@ -800,12 +856,16 @@
   {
     "name": "sampled_bolt_vs_pup",
     "args": [
-      "match",
-      "--monte-carlo",
+      "montecarlo",
+      "--errorbar",
       "5",
+      "--confidence",
+      "95",
       "--seed",
       "3",
+      "--deck-a",
       "decks/mountain-8-bolt-7.txt",
+      "--deck-b",
       "decks/mox-5-pup-9.txt"
     ],
     "expected": [
@@ -861,8 +921,8 @@
   {
     "name": "sampled_lotus_vs_bolt_99",
     "args": [
-      "match",
-      "--monte-carlo",
+      "montecarlo",
+      "--errorbar",
       "8",
       "--confidence",
       "99",
@@ -870,7 +930,9 @@
       "11",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/lotus-3-pup-9.txt",
+      "--deck-b",
       "decks/lotus-3-bolt-9.txt"
     ],
     "expected": [
@@ -926,11 +988,15 @@
   {
     "name": "sampling_needs_a_match",
     "args": [
-      "--monte-carlo",
+      "montecarlo",
+      "--errorbar",
       "1",
+      "--confidence",
+      "95",
+      "--deck",
       "decks/mountain-8.txt"
     ],
-    "expected_error": "--monte-carlo requires match"
+    "expected_error": "Unknown option '--deck'."
   },
   {
     "name": "giants_vs_pups",
@@ -938,7 +1004,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-5-hill-giant-7.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt"
     ],
     "expected": [
@@ -965,7 +1033,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-5-hill-giant-7.txt",
+      "--deck-b",
       "decks/mountain-4-pup-8.txt",
       "--strategy",
       "dafny/tests/fixtures/strategies/attack-trade.toml"
@@ -994,7 +1064,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy",
       "dafny/tests/fixtures/strategies/attack-safe.toml"
@@ -1023,7 +1095,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy",
       "dafny/tests/fixtures/strategies/block-trade.toml"
@@ -1052,7 +1126,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy",
       "dafny/tests/fixtures/strategies/block-safe.toml"
@@ -1081,7 +1157,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy",
       "dafny/tests/fixtures/strategies/face-at-10.toml"
@@ -1110,7 +1188,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy",
       "dafny/tests/fixtures/strategies/big-threats.toml"
@@ -1139,7 +1219,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy-a",
       "dafny/tests/fixtures/strategies/block-safe.toml"
@@ -1168,7 +1250,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy-b",
       "dafny/tests/fixtures/strategies/big-threats.toml"
@@ -1194,14 +1278,18 @@
   {
     "name": "sampled_growth_vs_bolt_careful_growth",
     "args": [
-      "match",
-      "--monte-carlo",
+      "montecarlo",
+      "--errorbar",
       "8",
+      "--confidence",
+      "95",
       "--seed",
       "5",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/forest-4-bears-4-growth-4.txt",
+      "--deck-b",
       "decks/mountain-4-pup-4-bolt-4.txt",
       "--strategy-a",
       "dafny/tests/fixtures/strategies/block-safe.toml"

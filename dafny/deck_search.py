@@ -89,7 +89,7 @@ def deck_from_json(entries: list) -> Deck:
 
 def read_deck(binary: Path, path: Path, environment: dict[str, str]) -> Deck:
     """Use the solver's decklist reader rather than implementing a second parser."""
-    process = subprocess.run([str(binary), "decklist", str(path)], capture_output=True, text=True, env=environment)
+    process = subprocess.run([str(binary), "decklist", "--deck", str(path)], capture_output=True, text=True, env=environment)
     if process.returncode != 0:
         raise ValueError(process.stderr.strip() or f"could not read {path}")
     return tuple((name, int(count)) for count, name in
@@ -237,7 +237,7 @@ def run_match(prefix: list[str], pair: Pair, lookahead: int | None, temporary: P
     command = [*prefix, "match", "--json"]
     if lookahead is not None:
         command.extend(["--lookahead", str(lookahead)])
-    command.extend([str(a_path), str(b_path)])
+    command.extend(["--deck-a", str(a_path), "--deck-b", str(b_path)])
     start = time.monotonic()
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment) as process:
         try:

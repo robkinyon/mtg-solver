@@ -91,7 +91,7 @@ From the repository root:
 * `./dafny/run.sh verify` verifies all Dafny sources.
 * `./dafny/run.sh build` verifies and translates changed Dafny sources to Go,
   then builds the CLI. Go is the default target.
-* `./dafny/run.sh decks/mountain-12-mox-8-bolt-20.txt` translates
+* `./dafny/run.sh --deck decks/mountain-12-mox-8-bolt-20.txt` translates
   and compiles the code, then analyzes the requested deck.
 * `./dafny/run.sh --target go build` builds `dafny/build/dafny-cli-go`.
   Use `./dafny/run.sh test` for the Go tests.
@@ -125,8 +125,8 @@ in hand, then favors coverage of unmet colored requirements. Lookahead can
 evaluate alternate land plays. For example:
 
 ```sh
-./dafny/run.sh decks/green-black-aggro-12.txt
-./dafny/run.sh decks/taiga-pup-tusker-12.txt
+./dafny/run.sh --deck decks/green-black-aggro-12.txt
+./dafny/run.sh --deck decks/taiga-pup-tusker-12.txt
 ```
 
 The complete deal count is displayed in scientific notation, truncated to two
@@ -136,18 +136,19 @@ Use `--strategy FILE` to select a TOML policy and `--lookahead TURNS`
 to override its forecast horizon. The default aggressive strategy uses 2. The forecast uses the known hand and battlefield and assumes no
 future draws. It can change a play, activation, or decision to pass when the
 change moves lethal damage to an earlier turn. Use `--lookahead 0` to run the
-default card policy without forecasts. `./dafny/run.sh strategy FILE` says in
+default card policy without forecasts. `./dafny/run.sh strategy --strategy FILE` says in
 plain language what a player with that file does.
 
-Use `match` with two decklists to report win percentages with each
+Use `match` with `--deck-a` and `--deck-b` decklists to report win percentages with each
 starting player and the equally weighted average. The solver counts every
 pair of independently shuffled decks, including combat and interaction.
 A player loses on an attempted draw from an empty library.
 
 ```sh
-./dafny/run.sh match decks/mountain-8-bolt-7.txt decks/mox-5-pup-9.txt
+./dafny/run.sh match --deck-a decks/mountain-8-bolt-7.txt --deck-b decks/mox-5-pup-9.txt
 ```
 
+Every deck and strategy file is named by an option; a bare file name is an error.
 Deck paths are relative to the directory from which you invoke `run.sh`.
 Each line contains a count and card name, such as `12 Mountain`. The
 `Deck` header is optional. A `Sideboard` header ends the main deck;
@@ -211,8 +212,8 @@ The amount of work buffered for concurrent execution is bounded, and the number
 of workers follows the process's available CPUs automatically.
 
 ```sh
-./dafny/run.sh --num-cpus 8 --max-ram 16G deck1.txt
-./dafny/run.sh --target rust match deck1.txt deck2.txt --num-cpus 4 --max-ram 8G
+./dafny/run.sh --num-cpus 8 --max-ram 16G --deck deck1.txt
+./dafny/run.sh --target rust match --deck-a deck1.txt --deck-b deck2.txt --num-cpus 4 --max-ram 8G
 ```
 
 On Linux, `--num-cpus` limits the solver's CPU affinity to the requested number
@@ -230,14 +231,15 @@ solver process after the build. Match analysis currently evaluates states serial
 
 ## Sampled estimates
 
-For matchups too large to solve exactly, `match --monte-carlo POINTS` estimates
-the win rates from sampled games. `POINTS` is the half-width wanted for each
-interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50 to
-99.9999, default 95) is the chance that all reported intervals hold their true
-values together.
+For matchups too large to solve exactly, `montecarlo` estimates the win rates
+from sampled games. It requires `--errorbar POINTS`, the half-width wanted for
+each interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50
+to 99.9999), the chance that all reported intervals hold their true values
+together.
 
 ```sh
-./dafny/run.sh match --monte-carlo 1 --confidence 95 decks/mountain-8-bolt-7.txt decks/mox-5-pup-9.txt
+./dafny/run.sh montecarlo --errorbar 1 --confidence 95 \
+  --deck-a decks/mountain-8-bolt-7.txt --deck-b decks/mox-5-pup-9.txt
 ```
 
 The number of games is fixed before any is played, from the widest case of the
@@ -251,7 +253,8 @@ limits, so it holds whenever they do.
 `--seed N` repeats a run: the same seed, decks and settings give the same report
 on both targets, with any number of CPUs and any catalog row order. Without it
 the seed comes from the clock and is printed with the report. `--json`,
-`--lookahead`, `--strategy`, `--num-cpus` and `--max-ram` apply.
+`--progress`, `--lookahead`, `--strategy`, `--strategy-a`, `--strategy-b`,
+`--num-cpus` and `--max-ram` apply.
 `--check-reference` and `--max-states` belong to exact solves and are rejected.
 Goldfish sampling is not supported.
 
@@ -272,8 +275,8 @@ deals. A report with nothing unknown is exact and identical to one without a
 budget. Catalog row order does not affect which states are dropped.
 
 ```sh
-./dafny/run.sh match --max-states 1000000 deck1.txt deck2.txt
-./dafny/run.sh match --max-ram 8G deck1.txt deck2.txt
+./dafny/run.sh match --max-states 1000000 --deck-a deck1.txt --deck-b deck2.txt
+./dafny/run.sh match --max-ram 8G --deck-a deck1.txt --deck-b deck2.txt
 ```
 
 Without `--max-states`, the budget is read from `MTG_MAX_STATES`, and 0 means
@@ -366,11 +369,11 @@ Go is the default solver target. Use `--target rust`, `--num-cpus`, and
 `--max-ram` to select the target and limit solver resources. The application
 builds the solver once and evaluates matchups sequentially.
 
-For machine consumers, `./dafny/run.sh match --json DECK_A.txt DECK_B.txt`
-returns exact win counts as decimal strings. `./dafny/run.sh --json DECK.txt`
+For machine consumers, `./dafny/run.sh match --json --deck-a FILE --deck-b FILE`
+returns exact win counts as decimal strings. `./dafny/run.sh --json --deck FILE`
 returns every single-deck turn bucket, exhaustion count and denominator.
 Both commands accept `--check-reference` for exact comparison with the
-independent unmerged recurrence on small inputs. The `decklist` command validates
+independent unmerged recurrence on small inputs. `decklist --deck FILE` validates
 and normalizes a decklist without running an analysis.
 
 See [Approximation options](APPROXIMATION_OPTIONS.md) for proposed methods of

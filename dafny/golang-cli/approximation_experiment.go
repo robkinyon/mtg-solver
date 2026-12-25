@@ -222,15 +222,23 @@ func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, seats MatchPl
 	return json.NewEncoder(stdout).Encode(map[string]interface{}{"deals_per_seating": deals.Select(0).(dafny.Int).String(), "full_deals_per_seating": deals.Select(1).(dafny.Int).String(), "pairs_selected": count, "pairs_total": totalPairs, "a_on_play": map[string]string{"a_wins": results[0].Dtor_a().String(), "b_wins": results[0].Dtor_b().String()}, "b_on_play": map[string]string{"a_wins": results[1].Dtor_a().String(), "b_wins": results[1].Dtor_b().String()}})
 }
 
-func parseExperiment(arguments []string) (string, int, int64, error) {
-	if len(arguments) < 4 {
-		return "", 0, 0, fmt.Errorf("experiment-match METHOD VALUE SEED [match options] A B")
+// Read the experiment's named options and leave the rest to the match command.
+func parseExperiment(arguments []string) (string, int, int64, []string, error) {
+	values := map[string]string{"--method": "", "--value": "", "--seed": ""}
+	rest := []string{"match"}
+	for i := 1; i < len(arguments); i++ {
+		if set, known := values[arguments[i]]; known && set == "" && i+1 < len(arguments) {
+			values[arguments[i]] = arguments[i+1]
+			i++
+		} else {
+			rest = append(rest, arguments[i])
+		}
 	}
-	method := arguments[1]
-	value, err := strconv.Atoi(arguments[2])
-	seed, seedErr := strconv.ParseInt(arguments[3], 10, 64)
+	method := values["--method"]
+	value, err := strconv.Atoi(values["--value"])
+	seed, seedErr := strconv.ParseInt(values["--seed"], 10, 64)
 	if err != nil || seedErr != nil || value <= 0 || (method != "sample" && (value > 100 || (method != "joint" && method != "independent" && method != "pairs"))) {
-		return "", 0, 0, fmt.Errorf("invalid experimental method, value or seed")
+		return "", 0, 0, nil, fmt.Errorf("experiment-match requires a valid --method, --value and --seed")
 	}
-	return method, value, seed, nil
+	return method, value, seed, rest, nil
 }

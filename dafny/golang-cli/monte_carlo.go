@@ -22,17 +22,14 @@ type sampling struct {
 	seed                  uint64
 }
 
-// Read the three sampling options' text. An empty text takes the default.
+// Read the three sampling options' text. An empty seed takes the clock's.
 func parseSampling(halfWidth, confidence, seed string) (result sampling, err error) {
 	// The limits keep the number of games within the solver's 2^32.
-	if result.halfWidth, err = parseWithin("--monte-carlo", halfWidth, 0.01, 50); err != nil {
+	if result.halfWidth, err = parseWithin("--errorbar", halfWidth, 0.01, 50); err != nil {
 		return result, err
 	}
-	result.confidence = 95
-	if confidence != "" {
-		if result.confidence, err = parseWithin("--confidence", confidence, 50, 99.9999); err != nil {
-			return result, err
-		}
+	if result.confidence, err = parseWithin("--confidence", confidence, 50, 99.9999); err != nil {
+		return result, err
 	}
 	result.seed = uint64(time.Now().UnixNano())
 	if seed != "" {

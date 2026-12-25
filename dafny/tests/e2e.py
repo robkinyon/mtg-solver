@@ -70,7 +70,7 @@ def main():
                     with self.subTest(fixture=file.name, deck=case["name"]):
                         command = [*launcher, *case["args"]]
                         match = case["args"][:1] == ["match"]
-                        sampled = "--monte-carlo" in case["args"]
+                        sampled = case["args"][:1] == ["montecarlo"]
                         if not sampled and ((match and args.check_reference) or (not match and args.check_goldfish_reference)):
                             command.append("--check-reference")
                         if args.exact_counts and "expected_error" not in case:
