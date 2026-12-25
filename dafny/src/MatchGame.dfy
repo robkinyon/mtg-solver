@@ -51,6 +51,8 @@ module MatchGame refines Game {
   // Outcome 0 is a win for A and outcome 1 a win for B.
   function Outcomes(r: Rules): nat { 2 }
 
+  function Unshared(r: Rules): (copy: Rules) { r.(cards := TurnEngine.CopyCards(r.cards)) }
+
   // Play the turn that follows one draw. A win keeps every order of both libraries.
   function Turn(r: Rules, s: State, draw: nat): (step: Step)
     requires Valid(r, s)
