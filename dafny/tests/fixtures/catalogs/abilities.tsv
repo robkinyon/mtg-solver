@@ -8,4 +8,5 @@ Test Giant	Creature	2G	0	0	0	0	20	1	0	0	0	0	0	G	0
 Test Drake	Creature	R	0	0	0	0	2	1	0	0	0	0	0	R	flying
 Test Viper	Creature	R	0	0	0	0	1	1	0	0	0	0	0	R	deathtouch
 Test Sentry	Creature	R	R	0	0	0	2	2	0	0	0	0	0	R	vigilance
+Test Fencer	Creature	R	0	0	0	0	2	1	0	0	0	0	0	R	first_strike
 Test Spider	Creature	R	0	0	0	0	1	4	0	0	0	0	0	R	reach

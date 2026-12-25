@@ -137,6 +137,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_vigilance() {
 		names = append(names, "vigilance")
 	}
+	if traits.Dtor_firstStrike() {
+		names = append(names, "first_strike")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

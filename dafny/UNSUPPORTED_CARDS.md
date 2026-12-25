@@ -142,98 +142,98 @@ Each step adds the requirements that support the most further cards per requirem
 | 130 | At the beginning of your upkeep, if this creature isn't prepared, it becomes prepared. + Create a Heartwood token. | 2 | 493 |
 | 131 | Vicious Verse deals N damage to target opponent. + {T}, Discard a card: Draw a card. | 3 | 496 |
 | 132 | Beam me up {N}{R}{R}{R} + ~ deals N damage to any target. | 2 | 498 |
-| 133 | Converge — This creature enters with a +N/+N counter on it for each color of mana spent to cast it. + Whenever you cast a creature spell, that creature enters with X additional +N/+N counters on it, where X is the number of colors of mana spent to cast it. | 2 | 500 |
-| 134 | Create a N/N blue and red Elemental creature token with flying. + Surveil N. | 2 | 502 |
-| 135 | Creatures you control get +N/+N. + Whenever you attack, create a N/N red Warrior creature token that's tapped and attacking. Sacrifice it at the beginning of the next end step. | 2 | 504 |
-| 136 | Creatures you control have haste. + When this enchantment enters, reveal the top five cards of your library. Put a land card from among them onto the battlefield tapped and the rest into your graveyard. | 2 | 506 |
-| 137 | Creatures you control with counters on them have trample. + When this creature enters, put a +N/+N counter on target creature. | 2 | 508 |
-| 138 | Cycling {R} + Destroy target artifact. | 2 | 510 |
-| 139 | Destroy target creature. You gain N life. + This spell costs {N} less to cast if you control a Villain. | 2 | 512 |
-| 140 | Draw a card. + Empower Jace N. | 2 | 514 |
-| 141 | Draw three cards. Then discard two cards unless you discard a creature card. + Harmonize {N}{U} | 3 | 517 |
-| 142 | Return target creature to its owner's hand. | 2 | 519 |
-| 143 | keyword: first strike + Target creature gets +N/+N and gains flying until end of turn. | 2 | 521 |
-| 144 | Beam me up {N}{U} + Return target creature an opponent controls to its owner's hand. | 2 | 523 |
-| 145 | Create a Clue token. + Target creature gets +N/+N until end of turn. | 2 | 525 |
-| 146 | Create a N/N blue Robot Warrior artifact creature token. Then if this spell was cast from a graveyard, put two +N/+N counters on that token. + Flashback {N}{U} | 2 | 527 |
-| 147 | Create two N/N red and white Spirit creature tokens. + Ward—Pay N life. | 2 | 529 |
-| 148 | During your turn, other creatures you control get +N/+N. + Warp {N}{R} | 2 | 531 |
-| 149 | Each creature you control with a +N/+N counter on it has trample. + Warp {N}{G} | 2 | 533 |
-| 150 | Each player may discard their hand and draw seven cards. + Sneak {N}{R} | 2 | 535 |
-| 151 | Exhaust — {N}{G}: Put three +N/+N counters on this creature. + {G}: Target creature gains trample until end of turn. | 2 | 537 |
-| 152 | Exile up to one target artifact or creature. Return it to the battlefield under its owner's control at the beginning of the next end step. + ~ deals N damage to each creature. | 2 | 539 |
-| 153 | Harmonize {N}{G} + Search your library for a basic land card, put it onto the battlefield tapped, then shuffle. | 2 | 541 |
-| 154 | If there are three or more Lesson cards in your graveyard, you may cast this spell as though it had flash. + This spell costs {N} less to cast for each noncreature, nonland card in your graveyard. | 2 | 543 |
-| 155 | If ~ would be put into a graveyard from anywhere, reveal ~ and shuffle it into its owner's library instead. + Protection from everything | 2 | 545 |
-| 156 | Infusion — This creature gets +N/+N as long as you gained life this turn. + Whenever this creature becomes the target of a spell or ability an opponent controls, you may draw a card. | 2 | 547 |
-| 157 | Instant and sorcery spells you cast cost {N} less to cast. + Whenever you cast an instant or sorcery spell, draw a card. | 2 | 549 |
-| 158 | Kicker {N}{U} + Return target nonland permanent to its owner's hand. If this spell was kicked, draw a card. | 2 | 551 |
-| 159 | Landfall — Whenever a land you control enters, creatures you control get +N/+N and gain vigilance and haste until end of turn. + When this creature enters, create a Lander token. | 2 | 553 |
-| 160 | Landfall — Whenever a land you control enters, this creature gains flying until end of turn and you gain N life. + Plainscycling {N} | 2 | 555 |
-| 161 | Landfall — Whenever a land you control enters, you gain N life. + Whenever a Plains you control enters, put a +N/+N counter on target creature. | 2 | 557 |
-| 162 | Max speed — This creature gets +N/+N. + When this creature dies, create a N/N colorless Servo artifact creature token. | 2 | 559 |
-| 163 | Max speed — This creature has double strike. + {N}: This creature gets +N/+N until end of turn. | 2 | 561 |
-| 164 | Max speed — {B}, Sacrifice another creature or Vehicle: Draw a card. + This creature enters tapped. | 2 | 563 |
-| 165 | One or two target creatures each get +N/+N until end of turn. + Whenever one or more tokens you control enter, this creature becomes prepared. | 2 | 565 |
-| 166 | Opus — Whenever you cast an instant or sorcery spell, this creature gets +N/+N until end of turn. If five or more mana was spent to cast that spell, this creature gets +N/+N until end of turn instead. + When this creature enters, tap target creature an opponent controls and put a stun counter on it. | 2 | 567 |
-| 167 | Other creatures you control have trample. + This spell costs {X} less to cast, where X is the greatest power among creatures you control. | 2 | 569 |
-| 168 | Put a +N/+N counter on target creature. + Whenever you cast a creature spell, Abigale becomes prepared. | 2 | 571 |
-| 169 | Put two +N/+N counters on up to one target creature. + Target opponent reveals their hand. You choose a nonland card from it. That player discards that card. | 2 | 573 |
-| 170 | Raid — This creature enters with a +N/+N counter on it if you attacked this turn. + Whenever this creature attacks, create a N/N red Soldier creature token with firebending N. | 2 | 575 |
-| 171 | Repartee — Whenever you cast an instant or sorcery spell that targets a creature, put a +N/+N counter on this creature. + When this creature dies, if it had counters on it, put those counters on up to one target creature. | 2 | 577 |
-| 172 | Return target card from your graveyard to your hand. + Whenever this creature attacks, if you control eight or more lands, this creature becomes prepared. | 2 | 579 |
-| 173 | Return up to two target creature cards from your graveyard to your hand. + This spell costs {N} less to cast if you've gained N or more life this turn. | 2 | 581 |
-| 174 | Saddle N + Whenever this creature attacks while saddled, it gets +N/+N until end of turn. | 2 | 583 |
-| 175 | Tap three other untapped creatures you control: Until end of turn, this Vehicle becomes an artifact creature and gains flying. Put a +N/+N counter on it. + When this Vehicle enters, scry N. | 2 | 585 |
-| 176 | Tap up to two target creatures. Put a stun counter on each of them. + Vivid — This spell costs {N} less to cast for each color among permanents you control. | 2 | 587 |
-| 177 | Target creature gets +N/+N and gains indestructible until end of turn. + This spell costs {N} less to cast if it targets a blocking creature. | 2 | 589 |
-| 178 | Target creature gets -N/-N until end of turn. + This spell costs {N} less to cast if it targets an attacking creature. | 2 | 591 |
-| 179 | Target creature's owner puts it on their choice of the top or bottom of their library. | 2 | 593 |
-| 180 | This creature can't be blocked by more than one creature. + {N}: Target Elf you control gets +N/+N until end of turn. | 2 | 595 |
-| 181 | This creature gets +N/+N as long as you've drawn two or more cards this turn. + When this creature enters, create a Clue token. | 2 | 597 |
-| 182 | This land enters tapped unless you control a basic land. + {N}{U}, {T}: Draw a card, then discard a card. | 2 | 599 |
-| 183 | This spell costs {N} less to cast for each instant and sorcery card in your graveyard. + Whenever ~ attacks, you may cast target instant or sorcery card from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead. | 2 | 601 |
-| 184 | Void — If a nonland permanent left the battlefield this turn or a spell was warped this turn, instead you draw two cards and each opponent loses N life. + You draw two cards and lose N life. | 2 | 603 |
-| 185 | Warp {B} + Whenever this creature or another creature or artifact you control dies, target opponent loses N life and you gain N life. | 2 | 605 |
-| 186 | Warp {N} + When this creature leaves the battlefield, draw a card, then you may put a permanent card with mana value less than or equal to the number of lands you control from your hand onto the battlefield tapped. | 2 | 607 |
-| 187 | When this artifact enters, create a Food token. + {N}, {T}: Create a tapped token that's a copy of target token you control. | 2 | 609 |
-| 188 | When this artifact enters, scry N. + {N}, {T}, Sacrifice this artifact: Destroy target permanent. | 2 | 611 |
-| 189 | When this creature dies, you may draw a card. + When this creature enters, you may search your library for a basic land card, put that card onto the battlefield tapped, then shuffle. | 2 | 613 |
-| 190 | When this creature dies, you may exile it. When you do, return target creature card with mana value less than or equal to this creature's power from your graveyard to the battlefield. + Whenever you sacrifice another permanent, put a +N/+N counter on this creature. | 2 | 615 |
-| 191 | When this creature enters, put a +N/+N counter on each other Ally creature you control. + Whenever another Ally you control enters, put a +N/+N counter on this creature. | 2 | 617 |
-| 192 | When this creature enters, return target permanent card from your graveyard to your hand. + Whenever a card leaves your graveyard, create a N/N colorless Illusion artifact creature token. This ability triggers only once each turn. | 2 | 619 |
-| 193 | When this creature enters, return up to one other target creature to its owner's hand. + Whenever you cast a spell with {X} in its mana cost, this creature can't be blocked this turn. | 2 | 621 |
-| 194 | When this creature enters, you may discard a card. If you do, draw a card. + {T}, Exile a card from your graveyard: Add {R}. When you do, this creature deals N damage to each opponent. | 2 | 623 |
-| 195 | When this creature enters, you may mill three cards. + {T}: Add an amount of {G} equal to this creature's power. | 2 | 625 |
-| 196 | Whenever another creature you control dies, you gain life equal to its toughness. + Whenever you gain life, each opponent loses N life. | 2 | 627 |
-| 197 | Whenever this creature attacks, each opponent loses N life and you gain N life. + {N}{B}, Exile an instant or sorcery card from your graveyard: Return this card from your graveyard to the battlefield. | 2 | 629 |
-| 198 | Whenever you cast a spell with mana value N or greater, this creature deals N damage to each opponent. + {N}{R}: Put two +N/+N counters on this creature. Activate only as a sorcery. | 2 | 631 |
-| 199 | {N}, {T}, Discard a legendary card with the same name as a legendary permanent you control: Draw two cards. + {N}, {T}: Target creature can't be blocked this turn. | 2 | 633 |
-| 200 | {N}, {T}, Sacrifice this artifact: It deals N damage to target creature. + {N}: Add one mana of any color. Activate only once each turn. | 2 | 635 |
-| 201 | {N}, {T}, Sacrifice this artifact: Search your library for a basic land card, reveal it, put it into your hand, then shuffle. + {N}, {T}, Sacrifice this artifact: Search your library for a land card, reveal it, put it into your hand, then shuffle. | 2 | 637 |
-| 202 | {N}, {T}: Draw a card, then discard a card. + {T}: Add {C}. Spend this mana only to cast an artifact spell or activate an ability of an artifact source. | 2 | 639 |
-| 203 | {N}, {T}: Target creature becomes prepared. + {N}, {T}: Target creature that attacked this turn becomes prepared. Activate only as a sorcery. | 2 | 641 |
-| 204 | {N}{W}{U}{B}{R}{G}, Sacrifice this artifact: Create a N/N Dragon creature token named Reliquary Dragon that's all colors. It has flying, lifelink, and "When this token enters, it deals N damage to any target." Activate only as a sorcery. + {T}, Tap an untapped creature you control: Add one mana of any color. | 2 | 643 |
-| 205 | X costs + At the beginning of combat on your turn, you may remove a +N/+N counter from this creature. If you do, put a +N/+N counter on each other creature you control. + This creature enters with X +N/+N counters on it. | 2 | 645 |
-| 206 | keyword: hexproof + Instant and sorcery spells you control can't be countered. + This spell can't be countered. | 2 | 647 |
-| 207 | layout: adventure + Destroy target creature with power N or less. + When this creature enters, destroy up to one target artifact or enchantment. | 2 | 649 |
-| 208 | Create a N/N black Wizard creature token with "Whenever you cast a noncreature spell, this token deals N damage to each opponent." + Target opponent sacrifices a creature of their choice. | 2 | 651 |
-| 209 | Scry N. + When Bilbo Baggins enters, draw a card. | 2 | 653 |
-| 210 | As Arachne enters, look at an opponent's hand, then choose a card type other than creature. + Spells of the chosen type cost {N} more to cast. + Web-slinging {W} | 2 | 655 |
-| 211 | As long as you have an enduring story, Óin gets +N/+N and has haste. + Storied + {N}, {T}, Discard a card: Draw a card. | 2 | 657 |
-| 212 | Enchant creature + Enchanted creature can't attack or block. + {N}, Sacrifice this Aura: Exile enchanted creature. Create a N/N white Ally creature token. Activate only during your turn. | 2 | 659 |
-| 213 | Enchanted creature gets +N/+N. + When this Aura enters, enchanted creature gains first strike until end of turn. | 2 | 661 |
-| 214 | Enchant creature you control + Enchanted creature gets +N/+N and can't be blocked by more than one creature. + When this Aura enters, enchanted creature fights up to one target creature an opponent controls. | 2 | 663 |
-| 215 | Enchanted creature doesn't untap during its controller's untap step. + Enchanted creature has "{N}: Untap this creature." + When this Aura enters, tap enchanted creature. | 2 | 665 |
-| 216 | N+ \| At the beginning of combat on your turn, up to one other target artifact you control becomes an artifact creature with base power and toughness N/N and gains flying until end of turn. + N+ \| Flying, vigilance + Station | 2 | 667 |
-| 217 | When this artifact enters, draw a card. + {N}, {T}, Sacrifice this artifact: Add one mana of any color. + {N}, {T}, Sacrifice this artifact: You gain N life. | 2 | 669 |
-| 218 | When this artifact enters or leaves the battlefield, you may tap or untap target creature. + {N}{U}, Sacrifice this artifact: Draw two cards. | 2 | 671 |
-| 219 | layout: modal dfc + Whenever a creature you control is dealt damage, you may have The Sensational She-Hulk deal that much damage to any target. Do this only once each turn. + Your opponents can't cast spells during your turn. + {N}{G}{W}{W}: Transform Jennifer Walters. Activate only as a sorcery. | 2 | 673 |
-| 220 | Choose one — + • Counter target spell unless its controller pays {N}. + • Destroy target enchantment. + • Target creature has base power and toughness N/N until end of turn. | 2 | 675 |
-| 221 | • Target artifact or creature gains indestructible until end of turn. + • ~ deals N damage to target tapped creature. | 2 | 677 |
-| 222 | When this creature enters, choose one — + • Draw a card, then discard a card. + • Tap target creature. + • Untap target creature. | 2 | 679 |
-| 223 | When this land enters untapped, choose one — + • Surveil N. + • You gain N life. | 2 | 681 |
-| 224 | • Destroy target creature with flying. + • Target creature gets +N/+N until end of turn. | 2 | 683 |
+| 133 | Empower Jace N. + Target creature gets +N/+N and gains flying until end of turn. | 3 | 501 |
+| 134 | Airbend target nonland permanent. + Draw a card. | 2 | 503 |
+| 135 | Draw three cards. Then discard two cards unless you discard a creature card. + Harmonize {N}{U} | 3 | 506 |
+| 136 | Return target creature to its owner's hand. | 2 | 508 |
+| 137 | Beam me up {N}{U} + Return target creature an opponent controls to its owner's hand. | 2 | 510 |
+| 138 | Converge — This creature enters with a +N/+N counter on it for each color of mana spent to cast it. + Whenever you cast a creature spell, that creature enters with X additional +N/+N counters on it, where X is the number of colors of mana spent to cast it. | 2 | 512 |
+| 139 | Create a Clue token. + Target creature gets +N/+N until end of turn. | 2 | 514 |
+| 140 | Create a N/N blue Robot Warrior artifact creature token. Then if this spell was cast from a graveyard, put two +N/+N counters on that token. + Flashback {N}{U} | 2 | 516 |
+| 141 | Create a N/N blue and red Elemental creature token with flying. + Surveil N. | 2 | 518 |
+| 142 | Create two N/N red and white Spirit creature tokens. + Ward—Pay N life. | 2 | 520 |
+| 143 | Creatures you control get +N/+N. + Whenever you attack, create a N/N red Warrior creature token that's tapped and attacking. Sacrifice it at the beginning of the next end step. | 2 | 522 |
+| 144 | Creatures you control have haste. + When this enchantment enters, reveal the top five cards of your library. Put a land card from among them onto the battlefield tapped and the rest into your graveyard. | 2 | 524 |
+| 145 | Creatures you control with counters on them have trample. + When this creature enters, put a +N/+N counter on target creature. | 2 | 526 |
+| 146 | Cycling {R} + Destroy target artifact. | 2 | 528 |
+| 147 | Destroy target creature. You gain N life. + This spell costs {N} less to cast if you control a Villain. | 2 | 530 |
+| 148 | During your turn, other creatures you control get +N/+N. + Warp {N}{R} | 2 | 532 |
+| 149 | Each creature you control with a +N/+N counter on it has trample. + Warp {N}{G} | 2 | 534 |
+| 150 | Each player may discard their hand and draw seven cards. + Sneak {N}{R} | 2 | 536 |
+| 151 | Exhaust — {N}{G}: Put three +N/+N counters on this creature. + {G}: Target creature gains trample until end of turn. | 2 | 538 |
+| 152 | Exile up to one target artifact or creature. Return it to the battlefield under its owner's control at the beginning of the next end step. + ~ deals N damage to each creature. | 2 | 540 |
+| 153 | Harmonize {N}{G} + Search your library for a basic land card, put it onto the battlefield tapped, then shuffle. | 2 | 542 |
+| 154 | If there are three or more Lesson cards in your graveyard, you may cast this spell as though it had flash. + This spell costs {N} less to cast for each noncreature, nonland card in your graveyard. | 2 | 544 |
+| 155 | If ~ would be put into a graveyard from anywhere, reveal ~ and shuffle it into its owner's library instead. + Protection from everything | 2 | 546 |
+| 156 | Infusion — This creature gets +N/+N as long as you gained life this turn. + Whenever this creature becomes the target of a spell or ability an opponent controls, you may draw a card. | 2 | 548 |
+| 157 | Instant and sorcery spells you cast cost {N} less to cast. + Whenever you cast an instant or sorcery spell, draw a card. | 2 | 550 |
+| 158 | Kicker {N}{U} + Return target nonland permanent to its owner's hand. If this spell was kicked, draw a card. | 2 | 552 |
+| 159 | Landfall — Whenever a land you control enters, creatures you control get +N/+N and gain vigilance and haste until end of turn. + When this creature enters, create a Lander token. | 2 | 554 |
+| 160 | Landfall — Whenever a land you control enters, this creature gains flying until end of turn and you gain N life. + Plainscycling {N} | 2 | 556 |
+| 161 | Landfall — Whenever a land you control enters, you gain N life. + Whenever a Plains you control enters, put a +N/+N counter on target creature. | 2 | 558 |
+| 162 | Max speed — This creature gets +N/+N. + When this creature dies, create a N/N colorless Servo artifact creature token. | 2 | 560 |
+| 163 | Max speed — This creature has double strike. + {N}: This creature gets +N/+N until end of turn. | 2 | 562 |
+| 164 | Max speed — {B}, Sacrifice another creature or Vehicle: Draw a card. + This creature enters tapped. | 2 | 564 |
+| 165 | One or two target creatures each get +N/+N until end of turn. + Whenever one or more tokens you control enter, this creature becomes prepared. | 2 | 566 |
+| 166 | Opus — Whenever you cast an instant or sorcery spell, this creature gets +N/+N until end of turn. If five or more mana was spent to cast that spell, this creature gets +N/+N until end of turn instead. + When this creature enters, tap target creature an opponent controls and put a stun counter on it. | 2 | 568 |
+| 167 | Other creatures you control have trample. + This spell costs {X} less to cast, where X is the greatest power among creatures you control. | 2 | 570 |
+| 168 | Put a +N/+N counter on target creature. + Whenever you cast a creature spell, Abigale becomes prepared. | 2 | 572 |
+| 169 | Put two +N/+N counters on up to one target creature. + Target opponent reveals their hand. You choose a nonland card from it. That player discards that card. | 2 | 574 |
+| 170 | Raid — This creature enters with a +N/+N counter on it if you attacked this turn. + Whenever this creature attacks, create a N/N red Soldier creature token with firebending N. | 2 | 576 |
+| 171 | Repartee — Whenever you cast an instant or sorcery spell that targets a creature, put a +N/+N counter on this creature. + When this creature dies, if it had counters on it, put those counters on up to one target creature. | 2 | 578 |
+| 172 | Return target card from your graveyard to your hand. + Whenever this creature attacks, if you control eight or more lands, this creature becomes prepared. | 2 | 580 |
+| 173 | Return up to two target creature cards from your graveyard to your hand. + This spell costs {N} less to cast if you've gained N or more life this turn. | 2 | 582 |
+| 174 | Saddle N + Whenever this creature attacks while saddled, it gets +N/+N until end of turn. | 2 | 584 |
+| 175 | Tap three other untapped creatures you control: Until end of turn, this Vehicle becomes an artifact creature and gains flying. Put a +N/+N counter on it. + When this Vehicle enters, scry N. | 2 | 586 |
+| 176 | Tap up to two target creatures. Put a stun counter on each of them. + Vivid — This spell costs {N} less to cast for each color among permanents you control. | 2 | 588 |
+| 177 | Target creature gets +N/+N and gains indestructible until end of turn. + This spell costs {N} less to cast if it targets a blocking creature. | 2 | 590 |
+| 178 | Target creature gets -N/-N until end of turn. + This spell costs {N} less to cast if it targets an attacking creature. | 2 | 592 |
+| 179 | Target creature's owner puts it on their choice of the top or bottom of their library. | 2 | 594 |
+| 180 | This creature can't be blocked by more than one creature. + {N}: Target Elf you control gets +N/+N until end of turn. | 2 | 596 |
+| 181 | This creature gets +N/+N as long as you've drawn two or more cards this turn. + When this creature enters, create a Clue token. | 2 | 598 |
+| 182 | This land enters tapped unless you control a basic land. + {N}{U}, {T}: Draw a card, then discard a card. | 2 | 600 |
+| 183 | This spell costs {N} less to cast for each instant and sorcery card in your graveyard. + Whenever ~ attacks, you may cast target instant or sorcery card from your graveyard without paying its mana cost. If that spell would be put into your graveyard, exile it instead. | 2 | 602 |
+| 184 | Void — If a nonland permanent left the battlefield this turn or a spell was warped this turn, instead you draw two cards and each opponent loses N life. + You draw two cards and lose N life. | 2 | 604 |
+| 185 | Warp {B} + Whenever this creature or another creature or artifact you control dies, target opponent loses N life and you gain N life. | 2 | 606 |
+| 186 | Warp {N} + When this creature leaves the battlefield, draw a card, then you may put a permanent card with mana value less than or equal to the number of lands you control from your hand onto the battlefield tapped. | 2 | 608 |
+| 187 | When this artifact enters, create a Food token. + {N}, {T}: Create a tapped token that's a copy of target token you control. | 2 | 610 |
+| 188 | When this artifact enters, scry N. + {N}, {T}, Sacrifice this artifact: Destroy target permanent. | 2 | 612 |
+| 189 | When this creature dies, you may draw a card. + When this creature enters, you may search your library for a basic land card, put that card onto the battlefield tapped, then shuffle. | 2 | 614 |
+| 190 | When this creature dies, you may exile it. When you do, return target creature card with mana value less than or equal to this creature's power from your graveyard to the battlefield. + Whenever you sacrifice another permanent, put a +N/+N counter on this creature. | 2 | 616 |
+| 191 | When this creature enters, put a +N/+N counter on each other Ally creature you control. + Whenever another Ally you control enters, put a +N/+N counter on this creature. | 2 | 618 |
+| 192 | When this creature enters, return target permanent card from your graveyard to your hand. + Whenever a card leaves your graveyard, create a N/N colorless Illusion artifact creature token. This ability triggers only once each turn. | 2 | 620 |
+| 193 | When this creature enters, return up to one other target creature to its owner's hand. + Whenever you cast a spell with {X} in its mana cost, this creature can't be blocked this turn. | 2 | 622 |
+| 194 | When this creature enters, you may discard a card. If you do, draw a card. + {T}, Exile a card from your graveyard: Add {R}. When you do, this creature deals N damage to each opponent. | 2 | 624 |
+| 195 | When this creature enters, you may mill three cards. + {T}: Add an amount of {G} equal to this creature's power. | 2 | 626 |
+| 196 | Whenever another creature you control dies, you gain life equal to its toughness. + Whenever you gain life, each opponent loses N life. | 2 | 628 |
+| 197 | Whenever this creature attacks, each opponent loses N life and you gain N life. + {N}{B}, Exile an instant or sorcery card from your graveyard: Return this card from your graveyard to the battlefield. | 2 | 630 |
+| 198 | Whenever you cast a spell with mana value N or greater, this creature deals N damage to each opponent. + {N}{R}: Put two +N/+N counters on this creature. Activate only as a sorcery. | 2 | 632 |
+| 199 | {N}, {T}, Discard a legendary card with the same name as a legendary permanent you control: Draw two cards. + {N}, {T}: Target creature can't be blocked this turn. | 2 | 634 |
+| 200 | {N}, {T}, Sacrifice this artifact: It deals N damage to target creature. + {N}: Add one mana of any color. Activate only once each turn. | 2 | 636 |
+| 201 | {N}, {T}, Sacrifice this artifact: Search your library for a basic land card, reveal it, put it into your hand, then shuffle. + {N}, {T}, Sacrifice this artifact: Search your library for a land card, reveal it, put it into your hand, then shuffle. | 2 | 638 |
+| 202 | {N}, {T}: Draw a card, then discard a card. + {T}: Add {C}. Spend this mana only to cast an artifact spell or activate an ability of an artifact source. | 2 | 640 |
+| 203 | {N}, {T}: Target creature becomes prepared. + {N}, {T}: Target creature that attacked this turn becomes prepared. Activate only as a sorcery. | 2 | 642 |
+| 204 | {N}{W}{U}{B}{R}{G}, Sacrifice this artifact: Create a N/N Dragon creature token named Reliquary Dragon that's all colors. It has flying, lifelink, and "When this token enters, it deals N damage to any target." Activate only as a sorcery. + {T}, Tap an untapped creature you control: Add one mana of any color. | 2 | 644 |
+| 205 | X costs + At the beginning of combat on your turn, you may remove a +N/+N counter from this creature. If you do, put a +N/+N counter on each other creature you control. + This creature enters with X +N/+N counters on it. | 2 | 646 |
+| 206 | keyword: hexproof + Instant and sorcery spells you control can't be countered. + This spell can't be countered. | 2 | 648 |
+| 207 | layout: adventure + Destroy target creature with power N or less. + When this creature enters, destroy up to one target artifact or enchantment. | 2 | 650 |
+| 208 | Create a N/N black Wizard creature token with "Whenever you cast a noncreature spell, this token deals N damage to each opponent." + Target opponent sacrifices a creature of their choice. | 2 | 652 |
+| 209 | Scry N. + When Bilbo Baggins enters, draw a card. | 2 | 654 |
+| 210 | As Arachne enters, look at an opponent's hand, then choose a card type other than creature. + Spells of the chosen type cost {N} more to cast. + Web-slinging {W} | 2 | 656 |
+| 211 | As long as you have an enduring story, Óin gets +N/+N and has haste. + Storied + {N}, {T}, Discard a card: Draw a card. | 2 | 658 |
+| 212 | Enchant creature + Enchanted creature can't attack or block. + {N}, Sacrifice this Aura: Exile enchanted creature. Create a N/N white Ally creature token. Activate only during your turn. | 2 | 660 |
+| 213 | Enchanted creature gets +N/+N. + When this Aura enters, enchanted creature gains first strike until end of turn. | 2 | 662 |
+| 214 | Enchant creature you control + Enchanted creature gets +N/+N and can't be blocked by more than one creature. + When this Aura enters, enchanted creature fights up to one target creature an opponent controls. | 2 | 664 |
+| 215 | Enchanted creature doesn't untap during its controller's untap step. + Enchanted creature has "{N}: Untap this creature." + When this Aura enters, tap enchanted creature. | 2 | 666 |
+| 216 | N+ \| At the beginning of combat on your turn, up to one other target artifact you control becomes an artifact creature with base power and toughness N/N and gains flying until end of turn. + N+ \| Flying, vigilance + Station | 2 | 668 |
+| 217 | When this artifact enters, draw a card. + {N}, {T}, Sacrifice this artifact: Add one mana of any color. + {N}, {T}, Sacrifice this artifact: You gain N life. | 2 | 670 |
+| 218 | When this artifact enters or leaves the battlefield, you may tap or untap target creature. + {N}{U}, Sacrifice this artifact: Draw two cards. | 2 | 672 |
+| 219 | layout: modal dfc + Whenever a creature you control is dealt damage, you may have The Sensational She-Hulk deal that much damage to any target. Do this only once each turn. + Your opponents can't cast spells during your turn. + {N}{G}{W}{W}: Transform Jennifer Walters. Activate only as a sorcery. | 2 | 674 |
+| 220 | Choose one — + • Counter target spell unless its controller pays {N}. + • Destroy target enchantment. + • Target creature has base power and toughness N/N until end of turn. | 2 | 676 |
+| 221 | • Target artifact or creature gains indestructible until end of turn. + • ~ deals N damage to target tapped creature. | 2 | 678 |
+| 222 | When this creature enters, choose one — + • Draw a card, then discard a card. + • Tap target creature. + • Untap target creature. | 2 | 680 |
+| 223 | When this land enters untapped, choose one — + • Surveil N. + • You gain N life. | 2 | 682 |
+| 224 | • Destroy target creature with flying. + • Target creature gets +N/+N until end of turn. | 2 | 684 |
 
 ## Most frequent requirements
 
@@ -261,7 +261,6 @@ Each step adds the requirements that support the most further cards per requirem
 | keyword: ward | 40 | 0 |
 | Start your engines! | 40 | 0 |
 | This creature enters prepared. | 37 | 0 |
-| keyword: first strike | 35 | 0 |
 | layout: adventure | 35 | 0 |
 | Equipped creature gets +N/+N. | 33 | 0 |
 | keyword: prowess | 30 | 4 |
@@ -492,21 +491,21 @@ Each step adds the requirements that support the most further cards per requirem
 - Step 130 (2): Konstrari Improviser // Soul Tether; Woodwork Prodigy // Soul Tether
 - Step 131 (3): Charging Strifeknight; Hallway Heckler // Vicious Verse; Stingerquill Voxmancer // Vicious Verse
 - Step 132 (2): Tome Blast; Transporter Malfunction
-- Step 133 (2): Rancorous Archaic; Wildgrowth Archaic
-- Step 134 (2): Campus Composer // Aqueous Aria; Muse's Encouragement
-- Step 135 (2): Anthem of Champions; War Effort
-- Step 136 (2): Hit It!; Samut, Hazoret's Champion
-- Step 137 (2): Dominion Supervisor; Jeong Jeong's Deserters
-- Step 138 (2): Clamorous Ironclad; Skycrash
-- Step 139 (2): Sephiroth's Intervention; Venom's Hunger
-- Step 140 (2): No Admittance; Protege's Awakening
-- Step 141 (3): Thirst for Identity; Unending Whisper; Winternight Stories
-- Step 142 (2): Unsummon; Ureni's Rebuff
-- Step 143 (2): Academic Ascent; Honorbound Page // Forum's Favor
-- Step 144 (2): Energize; Open Communications
-- Step 145 (2): Cunning Maneuver; Rebellious Strike
-- Step 146 (2): Retrieve the Esper; Think Twice
-- Step 147 (2): Sire of Seven Deaths; Strife Scholar // Awaken the Ages
+- Step 133 (3): Academic Ascent; Honorbound Page // Forum's Favor; No Admittance
+- Step 134 (2): Airbending Lesson; Protege's Awakening
+- Step 135 (3): Thirst for Identity; Unending Whisper; Winternight Stories
+- Step 136 (2): Unsummon; Ureni's Rebuff
+- Step 137 (2): Energize; Open Communications
+- Step 138 (2): Rancorous Archaic; Wildgrowth Archaic
+- Step 139 (2): Cunning Maneuver; Rebellious Strike
+- Step 140 (2): Retrieve the Esper; Think Twice
+- Step 141 (2): Campus Composer // Aqueous Aria; Muse's Encouragement
+- Step 142 (2): Sire of Seven Deaths; Strife Scholar // Awaken the Ages
+- Step 143 (2): Anthem of Champions; War Effort
+- Step 144 (2): Hit It!; Samut, Hazoret's Champion
+- Step 145 (2): Dominion Supervisor; Jeong Jeong's Deserters
+- Step 146 (2): Clamorous Ironclad; Skycrash
+- Step 147 (2): Sephiroth's Intervention; Venom's Hunger
 - Step 148 (2): Memorial Team Leader; Red Tiger Mechan
 - Step 149 (2): Drix Fatemaker; Germinating Wurm
 - Step 150 (2): Raphael's Technique; Variable Chaser // Arc of Fortune
@@ -587,7 +586,7 @@ Each step adds the requirements that support the most further cards per requirem
 
 ## Cards with a requirement of their own
 
-No step above reaches these 3139 cards without supporting only that card. Those needing the fewest additions come first; long rules lines are cut short.
+No step above reaches these 3138 cards without supporting only that card. Those needing the fewest additions come first; long rules lines are cut short.
 
 - 70,000 Light-Years from Home: Exile target creature or Spacecraft. Its controller may sea…
 - A Good Day to Die: Target creature gets +N/+N until end of turn. When that cre…
@@ -625,7 +624,6 @@ No step above reaches these 3139 cards without supporting only that card. Those 
 - Agents of S.H.I.E.L.D.: Whenever a creature you control attacks alone, that creatur…
 - Aggressive Negotiations: Target opponent reveals their hand. You choose a nonland ca…
 - Ahriman: {N}, Sacrifice another creature or artifact: Draw a card.
-- Airbending Lesson: Airbend target nonland permanent.
 - Alchemist's Assistant: Renew — {N}{B}, Exile this card from your graveyard: Put a…
 - Alesha's Legacy: Target creature you control gains deathtouch and indestruct…
 - Alien Invasion: At the beginning of combat on your turn, create a N/N red A…
@@ -3291,7 +3289,6 @@ No step above reaches these 3139 cards without supporting only that card. Those 
 - Ureni, the Song Unending: Flying, protection from white and from black + When Ureni enters, it deals X damage divided as you choose…
 - Uthros Scanship: N+ \| Flying + When this Spacecraft enters, draw two cards, then discard a…
 - Vaan, Street Thief: Whenever one or more Scouts, Pirates, and/or Rogues you con… + Whenever you cast a spell you don't own, put a +N/+N counte…
-- Valor's Flagship: Cycling {X}{N}{W} + When you cycle this card, create X N/N colorless Pilot crea…
 - Valorous Stance: • Destroy target creature with toughness N or greater. + • Target creature gains indestructible until end of turn.
 - Vash, Freelance Archaeologist: At the beginning of your upkeep, surveil N. + Whenever a card leaves your graveyard, draw a card. This ab…
 - Venus, Torn Between Worlds: Whenever Venus is dealt damage, put that many +N/+N counter… + Whenever a creature you control with a counter on it deals…
@@ -3568,6 +3565,7 @@ No step above reaches these 3139 cards without supporting only that card. Those 
 - Tony Stark // The Invincible Iron Man: At the beginning of combat on your turn, you may put an art… + {N}, {T}: Look at the top four cards of your library. You m… + {N}{U}{R}: Transform Tony Stark. Activate only as a sorcery.
 - Traveling Chocobo: If a land or Bird you control entering the battlefield caus… + You may look at the top card of your library any time. + You may play lands and cast Bird spells from the top of you…
 - V'Ger, the Intruder: Whenever V'Ger enters or attacks, choose one — + • Creatures your opponents control get -N/-N until your nex… + • Look at target opponent's hand, then draw a card.
+- Valor's Flagship: Cycling {X}{N}{W} + When you cycle this card, create X N/N colorless Pilot crea… + keyword: first strike
 - Vanille, Cheerful l'Cie: At the beginning of your first main phase, if you both own… + When Vanille enters, mill two cards, then return a permanen… + layout: meld
 - Vibrance: Evoke {R/G}{R/G} + When this creature enters, if {G}{G} was spent to cast it,… + When this creature enters, if {R}{R} was spent to cast it,…
 - Vigorbloom Charm: • Put a +N/+N counter on target creature you control. Then… + • Target permanent you control gains hexproof and indestruc… + • You draw a card and gain N life.

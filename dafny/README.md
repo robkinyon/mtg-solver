@@ -121,7 +121,7 @@ already has `N` other lands, `gain_life=N` gives its controller `N` life as it
 enters, and `legendary` keeps its controller from casting a second copy while
 one remains. `flying` creatures can be blocked only by creatures with `flying`
 or `reach`. A `deathtouch` creature destroys any
-creature it damages in combat. A `vigilance` creature does not tap to attack. `opponent_discards` makes the opponent discard a card as the
+creature it damages in combat. A `vigilance` creature does not tap to attack. A `first_strike` creature deals its damage first. `opponent_discards` makes the opponent discard a card as the
 creature enters. A land with `pay_life=N` enters tapped
 unless its controller pays `N` life. A creature with `creature_gain_life=N` gains its controller
 `N` life whenever another creature of theirs enters. `destroy_creature` destroys any creature, and

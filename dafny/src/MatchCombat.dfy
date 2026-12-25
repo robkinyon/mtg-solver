@@ -44,18 +44,16 @@ module MatchCombat {
     var blocker := cards[j/stride];
     var boost := if stride == 2 && j%2 == 1 then defenseBoost.amount else 0;
     var blockerPower := blocker.power+boost;
-    var blockerLethal := LethalDamage(attacker,blocker.toughness+boost);
-    var attackerLethal := LethalDamage(blocker,attacker.toughness+attackerBoost);
-    var paired := if CanBlock(blocker,attacker) &&
-        WillFight(style,blockerPower,blockerLethal,power,attackerLethal)
+    var clash := Fight(attacker,power,attacker.toughness+attackerBoost,blocker,blockerPower,blocker.toughness+boost);
+    var paired := if CanBlock(blocker,attacker) && WillFight(style,clash.blockerDies,clash.attackerDies)
       then Utilities.Min(current.unblocked,current.available[j]) as nat else 0;
     var next := if paired == 0 then current else current.(
       unblocked := current.unblocked-paired,
       available := current.available[j := current.available[j]-paired],
-      attackingDamage := current.attackingDamage+paired*attacker.DamageToController(blockerPower),
-      defendingDamage := current.defendingDamage+paired*blocker.DamageToController(power),
-      blockers := if power >= blockerLethal then current.blockers[j := current.blockers[j]-paired] else current.blockers,
-      killed := if blockerPower >= attackerLethal then current.killed+paired else current.killed);
+      attackingDamage := current.attackingDamage+paired*attacker.DamageToController(clash.toAttacker),
+      defendingDamage := current.defendingDamage+paired*blocker.DamageToController(clash.toBlocker),
+      blockers := if clash.blockerDies then current.blockers[j := current.blockers[j]-paired] else current.blockers,
+      killed := if clash.attackerDies then current.killed+paired else current.killed);
     PairBlockers(cards,stride,attacker,power,attackerBoost,defenseBoost,style,j+1,next)
   }
 

@@ -156,6 +156,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	payLife := dafny.Zero
 	deathtouch := false
 	vigilance := false
+	firstStrike := false
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -190,13 +191,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				deathtouch = true
 			case name == "vigilance" && !hasAmount:
 				vigilance = true
+			case name == "first_strike" && !hasAmount:
+				firstStrike = true
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike), true
 }
 
 // A nonnegative base-ten integer of any size.

@@ -16,20 +16,37 @@ module TurnEngine {
   // What a creature is willing to lose when attacking or blocking.
   datatype CombatStyle = AlwaysFight | TradeOrBetter | SurviveOnly | NeverFight
 
-  // Whether a creature will fight another: at any cost, only if it survives or
-  // takes the other with it, only if it survives, or not at all.
-  predicate WillFight(style: CombatStyle, power: nat, toughness: nat, otherPower: nat, otherToughness: nat)
+  // Whether a player takes a fight in which their creature dies or the other one does.
+  predicate WillFight(style: CombatStyle, dies: bool, kills: bool)
   {
     match style
     case AlwaysFight => true
-    case TradeOrBetter => otherPower < toughness || power >= otherToughness
-    case SurviveOnly => otherPower < toughness
+    case TradeOrBetter => !dies || kills
+    case SurviveOnly => !dies
     case NeverFight => false
   }
 
   // The damage from this dealer that destroys a creature: any with deathtouch.
   function LethalDamage(dealer: EngineCard, toughness: nat): nat
   { if dealer.traits.deathtouch && toughness > 0 then 1 else toughness }
+
+  // The damage an attacker and its blocker deal each other, and which of them die.
+  datatype Clash = Clash(toAttacker: nat, toBlocker: nat, attackerDies: bool, blockerDies: bool)
+
+  // A first striker that kills takes no damage from a creature that strikes later.
+  function Fight(attacker: EngineCard, power: nat, toughness: nat,
+      blocker: EngineCard, blockerPower: nat, blockerToughness: nat): Clash
+  {
+    var attackerLethal := LethalDamage(blocker, toughness);
+    var blockerLethal := LethalDamage(attacker, blockerToughness);
+    var attackerFirst := attacker.traits.firstStrike;
+    var blockerFirst := blocker.traits.firstStrike;
+    var attackerFalls := blockerFirst && !attackerFirst && blockerPower >= attackerLethal;
+    var blockerFalls := attackerFirst && !blockerFirst && power >= blockerLethal;
+    var toBlocker: nat := if attackerFalls then 0 else power;
+    var toAttacker: nat := if blockerFalls then 0 else blockerPower;
+    Clash(toAttacker, toBlocker, toAttacker >= attackerLethal, toBlocker >= blockerLethal)
+  }
 
   // When to pay life for an advantage: only when it costs no turn of the race, whenever
   // the payment leaves the player alive, or never.
@@ -113,7 +130,8 @@ module TurnEngine {
     allyGainLife: nat := 0,
     payLife: nat := 0,
     deathtouch: bool := false,
-    vigilance: bool := false)
+    vigilance: bool := false,
+    firstStrike: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -374,8 +392,8 @@ module TurnEngine {
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
       if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature && CanBlock(cards[j], cards[i]) ==>
-        WillFight(style, cards[i].power, LethalDamage(cards[j], cards[i].toughness),
-          cards[j].power, LethalDamage(cards[i], cards[j].toughness))
+        var clash := Fight(cards[i], cards[i].power, cards[i].toughness, cards[j], cards[j].power, cards[j].toughness);
+        WillFight(style, clash.attackerDies, clash.blockerDies)
       then ready[i] else 0)
   }
 
