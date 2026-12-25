@@ -60,7 +60,8 @@ module CardCatalog {
       -(traits.drawCost as int),
       Flag(traits.basic),
       Flag(traits.fetchBasic),
-      -(traits.drain as int)] }
+      -(traits.drain as int),
+      -(traits.mill as int)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

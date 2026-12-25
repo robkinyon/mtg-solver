@@ -88,7 +88,9 @@ module TurnEngine {
     budget: nat := 0
   ,
     // Cards to draw before the next turn, beyond its usual draw.
-    owed: nat := 0)
+    owed: nat := 0,
+    // Cards to mill from the library before anything else is dealt.
+    milling: nat := 0)
 
   // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
@@ -157,7 +159,8 @@ module TurnEngine {
     drawCost: nat := 0,
     basic: bool := false,
     fetchBasic: bool := false,
-    drain: nat := 0)
+    drain: nat := 0,
+    mill: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -522,7 +525,8 @@ module TurnEngine {
     if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
       var entered := MoveToPermanents(paid, i);
-      var moved := entered.(life := Utilities.Max(0, entered.life - card.traits.drain) as nat);
+      var moved := entered.(life := Utilities.Max(0, entered.life - card.traits.drain) as nat,
+        milling := entered.milling + card.traits.mill);
       if card.kind == Creature || EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 

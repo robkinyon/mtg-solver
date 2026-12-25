@@ -32,7 +32,7 @@ func TestPackedGoldfishStatesRoundTripAndStayDistinct(t *testing.T) {
 	state := func(hand, permanents, remaining dafny.Sequence, life dafny.Int, phase TurnEngine.PlayPhase, sources dafny.Sequence) State {
 		mana := Mana.Companion_ManaPool_.Create_ManaPool_(life, dafny.One, dafny.Two, dafny.Zero, life, dafny.One)
 		return Companion_State_.Create_State_(TurnEngine.Companion_GameState_.Create_GameState_(
-			hand, permanents, mana, life, dafny.Two, dafny.One, phase, sources, dafny.Zero, life), remaining)
+			hand, permanents, mana, life, dafny.Two, dafny.One, phase, sources, dafny.Zero, life, dafny.Zero), remaining)
 	}
 	land := TurnEngine.Companion_PlayPhase_.Create_LandPhase_()
 	spell := TurnEngine.Companion_PlayPhase_.Create_SpellPhase_()

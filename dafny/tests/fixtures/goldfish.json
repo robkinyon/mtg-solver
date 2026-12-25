@@ -2236,5 +2236,44 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "mill_can_take_the_finisher",
+    "args": [
+      "--deck",
+      "decks/mountain-10-grinder-1-colossus-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 3 card types (Test Colossus: 1, Test Grinder: 1, Mountain: 10)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 58.33%",
+      "Turn 3: 3.03%",
+      "Turn 4: 2.27%",
+      "Turn 5: 1.52%",
+      "Turn 6: 0.76%",
+      "Exhausted: 34.09%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "32400",
+      "turns": [
+        "0",
+        "0",
+        "55440",
+        "2880",
+        "2160",
+        "1440",
+        "720",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

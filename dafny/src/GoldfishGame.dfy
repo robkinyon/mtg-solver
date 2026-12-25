@@ -70,6 +70,15 @@ module GoldfishGame refines Game {
     State(AddDrawnCardToHand(s.game, card).(owed := s.game.owed - 1), library.counts)
   }
 
+  // Put one copy of a card into the graveyard without taking a turn.
+  function Milled(r: Rules, s: State, card: nat): (next: State)
+    requires Valid(r, s) && card < |r.cards| && s.remaining[card] > 0 && s.game.milling > 0
+    ensures Valid(r, next) && Left(next) + 1 == Left(s)
+  {
+    var library := RemoveAvailableCard(Deck(s.remaining), card);
+    State(s.game.(milling := s.game.milling - 1), library.counts)
+  }
+
   // Take the searched basic land out of the library. This is no choice of chance.
   function Searched(r: Rules, s: State): (next: State)
     requires Valid(r, s) && Searches(s.game, r.cards, s.remaining)
@@ -84,6 +93,9 @@ module GoldfishGame refines Game {
   {
     if Finished(s) then
       [(1, Settle(r, s))]
+    else if s.game.milling > 0 then
+      seq(|r.cards|, i requires 0 <= i < |r.cards| =>
+        if s.remaining[i] == 0 then (0, Done(0, 0)) else (s.remaining[i], Settle(r, Milled(r, s, i))))
     else if Searches(s.game, r.cards, s.remaining) then
       // The search stands for every card the removed one could have been.
       [(Left(s), Settle(r, Searched(r, s)))]
@@ -102,6 +114,9 @@ module GoldfishGame refines Game {
     if Finished(s) {
       assert steps == [(1, Settle(r, s))];
       assert Sum(steps, StepCompletions(r)) == StepCompletions(r)(Settle(r, s));
+    } else if s.game.milling > 0 {
+      Deal.DrawEach(steps, StepCompletions(r), s.remaining, Factorial(n - 1));
+      assert Factorial(n) == n * Factorial(n - 1);
     } else if Searches(s.game, r.cards, s.remaining) {
       var next := Searched(r, s);
       assert steps == [(n, Settle(r, next))];

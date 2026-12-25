@@ -21,3 +21,4 @@ Test Canopy	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	draw_cost=1
 Test Colossus	Creature	R	0	0	0	0	20	1	0	0	0	0	0	R	0
 Test Wilds	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
 Test Leech	Creature	R	0	0	0	0	1	1	0	0	0	0	0	R	drain=10
+Test Grinder	Creature	R	0	0	0	0	0	1	0	0	0	0	0	R	mill=4

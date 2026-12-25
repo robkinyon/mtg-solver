@@ -91,6 +91,18 @@ module MatchGame refines Game {
     Pending(s.(position := position, owed := s.owed - 1))
   }
 
+  // Put one copy of a card of the defender's library into the graveyard.
+  function Milled(r: Rules, s: State, card: nat): (step: Step)
+    requires Valid(r, s) && card < |r.cards| && s.defender.library.counts[card] > 0 && s.milling > 0
+    requires DeckSize(s.defender.library) > 0
+    ensures step.Pending? && Follows(r, s, step)
+    ensures StepCompletions(r)(step) ==
+      Factorial(DeckSize(s.position.library)) * Factorial(DeckSize(s.defender.library) - 1)
+  {
+    var library := RemoveAvailableCard(s.defender.library, card);
+    Pending(s.(defender := s.defender.(library := library), milling := s.milling - 1))
+  }
+
   // What a search reads of the active player.
   function Searcher(s: State): TurnEngine.GameState
   {
@@ -121,7 +133,11 @@ module MatchGame refines Game {
   function Expand(r: Rules, s: State): (steps: seq<(nat, Step)>)
   {
     var library := s.position.library;
-    if Searching(r, s) then
+    if s.milling > 0 && DeckSize(s.defender.library) > 0 then
+      seq(|r.cards|, i requires 0 <= i < |r.cards| =>
+        var other := s.defender.library;
+        if other.counts[i] == 0 then (0, Done(0, 0)) else (other.counts[i], Milled(r, s, i)))
+    else if Searching(r, s) then
       // The search stands for every card the removed one could have been.
       [(DeckSize(library), Searched(r, s))]
     else if s.owed > 0 && DeckSize(library) > 0 then
@@ -134,17 +150,53 @@ module MatchGame refines Game {
         if library.counts[i] == 0 then (0, Done(0, 0)) else (library.counts[i], Turn(r, s, i)))
   }
 
+  // Each of the steps that only move a card out of a library keeps the count.
+  lemma MillConserves(r: Rules, s: State)
+    requires Valid(r, s) && s.milling > 0 && DeckSize(s.defender.library) > 0
+    ensures Sum(Expand(r, s), StepCompletions(r)) == Completions(r, s)
+  {
+    var n := DeckSize(s.position.library);
+    var m := DeckSize(s.defender.library);
+    var counts := s.defender.library.counts;
+    var steps := Expand(r, s);
+    forall i | 0 <= i < |counts|
+      ensures steps[i].0 == counts[i]
+      ensures counts[i] > 0 ==> StepCompletions(r)(steps[i].1) == Factorial(n) * Factorial(m - 1)
+    {
+      if counts[i] > 0 {
+        assert steps[i] == (counts[i], Milled(r, s, i));
+      }
+    }
+    Deal.DrawEach(steps, StepCompletions(r), counts, Factorial(n) * Factorial(m - 1));
+    SwapFactor(m, Factorial(n), Factorial(m - 1));
+    assert Factorial(m) == m * Factorial(m - 1);
+  }
+
+  lemma SwapFactor(a: nat, b: nat, c: nat)
+    ensures a * (b * c) == b * (a * c)
+  {}
+
+  lemma SearchConserves(r: Rules, s: State)
+    requires Valid(r, s) && !(s.milling > 0 && DeckSize(s.defender.library) > 0) && Searching(r, s)
+    ensures Sum(Expand(r, s), StepCompletions(r)) == Completions(r, s)
+  {
+    var n := DeckSize(s.position.library);
+    var other := Factorial(DeckSize(s.defender.library));
+    assert Expand(r, s) == [(n, Searched(r, s))];
+    assert Sum(Expand(r, s), StepCompletions(r)) == n * (Factorial(n - 1) * other);
+    assert Factorial(n) == n * Factorial(n - 1);
+    AssociateWeights(n, Factorial(n - 1), other);
+  }
+
   lemma Conserves(r: Rules, s: State)
   {
     var steps: seq<(nat, Step)> := Expand(r, s);
     var n := DeckSize(s.position.library);
     var other := Factorial(DeckSize(s.defender.library));
-    if Searching(r, s) {
-      var found := Searched(r, s);
-      assert steps == [(n, found)];
-      assert Sum(steps, StepCompletions(r)) == n * (Factorial(n - 1) * other);
-      assert Factorial(n) == n * Factorial(n - 1);
-      AssociateWeights(n, Factorial(n - 1), other);
+    if s.milling > 0 && DeckSize(s.defender.library) > 0 {
+      MillConserves(r, s);
+    } else if Searching(r, s) {
+      SearchConserves(r, s);
     } else if (s.owed == 0 || n == 0) && (s.skipDraw || n == 0) {
       assert steps == [(1, Turn(r, s, 0))];
       assert Sum(steps, StepCompletions(r)) == StepCompletions(r)(Turn(r, s, 0));

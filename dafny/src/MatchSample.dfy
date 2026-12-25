@@ -66,7 +66,13 @@ module MatchSample {
   {
     var order := if key.active == A then a else b;
     var draws := !key.skipDraw && |order| > 0;
-    if MatchGame.Searching(r, key) then
+    var other := if key.active == A then b else a;
+    if key.milling > 0 && |other| > 0 then
+      TakeFront(other, key.defender.library);
+      var next := MatchGame.Milled(r, key, other[0]).state;
+      Winner(r, next, if key.active == B then other[1..] else a, if key.active == A then other[1..] else b,
+        seed, game)
+    else if MatchGame.Searching(r, key) then
       var next := MatchGame.Searched(r, key).state;
       var shuffled := Reshuffled(next.position.library, seed, 2 * game + (if key.active == A then 0 else 1));
       Winner(r, next, if key.active == A then shuffled else a, if key.active == B then shuffled else b, seed, game)

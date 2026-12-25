@@ -129,6 +129,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.drain() > DafnyInt::from(0) {
         names.push(format!("drain={:?}", traits.drain()));
     }
+    if *traits.mill() > DafnyInt::from(0) {
+        names.push(format!("mill={:?}", traits.mill()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

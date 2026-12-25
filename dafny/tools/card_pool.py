@@ -149,6 +149,12 @@ class Classification:
         if kind == "Creature" and drain:
             self.abilities.add(f"drain={drain[1]}")
             return
+        mill = re.fullmatch(r"When this creature enters, mill (two|three|four) cards(?: and you gain (\d+) life)?\.", line)
+        if kind == "Creature" and mill:
+            self.abilities.add(f"mill={dict(two=2, three=3, four=4)[mill[1]]}")
+            if mill[2]:
+                self.abilities.add(f"gain_life={mill[2]}")
+            return
         watcher = re.fullmatch(r"Whenever another creature you control enters, you gain (\d+) life\.", line)
         if kind == "Creature" and watcher:
             self.abilities.add(f"creature_gain_life={watcher[1]}")

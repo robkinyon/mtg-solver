@@ -44,6 +44,7 @@ fn parallel_map_preserves_exact_transitions() {
                         sources: Sequence::from_array_owned(Vec::new()),
                         budget: DafnyInt::from(0_usize),
                         owed: DafnyInt::from(0_usize),
+                        milling: DafnyInt::from(0_usize),
                     }),
                     remaining: remaining.clone(),
                 })

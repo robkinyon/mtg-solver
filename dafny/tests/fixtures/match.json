@@ -2203,5 +2203,99 @@
       },
       "deals_per_seating": "9032601600"
     }
+  },
+  {
+    "name": "mill_match",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-10-grinder-1-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 70.45%, B 29.55%",
+      "B on the play: A 70.46%, B 29.54%",
+      "Average: A 70.45%, B 29.55%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "6363048960",
+        "b_wins": "2669552640"
+      },
+      "b_on_play": {
+        "a_wins": "6364569600",
+        "b_wins": "2668032000"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "mill_sampled",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "2",
+      "--confidence",
+      "99",
+      "--seed",
+      "5",
+      "--deck-a",
+      "decks/mountain-10-grinder-1-colossus-1.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Sampled games per seating: 4971; seed 5",
+      "A on the play: A 70.35% [68.49%, 72.16%], B 29.65% [27.84%, 31.51%]",
+      "B on the play: A 70.41% [68.55%, 72.22%], B 29.59% [27.78%, 31.45%]",
+      "Average: A 70.38% [68.52%, 72.19%], B 29.62% [27.81%, 31.48%]",
+      "With at least 99% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_interval": [
+          68.4972,
+          72.1527
+        ],
+        "a_wins": "3497",
+        "b_interval": [
+          27.8473,
+          31.5028
+        ],
+        "b_wins": "1474"
+      },
+      "average": {
+        "a_interval": [
+          68.5279,
+          72.1823
+        ],
+        "a_wins": "6997",
+        "b_interval": [
+          27.8177,
+          31.4721
+        ],
+        "b_wins": "2945"
+      },
+      "b_on_play": {
+        "a_interval": [
+          68.5586,
+          72.2119
+        ],
+        "a_wins": "3500",
+        "b_interval": [
+          27.7881,
+          31.4414
+        ],
+        "b_wins": "1471"
+      },
+      "confidence": 99,
+      "games_per_seating": "4971",
+      "half_width": 2,
+      "seed": "5"
+    }
   }
 ]

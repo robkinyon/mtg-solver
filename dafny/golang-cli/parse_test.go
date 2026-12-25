@@ -170,6 +170,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_drain().Sign() > 0 {
 		names = append(names, "drain="+traits.Dtor_drain().String())
 	}
+	if traits.Dtor_mill().Sign() > 0 {
+		names = append(names, "mill="+traits.Dtor_mill().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

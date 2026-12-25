@@ -206,3 +206,6 @@ Terramorphic Expanse	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
 Vampire Spawn	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	drain=2
 Skirmish Rhino	Creature	WBG	0	0	0	0	3	4	0	0	0	0	0	BGW	drain=2 trample
 Sneering Shadewriter	Creature	4B	0	0	0	0	3	3	0	0	0	0	0	B	drain=2 flying
+Shinra Reinforcements	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	gain_life=3 mill=3
+Venomized Cat	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	deathtouch mill=2
+Scarblade Scout	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B	lifelink mill=2

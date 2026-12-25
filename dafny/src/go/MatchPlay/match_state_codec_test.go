@@ -18,7 +18,7 @@ func TestPackedMatchKeysRoundTripAndStayDistinct(t *testing.T) {
 		return Companion_MatchKey_.Create_MatchKey_(
 			Companion_ActivePosition_.Create_ActivePosition_(counts(handCount), counts(2), counts(3), dafny.IntOfInt(4), dafny.IntOfInt(5)),
 			Companion_Player_.Create_Player_(counts(6), counts(7), counts(8), dafny.IntOfInt(9), dafny.IntOfInt(10), counts(11), sources),
-			active, skipDraw, dafny.IntOfInt(owed))
+			active, skipDraw, dafny.IntOfInt(owed), dafny.IntOfInt(owed*2))
 	}
 	a, b := Companion_Side_.Create_A_(), Companion_Side_.Create_B_()
 	keys := []MatchKey{key(1, dafny.SeqOf(), a, false, 0), key(1, dafny.SeqOf(source), a, false, 0),

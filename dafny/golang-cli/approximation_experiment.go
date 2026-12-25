@@ -143,6 +143,19 @@ func changeCount(counts dafny.Sequence, card uint32, change dafny.Int) dafny.Seq
 	return dafny.SeqOf(values...)
 }
 
+// Put one card of the defender's library into the graveyard.
+func millCard(state MatchPlay.MatchState, rng *rand.Rand) MatchPlay.MatchState {
+	side := MatchPlay.Companion_Default___.Opponent(state.Dtor_active())
+	player := MatchPlay.Companion_Default___.Seat(state, side)
+	i := uint32(sampleIndex(player.Dtor_library(), rng).Uint64())
+	milled := MatchPlay.Companion_Player_.Create_Player_(player.Dtor_hand(), player.Dtor_permanents(),
+		changeCount(player.Dtor_library(), i, dafny.IntOfInt(-1)),
+		player.Dtor_life(), player.Dtor_turn(), player.Dtor_tapped(), player.Dtor_readySources())
+	next := MatchPlay.Companion_Default___.WithSeat(state, side, milled)
+	return MatchPlay.Companion_MatchState_.Create_MatchState_(next.Dtor_a(), next.Dtor_b(), next.Dtor_active(),
+		next.Dtor_skipDraw(), next.Dtor_owed(), next.Dtor_milling().Minus(dafny.One))
+}
+
 // Give the active player one of the cards owed before its turn.
 func drawOwed(state MatchPlay.MatchState, rng *rand.Rand) MatchPlay.MatchState {
 	side := state.Dtor_active()
@@ -155,15 +168,19 @@ func drawOwed(state MatchPlay.MatchState, rng *rand.Rand) MatchPlay.MatchState {
 		player.Dtor_life(), player.Dtor_turn(), player.Dtor_tapped(), player.Dtor_readySources())
 	next := MatchPlay.Companion_Default___.WithSeat(state, side, drawn)
 	return MatchPlay.Companion_MatchState_.Create_MatchState_(next.Dtor_a(), next.Dtor_b(), side,
-		next.Dtor_skipDraw(), next.Dtor_owed().Minus(dafny.One))
+		next.Dtor_skipDraw(), next.Dtor_owed().Minus(dafny.One), next.Dtor_milling())
 }
 
 func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPlay.Side, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
 	wins := 0
 	for i := 0; i < n; i++ {
 		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng),
-			first, true, dafny.Zero)
+			first, true, dafny.Zero, dafny.Zero)
 		for {
+			for state.Dtor_milling().Sign() > 0 && MatchPlay.Companion_Default___.Seat(state,
+				MatchPlay.Companion_Default___.Opponent(state.Dtor_active())).Dtor_library().Cardinality() > 0 {
+				state = millCard(state, rng)
+			}
 			state = searchLand(state, cards, seats)
 			for state.Dtor_owed().Sign() > 0 {
 				state = drawOwed(state, rng)
