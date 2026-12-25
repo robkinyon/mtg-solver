@@ -134,7 +134,21 @@ The game's rules, which sampling and exact solving both rest on.
 | PLAY-1.1 | 4 | Each step of a game applies one of the legal moves of its state. | proved | none |
 | PLAY-2.1 | 4 | In the creature game, every legal move that does not end it lowers the count. | proved | none |
 | PLAY-2.2 | 4 | Making the chosen moves from any state reaches a winner, the one reported. | proved | none |
-| PLAY-3.1 | 4 | What a player sees does not change with the order of either library. | proved | none |
+| PLAY-3.1 | 4 | What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds other cards. | proved | none |
+| CARDS-1.1 | 5 | A card file that is accepted gives cards with non-empty names, no two alike. | proved | proved |
+| CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
+| CARDS-3.1 | 5 | Reordering the colour letters in a line changes nothing read from it. | proved | proved |
+| DECK-2.1 | 5 | At the deal, each player's hand and library together hold each card as often as their deck. | proved | proved |
+| MANA-1.1 | 5 | A payment taps as many lands as the cost's total, each untapped before and none twice. | proved | proved |
+| MANA-1.2 | 5 | Each colour letter of a cost is paid by its own land, one that makes that colour. | proved | proved |
+| MANA-2.1 | 5 | The lands a payment does not tap stay untapped. | proved | proved |
+| TURN-1.1 | 5 | Ending a turn that does not end the game raises the turn number by one; no other move changes it. | proved | proved |
+| TURN-2.1 | 5 | No move raises a life total. | proved | proved |
+| TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
+| TURN-4.1 | 5 | After a land is played, no land play is legal until the turn ends. | proved | proved |
+| TURN-5.1 | 5 | Every play takes a card from the mover's hand. | proved | proved |
+| TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
+| TURN-6.2 | 5 | A creature may be cast only if the paying procedure pays its cost. | proved | proved |
 
 ### Sampling
 

@@ -18,7 +18,7 @@ milestone has a chapter here, merged before the work starts.
 | 2 | Random numbers and shuffling | [02-shuffling.md](02-shuffling.md) |
 | 3 | A tiny runnable game | [03-first-game.md](03-first-game.md) |
 | 4 | The general turn-game layer | [04-turn-game.md](04-turn-game.md) |
-| 5 | Cards, mana and turns | |
+| 5 | Cards, mana and turns | [05-cards-mana-turns.md](05-cards-mana-turns.md) |
 | 6 | Combat and spells | |
 | 7 | Card mechanics, in three parts | |
 | 8 | Strategy files and lookahead | |
