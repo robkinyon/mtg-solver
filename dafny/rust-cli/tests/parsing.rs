@@ -132,6 +132,22 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.mill() > DafnyInt::from(0) {
         names.push(format!("mill={:?}", traits.mill()));
     }
+    if *traits.returnCreature() > DafnyInt::from(0) {
+        names.push(format!("return_creature={:?}", traits.returnCreature()));
+    }
+    if *traits.returnPermanent() > DafnyInt::from(0) {
+        names.push(format!("return_permanent={:?}", traits.returnPermanent()));
+    }
+    if *traits.returnInstant() > DafnyInt::from(0) {
+        names.push(format!("return_instant={:?}", traits.returnInstant()));
+    }
+    if *traits.returnAny() > DafnyInt::from(0) {
+        names.push(format!("return_any={:?}", traits.returnAny()));
+    }
+    let recur = traits.recur();
+    if *recur.generic() > DafnyInt::from(0) || !pool_symbols(recur.colored()).is_empty() {
+        names.push(format!("recur={:?}{}", recur.generic(), pool_symbols(recur.colored())));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

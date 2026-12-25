@@ -129,7 +129,11 @@ a `hexproof` creature. A `vigilance` creature does not tap to attack. A `first_s
 controller of a `lifelink` creature gains the combat damage it deals. `opponent_discards` makes the opponent discard a card as the
 creature enters. A creature with `drain=N` makes the opponent lose `N` life and its
 controller gain `N` as it enters. A creature with `mill=N` puts the top `N` cards
-of its controller's library into the graveyard as it enters. A land with `draw_cost=N` can be sacrificed for
+of its controller's library into the graveyard as it enters.
+`return_creature=N`, `return_permanent=N`, `return_instant=N` and `return_any=N`
+bring back up to `N` such cards from the graveyard as the card enters or
+resolves. `recur=COST` pays `COST` to return the card itself from the graveyard
+to hand. A deck cannot mix those with `mill`. A land with `draw_cost=N` can be sacrificed for
 a card by paying `N` mana. A `fetch_basic` land is sacrificed for a `basic` land
 from the library. A land with `pay_life=N` enters tapped
 unless its controller pays `N` life. A creature with `creature_gain_life=N` gains its controller

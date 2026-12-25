@@ -14,7 +14,9 @@ module GoldfishGame refines Game {
 
   // Outcome indexes are the winning turns through lastTurn, then exhaustion.
   datatype Rules = Rules(cards: seq<EngineCard>, strategy: Strategy, lookahead: nat,
-    lastTurn: nat, factorials: seq<nat>)
+    lastTurn: nat, factorials: seq<nat>,
+    // The decklist, empty where no card reads the graveyard.
+    deck: seq<nat> := [])
 
   // The end of a turn and the cards left in the library.
   datatype State = State(game: GameState, remaining: seq<nat>)
@@ -58,7 +60,9 @@ module GoldfishGame refines Game {
   {
     var library := RemoveAvailableCard(Deck(s.remaining), card);
     var horizon := Utilities.Min(r.lookahead, DeckSize(library)) as nat;
-    State(RunPlannedTurn(AddDrawnCardToHand(s.game, card), r.cards, r.strategy, horizon), library.counts)
+    var seen := Seen(r.deck, library.counts);
+    var drawn := AddDrawnCardToHand(s.game, card).(seen := seen, regrowths := TurnEngine.SumCounts(seen));
+    State(RunPlannedTurn(drawn, r.cards, r.strategy, horizon), library.counts)
   }
 
   // Draw one copy of an owed card without taking a turn.

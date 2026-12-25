@@ -13,6 +13,7 @@ import (
 	"CardCatalog"
 	"DealAnalysis"
 	"Lookahead"
+	"Mana"
 	"MatchAnalysis"
 	"MatchPlay"
 	"TurnEngine"
@@ -224,6 +225,22 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			activeCounts[seat] = append(activeCounts[seat], counts[seat*cardCount+i])
 		}
 	}
+	// A mill is dealt after the turn it happens in, so nothing may read the graveyard before then.
+	for seat := 0; seat < seats; seat++ {
+		mills, returns := false, false
+		for i := 0; i < cardCount; i++ {
+			if counts[seat*cardCount+i] > 0 {
+				traits := definitions.Select(uint32(i)).(CardCatalog.CardDefinition).Dtor_traits()
+				mills = mills || traits.Dtor_mill().Sign() > 0
+				returns = returns || traits.Dtor_returnCreature().Sign() > 0 || traits.Dtor_returnPermanent().Sign() > 0 ||
+					traits.Dtor_returnInstant().Sign() > 0 || traits.Dtor_returnAny().Sign() > 0 ||
+					traits.Dtor_recur().Dtor_generic().Sign() > 0 || !traits.Dtor_recur().Dtor_colored().Equals(Mana.Companion_Default___.EmptyMana())
+			}
+		}
+		if mills && returns {
+			return fmt.Errorf("A deck cannot mix milling with returning cards from the graveyard.")
+		}
+	}
 	budget, err := stateBudget(maxStates)
 	if err != nil {
 		return err
@@ -243,7 +260,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 				}
 			}
 		}
-		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1])
+		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf())
 		if lookaheadSpecified {
 			players = MatchPlay.Companion_Default___.WithLookahead(players, lookahead)
 		}

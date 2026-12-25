@@ -2275,5 +2275,42 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "graveyard_returns_an_instant",
+    "args": [
+      "--deck",
+      "decks/mountain-10-jolt-1-scholar-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 3 card types (Test Scholar: 1, Test Jolt: 1, Mountain: 10)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 3: 43.18%",
+      "Turn 4: 12.12%",
+      "Turn 5: 7.58%",
+      "Exhausted: 37.12%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "35280",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "41040",
+        "11520",
+        "7200",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

@@ -4,7 +4,7 @@ mod deck_file;
 mod monte_carlo;
 mod progress;
 
-use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, MatchPlay};
+use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, Mana, MatchPlay};
 use dafny_runtime::Rc;
 use dafny_runtime::{DafnyInt, Object, Sequence};
 use deck_file::DeckList;
@@ -209,6 +209,25 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             active.push(counts[seat * card_count + i]);
         }
     }
+    // A mill is dealt after the turn it happens in, so nothing may read the graveyard before then.
+    for seat in 0..seats {
+        let named = (0..card_count).filter(|i| counts[seat * card_count + i] > 0);
+        let traits: Vec<_> = named
+            .map(|i| definitions.get_usize(i).traits().clone())
+            .collect();
+        let zero = DafnyInt::from(0);
+        let returns = traits.iter().any(|traits| {
+            *traits.returnCreature() > zero
+                || *traits.returnPermanent() > zero
+                || *traits.returnInstant() > zero
+                || *traits.returnAny() > zero
+                || *traits.recur().generic() > zero
+                || *traits.recur().colored() != Mana::_default::EmptyMana()
+        });
+        if returns && traits.iter().any(|traits| *traits.mill() > zero) {
+            return Err("A deck cannot mix milling with returning cards from the graveyard.".into());
+        }
+    }
     let budget = bounds::state_budget(max_states)?;
     let policy = card_catalog::load_strategy(paths.get("--strategy").copied())?;
     // A seat's own file replaces the shared one for that player.
@@ -219,6 +238,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut players = Rc::new(MatchPlay::Seats::Seats {
         a: seat_policy("--strategy-a")?,
         b: seat_policy("--strategy-b")?,
+        aList: Sequence::from_array_owned(Vec::new()),
+        bList: Sequence::from_array_owned(Vec::new()),
     });
     let cards =
         CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));

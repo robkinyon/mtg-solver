@@ -177,12 +177,13 @@ func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPl
 		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng),
 			first, true, dafny.Zero, dafny.Zero)
 		for {
-			for state.Dtor_milling().Sign() > 0 && MatchPlay.Companion_Default___.Seat(state,
-				MatchPlay.Companion_Default___.Opponent(state.Dtor_active())).Dtor_library().Cardinality() > 0 {
+			for state.Dtor_milling().Sign() > 0 && Decks.Companion_Default___.DeckSize(MatchPlay.Companion_Default___.Seat(state,
+				MatchPlay.Companion_Default___.Opponent(state.Dtor_active())).Dtor_library()).Sign() > 0 {
 				state = millCard(state, rng)
 			}
 			state = searchLand(state, cards, seats)
-			for state.Dtor_owed().Sign() > 0 {
+			for state.Dtor_owed().Sign() > 0 && Decks.Companion_Default___.DeckSize(MatchPlay.Companion_Default___.Seat(state,
+				state.Dtor_active()).Dtor_library()).Sign() > 0 {
 				state = drawOwed(state, rng)
 			}
 			draw := dafny.Zero
@@ -216,6 +217,7 @@ func searchLand(state MatchPlay.MatchState, cards dafny.Sequence, seats MatchPla
 
 func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, seats MatchPlay.Seats, method string, value int, seed int64) error {
 	firstA, firstB := MatchPlay.Companion_Side_.Create_A_(), MatchPlay.Companion_Side_.Create_B_()
+	seats = MatchPlay.Companion_Seats_.Create_Seats_(seats.Dtor_a(), seats.Dtor_b(), a, b)
 	if method == "sample" {
 		rng := rand.New(rand.NewSource(seed))
 		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, seats, firstA, value, rng), sampleWins(a, b, cards, seats, firstB, value, rng)), dafny.Zero, dafny.Zero)

@@ -35,6 +35,6 @@ func (State) Unpack(decoder *NativeMap.Decoder) any {
 		phase = TurnEngine.Companion_PlayPhase_.Create_SpellPhase_()
 	}
 	game := TurnEngine.Companion_GameState_.Create_GameState_(
-		hand, permanents, mana, life, turn, landPlays, phase, NativeMap.DecodeSources(decoder), dafny.Zero, owed, milling)
+		hand, permanents, mana, life, turn, landPlays, phase, NativeMap.DecodeSources(decoder), dafny.Zero, owed, milling, dafny.SeqOf(), dafny.Zero)
 	return Companion_State_.Create_State_(game, remaining)
 }

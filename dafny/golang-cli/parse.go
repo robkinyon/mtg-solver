@@ -168,6 +168,11 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	fetchBasic := false
 	drain := dafny.Zero
 	mill := dafny.Zero
+	returnCreature := dafny.Zero
+	returnPermanent := dafny.Zero
+	returnInstant := dafny.Zero
+	returnAny := dafny.Zero
+	recur := noCost()
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -226,13 +231,27 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				drain = value
 			case name == "mill" && isNumber && value.Sign() > 0:
 				mill = value
+			case name == "return_creature" && isNumber && value.Sign() > 0:
+				returnCreature = value
+			case name == "return_permanent" && isNumber && value.Sign() > 0:
+				returnPermanent = value
+			case name == "return_instant" && isNumber && value.Sign() > 0:
+				returnInstant = value
+			case name == "return_any" && isNumber && value.Sign() > 0:
+				returnAny = value
+			case name == "recur" && hasAmount:
+				cost, ok := parseCost(amount)
+				if !ok || cost.Equals(noCost()) {
+					return TurnEngine.Traits{}, false
+				}
+				recur = cost
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur), true
 }
 
 // A nonnegative base-ten integer of any size.
@@ -294,6 +313,11 @@ func parseSymbols(text string) (Mana.ManaPool, bool) {
 		pool = mana.AddMana(pool, mana.ManaOf(color, dafny.One))
 	}
 	return pool, true
+}
+
+// The cost of a card that cannot be returned from the graveyard.
+func noCost() Mana.ManaCost {
+	return Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, Mana.Companion_Default___.EmptyMana())
 }
 
 // Optional leading generic mana followed by colored or colorless symbols.

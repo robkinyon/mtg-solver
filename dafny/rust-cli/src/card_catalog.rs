@@ -8,6 +8,7 @@ use dafny_runtime::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Find the shared catalog beside the repository's build tree, or use the configured file.
 fn catalog_path() -> Result<PathBuf, String> {
@@ -217,6 +218,11 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut fetch_basic = false;
     let mut drain = DafnyInt::from(0);
     let mut mill = DafnyInt::from(0);
+    let mut return_creature = DafnyInt::from(0);
+    let mut return_permanent = DafnyInt::from(0);
+    let mut return_instant = DafnyInt::from(0);
+    let mut return_any = DafnyInt::from(0);
+    let mut recur = None;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -258,6 +264,11 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("fetch_basic", None) => fetch_basic = true,
             ("drain", Some(Some(value))) if value > DafnyInt::from(0) => drain = value,
             ("mill", Some(Some(value))) if value > DafnyInt::from(0) => mill = value,
+            ("return_creature", Some(Some(value))) if value > DafnyInt::from(0) => return_creature = value,
+            ("return_permanent", Some(Some(value))) if value > DafnyInt::from(0) => return_permanent = value,
+            ("return_instant", Some(Some(value))) if value > DafnyInt::from(0) => return_instant = value,
+            ("return_any", Some(Some(value))) if value > DafnyInt::from(0) => return_any = value,
+            ("recur", _) => recur = Some(parse_cost(ability.strip_prefix("recur=")?)?),
             _ => return None,
         }
     }
@@ -287,6 +298,11 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         fetchBasic: fetch_basic,
         drain: drain,
         mill: mill,
+        returnCreature: return_creature,
+        returnPermanent: return_permanent,
+        returnInstant: return_instant,
+        returnAny: return_any,
+        recur: Arc::new(recur.unwrap_or_else(no_cost)),
     })
 }
 
@@ -331,6 +347,14 @@ fn parse_symbols(text: &str) -> Option<Rc<ManaPool>> {
             let mana = Mana::_default::ManaOf(&color, &DafnyInt::from(1));
             Some(Mana::_default::AddMana(&pool, &mana))
         })
+}
+
+/// The cost of a card that cannot be returned from the graveyard.
+fn no_cost() -> ManaCost {
+    ManaCost::ManaCost {
+        generic: DafnyInt::from(0),
+        colored: Mana::_default::EmptyMana(),
+    }
 }
 
 /// Optional leading generic mana followed by colored or colorless symbols.

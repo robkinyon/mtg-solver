@@ -188,16 +188,16 @@ pub mod NativeMap {
     // new field does not compile until it is encoded.
     // A field listed as zero is not encoded: every packed value holds zero there.
     macro_rules! packed_record {
-        ($kind:ident { $($field:ident),+ } $(zero $zero:ident)?) => {
+        ($kind:ident { $($field:ident),+ } $(zero $($zero:ident),+)?) => {
             impl PackedKey for $kind {
                 fn pack(&self, out: &mut Vec<u8>) {
-                    let $kind::$kind { $($field,)+ $($zero: _)? } = self;
+                    let $kind::$kind { $($field,)+ $($($zero: _,)+)? } = self;
                     $($field.pack(out);)+
                 }
 
                 fn unpack(input: &mut &[u8]) -> Self {
                     $(let $field = PackedKey::unpack(input);)+
-                    $kind::$kind { $($field,)+ $($zero: Default::default())? }
+                    $kind::$kind { $($field,)+ $($($zero: Default::default(),)+)? }
                 }
             }
         };
@@ -229,7 +229,7 @@ pub mod NativeMap {
         sources,
         owed,
         milling
-    } zero budget);
+    } zero budget, seen, regrowths);
     packed_record!(State { game, remaining });
     packed_record!(ActivePosition {
         hand,
@@ -527,6 +527,8 @@ pub mod NativeMap {
                         budget: number("0"),
                         owed: number(life),
                         milling: number("9"),
+                        seen: Sequence::from_array_owned(Vec::new()),
+                        regrowths: number("0"),
                     }),
                     remaining: large.clone(),
                 })

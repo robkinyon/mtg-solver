@@ -13,7 +13,8 @@ module MatchPlay {
   datatype Side = A | B
 
   // Each player's own strategy, including how far that player looks ahead.
-  datatype Seats = Seats(a: Strategy, b: Strategy)
+  // `aList` and `bList` are the decklists, which tell a graveyard from a library.
+  datatype Seats = Seats(a: Strategy, b: Strategy, aList: seq<nat> := [], bList: seq<nat> := [])
 
   // Give both players one forecast horizon.
   function WithLookahead(seats: Seats, lookahead: nat): Seats
@@ -108,7 +109,9 @@ module MatchPlay {
     var (strategy,opposing) := if state.active == A then (seats.a,seats.b) else (seats.b,seats.a);
     var active := Position(Seat(state,state.active));
     var defending := Seat(state,Opponent(state.active));
-    var initial := GameState(active.hand,active.permanents,EmptyMana,defending.life,active.turn,0,SpellPhase);
+    var seen := Seen(if state.active == A then seats.aList else seats.bList,active.library.counts);
+    var initial := GameState(active.hand,active.permanents,EmptyMana,defending.life,active.turn,0,SpellPhase)
+      .(seen := seen,regrowths := TurnEngine.SumCounts(seen));
     if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
     var (library,turn) := if state.skipDraw then (active.library,initial) else
       (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
