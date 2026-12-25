@@ -212,6 +212,11 @@ def goldfish (o : Options) : IO Unit := do
         unless n = 0 do IO.println s!"Turn {turn}: {percentage n r.processed}"
       IO.println s!"Exhausted: {percentage r.exhausted r.processed}"
 
+private unsafe def persistImpl (value : α) : IO α := Runtime.markPersistent value
+
+/-- Trusted. Stops reference counting a value that lasts as long as the process. -/
+@[implemented_by persistImpl] private def persist (value : α) : IO α := pure value
+
 /-- Games are played in batches, as the Rust sampler does, to bound memory. -/
 def montecarlo (o : Options) : IO Unit := do
   let s ← setup [← orFail "--deck-a is required" (o.get "--deck-a"),
@@ -224,9 +229,10 @@ def montecarlo (o : Options) : IO Unit := do
   let games ← orFail "--games is required" (← o.nat "--games")
   let seed ← orFail "--seed is required" (← o.nat "--seed")
   let grain := (← o.nat "--grain").getD 4
-  let a := s.decks[0]!
-  let b := s.decks[1]!
-  let play := fun game => (game % 2, playGame s.cards seats a b 7 20 seed.toUInt64 game)
+  -- Trusted: every task reads these values. Marking them persistent ends their
+  -- atomic reference counting, which the threads would otherwise contend for.
+  let (cards, seats, a, b) ← persist (s.cards, seats, s.decks[0]!, s.decks[1]!)
+  let play := fun game => (game % 2, playGame cards seats a b 7 20 seed.toUInt64 game)
   let mut wins := #[0, 0]
   let mut done := 0
   for _ in List.range (2 * games / 16384 + 1) do
