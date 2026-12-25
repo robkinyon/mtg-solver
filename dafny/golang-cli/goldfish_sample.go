@@ -19,11 +19,11 @@ func runGoldfishSample(stdout, stderr io.Writer, s sampling, show, jsonOutput bo
 	deck, cards dafny.Sequence, policy TurnEngine.Strategy, lookahead dafny.Int, finalTurn, exhausted int) error {
 	// Every turn and exhaustion has an interval with two sides.
 	tail := s.tail(2 * (finalTurn + 1))
-	games := gamesNeeded(s.halfWidth, tail)
+	games := gamesNeeded(s.halfWidth, tail, 1)
 	fmt.Fprintf(stderr, "Monte Carlo: %d games, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
 		games, s.halfWidth, s.confidence, s.seed)
 	counts := make([]int, exhausted+1)
-	newRunner(stderr, show).playAll(games, func(from, to int) {
+	newRunner(stderr, show).playAll(0, games, func(from, to int) {
 		outcomes := MatchSample.Companion_Default___.PlayGoldfish(deck, dafny.IntOfInt(7), dafny.IntOfInt(20),
 			cards, policy, lookahead, dafny.IntOfUint64(s.seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
 		for i := range to - from {

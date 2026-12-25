@@ -17,13 +17,13 @@ fn sample_goldfish(
 ) -> (usize, f64, Vec<usize>) {
     // Every turn and exhaustion has an interval with two sides.
     let tail = sampling.tail(2 * (final_turn + 1));
-    let games = games_needed(sampling.half_width, tail);
+    let games = games_needed(sampling.half_width, tail, 1.0);
     runner.say(format_args!(
         "Monte Carlo: {games} games, for intervals within ±{} points at {}% joint confidence. Seed {}.",
         sampling.half_width, sampling.confidence, sampling.seed
     ));
     let mut counts = vec![0; exhausted + 1];
-    runner.play_all(games, |from, to| play(from, to, &mut counts));
+    runner.play_all(0, games, |from, to| play(from, to, &mut counts));
     (games, tail, counts)
 }
 

@@ -129,7 +129,8 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			continue
 		}
 		if option == "--strategy" || slices.Contains(deckOptions, option) ||
-			matchMode && (option == "--strategy-a" || option == "--strategy-b") {
+			matchMode && (option == "--strategy-a" || option == "--strategy-b") ||
+			sampled && matchMode && (option == "--compare-deck" || option == "--compare-strategy") {
 			if paths[option] != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one file", option)
 			}
@@ -194,6 +195,20 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		copy(counts[seat*len(cardNames):], loaded)
 	}
 
+	// A comparison's variant of deck A takes a third set of counts.
+	compared := paths["--compare-deck"] != "" || paths["--compare-strategy"] != ""
+	if compared {
+		path := paths["--compare-deck"]
+		if path == "" {
+			path = paths["--deck-a"]
+		}
+		loaded, err := readDeckFile(path, cardNames)
+		if err != nil {
+			return err
+		}
+		counts, seats = append(counts, loaded...), seats+1
+	}
+
 	var deckSize uint
 	for _, count := range counts {
 		if count > ^uint(0)-deckSize {
@@ -231,7 +246,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	// A seat's own file replaces the shared one for that player.
-	var players MatchPlay.Seats
+	var players, variant MatchPlay.Seats
 	if matchMode {
 		policies := []TurnEngine.Strategy{policy, policy}
 		for seat, option := range []string{"--strategy-a", "--strategy-b"} {
@@ -242,8 +257,15 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			}
 		}
 		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1])
+		if path := paths["--compare-strategy"]; path != "" {
+			if policies[0], err = loadStrategy(path); err != nil {
+				return err
+			}
+		}
+		variant = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1])
 		if lookaheadSpecified {
 			players = MatchPlay.Companion_Default___.WithLookahead(players, lookahead)
+			variant = MatchPlay.Companion_Default___.WithLookahead(variant, lookahead)
 		}
 	}
 	if !lookaheadSpecified {
@@ -255,7 +277,12 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	}
 	if sample != nil {
 		show := progressRequested || terminalOutput(stderr)
-		if matchMode {
+		switch {
+		case compared:
+			c := comparison{deckCounts(activeCounts[0]), deckCounts(activeCounts[2]), deckCounts(activeCounts[1]),
+				cards, players, variant}
+			return printComparison(stdout, *sample, compare(newRunner(stderr, show), *sample, c), jsonOutput)
+		case matchMode:
 			return runSample(stdout, stderr, *sample, show, jsonOutput,
 				deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players)
 		}
@@ -454,7 +481,8 @@ func printUsage(stderr io.Writer, command string) {
 		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate by sampling instead.")
 	case "montecarlo":
 		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE")
-		fmt.Fprintln(stderr, "       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.")
 	default:
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")

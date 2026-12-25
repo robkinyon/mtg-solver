@@ -1430,5 +1430,72 @@
         "2"
       ]
     }
+  },
+  {
+    "name": "paired_pup_counts",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "8",
+      "--confidence",
+      "95",
+      "--seed",
+      "2",
+      "--lookahead",
+      "0",
+      "--deck-a",
+      "decks/mountain-5-pup-11.txt",
+      "--deck-b",
+      "decks/mox-5-pup-9.txt",
+      "--compare-deck",
+      "decks/mountain-4-pup-12.txt"
+    ],
+    "expected": [
+      "Sampled pairs per seating: 658, after 100 pilot pairs; seed 2",
+      "A on the play: original 55.93%, variant 57.90%, difference +1.98 points [-5.24, +9.16]; only the variant won 109, only the original 96",
+      "B on the play: original 25.53%, variant 28.57%, difference +3.04 points [-1.53, +7.56]; only the variant won 46, only the original 26",
+      "Average: original 40.73%, variant 43.24%, difference +2.51 points [-3.39, +8.36]; only the variant won 155, only the original 122",
+      "With at least 95% confidence, every interval holds the true difference, variant less original.",
+      "Games played: 2696. Separate estimates with the same guarantee: 3984, 1.5 times as many."
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "difference_interval": [
+          -5.24,
+          9.16
+        ],
+        "only_original_wins": "96",
+        "only_variant_wins": "109",
+        "original_wins": "368",
+        "variant_wins": "381"
+      },
+      "average": {
+        "difference_interval": [
+          -3.39,
+          8.36
+        ],
+        "only_original_wins": "122",
+        "only_variant_wins": "155",
+        "original_wins": "536",
+        "variant_wins": "569"
+      },
+      "b_on_play": {
+        "difference_interval": [
+          -1.53,
+          7.56
+        ],
+        "only_original_wins": "26",
+        "only_variant_wins": "46",
+        "original_wins": "168",
+        "variant_wins": "188"
+      },
+      "confidence": 95,
+      "games_played": "2696",
+      "half_width": 8,
+      "independent_games": "3984",
+      "pairs_per_seating": "658",
+      "pilot_pairs_per_seating": "100",
+      "seed": "2"
+    }
   }
 ]

@@ -1,5 +1,6 @@
 mod bounds;
 mod card_catalog;
+mod comparison;
 mod deck_file;
 mod goldfish_sample;
 mod monte_carlo;
@@ -108,6 +109,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         if option == "--strategy"
             || deck_options.contains(&option.as_str())
             || match_mode && (option == "--strategy-a" || option == "--strategy-b")
+            || sampled
+                && match_mode
+                && (option == "--compare-deck" || option == "--compare-strategy")
         {
             let path = arguments
                 .get(index + 1)
@@ -183,6 +187,19 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         counts[start..start + card_count].copy_from_slice(&loaded);
     }
 
+    // A comparison's variant of deck A takes a third set of counts.
+    let compared = ["--compare-deck", "--compare-strategy"]
+        .iter()
+        .any(|option| paths.contains_key(option));
+    let seats = if compared {
+        let path = paths.get("--compare-deck").or(paths.get("--deck-a"));
+        let path = path.ok_or("--deck-a is required.")?;
+        counts.extend(deck_file::read_deck_file(path, &card_names)?);
+        seats + 1
+    } else {
+        seats
+    };
+
     let mut deck_size = 0_usize;
     for count in &counts {
         deck_size = deck_size
@@ -211,6 +228,13 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     };
     let seat_a = seat_policy("--strategy-a")?;
     let seat_b = seat_policy("--strategy-b")?;
+    let mut variant = Rc::new(MatchPlay::Seats::Seats {
+        a: match paths.get("--compare-strategy") {
+            Some(path) => card_catalog::load_strategy(Some(path))?,
+            None => seat_a.clone(),
+        },
+        b: seat_b.clone(),
+    });
     let mut players = Rc::new(MatchPlay::Seats::Seats {
         a: seat_a,
         b: seat_b,
@@ -221,12 +245,23 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let lookahead = lookahead.map(DafnyInt::from);
     if let Some(lookahead) = &lookahead {
         players = MatchPlay::_default::WithLookahead(&players, lookahead);
+        variant = MatchPlay::_default::WithLookahead(&variant, lookahead);
     }
     let lookahead = lookahead.unwrap_or_else(|| policy.lookahead().clone());
     if let Some(sample) = sample {
         let show = progress_requested || io::stderr().is_terminal();
         let a = deck_counts(&active_counts[0]);
-        if match_mode {
+        if compared {
+            let comparison = comparison::Comparison {
+                a: &a,
+                other: &deck_counts(&active_counts[2]),
+                b: &deck_counts(&active_counts[1]),
+                cards: &cards,
+                seats: &players,
+                variant: &variant,
+            };
+            comparison::run_comparison(&sample, show, json_output, &comparison);
+        } else if match_mode {
             let b = deck_counts(&active_counts[1]);
             monte_carlo::run_sample(&sample, show, json_output, &a, &b, &cards, &players);
         } else {
@@ -479,7 +514,8 @@ fn print_usage(command: &str) {
         }
         "montecarlo" => {
             eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE");
-            eprintln!("       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
+            eprintln!("       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
+            eprintln!("--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.");
         }
         _ => {
             eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE");

@@ -259,6 +259,27 @@ For a match each seating gets an interval, about 12,500 games for each starting
 player at ±1 point and 95%. The average's limits are the means of the two
 seatings' limits, so it holds whenever they do.
 
+### Comparing two decks or strategies
+
+Add `--compare-deck FILE`, `--compare-strategy FILE`, or both, to report how
+much that change to deck A moves its win rate against deck B. `--compare-deck`
+replaces deck A, and `--compare-strategy` replaces the strategy A plays. To
+compare deck A with a copy of it that has some cards changed:
+
+```sh
+./dafny/run.sh montecarlo --errorbar 2 --confidence 95 \
+  --deck-a decks/red-aggro-40.txt --deck-b decks/green-black-aggro-20.txt \
+  --compare-deck my-variant.txt
+```
+
+`--errorbar` is then the half-width of the *difference*, variant less original.
+Both play the same shuffles: cards the two decks share are drawn at the same
+time by both. A pilot chooses the number of pairs, and the less often the two
+disagree, the fewer are needed. The second game of a pair is left unplayed when
+it is proven identical to the first. The report ends with the games played and
+the number that two separate estimates, with the same guarantee, would have
+needed. The [design](DESIGN.md#paired-comparisons) states what is guaranteed.
+
 `--seed N` repeats a run: the same seed, decks and settings give the same report
 on both targets, with any number of CPUs and any catalog row order. Without it
 the seed comes from the clock and is printed with the report. `--json`,

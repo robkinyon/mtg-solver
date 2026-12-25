@@ -100,15 +100,48 @@ module MatchPlay {
       DeckSize(Seat(step.state, state.active).library) + (if state.skipDraw then 0 else 1) ==
         DeckSize(Seat(state, state.active).library)
   {
+    var active := Position(Seat(state,state.active));
+    if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
+    var initial := GameState(active.hand,active.permanents,EmptyMana,Seat(state,Opponent(state.active)).life,
+      active.turn,0,SpellPhase);
+    var (library,turn) := if state.skipDraw then (active.library,initial) else
+      (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
+    var strategy := if state.active == A then seats.a else seats.b;
+    var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
+    match PlayDrawnTurn(HideLibraries(state),turn,horizon,cards,seats)
+    case Won(winner) => Won(winner)
+    case Continues(next) => Continues(WithLibraries(next,
+      if state.active == A then library else state.a.library,
+      if state.active == B then library else state.b.library))
+  }
+
+  function WithLibraries(state: MatchState, a: Deck, b: Deck): MatchState
+  {
+    state.(a := state.a.(library := a), b := state.b.(library := b))
+  }
+
+  // The state without either library's contents.
+  function HideLibraries(state: MatchState): MatchState
+  {
+    WithLibraries(state,Deck(ZeroCounts(|state.a.hand|)),Deck(ZeroCounts(|state.b.hand|)))
+  }
+
+  // Play the turn once the card is drawn. It is not given the libraries, only
+  // how far ahead the player taking the turn can look.
+  opaque function {:isolate_assertions} PlayDrawnTurn(state: MatchState, turn: GameState, horizon: nat,
+      cards: seq<EngineCard>, seats: Seats): (step: MatchStep)
+    requires PlayerWidth(state.a, |cards|) && PlayerWidth(state.b, |cards|)
+    requires |turn.hand| == |turn.permanents| == |cards|
+    ensures step.Continues? ==> PlayerWidth(step.state.a, |cards|) && PlayerWidth(step.state.b, |cards|)
+    ensures step.Continues? ==> step.state.active == Opponent(state.active) && !step.state.skipDraw
+    ensures step.Continues? ==> CanonicalActive(step.state)
+    ensures step.Continues? ==>
+      step.state.a.library == state.a.library && step.state.b.library == state.b.library
+  {
     // `strategy` belongs to the player taking the turn, `opposing` to the defender.
     var (strategy,opposing) := if state.active == A then (seats.a,seats.b) else (seats.b,seats.a);
     var active := Position(Seat(state,state.active));
     var defending := Seat(state,Opponent(state.active));
-    var initial := GameState(active.hand,active.permanents,EmptyMana,defending.life,active.turn,0,SpellPhase);
-    if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
-    var (library,turn) := if state.skipDraw then (active.library,initial) else
-      (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
-    var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
     var started := StartTurn(turn,cards);
     var land := if horizon == 0 then ResolveCardBehaviors(started,cards,strategy) else PlannedPhase(turn,started,cards,strategy,horizon).end;
     if land.life == 0 then Won(state.active) else
@@ -160,7 +193,7 @@ module MatchPlay {
     var (played,defense) := ResolveMatchSpells(turn,SpellSide(spells,castTaps,combat.attackingModifiers),defender,cards,strategy,opposing,horizon);
     if defense.game.life == 0 then Won(Opponent(state.active)) else
     if played.game.life == 0 then Won(state.active) else
-    var updated := WithSeat(state,state.active,Player(played.game.hand,played.game.permanents,library,defense.game.life,
+    var updated := WithSeat(state,state.active,Player(played.game.hand,played.game.permanents,active.library,defense.game.life,
       played.game.turn,played.tapped,played.game.sources));
     var updated := WithSeat(updated,Opponent(state.active),defending.(hand := defense.game.hand,permanents := defense.game.permanents,
       tapped := ZeroCounts(|cards|),life := played.game.life,readySources := []));

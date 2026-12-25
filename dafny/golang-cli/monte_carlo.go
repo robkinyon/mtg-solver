@@ -112,10 +112,12 @@ func clopperPearson(k, n int, tail float64) interval {
 }
 
 // The fewest games, up to the parity of the middle count, whose widest
-// interval, at half successes, has at most the wanted half-width.
-func gamesNeeded(halfWidth, tail float64) int {
+// interval has at most the wanted half-width. `share` bounds the fraction of
+// games that can count: the interval is widest at half of them, and never
+// wider than at half successes.
+func gamesNeeded(halfWidth, tail, share float64) int {
 	wide := func(n int) bool {
-		limits := clopperPearson(n/2, n, tail)
+		limits := clopperPearson(min(n/2, int(math.Ceil(share*float64(n)/2))), n, tail)
 		return (limits.high-limits.low)/2 > halfWidth/100
 	}
 	low, high := 0, 1
@@ -156,12 +158,12 @@ func newRunner(stderr io.Writer, show bool) runner {
 	return runner{stderr, show, runtime.GOMAXPROCS(0), time.Now}
 }
 
-// Play `total` games in batches, saying how long they will take.
-func (r runner) playAll(total int, play func(from, to int)) {
+// Play games `from` to `from+total` in batches, saying how long they will take.
+func (r runner) playAll(from, total int, play func(from, to int)) {
 	// A first batch, large enough to occupy every worker, times the rest.
 	first := min(total, max(32, 8*r.workers))
 	start := r.clock()
-	play(0, first)
+	play(from, from+first)
 	fmt.Fprintf(r.stderr, "Estimated time: %s\n", formatDuration(r.clock().Sub(start).Seconds()*float64(total)/float64(first)))
 	reported := start
 	for done := first; ; {
@@ -177,7 +179,7 @@ func (r runner) playAll(total int, play func(from, to int)) {
 		}
 		// About two seconds of games, within bounds on the memory a batch holds.
 		batch := min(total-done, max(first, int(min(2*rate, 16384))))
-		play(done, done+batch)
+		play(from+done, from+done+batch)
 		done += batch
 	}
 }
@@ -198,10 +200,10 @@ func matchPlayer(a, b, cards dafny.Sequence, seats MatchPlay.Seats, seed uint64,
 
 // Fix the number of games, say how long they will take, and play them all.
 func sampleMatch(r runner, s sampling, a, b, cards dafny.Sequence, seats MatchPlay.Seats) (games int, wins [2]int) {
-	games = gamesNeeded(s.halfWidth, s.tail(4))
+	games = gamesNeeded(s.halfWidth, s.tail(4), 1)
 	fmt.Fprintf(r.stderr, "Monte Carlo: %d games per seating, %d in total, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
 		games, 2*games, s.halfWidth, s.confidence, s.seed)
-	r.playAll(2*games, matchPlayer(a, b, cards, seats, s.seed, &wins))
+	r.playAll(0, 2*games, matchPlayer(a, b, cards, seats, s.seed, &wins))
 	return games, wins
 }
 

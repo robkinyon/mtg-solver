@@ -60,10 +60,16 @@ func TestGameCountBoundsEveryInterval(t *testing.T) {
 		}
 	}
 	tail := sampling{halfWidth: 1, confidence: 95}.tail(4)
-	n := gamesNeeded(1, tail)
+	n := gamesNeeded(1, tail, 1)
 	half := func(n int) float64 { limits := clopperPearson(n/2, n, tail); return (limits.high - limits.low) / 2 }
 	if half(n) > 0.01 || half(n-1) <= 0.01 || n < 11000 || n > 13000 {
 		t.Errorf("%d games give half-width %v", n, half(n))
+	}
+	// When at most a tenth of games can count, far fewer are needed.
+	fewer := gamesNeeded(1, tail, 0.1)
+	limits := clopperPearson(int(math.Ceil(0.1*float64(fewer)/2)), fewer, tail)
+	if 5*fewer >= 2*n || (limits.high-limits.low)/2 > 0.01 {
+		t.Errorf("%d games for a tenth give %v", fewer, limits)
 	}
 }
 
@@ -101,9 +107,9 @@ func TestSampleMatchPlaysEveryGameOnce(t *testing.T) {
 	next := 0
 	s := sampling{halfWidth: 3, confidence: 95, seed: 9}
 	var wins [2]int
-	games := gamesNeeded(s.halfWidth, s.tail(4))
+	games := gamesNeeded(s.halfWidth, s.tail(4), 1)
 	clock := func() time.Time { return now }
-	runner{&log, true, 2, clock}.playAll(2*games, func(from, to int) {
+	runner{&log, true, 2, clock}.playAll(0, 2*games, func(from, to int) {
 		if from != next {
 			t.Fatalf("batch starts at %d, want %d", from, next)
 		}

@@ -80,7 +80,7 @@ fn binomial_at_most(k: usize, n: usize, p: f64) -> f64 {
 }
 
 /// The Clopper-Pearson upper limit for k successes in n trials.
-fn upper_limit(k: usize, n: usize, tail: f64) -> f64 {
+pub(crate) fn upper_limit(k: usize, n: usize, tail: f64) -> f64 {
     if k == n {
         return 1.0;
     }
@@ -129,10 +129,13 @@ pub(crate) fn clopper_pearson(k: usize, n: usize, tail: f64) -> Interval {
 }
 
 /// The fewest games, up to the parity of the middle count, whose widest
-/// interval, at half successes, has at most the wanted half-width.
-pub(crate) fn games_needed(half_width: f64, tail: f64) -> usize {
+/// interval has at most the wanted half-width. `share` bounds the fraction of
+/// games that can count: the interval is widest at half of them, and never
+/// wider than at half successes.
+pub(crate) fn games_needed(half_width: f64, tail: f64, share: f64) -> usize {
     let wide = |n: usize| {
-        let limits = clopper_pearson(n / 2, n, tail);
+        let counted = (share * n as f64 / 2.0).ceil() as usize;
+        let limits = clopper_pearson(counted.min(n / 2), n, tail);
         (limits.high - limits.low) / 2.0 > half_width / 100.0
     };
     let (mut low, mut high) = (0, 1);
@@ -182,12 +185,17 @@ impl Runner<'_> {
         let _ = writeln!(self.log, "{line}");
     }
 
-    /// Play `total` games in batches, saying how long they will take.
-    pub(crate) fn play_all(&mut self, total: usize, mut play: impl FnMut(usize, usize)) {
+    /// Play games `from` to `from + total` in batches, saying how long they will take.
+    pub(crate) fn play_all(
+        &mut self,
+        from: usize,
+        total: usize,
+        mut play: impl FnMut(usize, usize),
+    ) {
         // A first batch, large enough to occupy every worker, times the rest.
         let first = total.min(32.max(8 * self.workers));
         let start = (self.clock)();
-        play(0, first);
+        play(from, from + first);
         let estimate = ((self.clock)() - start).as_secs_f64() * total as f64 / first as f64;
         self.say(format_args!(
             "Estimated time: {}",
@@ -209,7 +217,7 @@ impl Runner<'_> {
             }
             // About two seconds of games, within bounds on the memory a batch holds.
             let batch = (total - done).min(first.max((2.0 * rate).min(16384.0) as usize));
-            play(done, done + batch);
+            play(from + done, from + done + batch);
             done += batch;
         }
     }
@@ -223,13 +231,13 @@ fn sample_match(
     sampling: &Sampling,
     mut play: impl FnMut(usize, usize, &mut [usize; 2]),
 ) -> (usize, [usize; 2]) {
-    let games = games_needed(sampling.half_width, sampling.tail(4));
+    let games = games_needed(sampling.half_width, sampling.tail(4), 1.0);
     let mut wins = [0; 2];
     runner.say(format_args!(
         "Monte Carlo: {games} games per seating, {} in total, for intervals within ±{} points at {}% joint confidence. Seed {}.",
         2 * games, sampling.half_width, sampling.confidence, sampling.seed
     ));
-    runner.play_all(2 * games, |from, to| play(from, to, &mut wins));
+    runner.play_all(0, 2 * games, |from, to| play(from, to, &mut wins));
     (games, wins)
 }
 
@@ -404,9 +412,13 @@ mod tests {
             assert!((0..=n).all(|k| width(k, n, 0.0125) <= width(n / 2, n, 0.0125) + 1e-12));
         }
         let tail = Sampling::parse("1", "95", None).unwrap().tail(4);
-        let n = games_needed(1.0, tail);
+        let n = games_needed(1.0, tail, 1.0);
         assert!((11_000..13_000).contains(&n), "{n}");
         assert!(width(n / 2, n, tail) <= 0.02 && width((n - 1) / 2, n - 1, tail) > 0.02);
+        // When at most a tenth of games can count, far fewer are needed.
+        let fewer = games_needed(1.0, tail, 0.1);
+        let counted = (0.1 * fewer as f64 / 2.0).ceil() as usize;
+        assert!(5 * fewer < 2 * n && width(counted, fewer, tail) <= 0.02);
     }
 
     #[test]

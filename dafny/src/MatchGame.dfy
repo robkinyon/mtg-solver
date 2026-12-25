@@ -52,7 +52,7 @@ module MatchGame refines Game {
   function Outcomes(r: Rules): nat { 2 }
 
   // Play the turn that follows one draw. A win keeps every order of both libraries.
-  function Turn(r: Rules, s: State, draw: nat): (step: Step)
+  function {:isolate_assertions} Turn(r: Rules, s: State, draw: nat): (step: Step)
     requires Valid(r, s)
     requires s.skipDraw || DeckSize(s.position.library) == 0 || (draw < |r.cards| && s.position.library.counts[draw] > 0)
     ensures Follows(r, s, step)

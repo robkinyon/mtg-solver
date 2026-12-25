@@ -35,34 +35,23 @@ func (g *generator) below(bound uint64) uint64 {
 	}
 }
 
-// Shuffle the physical cards, listed in card index order. The positions swapped
-// depend only on the seed, the stream and the number of cards.
-func order(counts []uint64, seed, stream uint64) []uint32 {
-	var cards []uint32
-	for card, copies := range counts {
-		for ; copies > 0; copies-- {
-			cards = append(cards, uint32(card))
-		}
-	}
+// Shuffle the cards in place. The positions swapped depend only on the seed,
+// the stream and the number of cards.
+func shuffle(cards []any, seed, stream uint64) {
 	random := newGenerator(seed, stream)
 	for i := range cards {
 		j := i + int(random.below(uint64(len(cards)-i)))
 		cards[i], cards[j] = cards[j], cards[i]
 	}
-	return cards
 }
 
-// Order is the Dafny contract: a shuffle of the deck's cards, fixed by the
-// seed and stream. Go translation erases the Deck wrapper to its counts.
-func Order(deck dafny.Sequence, seed, stream dafny.Int) dafny.Sequence {
-	counts := make([]uint64, deck.Cardinality())
-	for i := range counts {
-		counts[i] = deck.Select(uint32(i)).(dafny.Int).Uint64()
+// Shuffled is the Dafny contract: the same cards in an order fixed by the seed
+// and stream.
+func Shuffled(cards dafny.Sequence, seed, stream dafny.Int) dafny.Sequence {
+	result := make([]any, cards.Cardinality())
+	for i := range result {
+		result[i] = cards.Select(uint32(i))
 	}
-	cards := order(counts, seed.Uint64(), stream.Uint64())
-	result := make([]any, len(cards))
-	for i, card := range cards {
-		result[i] = dafny.IntOfUint32(card)
-	}
+	shuffle(result, seed.Uint64(), stream.Uint64())
 	return dafny.SeqOf(result...)
 }
