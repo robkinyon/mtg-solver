@@ -173,6 +173,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	returnInstant := dafny.Zero
 	returnAny := dafny.Zero
 	recur, cycling := noCost(), noCost()
+	bounce := false
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -249,13 +250,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				} else {
 					cycling = cost
 				}
+			case name == "bounce" && !hasAmount:
+				bounce = true
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce), true
 }
 
 // A nonnegative base-ten integer of any size.

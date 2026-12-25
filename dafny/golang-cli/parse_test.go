@@ -191,6 +191,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if recur := traits.Dtor_recur(); recur.Dtor_generic().Sign() > 0 || poolSymbols(recur.Dtor_colored()) != "" {
 		names = append(names, "recur="+recur.Dtor_generic().String()+poolSymbols(recur.Dtor_colored()))
 	}
+	if traits.Dtor_bounce() {
+		names = append(names, "bounce")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

@@ -220,3 +220,7 @@ Project Deathlok Soldier	Artifact Creature	B	0	0	0	0	1	2	0	0	0	0	0	B	recur=2B
 Lightshield Parry	Instant	W	0	0	0	0	0	0	0	0	0	2	0	W	cycling=2
 Locust Spray	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	cycling=B kill_toughness=1
 Migrating Ketradon	Creature	4GG	0	0	0	0	6	6	0	0	0	0	0	G	cycling=2 gain_life=4 reach
+Bigfin Bouncer	Creature	3U	0	0	0	0	3	2	0	0	0	0	0	U	bounce
+Exclusion Mage	Creature	2U	0	0	0	0	2	2	0	0	0	0	0	U	bounce
+Iceridge Serpent	Creature	4U	0	0	0	0	3	3	0	0	0	0	0	U	bounce
+Interstellar Effigy	Artifact Creature	4U	0	0	0	0	4	3	0	0	0	0	0	U	bounce

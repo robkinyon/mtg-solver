@@ -128,7 +128,8 @@ a `hexproof` creature. A `vigilance` creature does not tap to attack. A `first_s
 `trample` creature deals the player the damage its blocker does not need to die. The
 controller of a `lifelink` creature gains the combat damage it deals. `opponent_discards` makes the opponent discard a card as the
 creature enters. A creature with `drain=N` makes the opponent lose `N` life and its
-controller gain `N` as it enters. A creature with `mill=N` puts the top `N` cards
+controller gain `N` as it enters. A `bounce` creature returns the opposing creature
+removal would choose to its owner's hand as it enters. A creature with `mill=N` puts the top `N` cards
 of its controller's library into the graveyard as it enters.
 `return_creature=N`, `return_permanent=N`, `return_instant=N` and `return_any=N`
 bring back up to `N` such cards from the graveyard as the card enters or

@@ -152,6 +152,9 @@ fn ability_names(traits: &Traits) -> String {
     if *recur.generic() > DafnyInt::from(0) || !pool_symbols(recur.colored()).is_empty() {
         names.push(format!("recur={:?}{}", recur.generic(), pool_symbols(recur.colored())));
     }
+    if *traits.bounce() {
+        names.push("bounce".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

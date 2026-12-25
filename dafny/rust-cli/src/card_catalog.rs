@@ -224,6 +224,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut return_any = DafnyInt::from(0);
     let mut recur = None;
     let mut cycling = None;
+    let mut bounce = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -271,6 +272,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("return_any", Some(Some(value))) if value > DafnyInt::from(0) => return_any = value,
             ("recur", _) => recur = Some(parse_payment(ability.strip_prefix("recur=")?)?),
             ("cycling", _) => cycling = Some(parse_payment(ability.strip_prefix("cycling=")?)?),
+            ("bounce", None) => bounce = true,
             _ => return None,
         }
     }
@@ -306,6 +308,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         returnAny: return_any,
         recur: Arc::new(recur.unwrap_or_else(no_cost)),
         cycling: Arc::new(cycling.unwrap_or_else(no_cost)),
+        bounce: bounce,
     })
 }
 

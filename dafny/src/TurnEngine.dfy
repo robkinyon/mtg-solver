@@ -178,7 +178,8 @@ module TurnEngine {
     // Paid to return this card from the graveyard to hand; nothing means it cannot.
     recur: ManaCost := ManaCost(0, EmptyMana),
     // Paid to discard this card from hand and draw another; nothing means it cannot.
-    cycling: ManaCost := ManaCost(0, EmptyMana))
+    cycling: ManaCost := ManaCost(0, EmptyMana),
+    bounce: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -660,9 +661,9 @@ module TurnEngine {
   // A removal spell spares black and artifact creatures unless it says otherwise.
   predicate Kills(spell: Traits, destroy: bool, damage: nat, creature: EngineCard, toughness: nat)
   {
-    !creature.traits.hexproof && !creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
+    !creature.traits.hexproof && (spell.bounce || (!creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
     (spell.maxToughness == 0 || toughness <= spell.maxToughness) &&
-    (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)
+    (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)))
   }
 
   // The lands among a controller's permanents.
@@ -714,8 +715,8 @@ module TurnEngine {
   // next turn, or a land beyond those kept, or the number of cards.
   function CycledCard(state: GameState, cards: seq<EngineCard>, strategy: Strategy, i: nat): (card: nat)
     requires i <= |cards|
-    ensures card <= |cards| && (card < |cards| ==> card < |state.hand| && state.hand[card] > 0 &&
-      CanFund(state, cards[card].traits.cycling))
+    ensures card <= |cards|
+    ensures card < |cards| ==> card < |state.hand| && state.hand[card] > 0 && CanFund(state, cards[card].traits.cycling)
     decreases |cards| - i
   {
     if i == |cards| then i else
