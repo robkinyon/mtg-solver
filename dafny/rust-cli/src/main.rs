@@ -10,6 +10,11 @@ use dafny_runtime::{DafnyInt, Object, Sequence};
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
+// The solver's states are many small allocations made across threads, where
+// jemalloc is faster than the system allocator.
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// Read process arguments and convert CLI errors to diagnostics and a nonzero exit status.
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
