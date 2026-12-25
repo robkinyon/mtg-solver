@@ -21,7 +21,8 @@ import tempfile
 import time
 
 FILE_OPTIONS = ("--deck", "--deck-a", "--deck-b", "--strategy", "--strategy-a", "--strategy-b",
-                "--compare-deck", "--compare-strategy")
+                "--compare-deck", "--compare-strategy", "--sideboarded-deck-a", "--sideboarded-deck-b",
+                "--sideboarded-strategy-a", "--sideboarded-strategy-b")
 # Never ask for a password, and notice a host that stops answering.
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 

@@ -20,6 +20,18 @@ module Decks {
     if index == |counts| then 0 else counts[index] + SumCounts(counts, index + 1)
   }
 
+  // Counts that add card by card also add in total.
+  lemma SumCountsAdd(counts: seq<nat>, left: seq<nat>, right: seq<nat>, from: nat)
+    requires |counts| == |left| == |right| && from <= |counts|
+    requires forall i | 0 <= i < |counts| :: counts[i] == left[i] + right[i]
+    ensures SumCounts(counts, from) == SumCounts(left, from) + SumCounts(right, from)
+    decreases |counts| - from
+  {
+    if from < |counts| {
+      SumCountsAdd(counts, left, right, from + 1);
+    }
+  }
+
   // Sum the first length coordinates for enumeration prefix accounting.
   opaque function SumPrefix(counts: seq<nat>, length: nat): (sum: nat)
     requires length <= |counts|

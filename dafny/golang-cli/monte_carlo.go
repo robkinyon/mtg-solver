@@ -211,6 +211,18 @@ func (j job) run(r runner, stdout io.Writer, jsonOutput bool) error {
 
 // Play sampled games with the generated solver on every available CPU, adding
 // A's wins to its seating: even games have A on the play.
+func playMatch(seed uint64, a, b, cards dafny.Sequence, seats MatchPlay.Seats) func(from, to int, wins []int) {
+	return func(from, to int, wins []int) {
+		winners := MatchSample.Companion_Default___.PlayGames(a, b, dafny.IntOfInt(7), dafny.IntOfInt(20),
+			cards, seats, dafny.IntOfUint64(seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
+		for i := from; i < to; i++ {
+			if winners.Select(uint32(i-from)).(dafny.Int).Sign() == 0 {
+				wins[i%2]++
+			}
+		}
+	}
+}
+
 func matchJob(s sampling, a, b, cards dafny.Sequence, seats MatchPlay.Seats) job {
 	games := gamesNeeded(s.halfWidth, s.tail(4), 1)
 	return job{
@@ -219,15 +231,7 @@ func matchJob(s sampling, a, b, cards dafny.Sequence, seats MatchPlay.Seats) job
 			return 0, 2 * games, fmt.Sprintf("Monte Carlo: %d games per seating, %d in total, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
 				games, 2*games, s.halfWidth, s.confidence, s.seed)
 		},
-		play: func(from, to int, wins []int) {
-			winners := MatchSample.Companion_Default___.PlayGames(a, b, dafny.IntOfInt(7), dafny.IntOfInt(20),
-				cards, seats, dafny.IntOfUint64(s.seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
-			for i := from; i < to; i++ {
-				if winners.Select(uint32(i-from)).(dafny.Int).Sign() == 0 {
-					wins[i%2]++
-				}
-			}
-		},
+		play: playMatch(s.seed, a, b, cards, seats),
 		report: func(stdout io.Writer, done [][]int, jsonOutput bool) error {
 			return printSample(stdout, s, games, [2]int(done[0]), jsonOutput)
 		},
@@ -253,33 +257,38 @@ func estimate(count, total int, limits interval) string {
 		low/100, low%100, high/100, high%100)
 }
 
+// One seating's counts and intervals, for JSON.
+func seatingReport(aWins, total int, limits interval) map[string]any {
+	return map[string]any{"a_wins": strconv.Itoa(aWins), "b_wins": strconv.Itoa(total - aWins),
+		"a_interval": percent(limits), "b_interval": percent(complement(limits))}
+}
+
+func complement(limits interval) interval { return interval{1 - limits.high, 1 - limits.low} }
+
+// A seating's observed rates and intervals, on one line.
+func seatingLine(stdout io.Writer, label string, aWins, total int, limits interval) {
+	fmt.Fprintf(stdout, "%s: A %s, B %s\n", label,
+		estimate(aWins, total, limits), estimate(total-aWins, total, complement(limits)))
+}
+
 // Report each seating and their average: the observed rates and their intervals.
 // The average's limits are the means of the seatings' limits, so it holds
 // whenever they do.
 func printSample(stdout io.Writer, s sampling, games int, wins [2]int, jsonOutput bool) error {
 	first, second := clopperPearson(wins[0], games, s.tail(4)), clopperPearson(wins[1], games, s.tail(4))
 	average := interval{(first.low + second.low) / 2, (first.high + second.high) / 2}
-	complement := func(limits interval) interval { return interval{1 - limits.high, 1 - limits.low} }
 	if jsonOutput {
-		seating := func(aWins, total int, limits interval) map[string]any {
-			return map[string]any{"a_wins": strconv.Itoa(aWins), "b_wins": strconv.Itoa(total - aWins),
-				"a_interval": percent(limits), "b_interval": percent(complement(limits))}
-		}
 		return json.NewEncoder(stdout).Encode(map[string]any{
 			"games_per_seating": strconv.Itoa(games), "seed": strconv.FormatUint(s.seed, 10),
 			"confidence": s.confidence, "half_width": s.halfWidth,
-			"a_on_play": seating(wins[0], games, first), "b_on_play": seating(wins[1], games, second),
-			"average": seating(wins[0]+wins[1], 2*games, average),
+			"a_on_play": seatingReport(wins[0], games, first), "b_on_play": seatingReport(wins[1], games, second),
+			"average": seatingReport(wins[0]+wins[1], 2*games, average),
 		})
 	}
 	fmt.Fprintf(stdout, "Sampled games per seating: %d; seed %d\n", games, s.seed)
-	line := func(label string, aWins, total int, limits interval) {
-		fmt.Fprintf(stdout, "%s: A %s, B %s\n", label,
-			estimate(aWins, total, limits), estimate(total-aWins, total, complement(limits)))
-	}
-	line("A on the play", wins[0], games, first)
-	line("B on the play", wins[1], games, second)
-	line("Average", wins[0]+wins[1], 2*games, average)
+	seatingLine(stdout, "A on the play", wins[0], games, first)
+	seatingLine(stdout, "B on the play", wins[1], games, second)
+	seatingLine(stdout, "Average", wins[0]+wins[1], 2*games, average)
 	fmt.Fprintf(stdout, "With at least %v%% confidence, every interval holds its true value.\n", s.confidence)
 	return nil
 }

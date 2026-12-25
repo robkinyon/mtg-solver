@@ -643,7 +643,7 @@ fn compares_two_arrangements() {
     let compared = [
         "montecarlo",
         "--errorbar",
-        "5",
+        "15",
         "--confidence",
         "99",
         "--seed",
@@ -679,7 +679,7 @@ fn merged_shards_report_what_one_run_does() {
     let settings = [
         "montecarlo",
         "--errorbar",
-        "5",
+        "20",
         "--confidence",
         "95",
         "--seed",
@@ -758,4 +758,129 @@ fn merged_shards_report_what_one_run_does() {
     let unseeded = cli_decks(&[&settings[..5], &["--plan"]].concat(), &[lotus_pups]);
     assert!(String::from_utf8_lossy(&unseeded.stderr).contains("require --seed"));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+// A best of three reports all four seatings and the match, and refuses a
+// sideboarded deck that its deck and sideboard cannot make.
+#[test]
+fn samples_a_sideboarded_match() {
+    let decks = [
+        "3 Black Lotus\n9 Jackal Pup\nSideboard\n1 Lightning Bolt\n",
+        "3 Black Lotus\n9 Lightning Bolt\n",
+    ];
+    let file = |name: &str, contents: &str| {
+        let path = std::env::temp_dir().join(format!("mtg-boarded-{}-{name}", std::process::id()));
+        std::fs::write(&path, contents).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let boarded = file("boarded", "3 Black Lotus\n8 Jackal Pup\n1 Lightning Bolt\n");
+    let passive = file("passive", "block = \"never\"");
+    let settings = [
+        "montecarlo",
+        "--best-of",
+        "3",
+        "--errorbar",
+        "20",
+        "--confidence",
+        "95",
+        "--seed",
+        "2",
+        "--lookahead",
+        "0",
+    ];
+    let sideboarded = [
+        &settings[..],
+        &[
+            "--sideboarded-deck-a",
+            &boarded,
+            "--sideboarded-strategy-b",
+            &passive,
+        ],
+    ]
+    .concat();
+    let text = estimate(&sideboarded, &decks);
+    assert!(text.contains("\nSideboarded, B on the play: A "), "{text}");
+    assert!(text.contains("\nBest of 3: A "), "{text}");
+    let json = estimate(&[&sideboarded[..], &["--json"]].concat(), &decks);
+    assert!(json.contains("\"match\":{\"a_interval\":["), "{json}");
+    for games in ["5", "7", "9"] {
+        let mut longer = settings;
+        longer[2] = games;
+        let text = estimate(&longer, &decks);
+        assert!(text.contains(&format!("\nBest of {games}: A ")), "{text}");
+    }
+    let extra = file("extra", "3 Black Lotus\n9 Lightning Bolt\n");
+    for (arguments, diagnostic) in [
+        (
+            [&settings[..], &["--sideboarded-deck-a", &extra]].concat(),
+            "copies of \"Lightning Bolt\"",
+        ),
+        (
+            [&settings[..], &["--compare-strategy", passive.as_str()]].concat(),
+            "does not combine",
+        ),
+        (
+            [
+                &["montecarlo"][..],
+                &settings[3..],
+                &["--sideboarded-deck-b", &extra],
+            ]
+            .concat(),
+            "requires --best-of",
+        ),
+        (
+            [&["montecarlo", "--best-of", "2"][..], &settings[3..]].concat(),
+            "must be 3, 5, 7 or 9",
+        ),
+    ] {
+        let output = cli_decks(&arguments, &decks);
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains(diagnostic), "{arguments:?}: {error}");
+    }
+    [boarded, passive, extra]
+        .into_iter()
+        .for_each(|path| std::fs::remove_file(path).unwrap());
+}
+
+// MTG_MAX_RAM is what resource_limits.py sets for --max-ram.
+fn limited(limit: &str, arguments: &[&str]) -> Output {
+    let deck =
+        std::env::temp_dir().join(format!("mtg-limit-{}-{limit}.txt", std::process::id()));
+    std::fs::write(&deck, "20 Mountain\n40 Lightning Bolt\n").unwrap();
+    let flags: &[&str] = if arguments.contains(&"--deck") {
+        &[]
+    } else {
+        &["--deck"]
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dafny-cli"));
+    command
+        .args(arguments)
+        .args(flags)
+        .args([&deck])
+        .env("MTG_MAX_RAM", limit)
+        .env_remove("MTG_MAX_STATES");
+    let output = command.output().unwrap();
+    std::fs::remove_file(deck).unwrap();
+    output
+}
+
+#[test]
+fn memory_limits_end_in_a_report_or_a_message() {
+    // Too little to start.
+    let output = limited("1048576", &[]);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("Raise --max-ram to about 64 MiB"), "{message}");
+
+    // Enough to finish, with or without a state budget of the caller's own.
+    let plenty = stdout(limited("0", &[]));
+    assert_eq!(stdout(limited("67108864", &[])), plenty);
+    assert_eq!(stdout(limited("67108864", &["--max-states", "0"])), plenty);
+
+    let output = limited("lots", &[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("MTG_MAX_RAM"));
 }

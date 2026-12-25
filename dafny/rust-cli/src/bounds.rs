@@ -4,16 +4,21 @@
 use dafny_generated::{DealAnalysis, MatchAnalysis};
 use dafny_runtime::{DafnyInt, Rc};
 
-/// Read the budget from --max-states, else MTG_MAX_STATES. Zero means unlimited.
-pub fn state_budget(option: Option<&str>) -> Result<DafnyInt, String> {
+/// Read the budget from --max-states, else MTG_MAX_STATES. Zero means unlimited,
+/// which a memory limit, if not zero, caps at more states than could fit.
+pub fn state_budget(option: Option<&str>, memory: usize) -> Result<DafnyInt, String> {
     let (name, value) = match option {
         Some(value) => ("--max-states", Some(value.to_owned())),
         None => ("MTG_MAX_STATES", std::env::var("MTG_MAX_STATES").ok()),
     };
-    value
+    let count = value
         .filter(|value| !value.is_empty())
-        .map_or(Ok(0), |value| crate::parse_count(&value, name))
-        .map(DafnyInt::from)
+        .map_or(Ok(0), |value| crate::parse_count(&value, name))?;
+    Ok(DafnyInt::from(if count == 0 && memory > 0 {
+        (memory / 1024).max(1)
+    } else {
+        count
+    }))
 }
 
 fn zero(value: &DafnyInt) -> bool {

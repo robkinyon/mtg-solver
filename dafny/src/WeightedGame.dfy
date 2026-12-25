@@ -209,8 +209,9 @@ abstract module WeightedGame {
     SumAtMost(lost, Measure(r, f), Mass(r));
   }
 
-  // Above the budget, set aside the lightest states until a quarter of it is
-  // free. A zero budget keeps everything.
+  // Above the budget, or what memory currently allows of it, set aside the
+  // lightest states until a quarter of that is free. A zero budget keeps
+  // everything.
   method Trim(r: G.Rules, table: NativeMap.WeightMap<G.State>, budget: nat, ghost bound: nat)
       returns (unknown: nat, ghost lost: seq<(nat, G.State)>)
     requires Below(r, table.entries, bound)
@@ -221,10 +222,14 @@ abstract module WeightedGame {
       MapSum(table.entries, m) + Sum(lost, m) == old(MapSum(table.entries, m))
   {
     unknown, lost := 0, [];
-    if budget == 0 || table.Size() <= budget {
+    if budget == 0 {
       return;
     }
-    var keep := budget - budget / 4;
+    var allowed := table.Allowance(budget);
+    if table.Size() <= allowed {
+      return;
+    }
+    var keep := allowed - allowed / 4;
     while table.Size() > keep
       invariant Below(r, table.entries, bound) && SetAside(r, lost, unknown)
       invariant forall m: G.State -> nat ::
@@ -358,14 +363,16 @@ abstract module WeightedGame {
       var kept := second[..length];
       ghost var rest := second[length..];
       var partner := y => make(x, y);
-      var dropped, gone := Seed(r, table, weight, kept, partner, 0, bound);
+      var dropped, gone := Seed(r, table, weight, kept, partner, budget, bound);
+      SetAsideBoth(r, lost, unknown, gone, dropped);
       ghost var row := Scaled(weight, rest, partner);
       var skipped := weight * after[length] * each;
       RowSetAside(r, weight, rest, partner, each);
-      SetAsideBoth(r, lost, unknown, row, skipped);
+      SetAsideBoth(r, lost + gone, unknown + dropped, row, skipped);
       forall m: G.State -> nat
-        ensures MapSum(table.entries, m) + Sum(lost + row, m) == Sum(first[..i+1], Pairs(second, make, m))
+        ensures MapSum(table.entries, m) + Sum(lost + gone + row, m) == Sum(first[..i+1], Pairs(second, make, m))
       {
+        SumConcat(lost, gone, m);
         SumPrefixStep(first, i, Pairs(second, make, m));
         assert second == kept + rest;
         SumConcat(kept, rest, Composed(partner, m));
@@ -373,7 +380,7 @@ abstract module WeightedGame {
         ScaledSum(weight, rest, partner, m);
         ScaleSum(weight, Sum(kept, Composed(partner, m)), Sum(rest, Composed(partner, m)));
       }
-      unknown, lost := unknown + skipped, lost + row;
+      unknown, lost := unknown + dropped + skipped, lost + gone + row;
     }
     assert first[..|first|] == first;
   }

@@ -240,6 +240,14 @@ are set aside affects only how narrow the ranges are, so that choice carries no
 proof obligation. A match first stores only the heaviest opening pairs, without
 building the rest. Lists of distinct opening hands are not limited by the budget.
 
+Under a memory limit, the weight map may allow fewer states than the budget.
+Its contract (`Allowance`) promises only a positive count, so the bounds above
+hold whatever memory does, and a zero budget still keeps everything. The native
+adapters answer from the process's observed resident memory, and end the run
+with a message when shedding states cannot keep it within the limit. Neither
+runtime can turn a refused allocation into an error the solver could handle, and
+an address-space limit counts reservations that are never used.
+
 ## Source map
 
 | Source | Responsibility |
@@ -253,6 +261,7 @@ building the rest. Lists of distinct opening hands are not limited by the budget
 | [GoldfishGame.dfy](src/GoldfishGame.dfy), [MatchGame.dfy](src/MatchGame.dfy) | Single-deck and two-deck instances of the game contract. |
 | [Deal.dfy](src/Deal.dfy) | The draw-by-draw deal specification, merged opening hands, and conservation of completions. |
 | [MatchAnalysis.dfy](src/MatchAnalysis.dfy) | Seed both seatings from opening pairs and report winner counts. |
+| [BestOf.dfy](src/BestOf.dfy) | The odds of a match of several games, and which sideboarded decks are legal. |
 | [MatchSample.dfy](src/MatchSample.dfy), [Shuffle.dfy](src/Shuffle.dfy), [shuffle.rs](src/shuffle.rs), and [Go shuffle](src/go/Shuffle/) | Play sampled games, the shuffle contract, and its Rust and Go implementations. |
 | [CardCatalog.dfy](src/CardCatalog.dfy), [cards.tsv](cards.tsv) | Typed card definitions, validation, data, and shared behavior. |
 | [OpeningTurn.dfy](src/OpeningTurn.dfy) | Removes a selected opening hand from the deck and resolves turn 1. |
@@ -516,10 +525,33 @@ binomial ones. A pilot that underestimates the differences only leaves them
 wider than asked, which the report says. The pair count never exceeds what one
 separate estimate to half the half-width would take.
 
-Each sampled result holds with its own failure chance, whatever else is sampled.
-Results from several matchups, such as before and after sideboarding, can
-therefore be combined by giving each a share of the failure chance and combining
-their limits.
+### Matches of several games
+
+A match of `2n-1` games plays its first game with one pairing of decks and
+strategies and the rest with another, each game's loser starting the next.
+[BestOf.dfy](src/BestOf.dfy) gives the chance of winning it, in exact natural
+numbers, from three chances: A's in the first game, and in a later one on the
+play and on the draw. It assumes that games are independent.
+
+`Series` states the rules: the starter of each game depends on the last result.
+`SeriesIsMajority` proves that this equals a fixed schedule, in which one player
+starts `n-1` of the later games and the other the rest, and the match goes to
+whoever would win more of them. `MatchOddsGrow` then proves that better odds in
+any game never lower the odds of the match. So the odds of the match at the
+lower limits of the four seatings' intervals, and at their upper limits, bound
+its true odds whenever all four intervals hold. There are eight limits, and each
+may fail with an eighth of the allowed chance.
+
+The number of games per seating is chosen so that the match's interval is no
+wider than asked when every game is even, which is where it is widest. That
+choice is arithmetic in native code and affects only the width: the interval's
+guarantee holds for any number of games fixed in advance. The two pairings'
+games have different numbers, so their shuffles are independent, and a run is
+split across machines like any other, as two stages.
+
+`FirstExcess` and `Legal` check a sideboarded deck, by card name, and
+`LegalPreservesCards` proves that what it leaves over is a sideboard no larger
+than before, with no card added or lost.
 
 ### Split runs
 

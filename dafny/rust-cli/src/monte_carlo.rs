@@ -303,6 +303,25 @@ pub(crate) fn estimate(count: usize, total: usize, limits: Interval) -> String {
     )
 }
 
+/// One seating's counts and intervals, as a JSON member.
+pub(crate) fn seating_report(key: &str, a_wins: usize, total: usize, limits: Interval) -> String {
+    format!(
+        "\"{key}\":{{\"a_wins\":\"{a_wins}\",\"b_wins\":\"{}\",\"a_interval\":{},\"b_interval\":{}}}",
+        total - a_wins,
+        percent(limits),
+        percent(limits.complement())
+    )
+}
+
+/// A seating's observed rates and intervals, on one line.
+pub(crate) fn seating_line(label: &str, a_wins: usize, total: usize, limits: Interval) -> String {
+    format!(
+        "{label}: A {}, B {}\n",
+        estimate(a_wins, total, limits),
+        estimate(total - a_wins, total, limits.complement())
+    )
+}
+
 /// Report each seating and their average: the observed rates and their intervals.
 /// The average's limits are the means of the seatings' limits, so it holds
 /// whenever they do.
@@ -319,14 +338,8 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
         ("average", "Average", wins[0] + wins[1], 2 * games, average),
     ];
     if json_output {
-        let seatings = results.map(|(key, _, a_wins, total, limits)| {
-            format!(
-                "\"{key}\":{{\"a_wins\":\"{a_wins}\",\"b_wins\":\"{}\",\"a_interval\":{},\"b_interval\":{}}}",
-                total - a_wins,
-                percent(limits),
-                percent(limits.complement())
-            )
-        });
+        let seatings = results
+            .map(|(key, _, a_wins, total, limits)| seating_report(key, a_wins, total, limits));
         return format!(
             "{{\"games_per_seating\":\"{games}\",\"seed\":\"{}\",\"confidence\":{},\"half_width\":{},{}}}\n",
             sampling.seed,
@@ -340,17 +353,42 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
         sampling.seed
     );
     for (_, label, a_wins, total, limits) in results {
-        report += &format!(
-            "{label}: A {}, B {}\n",
-            estimate(a_wins, total, limits),
-            estimate(total - a_wins, total, limits.complement())
-        );
+        report += &seating_line(label, a_wins, total, limits);
     }
     report
         + &format!(
             "With at least {}% confidence, every interval holds its true value.\n",
             sampling.confidence
         )
+}
+
+/// Play a match's sampled games with the generated solver on every available
+/// CPU, adding A's wins to its seating: even games have A on the play.
+pub(crate) fn play_match<'a>(
+    seed: u64,
+    a: &'a Rc<Decks::Deck>,
+    b: &'a Rc<Decks::Deck>,
+    cards: &'a Sequence<Rc<TurnEngine::EngineCard>>,
+    players: &'a Rc<MatchPlay::Seats>,
+) -> impl FnMut(usize, usize, &mut [usize]) + 'a {
+    move |from, to, wins| {
+        let winners = MatchSample::_default::PlayGames(
+            a,
+            b,
+            &DafnyInt::from(7_usize),
+            &DafnyInt::from(20_usize),
+            cards,
+            players,
+            &DafnyInt::from(seed as usize),
+            &DafnyInt::from(from),
+            &DafnyInt::from(to - from),
+        );
+        for (game, winner) in (from..to).zip(winners.iter()) {
+            if winner == DafnyInt::from(0_usize) {
+                wins[game % 2] += 1;
+            }
+        }
+    }
 }
 
 /// The match, played by the generated solver on every available CPU.
@@ -361,24 +399,11 @@ pub fn match_job<'a>(
     cards: &'a Sequence<Rc<TurnEngine::EngineCard>>,
     players: &'a Rc<MatchPlay::Seats>,
 ) -> Job<'a> {
-    match_stages(sampling, format!("{players:?}"), move |from, to, wins| {
-        let winners = MatchSample::_default::PlayGames(
-            a,
-            b,
-            &DafnyInt::from(7_usize),
-            &DafnyInt::from(20_usize),
-            cards,
-            players,
-            &DafnyInt::from(sampling.seed as usize),
-            &DafnyInt::from(from),
-            &DafnyInt::from(to - from),
-        );
-        for (game, winner) in (from..to).zip(winners.iter()) {
-            if winner == DafnyInt::from(0_usize) {
-                wins[game % 2] += 1;
-            }
-        }
-    })
+    match_stages(
+        sampling,
+        format!("{players:?}"),
+        play_match(sampling.seed, a, b, cards, players),
+    )
 }
 
 #[cfg(test)]

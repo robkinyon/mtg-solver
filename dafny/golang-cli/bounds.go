@@ -14,16 +14,21 @@ import (
 // A state budget can leave deals unresolved. Each count is then a proven lower
 // bound, and adding the unresolved deals gives the upper bound.
 
-// Read the budget from --max-states, else MTG_MAX_STATES. Zero means unlimited.
-func stateBudget(option string) (dafny.Int, error) {
+// Read the budget from --max-states, else MTG_MAX_STATES. Zero means unlimited,
+// which a memory limit, if not zero, caps at more states than could fit.
+func stateBudget(option string, memory uint) (dafny.Int, error) {
 	name := "--max-states"
 	if option == "" {
 		name, option = "MTG_MAX_STATES", os.Getenv("MTG_MAX_STATES")
 	}
-	if option == "" {
-		return dafny.Zero, nil
+	var count uint
+	var err error
+	if option != "" {
+		count, err = parseCount(option, name)
 	}
-	count, err := parseCount(option, name)
+	if count == 0 && memory > 0 {
+		count = max(1, memory/1024)
+	}
 	return dafny.IntOfUint(count), err
 }
 

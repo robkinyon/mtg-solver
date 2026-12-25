@@ -986,6 +986,105 @@
     }
   },
   {
+    "name": "sampled_best_of_three",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "20",
+      "--confidence",
+      "95",
+      "--seed",
+      "5",
+      "--best-of",
+      "3",
+      "--deck-a",
+      "decks/mountain-4-pup-8-side-bolt-4.txt",
+      "--sideboarded-deck-a",
+      "decks/mountain-4-pup-4-bolt-4.txt",
+      "--deck-b",
+      "decks/mountain-8-bolt-7.txt"
+    ],
+    "expected": [
+      "Sampled games per seating: 92; seed 5",
+      "Game 1, A on the play: A 2.17% [0.12%, 9.42%], B 97.83% [90.58%, 99.88%]",
+      "Game 1, B on the play: A 31.52% [20.05%, 44.86%], B 68.48% [55.14%, 79.95%]",
+      "Sideboarded, A on the play: A 0.00% [0.00%, 5.37%], B 100.00% [94.63%, 100.00%]",
+      "Sideboarded, B on the play: A 28.26% [17.31%, 41.41%], B 71.74% [58.59%, 82.69%]",
+      "Best of 3: A 4.76% [1.74%, 13.71%], B 95.24% [86.29%, 98.26%]",
+      "With at least 95% confidence, every interval holds its true value.",
+      "The match takes the first game's starter by coin flip and puts each game's loser on the play in the next."
+    ],
+    "exact_counts": {
+      "best_of": 3,
+      "confidence": 95,
+      "game_one": {
+        "a_on_play": {
+          "a_interval": [
+            0.1269,
+            9.4146
+          ],
+          "a_wins": "2",
+          "b_interval": [
+            90.5854,
+            99.8731
+          ],
+          "b_wins": "90"
+        },
+        "b_on_play": {
+          "a_interval": [
+            20.0542,
+            44.8553
+          ],
+          "a_wins": "29",
+          "b_interval": [
+            55.1447,
+            79.9458
+          ],
+          "b_wins": "63"
+        }
+      },
+      "games_per_seating": "92",
+      "half_width": 20,
+      "match": {
+        "a_interval": [
+          1.7474,
+          13.7072
+        ],
+        "b_interval": [
+          86.2928,
+          98.2526
+        ]
+      },
+      "seed": "5",
+      "sideboarded": {
+        "a_on_play": {
+          "a_interval": [
+            0,
+            5.3672
+          ],
+          "a_wins": "0",
+          "b_interval": [
+            94.6328,
+            100
+          ],
+          "b_wins": "92"
+        },
+        "b_on_play": {
+          "a_interval": [
+            17.3178,
+            41.4027
+          ],
+          "a_wins": "26",
+          "b_interval": [
+            58.5973,
+            82.6822
+          ],
+          "b_wins": "66"
+        }
+      }
+    }
+  },
+  {
     "name": "giants_vs_pups",
     "args": [
       "match",

@@ -27,7 +27,7 @@ hand-specified deals used separately from the generated CLI.
 These commands install the tools needed for every `run.sh` mode on a new
 x86-64 Ubuntu 22.04 or compatible Linux host. The versions match the CI
 toolchains (Dafny 4.11.0, Z3 4.12.1, Rust 1.93.1 and Go 1.26).
-Python 3 is used to run the solver under its memory limit and by the end-to-end
+Python 3 is used to start the solver with its memory limit and by the end-to-end
 tests. On another architecture or Linux
 distribution, use its corresponding release archives and system packages.
 
@@ -212,8 +212,8 @@ A player loses on an attempted draw from an empty library.
 Every deck and strategy file is named by an option; a bare file name is an error.
 Deck paths are relative to the directory from which you invoke `run.sh`.
 Each line contains a count and card name, such as `12 Mountain`. The
-`Deck` header is optional. A `Sideboard` header ends the main deck;
-sideboard cards are ignored. Blank lines, repeated card names, case
+`Deck` header is optional. A `Sideboard` header ends the main deck; the
+cards after it matter only to [sideboarding](#matches-of-several-games). Blank lines, repeated card names, case
 differences, and Arena set codes with collector numbers are supported.
 
 Single-deck and match analysis merge equivalent weighted states after each
@@ -282,13 +282,31 @@ of available CPUs. The count must be positive and cannot exceed the process's
 available CPUs. The solver always runs under a memory limit. Without `--max-ram`,
 it is the smaller of three quarters of physical memory and the memory free at
 start, so an oversized analysis fails instead of exhausting the machine.
-`--max-ram` sets a hard virtual-memory limit, which also bounds
-physical memory use. Plain integers denote GiB, and explicit `K`, `M`, `G`, `T`
-or `B` units are accepted. The requested size must be positive and cannot exceed
-physical memory or an inherited address-space or cgroup memory limit.
-The Go garbage collector is given a lower memory
-target to leave headroom within the limit. Both options apply to the compiled
-solver process after the build. Match analysis currently evaluates states serially.
+`--max-ram` limits the solver's resident memory, including swapped pages. Plain
+integers denote GiB, and explicit `K`, `M`, `G`, `T` or `B` units are accepted.
+The requested size must be positive and cannot exceed physical memory or an
+inherited address-space or cgroup memory limit. Both options apply to the
+compiled solver process after the build. Match analysis currently evaluates states
+serially.
+
+The solver watches its own memory use, so a limited run ends in one of three
+ways. It finishes exactly. It nears the limit, keeps fewer states, counts the
+rest as unknown and reports ranges. Or it cannot shrink, for instance while
+dealing the opening hands, which no state budget covers, and exits with status 3
+and a message saying roughly how much memory the run needs. Results shaped by
+memory pressure can differ between runs; a report with nothing unknown is exact.
+A run also stops this way if the system itself runs out of free memory.
+
+The limit is checked every few milliseconds rather than enforced by the kernel:
+neither Go nor Rust can recover from a refused allocation. For a hard limit as
+well, run the built solver in a cgroup set somewhat above `--max-ram`. The kernel
+then kills the process rather than letting it grow. On a systemd system with
+cgroups v2 this needs no extra privileges:
+
+```sh
+systemd-run --user --scope -p MemoryMax=9G -p MemorySwapMax=0 \
+  python3 dafny/resource_limits.py dafny/build/dafny-cli-go --max-ram 8G --deck deck1.txt
+```
 
 ## Sampled estimates
 
@@ -351,6 +369,32 @@ and `--strategy-a` and `--strategy-b` with two decks. `--check-reference` and
 The intervals are statistical statements about the deterministic strategy's win
 rates, not proven bounds like those of a state budget.
 
+### Matches of several games
+
+`--best-of 3` (or 5, 7 or 9) also estimates the chance of winning a match.
+A sideboarded matchup is just another matchup: the first game uses the main
+decks and strategies, and every later game these, each optional and defaulting
+to what the first game used:
+
+- `--sideboarded-deck-a FILE` and `--sideboarded-deck-b FILE`, whose main deck
+  is the deck as played after sideboarding. It must be made from the cards in
+  the main deck and `Sideboard` of the first game's file, and be no smaller than
+  that main deck. Only cards that are played need to be supported.
+- `--sideboarded-strategy-a FILE` and `--sideboarded-strategy-b FILE`.
+
+```sh
+./dafny/run.sh montecarlo --best-of 3 --errorbar 2 --confidence 95 \
+  --deck-a decks/mountain-4-pup-8-side-bolt-4.txt --deck-b decks/mountain-8-bolt-7.txt \
+  --sideboarded-deck-a decks/mountain-4-pup-4-bolt-4.txt
+```
+
+A coin flip decides who starts the first game, and each game's loser is on the
+play in the next. The report gives both pairings' games, then the match.
+`--errorbar` is the half-width of the match's interval, at most: longer matches
+magnify the uncertainty of each game, so they need more games. All intervals
+hold together with the requested confidence. `--best-of` does not combine with
+`--compare-deck` or `--compare-strategy`.
+
 ### Running on several machines
 
 `distribute.py` spreads one `montecarlo` run across machines you can log in to
@@ -401,11 +445,10 @@ budget. Catalog row order does not affect which states are dropped.
 Without `--max-states`, the budget is read from `MTG_MAX_STATES`, and 0 means
 unlimited. `run.sh` and the test runner set that variable from the memory limit
 when it is not already set, so `--max-ram` also sizes the budget. A compiled
-binary run directly is unlimited unless given either one. The budget is an
-estimate, not a memory guarantee: opening hands are dealt before any state and
-are not covered by it, so a matchup with many different cards can run out of
-memory at any budget. Lower `--max-states`, or raise `--max-ram`, if a run fails
-to allocate. A tighter budget widens the ranges, and very
+binary run directly is unlimited unless given either one. The budget from the
+memory limit keeps results repeatable while memory is plentiful; the solver
+tightens it if memory runs short, and under a memory limit even `--max-states 0`
+sheds states rather than exceed it. A tighter budget widens the ranges, and very
 large decks can leave most deals unknown.
 
 ## Heuristic deck search
@@ -565,6 +608,6 @@ confidence intervals. Exact reference runs that time out are recorded without
 attempting to measure error against an unknown result.
 
 `--num-cpus`, `--max-ram`, and `--timeout` bound individual solver runs. A case
-that exceeds the memory limit is recorded as failed and the remaining cases run.
+that cannot fit in the memory limit is recorded as failed and the remaining cases run.
 Use a fresh output directory for each experiment. Experimental match commands are
 Go-only and the normal `match` command continues to compute exact results.
