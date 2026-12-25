@@ -1,8 +1,6 @@
 // Orders a deck's cards for sampled games.
 pub mod Shuffle {
-    use crate::Decks::Deck;
     use dafny_runtime::{DafnyInt, Sequence};
-    use std::sync::Arc;
 
     const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
 
@@ -39,35 +37,29 @@ pub mod Shuffle {
         }
     }
 
-    /// Shuffle the physical cards, listed in card index order. The positions
-    /// swapped depend only on the seed, the stream and the number of cards.
-    fn order(counts: &[usize], seed: u64, stream: u64) -> Vec<usize> {
-        let mut cards: Vec<usize> = counts
-            .iter()
-            .enumerate()
-            .flat_map(|(card, &copies)| std::iter::repeat_n(card, copies))
-            .collect();
+    /// Shuffle the cards in place. The positions swapped depend only on the
+    /// seed, the stream and the number of cards.
+    fn shuffle<T>(cards: &mut [T], seed: u64, stream: u64) {
         let mut random = Generator::new(seed, stream);
         for i in 0..cards.len() {
             let j = i + random.below((cards.len() - i) as u64) as usize;
             cards.swap(i, j);
         }
-        cards
     }
 
     pub struct _default;
 
     impl _default {
-        /// The Dafny contract: a shuffle of the deck's cards, fixed by the seed and stream.
-        pub fn Order(deck: &Arc<Deck>, seed: &DafnyInt, stream: &DafnyInt) -> Sequence<DafnyInt> {
-            let counts: Vec<usize> = deck.counts().iter().map(Into::into).collect();
+        /// The Dafny contract: the same cards in an order fixed by the seed and stream.
+        pub fn Shuffled(
+            cards: &Sequence<DafnyInt>,
+            seed: &DafnyInt,
+            stream: &DafnyInt,
+        ) -> Sequence<DafnyInt> {
+            let mut cards: Vec<DafnyInt> = cards.iter().collect();
             let word = |value: &DafnyInt| usize::from(value.clone()) as u64;
-            Sequence::from_array_owned(
-                order(&counts, word(seed), word(stream))
-                    .into_iter()
-                    .map(DafnyInt::from)
-                    .collect(),
-            )
+            shuffle(&mut cards, word(seed), word(stream));
+            Sequence::from_array_owned(cards)
         }
     }
 
@@ -76,6 +68,17 @@ pub mod Shuffle {
         use super::*;
         use std::collections::HashMap;
 
+        // Shuffle the cards of a deck listed in card index order.
+        fn order(counts: &[usize], seed: u64, stream: u64) -> Vec<usize> {
+            let mut cards: Vec<usize> = counts
+                .iter()
+                .enumerate()
+                .flat_map(|(card, &copies)| std::iter::repeat_n(card, copies))
+                .collect();
+            shuffle(&mut cards, seed, stream);
+            cards
+        }
+
         // The same seed and stream must give the same order in the Go target.
         #[test]
         fn order_is_fixed_by_its_arguments() {
@@ -83,13 +86,10 @@ pub mod Shuffle {
         }
 
         #[test]
-        fn order_takes_and_returns_dafny_integers() {
+        fn shuffled_takes_and_returns_dafny_integers() {
             let number = |value: usize| DafnyInt::from(value);
-            let deck = Arc::new(Deck::Deck {
-                counts: Sequence::from_array_owned(vec![number(0), number(3)]),
-            });
             let ones = Sequence::from_array_owned(vec![number(1); 3]);
-            assert_eq!(_default::Order(&deck, &number(1), &number(0)), ones);
+            assert_eq!(_default::Shuffled(&ones, &number(1), &number(0)), ones);
         }
 
         #[test]

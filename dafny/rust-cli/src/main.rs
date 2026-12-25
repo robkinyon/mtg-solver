@@ -1,8 +1,11 @@
 mod bounds;
 mod card_catalog;
+mod comparison;
 mod deck_file;
+mod goldfish_sample;
 mod monte_carlo;
 mod progress;
+mod shard;
 
 use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, MatchPlay};
 use dafny_runtime::Rc;
@@ -62,15 +65,15 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         Some("montecarlo") => "montecarlo",
         _ => "",
     };
-    let match_mode = !command.is_empty();
     let sampled = command == "montecarlo";
-    let arguments = &arguments[usize::from(match_mode)..];
+    let arguments = &arguments[usize::from(!command.is_empty())..];
+    // Sampling takes one deck or two, as its deck options say.
+    let match_mode = command == "match" || sampled && !arguments.iter().any(|a| a == "--deck");
     let deck_options: &[&str] = if match_mode {
         &["--deck-a", "--deck-b"]
     } else {
         &["--deck"]
     };
-    let seats = deck_options.len();
     if arguments.len() == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
         print_usage(command);
         return Ok(());
@@ -80,6 +83,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut paths = std::collections::HashMap::new();
     let mut max_states = None;
     let [mut error_bar, mut confidence, mut seed] = [None; 3];
+    let mut shards = shard::Options::default();
     let mut progress_requested = false;
     let mut check_reference = false;
     let mut json_output = false;
@@ -108,6 +112,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         if option == "--strategy"
             || deck_options.contains(&option.as_str())
             || match_mode && (option == "--strategy-a" || option == "--strategy-b")
+            || sampled
+                && match_mode
+                && (option == "--compare-deck" || option == "--compare-strategy")
         {
             let path = arguments
                 .get(index + 1)
@@ -133,10 +140,26 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             index += 2;
             continue;
         }
+        if option == "--plan" && sampled {
+            shards.plan = true;
+            index += 1;
+            continue;
+        }
+        if option == "--merge" && sampled {
+            let path = arguments
+                .get(index + 1)
+                .filter(|path| !path.is_empty())
+                .ok_or("--merge requires one file")?;
+            shards.merge.push(path.as_str());
+            index += 2;
+            continue;
+        }
         if let Some(target) = match option.as_str() {
             "--errorbar" if sampled => Some(&mut error_bar),
             "--confidence" if sampled => Some(&mut confidence),
             "--seed" if sampled => Some(&mut seed),
+            "--from-game" if sampled => Some(&mut shards.from),
+            "--games" if sampled => Some(&mut shards.games),
             _ => None,
         } {
             let value = arguments
@@ -161,7 +184,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         index += 2;
     }
 
-    let deck_files = deck_options
+    let mut deck_files = deck_options
         .iter()
         .map(|option| {
             paths
@@ -173,10 +196,20 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         let (Some(error_bar), Some(confidence)) = (error_bar, confidence) else {
             return Err("montecarlo requires --errorbar and --confidence.".to_owned());
         };
+        shards.check(seed)?;
         Some(monte_carlo::Sampling::parse(error_bar, confidence, seed)?)
     } else {
         None
     };
+    // A comparison's variant of deck A takes a third seat of counts.
+    let compared = ["--compare-deck", "--compare-strategy"]
+        .iter()
+        .any(|option| paths.contains_key(option));
+    if compared {
+        let path = paths.get("--compare-deck").or(paths.get("--deck-a"));
+        deck_files.push(path.ok_or("--deck-a is required.")?);
+    }
+    let seats = deck_files.len();
     let decks: Vec<_> = deck_files
         .into_iter()
         .map(|path| DeckList::read(path))
@@ -201,7 +234,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut active_definitions = Vec::new();
     let mut active_counts = vec![Vec::new(); seats];
     for i in 0..card_count {
-        if counts[i] == 0 && (!match_mode || counts[card_count + i] == 0) {
+        if (0..seats).all(|seat| counts[seat * card_count + i] == 0) {
             continue;
         }
         active_definitions.push(definitions.get_usize(i));
@@ -216,9 +249,18 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         Some(path) => card_catalog::load_strategy(Some(path)),
         None => Ok(policy.clone()),
     };
+    let seat_a = seat_policy("--strategy-a")?;
+    let seat_b = seat_policy("--strategy-b")?;
+    let mut variant = Rc::new(MatchPlay::Seats::Seats {
+        a: match paths.get("--compare-strategy") {
+            Some(path) => card_catalog::load_strategy(Some(path))?,
+            None => seat_a.clone(),
+        },
+        b: seat_b.clone(),
+    });
     let mut players = Rc::new(MatchPlay::Seats::Seats {
-        a: seat_policy("--strategy-a")?,
-        b: seat_policy("--strategy-b")?,
+        a: seat_a,
+        b: seat_b,
     });
     let cards =
         CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));
@@ -226,19 +268,44 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let lookahead = lookahead.map(DafnyInt::from);
     if let Some(lookahead) = &lookahead {
         players = MatchPlay::_default::WithLookahead(&players, lookahead);
+        variant = MatchPlay::_default::WithLookahead(&variant, lookahead);
     }
     let lookahead = lookahead.unwrap_or_else(|| policy.lookahead().clone());
     if let Some(sample) = sample {
-        monte_carlo::run_sample(
-            &sample,
-            progress_requested || io::stderr().is_terminal(),
-            json_output,
-            &deck_counts(&active_counts[0]),
-            &deck_counts(&active_counts[1]),
-            &cards,
-            &players,
-        );
-        return Ok(());
+        let show = progress_requested || io::stderr().is_terminal();
+        let decks: Vec<_> = active_counts.iter().map(|c| deck_counts(c)).collect();
+        let job = if compared {
+            let comparison = comparison::Comparison {
+                a: &decks[0],
+                other: &decks[2],
+                b: &decks[1],
+                cards: &cards,
+                seats: &players,
+                variant: &variant,
+            };
+            comparison::comparison_job(&sample, comparison)
+        } else if match_mode {
+            monte_carlo::match_job(&sample, &decks[0], &decks[1], &cards, &players)
+        } else {
+            goldfish_sample::goldfish_job(
+                &sample,
+                &decks[0],
+                &cards,
+                &policy,
+                &lookahead,
+                deck_size - 7.min(deck_size) + 1,
+                deck_size + 2,
+            )
+        };
+        return monte_carlo::with_runner(show, |runner| {
+            if !shards.requested() {
+                print!("{}", job.run(runner, json_output));
+                return Ok(());
+            }
+            let identity = shard::identity(&job, &sample, &card_names, &counts)?;
+            print!("{}", shards.run(job, &identity, runner, json_output)?);
+            Ok(())
+        });
     }
     let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
         let (reporter, worker) = progress::start(match_mode);
@@ -489,13 +556,20 @@ fn print_usage(command: &str) {
             eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] --deck-a FILE --deck-b FILE");
             eprintln!("Use dafny-cli montecarlo --help to estimate by sampling instead.");
         }
-        "montecarlo" => eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE"),
+        "montecarlo" => {
+            eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE");
+            eprintln!("       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
+            eprintln!("--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.");
+            eprintln!("To split a run across machines, with --seed N: --plan lists the games still to play, --from-game N --games COUNT plays some and prints their counts, and --merge FILE (repeated) combines them.");
+        }
         _ => {
             eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE");
             eprintln!("Use dafny-cli match --help for two-deck options.");
-            eprintln!("Use dafny-cli montecarlo --help to estimate a match by sampling.");
+            eprintln!("Use dafny-cli montecarlo --help to estimate by sampling.");
             eprintln!("Use dafny-cli decklist --deck FILE to validate and normalize a decklist.");
-            eprintln!("Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language.");
+            eprintln!(
+                "Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language."
+            );
         }
     }
     eprintln!(
@@ -535,6 +609,7 @@ mod tests {
                 &["montecarlo", "--deck-a", "a", "--deck-b", "b"],
                 "requires --errorbar and --confidence",
             ),
+            (&["montecarlo", "--merge"], "--merge requires one file"),
             (&["--strategy-a", "a"], "Unknown option '--strategy-a'"),
             (&["match", "--strategy-b"], "--strategy-b requires a file"),
             (

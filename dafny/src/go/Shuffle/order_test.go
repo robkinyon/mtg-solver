@@ -7,19 +7,30 @@ import (
 	"testing"
 )
 
+// Shuffle the cards of a deck listed in card index order.
+func order(counts []int, seed, stream uint64) []any {
+	var cards []any
+	for card, copies := range counts {
+		for ; copies > 0; copies-- {
+			cards = append(cards, card)
+		}
+	}
+	shuffle(cards, seed, stream)
+	return cards
+}
+
 // The same seed and stream must give the same order in the Rust target.
 func TestOrderIsFixedByItsArguments(t *testing.T) {
-	want := []uint32{0, 0, 2, 2, 1, 0, 1}
-	if got := order([]uint64{3, 2, 2}, 42, 7); !reflect.DeepEqual(got, want) {
+	want := []any{0, 0, 2, 2, 1, 0, 1}
+	if got := order([]int{3, 2, 2}, 42, 7); !reflect.DeepEqual(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
 }
 
-func TestOrderTakesAndReturnsDafnyIntegers(t *testing.T) {
-	deck := dafny.SeqOf(dafny.IntOfInt(0), dafny.IntOfInt(3))
-	got := Order(deck, dafny.One, dafny.Zero)
+func TestShuffledTakesAndReturnsDafnyIntegers(t *testing.T) {
 	one := dafny.IntOfUint32(1)
-	if !dafny.AreEqual(got, dafny.SeqOf(one, one, one)) {
+	cards := dafny.SeqOf(one, one, one)
+	if got := Shuffled(cards, dafny.One, dafny.Zero); !dafny.AreEqual(got, cards) {
 		t.Errorf("order = %v", got)
 	}
 }
@@ -40,7 +51,7 @@ func TestOrdersAreUniform(t *testing.T) {
 	const samples = 60000
 	seen := map[string]int{}
 	for stream := uint64(0); stream < samples; stream++ {
-		seen[fmt.Sprint(order([]uint64{1, 1, 1}, 5, stream))]++
+		seen[fmt.Sprint(order([]int{1, 1, 1}, 5, stream))]++
 	}
 	if len(seen) != 6 {
 		t.Fatalf("%d orders: %v", len(seen), seen)
