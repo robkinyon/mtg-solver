@@ -5,7 +5,7 @@ import Mtg.Shuffle
 
 namespace Mtg
 
-open Cli
+open Cli TurnGame
 
 instance : ParseableType Deck := ⟨"Deck", Deck.parse?⟩
 
@@ -25,7 +25,7 @@ def Games.parse? (text : String) : Option Games := do
 instance : ParseableType Games := ⟨"Games", Games.parse?⟩
 
 /-- The letter `mtg play` prints for a winner. -/
-def Side.letter : Side → Char
+def letter : Side → Char
   | .a => 'A'
   | .b => 'B'
 
@@ -35,6 +35,6 @@ def playedLine (parsed : Parsed) : Except String String := do
   let deckB ← required parsed "deck-b" Deck
   let seed ← required parsed "seed" UInt64
   let games ← required parsed "games" Games
-  return String.ofList ((winners deckA deckB seed games.count).map Side.letter)
+  return String.ofList ((winners deckA deckB seed games.count).map letter)
 
 end Mtg

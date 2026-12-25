@@ -13,21 +13,27 @@ lake exe mtg --help            # run it
 lake exe mtg shuffle --cards 3,2,2 --seed 42 --stream 7
 lake exe mtg play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 40
 lake test                      # build and test it
-(cd packages/seeded-shuffle && lake test)   # test the package alone
+(cd packages/seeded-shuffle && lake test)   # test a package alone
+(cd packages/turn-game && lake test)
 ./check.sh                     # everything CI runs
 ```
 
 ## Layout
 
 `Main.lean` and `Mtg/` are the program. What a person reviews: the decks
-(`Deck.lean`), a turn (`Turn.lean`), a game (`Game.lean`) and the statements of
-the clauses of `spec/goals.md` (`Spec.lean`). Their proofs are in
-`Guarantees.lean` and `TurnLemmas.lean`. Code meant for other projects goes in a
+(`Deck.lean`), the moves (`Turn.lean`), a game (`Game.lean`), the statements of
+the clauses of `spec/goals.md` (`Spec.lean`) and the turn-game layer
+(`packages/turn-game/TurnGame.lean`). The proofs are in `Guarantees.lean` and
+`TurnLemmas.lean`. Code meant for other projects goes in a
 Lake package of its own under `packages/<name>/`, which the program requires by
 path:
 
 - `packages/seeded-shuffle`: the random number generator and the shuffle of a
   list of anything, with their proofs and tests.
+- `packages/turn-game`: the layer for two-player turn games, which knows nothing
+  of cards. A game gives its state, legal moves, moves' effects, what a player
+  sees and a count that shows it ends; `Game.play` plays it out between two
+  strategies. Its tests use a game of taking from a pile.
 
 ## Guarantees
 
@@ -41,7 +47,7 @@ The guarantees of `spec/guarantees.md` are named where they are shown.
 | SHUFFLE-2 | by the type of `shuffle`: a Lean function depends only on its arguments |
 | SHUFFLE-3 | proved: `every_ordering_once`, `shuffle_eq_swapAll` and `accept_unbiased` |
 | SHUFFLE-4 | proved: `shuffle_map` |
-| DECK-1, GAME-1 to 3, SAMPLE-1 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
+| DECK-1, GAME-1 to 3, SAMPLE-1, PLAY-1 to 3 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
 
 The proofs cover the program's own code and packages, not the dependencies.
 
@@ -51,17 +57,17 @@ The proofs cover the program's own code and packages, not the dependencies.
 
 - the words `sorry`, `native_decide`, `unsafe`, `partial` or `extern` in a Lean
   file, comments included;
-- a toolchain that differs between the program and the package;
+- a toolchain that differs between the program and a package;
 - a panicking accessor (such as `xs[i]!` or `get!`) or `panic` in the program or
-  package;
+  packages;
 - a guarantee of a finished milestone that no source names;
 - a clause of a finished milestone without its statement and a proof of exactly
   that statement;
 - a build warning;
 - a failing test;
-- a constant of the program, package or tests that depends on an axiom other than
+- a constant of the program, packages or tests that depends on an axiom other than
   `propext`, `Classical.choice` and `Quot.sound` (`scripts/Audit.lean`);
-- a definition of the program or package that the program's tests never execute
+- a definition of the program or a package that the program's tests never execute
   (`scripts/coverage.sh`).
 
 ## Coverage
