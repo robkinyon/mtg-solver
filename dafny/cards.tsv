@@ -238,6 +238,8 @@ Chase Inspiration	Instant	U	0	0	0	0	0	0	0	0	0	0	0	U	grant_hexproof pump_toughnes
 Interjection	Instant	W	0	0	0	0	0	0	0	0	0	2	0	W	grant_first_strike
 Masterful Flourish	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	grant_indestructible pump_power=1
 Luminous Rebuke	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	destroy_creature tapped_discount=3
+Reassembling Skeleton	Creature	1B	0	0	0	0	1	1	0	0	0	0	0	B	reanimate=1B
 Grounded for Life	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	destroy_creature tapped_discount=3
+Tunnel Rats	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B	reanimate=4B
 Ajani's Response	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	destroy_creature tapped_discount=3
 Magnificent End	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	kill_toughness=5 tapped_discount=3

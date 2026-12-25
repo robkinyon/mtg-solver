@@ -138,7 +138,7 @@ module TurnEngine {
   function Decklist(cards: seq<EngineCard>, counts: seq<nat>): seq<nat>
   {
     if exists card <- cards :: card.traits.returnCreature > 0 || card.traits.returnPermanent > 0 ||
-        card.traits.returnInstant > 0 || card.traits.returnAny > 0 || TotalCost(card.traits.recur) > 0
+        card.traits.returnInstant > 0 || card.traits.returnAny > 0 || TotalCost(card.traits.recur) > 0 || TotalCost(card.traits.reanimate) > 0
     then counts else []
   }
 
@@ -197,7 +197,9 @@ module TurnEngine {
     grantDeathtouch: bool := false,
     grantLifelink: bool := false,
     grantVigilance: bool := false,
-    tappedDiscount: nat := 0)
+    tappedDiscount: nat := 0,
+    // Paid to return this card from the graveyard to the battlefield, tapped.
+    reanimate: ManaCost := ManaCost(0, EmptyMana))
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -588,6 +590,20 @@ module TurnEngine {
 
   // Play a legal card: pay by tapping sources, make new noncreature mana sources available
   // immediately unless they enter tapped, and account for its use of the shared land allowance.
+  // A permanent arriving from hand, with what it does to the cards and the opponent.
+  function Enter(state: GameState, cards: seq<EngineCard>, i: nat): (next: GameState)
+    requires i < |cards| && i < |state.hand| && i < |state.permanents| && state.hand[i] > 0
+    ensures next == state.(hand := next.hand, permanents := next.permanents, regrowths := next.regrowths,
+      life := next.life, milling := next.milling)
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
+    ensures Held(next) + 1 == Held(state) && ActionCount(next) < ActionCount(state)
+    ensures next.life <= state.life
+  {
+    var traits := cards[i].traits;
+    var entered := Returned(MoveToPermanents(state, i), cards, traits);
+    entered.(life := Utilities.Max(0, entered.life - traits.drain) as nat, milling := entered.milling + traits.mill)
+  }
+
   function PlayCard(cards: seq<EngineCard>, i: nat, state: GameState): (next: GameState)
     requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
     ensures next.turn == state.turn && next.phase == state.phase
@@ -603,9 +619,7 @@ module TurnEngine {
     // A resolving instant is not yet in the graveyard it reads.
     if card.kind == Instant then RemoveFromHand(Returned(paid, cards, card.traits), i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
-      var entered := Returned(MoveToPermanents(paid, i), cards, card.traits);
-      var moved := entered.(life := Utilities.Max(0, entered.life - card.traits.drain) as nat,
-        milling := entered.milling + card.traits.mill);
+      var moved := Enter(paid, cards, i);
       if card.kind == Creature || EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
@@ -1041,23 +1055,28 @@ module TurnEngine {
   // Pay to return a card that can come back from the graveyard on its own.
   function FirstRecursion(state: GameState, cards: seq<EngineCard>, i: nat): (move: PhaseMove)
     requires i <= |cards|
-    ensures move.next == state.(hand := move.next.hand, mana := move.next.mana, sources := move.next.sources,
-      regrowths := move.next.regrowths)
-    ensures |move.next.hand| == |state.hand| && Held(move.next) == Held(state)
+    ensures move.next == state.(hand := move.next.hand, permanents := move.next.permanents, mana := move.next.mana,
+      sources := move.next.sources, regrowths := move.next.regrowths, life := move.next.life, milling := move.next.milling)
+    ensures |move.next.hand| == |state.hand| && |move.next.permanents| == |state.permanents|
+    ensures Held(move.next) <= Held(state) && move.next.life <= state.life
     ensures move.action.Pass? <==> move.next == state
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
     decreases |cards| - i
   {
     if i == |cards| || state.regrowths == 0 then PhaseMove(state, Pass) else
-    var cost := cards[i].traits.recur;
-    if TotalCost(cost) == 0 || Graveyard(state, i) == 0 || i >= |state.hand| ||
+    // No card returns both to hand and to the battlefield.
+    var toHand := TotalCost(cards[i].traits.recur) > 0;
+    var cost := if toHand then cards[i].traits.recur else cards[i].traits.reanimate;
+    if TotalCost(cost) == 0 || Graveyard(state, i) == 0 || i >= |state.hand| || i >= |state.permanents| ||
         !CanFund(state, cost) then FirstRecursion(state, cards, i+1)
     else
       var paid := PayCost(state, cost);
       Decks.SumCountsUpdate(paid.hand, 0, i, paid.hand[i] + 1);
       var recovered := paid.(hand := paid.hand[i := paid.hand[i] + 1], regrowths := paid.regrowths - 1);
       assert recovered.regrowths != state.regrowths;
-      PhaseMove(recovered, Recover(i))
+      var next := if toHand then recovered else Enter(recovered, cards, i);
+      assert next.regrowths < state.regrowths;
+      PhaseMove(next, Recover(i))
   }
 
   // Pure default action, including the selected strategy preferences.

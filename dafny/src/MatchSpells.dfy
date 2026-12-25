@@ -139,7 +139,9 @@ module MatchSpells {
       side.(game := move.next, tapped := removed.tapped, modifiers := removed.modifiers)
     else
       var tapped := seq(|side.tapped|, i requires 0 <= i < |side.tapped| =>
-        var spent := if move.action.Cast? then Difference(UntappedCopies(side.game.sources, i), UntappedCopies(move.next.sources, i)) else 0;
+        // A creature returned from the graveyard to the battlefield arrives tapped.
+        var spent := if move.action.Cast? then Difference(UntappedCopies(side.game.sources, i), UntappedCopies(move.next.sources, i))
+          else if move.action.Recover? then Difference(CountAt(move.next.permanents, i), CountAt(side.game.permanents, i)) else 0;
         Minimum(CountAt(move.next.permanents, i), side.tapped[i] + spent));
       side.(game := move.next, tapped := tapped, modifiers := MarkModifierTaps(side.modifiers, tapped, move.next.permanents))
   }
@@ -384,8 +386,10 @@ module MatchSpells {
       after.(game := ReconcilePermanents(played,own.permanents),tapped := own.tapped,modifiers := own.modifiers)
       else after;
     // Abilities of a permanent as it enters.
-    var entered := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits else NoTraits;
-    var gain := entered.gainLife + if move.action.Cast? && cards[move.action.index].kind == Creature
+    var arrives := (move.action.Cast? && cards[move.action.index].kind != Instant) ||
+      (move.action.Recover? && TotalCost(cards[move.action.index].traits.recur) == 0);
+    var entered := if arrives then cards[move.action.index].traits else NoTraits;
+    var gain := entered.gainLife + if arrives && cards[move.action.index].kind == Creature
       then AllyLifeGain(next.game.permanents,cards,move.action.index,0) else 0;
     var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
     var defense := if entered.discard then

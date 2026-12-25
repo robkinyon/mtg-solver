@@ -81,7 +81,10 @@ module CardCatalog {
       Flag(traits.grantDeathtouch),
       Flag(traits.grantLifelink),
       Flag(traits.grantVigilance),
-      -(traits.tappedDiscount as int)] }
+      -(traits.tappedDiscount as int),
+      -(TotalCost(traits.reanimate) as int), -(traits.reanimate.colored.white as int),
+      -(traits.reanimate.colored.blue as int), -(traits.reanimate.colored.black as int),
+      -(traits.reanimate.colored.red as int), -(traits.reanimate.colored.green as int)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

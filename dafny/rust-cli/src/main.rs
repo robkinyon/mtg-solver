@@ -256,6 +256,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
                 || *traits.returnAny() > zero
                 || *traits.recur().generic() > zero
                 || *traits.recur().colored() != Mana::_default::EmptyMana()
+                || *traits.reanimate().generic() > zero
+                || *traits.reanimate().colored() != Mana::_default::EmptyMana()
         });
         if returns && traits.iter().any(|traits| *traits.mill() > zero) {
             return Err("A deck cannot mix milling with returning cards from the graveyard.".into());

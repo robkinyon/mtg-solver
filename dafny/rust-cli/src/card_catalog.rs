@@ -223,6 +223,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut return_instant = DafnyInt::from(0);
     let mut return_any = DafnyInt::from(0);
     let mut recur = None;
+    let mut reanimate = None;
     let mut cycling = None;
     let mut bounce = false;
     let mut pump_power = DafnyInt::from(0);
@@ -282,6 +283,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("return_any", Some(Some(value))) if value > DafnyInt::from(0) => return_any = value,
             ("recur", _) => recur = Some(parse_payment(ability.strip_prefix("recur=")?)?),
             ("cycling", _) => cycling = Some(parse_payment(ability.strip_prefix("cycling=")?)?),
+            ("reanimate", _) => reanimate = Some(parse_payment(ability.strip_prefix("reanimate=")?)?),
             ("bounce", None) => bounce = true,
             ("pump_power", Some(Some(value))) if value > DafnyInt::from(0) => pump_power = value,
             ("pump_toughness", Some(Some(value))) if value > DafnyInt::from(0) => pump_toughness = value,
@@ -327,6 +329,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         returnInstant: return_instant,
         returnAny: return_any,
         recur: Arc::new(recur.unwrap_or_else(no_cost)),
+        reanimate: Arc::new(reanimate.unwrap_or_else(no_cost)),
         cycling: Arc::new(cycling.unwrap_or_else(no_cost)),
         bounce: bounce,
         pumpPower: pump_power,

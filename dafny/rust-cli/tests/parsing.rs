@@ -152,6 +152,10 @@ fn ability_names(traits: &Traits) -> String {
     if *recur.generic() > DafnyInt::from(0) || !pool_symbols(recur.colored()).is_empty() {
         names.push(format!("recur={:?}{}", recur.generic(), pool_symbols(recur.colored())));
     }
+    let cost = traits.reanimate();
+    if *cost.generic() > DafnyInt::from(0) || !pool_symbols(cost.colored()).is_empty() {
+        names.push(format!("reanimate={:?}{}", cost.generic(), pool_symbols(cost.colored())));
+    }
     if *traits.bounce() {
         names.push("bounce".to_owned());
     }

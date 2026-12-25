@@ -178,6 +178,11 @@ class Classification:
         if kind == "Creature" and recur:
             self.abilities.add("recur=" + "".join(re.findall(r"\{(.)\}", recur[1])))
             return
+        reanimate = re.fullmatch(r"((?:\{[0-9WUBRGC]\})+): Return this card from your graveyard to the battlefield "
+                                 r"tapped\.", line)
+        if kind == "Creature" and reanimate:
+            self.abilities.add("reanimate=" + "".join(re.findall(r"\{(.)\}", reanimate[1])))
+            return
         watcher = re.fullmatch(r"Whenever another creature you control enters, you gain (\d+) life\.", line)
         if kind == "Creature" and watcher:
             self.abilities.add(f"creature_gain_life={watcher[1]}")
