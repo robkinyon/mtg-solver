@@ -234,6 +234,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut grant_deathtouch = false;
     let mut grant_lifelink = false;
     let mut grant_vigilance = false;
+    let mut tapped_discount = DafnyInt::from(0);
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -291,6 +292,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("grant_deathtouch", None) => grant_deathtouch = true,
             ("grant_lifelink", None) => grant_lifelink = true,
             ("grant_vigilance", None) => grant_vigilance = true,
+            ("tapped_discount", Some(Some(value))) if value > DafnyInt::from(0) => tapped_discount = value,
             _ => return None,
         }
     }
@@ -336,6 +338,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         grantDeathtouch: grant_deathtouch,
         grantLifelink: grant_lifelink,
         grantVigilance: grant_vigilance,
+        tappedDiscount: tapped_discount,
     })
 }
 

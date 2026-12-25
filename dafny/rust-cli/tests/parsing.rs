@@ -182,6 +182,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.grantVigilance() {
         names.push("grant_vigilance".to_owned());
     }
+    if *traits.tappedDiscount() > DafnyInt::from(0) {
+        names.push(format!("tapped_discount={:?}", traits.tappedDiscount()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

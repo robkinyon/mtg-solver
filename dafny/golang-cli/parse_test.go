@@ -221,6 +221,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_grantVigilance() {
 		names = append(names, "grant_vigilance")
 	}
+	if traits.Dtor_tappedDiscount().Sign() > 0 {
+		names = append(names, "tapped_discount="+traits.Dtor_tappedDiscount().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

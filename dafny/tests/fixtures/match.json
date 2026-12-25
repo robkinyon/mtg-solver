@@ -2827,5 +2827,33 @@
       "half_width": 2,
       "seed": "5"
     }
+  },
+  {
+    "name": "tapped_discount_match",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-8-sentry-3-rebuke-2.txt",
+      "--deck-b",
+      "decks/mountain-8-fencer-4.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 117423820800",
+      "A on the play: A 98.08%, B 1.92%",
+      "B on the play: A 86.95%, B 13.05%",
+      "Average: A 92.51%, B 7.49%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "115169513472",
+        "b_wins": "2254307328"
+      },
+      "b_on_play": {
+        "a_wins": "102094221312",
+        "b_wins": "15329599488"
+      },
+      "deals_per_seating": "117423820800"
+    }
   }
 ]

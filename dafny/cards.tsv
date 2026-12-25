@@ -237,3 +237,7 @@ Riverguard's Reflexes	Instant	1W	0	0	0	0	0	0	0	0	0	2	0	W	grant_first_strike gran
 Chase Inspiration	Instant	U	0	0	0	0	0	0	0	0	0	0	0	U	grant_hexproof pump_toughness=3
 Interjection	Instant	W	0	0	0	0	0	0	0	0	0	2	0	W	grant_first_strike
 Masterful Flourish	Instant	B	0	0	0	0	0	0	0	0	0	0	0	B	grant_indestructible pump_power=1
+Luminous Rebuke	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	destroy_creature tapped_discount=3
+Grounded for Life	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	destroy_creature tapped_discount=3
+Ajani's Response	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	destroy_creature tapped_discount=3
+Magnificent End	Instant	4W	0	0	0	0	0	0	0	0	0	0	0	W	kill_toughness=5 tapped_discount=3

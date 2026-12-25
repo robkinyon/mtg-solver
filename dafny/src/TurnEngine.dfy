@@ -196,7 +196,8 @@ module TurnEngine {
     grantHexproof: bool := false,
     grantDeathtouch: bool := false,
     grantLifelink: bool := false,
-    grantVigilance: bool := false)
+    grantVigilance: bool := false,
+    tappedDiscount: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its

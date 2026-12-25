@@ -210,6 +210,10 @@ class Classification:
             if damage and line.startswith(self.name + " "):
                 self.row["damage"] = damage[1]
                 return
+            discount = re.fullmatch(r"This spell costs \{([1-9])\} less to cast if it targets a tapped creature\.", line)
+            if discount:
+                self.abilities.add(f"tapped_discount={discount[1]}")
+                return
             if self._combat_trick(line):
                 return
         for requirement in self._requirements(line):

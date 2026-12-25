@@ -183,6 +183,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	grantDeathtouch := false
 	grantLifelink := false
 	grantVigilance := false
+	tappedDiscount := dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -279,13 +280,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				grantLifelink = true
 			case name == "grant_vigilance" && !hasAmount:
 				grantVigilance = true
+			case name == "tapped_discount" && isNumber && value.Sign() > 0:
+				tappedDiscount = value
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce, pumpPower, pumpToughness, grantFirstStrike, grantTrample, grantIndestructible, grantHexproof, grantDeathtouch, grantLifelink, grantVigilance), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce, pumpPower, pumpToughness, grantFirstStrike, grantTrample, grantIndestructible, grantHexproof, grantDeathtouch, grantLifelink, grantVigilance, tappedDiscount), true
 }
 
 // A nonnegative base-ten integer of any size.

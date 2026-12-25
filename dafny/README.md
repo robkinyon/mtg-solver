@@ -137,7 +137,8 @@ resolves. `recur=COST` pays `COST` to return the card itself from the graveyard
 to hand. A deck cannot mix those with `mill`. An instant is a combat trick if it has a `pump` value, `pump_power=N`,
 `pump_toughness=N`, or grants `first_strike`, `trample`, `indestructible`,
 `hexproof`, `deathtouch`, `lifelink` or `vigilance` (`grant_first_strike` and so
-on) until end of turn. A card with `cycling=COST` is
+on) until end of turn. A removal instant with `tapped_discount=N` costs `N` less
+when every copy of the creature it targets is tapped. A card with `cycling=COST` is
 discarded for a card by paying `COST` with mana left at the end of a turn: a
 spell that costs more than the lands in play plus one, or a land beyond
 `cycle_lands_above`. At most one card or land is cycled a turn. A land with `draw_cost=N` can be sacrificed for

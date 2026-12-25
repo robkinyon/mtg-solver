@@ -4,6 +4,6 @@ Mixed	Creature	1GC	0	0	0	0	2	2	0	0	0	0	0	WUBRGC	0
 Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R	0
 Blood Pet	Creature	B	0	0	B	0	1	1	0	0	0	0	0	B	0
 Ritual Pet	Creature	1	0	0	BBR	0	1	1	0	0	0	0	0	BR	0
-Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	unless_lands=2 legendary flying reach opponent_discards destroy_creature kill_toughness=3 creature_gain_life=2 pay_life=2 deathtouch vigilance first_strike double_strike trample lifelink defender indestructible hexproof draw_cost=1 basic fetch_basic drain=2 mill=2 return_creature=1 return_permanent=1 return_instant=1 return_any=2 cycling=2R recur=1B bounce pump_power=2 pump_toughness=2 grant_first_strike grant_trample grant_indestructible grant_hexproof grant_deathtouch grant_lifelink grant_vigilance
+Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	unless_lands=2 legendary flying reach opponent_discards destroy_creature kill_toughness=3 creature_gain_life=2 pay_life=2 deathtouch vigilance first_strike double_strike trample lifelink defender indestructible hexproof draw_cost=1 basic fetch_basic drain=2 mill=2 return_creature=1 return_permanent=1 return_instant=1 return_any=2 cycling=2R recur=1B bounce pump_power=2 pump_toughness=2 grant_first_strike grant_trample grant_indestructible grant_hexproof grant_deathtouch grant_lifelink grant_vigilance tapped_discount=2
 Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	enters_tapped gain_life=2
 Dual Land	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped

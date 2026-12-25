@@ -29,3 +29,4 @@ Test Cycler	Creature	6	0	0	0	0	0	1	0	0	0	0	0	R	cycling=1
 Test Bouncer	Creature	R	0	0	0	0	2	1	0	0	0	0	0	R	bounce
 Test Ogre	Creature	3R	0	0	0	0	4	4	0	0	0	0	0	R	0
 Test Strike	Instant	R	0	0	0	0	0	0	0	0	0	0	0	R	grant_first_strike pump_power=3
+Test Rebuke	Instant	4R	0	0	0	0	0	0	0	0	0	0	0	R	destroy_creature tapped_discount=3
