@@ -16,10 +16,8 @@ type deckList struct {
 	path  string
 	lines []deckLine
 	// The first unreadable line or file, reported after any bad card name before it.
-	err error
-	// The sideboard matters only to a sideboarded deck, so its errors wait for one.
-	side    []deckLine
-	sideErr error
+	err  error
+	side []deckLine
 }
 
 type deckLine struct {
@@ -38,25 +36,25 @@ func readDeckList(path string) (deck deckList) {
 	}
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
-	lines, failed := &deck.lines, &deck.err
+	lines := &deck.lines
 	for lineNumber := 1; scanner.Scan(); lineNumber++ {
 		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\uFEFF"))
 		if line == "" || strings.EqualFold(line, "Deck") {
 			continue
 		}
 		if strings.EqualFold(line, "Sideboard") {
-			lines, failed = &deck.side, &deck.sideErr
+			lines = &deck.side
 			continue
 		}
 		parsed, err := parseDeckLine(line, lineNumber)
 		if err != nil {
-			*failed = fmt.Errorf("%s:%d: %w", path, lineNumber, err)
+			deck.err = fmt.Errorf("%s:%d: %w", path, lineNumber, err)
 			return
 		}
 		*lines = append(*lines, parsed)
 	}
 	if err := scanner.Err(); err != nil {
-		*failed = fmt.Errorf("read deck file %q: %w", path, err)
+		deck.err = fmt.Errorf("read deck file %q: %w", path, err)
 	}
 	return
 }
@@ -72,9 +70,6 @@ func parseDeckLine(line string, number int) (deckLine, error) {
 
 // Check that `sideboarded`'s main deck can be made from this deck and sideboard.
 func (deck deckList) checkSideboarded(sideboarded deckList) error {
-	if deck.sideErr != nil {
-		return deck.sideErr
-	}
 	// Cards are matched by name, so a card left in the sideboard needs no support.
 	indices := map[string]int{}
 	var names []string
@@ -111,7 +106,7 @@ func (deck deckList) checkSideboarded(sideboarded deckList) error {
 			counts[2][card], names[card], deck.path, counts[0][card].Plus(counts[1][card]))
 	}
 	if !rules.Legal(vectors[0], vectors[1], vectors[2]) {
-		return fmt.Errorf("%s has fewer cards than the deck in %s.", sideboarded.path, deck.path)
+		return fmt.Errorf("%s must swap cards one for one, keeping the size of the deck in %s.", sideboarded.path, deck.path)
 	}
 	return nil
 }
@@ -161,6 +156,14 @@ func (deck deckList) counts(cardNames []string) ([]uint, error) {
 	}
 	if deck.err != nil {
 		return nil, deck.err
+	}
+	// Sideboard cards need no support, so only their number is checked.
+	side := dafny.Zero
+	for _, line := range deck.side {
+		side = side.Plus(dafny.IntOfUint(line.count))
+	}
+	if !BestOf.Companion_Default___.SideboardSize(side) {
+		return nil, fmt.Errorf("%s has a sideboard of %v cards; a sideboard holds 15 cards or none.", deck.path, side)
 	}
 	return counts, nil
 }

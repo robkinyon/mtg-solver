@@ -15,7 +15,7 @@ func bestOfThree(opening, play, draw float64) float64 {
 
 // The match's interval holds the exact odds of both pairings put together.
 func TestMatchOfGamesAgreesWithTheExactSolver(t *testing.T) {
-	a := writeDeck(t, "2 Black Lotus\n7 Jackal Pup\nSideboard\n1 Lightning Bolt\n")
+	a := writeDeck(t, "2 Black Lotus\n7 Jackal Pup\nSideboard\n1 Lightning Bolt\n14 Mountain\n")
 	sideboarded := writeDeck(t, "2 Black Lotus\n6 Jackal Pup\n1 Lightning Bolt\n")
 	b := writeDeck(t, "2 Black Lotus\n7 Lightning Bolt\n")
 	passive := writeDeck(t, "block = \"never\"")
@@ -63,10 +63,12 @@ func TestLongerMatchesMagnifyErrors(t *testing.T) {
 }
 
 func TestSideboardingIsChecked(t *testing.T) {
-	deck := writeDeck(t, "2 Mountain\n1 Jackal Pup\nSideboard\n2 Unprinted (TMP) 1\n")
+	deck := writeDeck(t, "2 Mountain\n1 Jackal Pup\nSideboard\n2 Unprinted (TMP) 1\n13 Mountain\n")
 	broken := writeDeck(t, "3 Mountain\nSideboard\nMountain\n")
 	extra := writeDeck(t, "1 Mountain\n2 Jackal Pup\n")
 	fewer := writeDeck(t, "2 Mountain\n")
+	larger := writeDeck(t, "3 Mountain\n1 Jackal Pup\n")
+	short := writeDeck(t, "3 Mountain\nSideboard\n14 Mountain\n")
 	unsupported := writeDeck(t, "1 mountain\n1 Jackal PUP\n1 Unprinted\n")
 	run := []string{"montecarlo", "--errorbar", "30", "--confidence", "95", "--seed", "1", "--lookahead", "0",
 		"--deck-a", deck, "--deck-b", deck}
@@ -84,7 +86,10 @@ func TestSideboardingIsChecked(t *testing.T) {
 		{with(run, "--best-of", "1"), "--best-of must be 3, 5, 7 or 9, got '1'."},
 		{with(best, "--compare-deck", deck), "--best-of does not combine with --compare-deck"},
 		{with(best, "--sideboarded-deck-a", extra), `holds 2 copies of "Jackal Pup"`},
-		{with(best, "--sideboarded-deck-b", fewer), "has fewer cards than the deck"},
+		{with(best, "--sideboarded-deck-b", fewer), "must swap cards one for one"},
+		{with(best, "--sideboarded-deck-b", larger), "must swap cards one for one"},
+		{with(best, "--sideboarded-deck-b", short), "a sideboard of 14 cards"},
+		{[]string{"montecarlo", "--errorbar", "5", "--confidence", "95", "--deck", short}, "a sideboard of 14 cards"},
 		{with(best, "--sideboarded-deck-b", unsupported), `unsupported card "Unprinted"`},
 		{with(best, "--sideboarded-deck-b", deck+"x"), "read deck file"},
 		{with(best, "--sideboarded-strategy-a", deck+"x"), "deck.txtx"},

@@ -212,8 +212,9 @@ A player loses on an attempted draw from an empty library.
 Every deck and strategy file is named by an option; a bare file name is an error.
 Deck paths are relative to the directory from which you invoke `run.sh`.
 Each line contains a count and card name, such as `12 Mountain`. The
-`Deck` header is optional. A `Sideboard` header ends the main deck; the
-cards after it matter only to [sideboarding](#matches-of-several-games). Blank lines, repeated card names, case
+`Deck` header is optional. A `Sideboard` header ends the main deck; it
+holds 15 cards or none, and its cards matter only to
+[sideboarding](#matches-of-several-games). Blank lines, repeated card names, case
 differences, and Arena set codes with collector numbers are supported.
 
 Single-deck and match analysis merge equivalent weighted states after each
@@ -378,8 +379,9 @@ to what the first game used:
 
 - `--sideboarded-deck-a FILE` and `--sideboarded-deck-b FILE`, whose main deck
   is the deck as played after sideboarding. It must be made from the cards in
-  the main deck and `Sideboard` of the first game's file, and be no smaller than
-  that main deck. Only cards that are played need to be supported.
+  the main deck and `Sideboard` of the first game's file by swapping cards one
+  for one, so it has as many cards as that main deck. Only cards that are
+  played need to be supported.
 - `--sideboarded-strategy-a FILE` and `--sideboarded-strategy-b FILE`.
 
 ```sh
@@ -412,9 +414,11 @@ It copies the binary, decks, strategies and card catalog to each host under
 host on `--probe-games` games, shares the rest in proportion to speed, gives a
 failed host's games to the others, and prints the same report as one machine
 with that `--seed` would. Hosts need the same operating system and processor
-type as the binary, Python is needed only here, and SSH must log in without a
-password prompt. Name this machine in the hosts file to use it too, if you can
-SSH to it. Each host uses all its CPUs.
+type as the binary and Python 3, and SSH must log in without a password prompt.
+Name this machine in the hosts file to use it too, if you can SSH to it.
+`--max-ram` and `--num-cpus` apply to every host, which runs the solver under the
+same [limits](#resource-limits) as here: without them a host uses all its CPUs
+and its own default memory limit. A host that cannot meet them is dropped.
 
 The pieces also work by hand. All take the run's own options and `--seed`:
 `--plan` lists the ranges of games still to play, `--from-game N --games COUNT`
