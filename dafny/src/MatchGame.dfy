@@ -63,6 +63,12 @@ module MatchGame refines Game {
     match TakeMatchTurn(state, r.cards, r.seats, draw)
     case Continues(next) =>
       RestoreCanonical(next);
+      // The seats trade places, and only the library drawn from shrinks.
+      assert DeckSize(MatchKeyOf(next).position.library) == DeckSize(s.defender.library);
+      assert DeckSize(MatchKeyOf(next).defender.library) ==
+        DeckSize(s.position.library) - (if s.skipDraw then 0 else 1);
+      assert Completions(r, MatchKeyOf(next)) ==
+        Factorial(DeckSize(s.position.library) - (if s.skipDraw then 0 else 1)) * Factorial(DeckSize(s.defender.library));
       Pending(MatchKeyOf(next))
     case Won(winner) =>
       var n := DeckSize(s.position.library);
