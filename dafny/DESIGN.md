@@ -240,6 +240,14 @@ are set aside affects only how narrow the ranges are, so that choice carries no
 proof obligation. A match first stores only the heaviest opening pairs, without
 building the rest. Lists of distinct opening hands are not limited by the budget.
 
+Under a memory limit, the weight map may allow fewer states than the budget.
+Its contract (`Allowance`) promises only a positive count, so the bounds above
+hold whatever memory does, and a zero budget still keeps everything. The native
+adapters answer from the process's observed resident memory, and end the run
+with a message when shedding states cannot keep it within the limit. Neither
+runtime can turn a refused allocation into an error the solver could handle, and
+an address-space limit counts reservations that are never used.
+
 ## Source map
 
 | Source | Responsibility |

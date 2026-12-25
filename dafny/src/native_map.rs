@@ -9,6 +9,267 @@ pub mod NativeMap {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
+    /// The memory limit applies to resident memory, observed while the program
+    /// runs. A failed allocation cannot be handled as an error, so the program
+    /// checks itself instead: near the limit, weight maps are told to keep fewer
+    /// entries, and the solver counts what they shed as unknown. At the limit,
+    /// which shedding cannot relieve when other data holds the memory, the
+    /// program stops with a message.
+    pub mod memory {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        const MEBIBYTE: u64 = 1 << 20;
+        /// A map is never told to keep fewer entries than this.
+        const FEWEST_ENTRIES: usize = 1024;
+        /// Free system memory below which the program sheds entries, and stops.
+        const SPARE_TO_SHED: u64 = 256 * MEBIBYTE;
+        const SPARE_TO_STOP: u64 = 64 * MEBIBYTE;
+        /// Measured memory per distinct opening hand dealt, to say what a run needs.
+        const BYTES_PER_OPENING: u64 = 2304;
+        const POLL_EVERY: Duration = Duration::from_millis(10);
+
+        struct Shedding {
+            entries: usize,
+            largest: usize,
+            mark: u64,
+        }
+
+        struct Gauge {
+            limit: u64,
+            used: AtomicU64,
+            shedding: Mutex<Shedding>,
+        }
+
+        static CURRENT: Mutex<Option<Arc<Gauge>>> = Mutex::new(None);
+
+        /// Distinct opening hands the run is about to deal.
+        static OPENINGS: AtomicU64 = AtomicU64::new(0);
+
+        impl Gauge {
+            fn new(limit: u64) -> Self {
+                Gauge {
+                    limit,
+                    used: AtomicU64::new(0),
+                    shedding: Mutex::new(Shedding {
+                        entries: usize::MAX,
+                        largest: 0,
+                        mark: limit / 100 * 85,
+                    }),
+                }
+            }
+
+            /// Record the memory in use and report whether the program must stop.
+            fn observe(&self, used: u64, spare: u64) -> bool {
+                let stop = used > self.limit - self.limit / 32 || spare < SPARE_TO_STOP;
+                let used = if spare < SPARE_TO_SHED {
+                    used.max(self.limit / 10 * 9)
+                } else {
+                    used
+                };
+                self.used.store(used, Ordering::Relaxed);
+                stop
+            }
+
+            /// How many entries a map of the given size may keep.
+            fn allow(&self, size: usize) -> usize {
+                let used = self.used.load(Ordering::Relaxed);
+                let mut shedding = self.shedding.lock().unwrap();
+                shedding.largest = shedding.largest.max(size);
+                if used > self.limit - self.limit / 12 {
+                    shedding.entries = FEWEST_ENTRIES;
+                } else if used > shedding.mark {
+                    // Memory already taken is reused, so shrinking until use
+                    // stops growing is enough.
+                    let kept = shedding.entries.min(shedding.largest) / 4 * 3;
+                    shedding.entries = kept.max(FEWEST_ENTRIES);
+                    shedding.mark = used + self.limit / 50;
+                }
+                shedding.entries
+            }
+
+            fn message(&self, used: u64, spare: u64) -> String {
+                let mut text = if spare < SPARE_TO_STOP {
+                    "Out of memory: the system has no memory left for this run.".to_owned()
+                } else {
+                    format!(
+                        "Out of memory: this run uses {} of the {} that --max-ram allows and cannot shrink.",
+                        mebibytes(used),
+                        mebibytes(self.limit)
+                    )
+                };
+                // The runtime and the catalog alone need some tens of mebibytes.
+                let mut need = self.limit.saturating_mul(2).max(64 * MEBIBYTE);
+                let hands = OPENINGS.load(Ordering::Relaxed);
+                let dealing = hands.saturating_mul(BYTES_PER_OPENING);
+                if dealing > self.limit {
+                    need = dealing / 4 * 5;
+                    text += &format!(
+                        " Dealing its {hands} distinct opening hands alone takes about {}.",
+                        mebibytes(dealing)
+                    );
+                }
+                text + &format!(" Raise --max-ram to about {} or more.", mebibytes(need))
+            }
+        }
+
+        fn mebibytes(bytes: u64) -> String {
+            format!("{} MiB", bytes.div_ceil(MEBIBYTE))
+        }
+
+        /// Add up the named fields of a /proc file, which are in kibibytes.
+        fn proc_bytes(path: &str, missing: u64, fields: &[&str]) -> u64 {
+            let Ok(text) = std::fs::read_to_string(path) else {
+                return missing;
+            };
+            text.lines()
+                .filter_map(|line| line.split_once(':'))
+                .filter(|(name, _)| fields.contains(name))
+                .filter_map(|(_, rest)| rest.trim().trim_end_matches(" kB").parse::<u64>().ok())
+                .sum::<u64>()
+                * 1024
+        }
+
+        /// Limit the resident memory of the program. Once a run cannot stay
+        /// within `limit` bytes, `stop` is called with a message saying so.
+        pub fn guard(limit: u64, stop: impl Fn(String) + Send + 'static) {
+            let gauge = Arc::new(Gauge::new(limit));
+            OPENINGS.store(0, Ordering::Relaxed);
+            *CURRENT.lock().unwrap() = Some(gauge.clone());
+            let check = move || {
+                let used = proc_bytes("/proc/self/status", 0, &["VmRSS", "VmSwap"]);
+                let spare = proc_bytes("/proc/meminfo", u64::MAX, &["MemAvailable"]);
+                let full = gauge.observe(used, spare);
+                if full {
+                    stop(gauge.message(used, spare));
+                }
+                full
+            };
+            if !check() {
+                std::thread::spawn(move || {
+                    while !check() {
+                        std::thread::sleep(POLL_EVERY);
+                    }
+                });
+            }
+        }
+
+        /// Record how many distinct opening hands of `draw` cards the decks have,
+        /// each a list of copies per card.
+        pub fn expect(draw: usize, decks: &[&[usize]]) {
+            let total = decks
+                .iter()
+                .map(|deck| {
+                    let hand = draw.min(deck.iter().sum());
+                    // ways[n] counts the hands of n cards from the types seen so far.
+                    let mut ways = vec![0_u64; hand + 1];
+                    ways[0] = 1;
+                    for &copies in *deck {
+                        for n in (1..=hand).rev() {
+                            for taken in 1..=copies.min(n) {
+                                ways[n] += ways[n - taken];
+                            }
+                        }
+                    }
+                    ways[hand]
+                })
+                .sum();
+            OPENINGS.store(total, Ordering::Relaxed);
+        }
+
+        /// The most entries a map of the given size may keep, if a limit is set.
+        pub(super) fn allowed(size: usize) -> Option<usize> {
+            let current = CURRENT.lock().unwrap();
+            current.as_ref().map(|gauge| gauge.allow(size))
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+            use crate::NativeMap::WeightMap;
+            use dafny_runtime::DafnyInt;
+            use std::sync::mpsc::channel;
+
+            #[test]
+            fn allowance_shrinks_as_memory_fills() {
+                const LIMIT: u64 = 1200 * MEBIBYTE;
+                let gauge = Gauge::new(LIMIT);
+                for (used, size, want, stop) in [
+                    (LIMIT / 2, 100_000, usize::MAX, false),
+                    // Past the mark, keep three quarters of the largest map seen.
+                    (LIMIT / 100 * 86, 80_000, 75_000, false),
+                    // No further growth, no further shrinking.
+                    (LIMIT / 100 * 86, 90_000, 75_000, false),
+                    (LIMIT / 100 * 89, 90_000, 56_250, false),
+                    (LIMIT - LIMIT / 16, 90_000, FEWEST_ENTRIES, false),
+                    (LIMIT, 0, FEWEST_ENTRIES, true),
+                ] {
+                    assert_eq!(gauge.observe(used, u64::MAX), stop);
+                    assert_eq!(gauge.allow(size), want, "used {used} size {size}");
+                }
+            }
+
+            // A system short of memory sheds entries and then stops, whatever the limit.
+            #[test]
+            fn low_free_memory_counts_as_pressure() {
+                let gauge = Gauge::new(1000 * MEBIBYTE);
+                assert!(!gauge.observe(MEBIBYTE, SPARE_TO_SHED - 1));
+                assert_eq!(gauge.allow(8000), 6000);
+                assert!(gauge.observe(MEBIBYTE, SPARE_TO_STOP - 1));
+                assert!(gauge.message(MEBIBYTE, 0).contains("no memory left"));
+            }
+
+            #[test]
+            fn proc_fields_are_added_in_bytes() {
+                assert!(proc_bytes("/proc/self/status", 0, &["VmRSS", "VmSwap"]) > MEBIBYTE);
+                assert_eq!(proc_bytes("/proc/self/absent", 7, &["VmRSS"]), 7);
+            }
+
+            // One test, since the gauge and the count of opening hands are global.
+            #[test]
+            fn guard_bounds_a_map_stops_and_says_what_is_needed() {
+                let store = WeightMap::<crate::GoldfishGame::State>::_allocate_object();
+                let map = store.as_ref();
+                let budget = DafnyInt::from(5_usize);
+                assert_eq!(map.Allowance(&budget), budget);
+
+                let (sender, stops) = channel();
+                guard(MEBIBYTE, move |message| sender.send(message).unwrap());
+                let message = stops.recv().unwrap();
+                assert!(message.contains("Raise --max-ram to about 64 MiB"), "{message}");
+                assert!(!message.contains("opening"), "{message}");
+                assert_eq!(map.Allowance(&budget), budget);
+                let huge = DafnyInt::from(1_usize << 40);
+                assert_eq!(map.Allowance(&huge), DafnyInt::from(FEWEST_ENTRIES));
+
+                // Seven of eight distinct cards, and every way to fill seven from two types.
+                expect(7, &[&[1; 8], &[10, 10]]);
+                assert_eq!(OPENINGS.load(Ordering::Relaxed), 16);
+                expect(7, &[&[2, 1], &[]]);
+                assert_eq!(OPENINGS.load(Ordering::Relaxed), 2);
+                OPENINGS.store(1024, Ordering::Relaxed);
+                let message = Gauge::new(MEBIBYTE).message(2 * MEBIBYTE, u64::MAX);
+                for part in [
+                    "1024 distinct opening hands alone takes about 3 MiB",
+                    "about 3 MiB or more",
+                ] {
+                    assert!(message.contains(part), "{message}");
+                }
+
+                // A limit passed only later is caught by the watching thread.
+                let limit = proc_bytes("/proc/self/status", 0, &["VmRSS"]) + 64 * MEBIBYTE;
+                let (sender, stops) = channel();
+                guard(limit, move |message| sender.send(message).unwrap());
+                assert!(stops.recv_timeout(5 * POLL_EVERY).is_err());
+                let filler = vec![1_u8; 128 << 20];
+                assert!(stops.recv_timeout(Duration::from_secs(30)).is_ok());
+                drop(std::hint::black_box(filler));
+                *CURRENT.lock().unwrap() = None;
+            }
+        }
+    }
+
     /// A key that a weight map stores as bytes. `pack` must be injective and lossless,
     /// and `unpack` reads back a packed value.
     pub trait PackedKey {
@@ -321,6 +582,18 @@ pub mod NativeMap {
                 let encoding: Arc<[u8]> = Arc::from(scratch.as_slice());
                 index.insert(encoding.clone(), entries.len());
                 entries.push((encoding, amount.clone()));
+            }
+        }
+
+        /// The budget, or less when the process nears its memory limit.
+        pub fn Allowance(&self, budget: &DafnyInt) -> DafnyInt {
+            let size = self.storage.lock().unwrap().entries.len();
+            // Called for every transition, so an unpressed map builds no integer.
+            match memory::allowed(size) {
+                Some(entries) if entries != usize::MAX => {
+                    DafnyInt::from(entries).min(budget.clone())
+                }
+                _ => budget.clone(),
             }
         }
 

@@ -759,3 +759,46 @@ fn merged_shards_report_what_one_run_does() {
     assert!(String::from_utf8_lossy(&unseeded.stderr).contains("require --seed"));
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+// MTG_MAX_RAM is what resource_limits.py sets for --max-ram.
+fn limited(limit: &str, arguments: &[&str]) -> Output {
+    let deck =
+        std::env::temp_dir().join(format!("mtg-limit-{}-{limit}.txt", std::process::id()));
+    std::fs::write(&deck, "20 Mountain\n40 Lightning Bolt\n").unwrap();
+    let flags: &[&str] = if arguments.contains(&"--deck") {
+        &[]
+    } else {
+        &["--deck"]
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dafny-cli"));
+    command
+        .args(arguments)
+        .args(flags)
+        .args([&deck])
+        .env("MTG_MAX_RAM", limit)
+        .env_remove("MTG_MAX_STATES");
+    let output = command.output().unwrap();
+    std::fs::remove_file(deck).unwrap();
+    output
+}
+
+#[test]
+fn memory_limits_end_in_a_report_or_a_message() {
+    // Too little to start.
+    let output = limited("1048576", &[]);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("Raise --max-ram to about 64 MiB"), "{message}");
+
+    // Enough to finish, with or without a state budget of the caller's own.
+    let plenty = stdout(limited("0", &[]));
+    assert_eq!(stdout(limited("67108864", &[])), plenty);
+    assert_eq!(stdout(limited("67108864", &["--max-states", "0"])), plenty);
+
+    let output = limited("lots", &[]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("MTG_MAX_RAM"));
+}

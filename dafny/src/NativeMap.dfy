@@ -16,6 +16,13 @@ module {:extern "NativeMap"} NativeMap {
       reads this
       ensures size == |entries|
 
+    // The most entries the map should keep now: the budget, or fewer when the
+    // process nears its memory limit. Only the usefulness of a result depends
+    // on the answer, so the contract promises just a usable one.
+    method {:extern} {:axiom} Allowance(budget: nat) returns (allowed: nat)
+      requires budget > 0
+      ensures allowed > 0
+
     method {:extern} {:axiom} AddWeight(key: K, amount: nat)
       requires amount > 0
       modifies this

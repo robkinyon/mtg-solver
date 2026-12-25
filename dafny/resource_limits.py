@@ -1,4 +1,8 @@
-"""Apply Linux resource limits before starting a compiled solver. Memory is always limited."""
+"""Start a compiled solver with CPU and memory limits. Memory is always limited.
+
+The solver enforces the memory limit itself, on resident memory. An address
+space limit would be the wrong measure: both runtimes reserve far more address
+space than they use, and running out of it crashes them."""
 
 import argparse
 import os
@@ -7,11 +11,8 @@ import re
 import resource
 import sys
 
-# Address space allowed per state of the layer budget. Filling both layers cost up
-# to 1.4 KiB per budgeted state (Go; 1.0 KiB Rust), so this is a 3x margin. The
-# rest is for what the budget does not cover: the opening hands, which alone can
-# pass 4 GiB in Go on wide matchups, and allocator and runtime reservations.
-# It does not guarantee that a run fits.
+# Sizes the default state budget, which keeps a run's results repeatable while
+# memory is plentiful. Filling both layers cost up to 1.4 KiB per budgeted state.
 BYTES_PER_STATE = 4096
 
 
@@ -83,11 +84,10 @@ def main():
             limit = default_memory_limit()
         elif limit > (capacity := memory_capacity()):
             parser.error(f"--max-ram requests {limit:,} bytes, exceeding the available limit of {capacity:,} bytes ({capacity / 1024**3:.2f} GiB)")
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-        # Give the Go garbage collector a target below the hard address-space limit.
-        os.environ["GOMEMLIMIT"] = f"{limit * 3 // 4}B"
-        # Past this many states a layer, the solver reports ranges instead of running out.
-        os.environ.setdefault("MTG_MAX_STATES", str(limit // BYTES_PER_STATE))
+        os.environ["MTG_MAX_RAM"] = str(limit)
+        # Past this many states a layer, the solver reports ranges. It also does
+        # so earlier if it observes memory running short.
+        os.environ.setdefault("MTG_MAX_STATES", str(max(1, limit // BYTES_PER_STATE)))
     except (OSError, ValueError, OverflowError) as error:
         parser.error(f"could not apply resource limits: {error}")
 

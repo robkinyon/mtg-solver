@@ -25,7 +25,7 @@ def main():
     parser.add_argument("--progress", action="store_true", help="report and check analysis progress")
     parser.add_argument("--case", action="append", help="run only the named case (repeatable)")
     parser.add_argument("--num-cpus", type=int, help="limit CPUs available to the solver")
-    parser.add_argument("--max-ram", help="limit solver address space, e.g. 4G")
+    parser.add_argument("--max-ram", help="limit solver memory, e.g. 4G")
     parser.add_argument("--shuffle-catalog", type=int, metavar="SEED",
                         help="reorder catalog rows; reports must not change")
     args = parser.parse_args()
@@ -139,8 +139,48 @@ def main():
                             self.fail(diff)
                         print(f"PASS {case['name']} ({time.monotonic() - start:.3f}s)", flush=True)
 
+    class MemoryLimits(unittest.TestCase):
+        """A tight --max-ram ends in a report or in a message, never in a crash."""
+
+        def solve(self, limit, arguments):
+            environment = os.environ.copy()
+            environment["MTG_CARD_CATALOG"] = str(Path(__file__).resolve().parents[1] / "cards.tsv")
+            environment.pop("MTG_MAX_STATES", None)
+            command = [sys.executable, str(Path(__file__).resolve().parents[1] / "resource_limits.py"),
+                       str(binary), "--max-ram", limit, *arguments]
+            return subprocess.run(command, capture_output=True, env=environment, text=True, timeout=args.timeout)
+
+        def test_tight_limits(self):
+            rows = (Path(__file__).resolve().parents[1] / "cards.tsv").read_text().splitlines()[1:]
+            lands = [row.split("\t")[0] for row in rows if row.split("\t")[1] == "Land"]
+            with tempfile.TemporaryDirectory() as directory:
+                narrow, wide = Path(directory) / "narrow.txt", Path(directory) / "wide.txt"
+                narrow.write_text("20 Mountain\n40 Lightning Bolt\n")
+                wide.write_text("".join(f"3 {name}\n" for name in lands[:19]))
+                single = ["--deck", str(narrow)]
+                both = ["--deck-a", str(narrow), "--deck-b", str(narrow)]
+                sampled = ["montecarlo", "--errorbar", "25", "--confidence", "50", "--seed", "1"]
+                sample = [*sampled, *both]
+                others = [[*sampled, *single], [*sample, "--compare-deck", str(narrow)]]
+                # Too little to start: every solving subcommand says so.
+                for arguments in (single, ["match", *both], sample, *others):
+                    result = self.solve("1M", arguments)
+                    self.assertEqual(result.returncode, 3, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("Raise --max-ram to about 64 MiB or more.", result.stderr)
+                # Too little to deal the opening hands.
+                result = self.solve("64M", ["--deck", str(wide), "--max-states", "0"])
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("distinct opening hands alone takes about", result.stderr)
+                # Enough to finish, with the same report as with plenty.
+                for arguments in (single, [*single, "--max-states", "0"], sample, *others):
+                    tight = self.solve("64M", arguments)
+                    self.assertEqual(tight.returncode, 0, tight.stderr)
+                    self.assertEqual(tight.stdout, self.solve("1G", arguments).stdout)
+
     result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(DeckReports)
+        unittest.TestSuite(map(unittest.defaultTestLoader.loadTestsFromTestCase,
+                               (DeckReports, MemoryLimits)))
     )
     return 0 if result.wasSuccessful() else 1
 
