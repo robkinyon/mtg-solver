@@ -1,7 +1,8 @@
 # mtg, in C++
 
-Estimates Magic: The Gathering matchups by playing sampled games. For now it only
-shuffles. The specification is in `spec/`.
+Estimates Magic: The Gathering matchups by playing sampled games. For now the
+cards are creatures that cost nothing and blanks, and nobody blocks. The
+specification is in `spec/`.
 
 ## Setup
 
@@ -24,6 +25,7 @@ shuffles. The specification is in `spec/`.
     ctest --test-dir build/release   # test
     build/release/apps/mtg/mtg --help
     build/release/apps/mtg/mtg shuffle --cards 3,2,2 --seed 42 --stream 7
+    build/release/apps/mtg/mtg play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 40
 
 `check.sh` checks formatting, builds with warnings as errors and tests in three
 configurations (release, coverage, address and undefined-behavior sanitizers),
@@ -39,7 +41,8 @@ random inputs on each run; a failure prints how to repeat it.
 
 ## Layout
 
-- `apps/mtg/`: the program and its tests.
+- `apps/mtg/`: the program, the game it plays (`include/` and `src/game.cpp`) and
+  their tests.
 - `packages/<name>/`: a library meant for other projects, with its own
   `CMakeLists.txt`, `include/` and `tests/` (and `src/` if it has something to
   compile), added from the top-level `CMakeLists.txt`.
