@@ -28,8 +28,10 @@ func runBudgeted(t *testing.T, seats int, options ...string) (string, error) {
 	}
 	arguments = append(arguments, "--lookahead", "0")
 	arguments = append(arguments, options...)
-	for range seats {
-		arguments = append(arguments, deck)
+	if seats == 2 {
+		arguments = append(arguments, "--deck-a", deck, "--deck-b", deck)
+	} else {
+		arguments = append(arguments, "--deck", deck)
 	}
 	var stdout, stderr bytes.Buffer
 	err := run(arguments, &stdout, &stderr)
@@ -131,7 +133,7 @@ func TestExperimentSampleReportsBothSeatings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := run([]string{"experiment-match", "sample", "3", "1", "--lookahead", "0", deck, deck}, &stdout, &stderr); err != nil {
+	if err := run([]string{"experiment-match", "--method", "sample", "--value", "3", "--seed", "1", "--lookahead", "0", "--deck-a", deck, "--deck-b", deck}, &stdout, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stdout.String(), `"b_on_play"`) || strings.Contains(stdout.String(), "unknown") {
@@ -145,10 +147,10 @@ func TestExperimentSelectingEveryPairIsExact(t *testing.T) {
 		t.Fatal(err)
 	}
 	var experiment, exact, stderr bytes.Buffer
-	if err := run([]string{"experiment-match", "pairs", "100", "1", "--lookahead", "0", deck, deck}, &experiment, &stderr); err != nil {
+	if err := run([]string{"experiment-match", "--method", "pairs", "--value", "100", "--seed", "1", "--lookahead", "0", "--deck-a", deck, "--deck-b", deck}, &experiment, &stderr); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"match", "--json", "--lookahead", "0", deck, deck}, &exact, &stderr); err != nil {
+	if err := run([]string{"match", "--json", "--lookahead", "0", "--deck-a", deck, "--deck-b", deck}, &exact, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	seatings := exact.String()[strings.Index(exact.String(), `"b_on_play"`):]

@@ -108,7 +108,7 @@ fixture needs a completed reference run.
 
 ```sh
 ./dafny/run.sh --target rust match \
-  decks/lotus-18-pup-42.txt decks/lotus-18-bolt-42.txt
+  --deck-a decks/lotus-18-pup-42.txt --deck-b decks/lotus-18-bolt-42.txt
 ```
 
 

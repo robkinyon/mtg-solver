@@ -62,6 +62,19 @@ fn cli(arguments: &[&str]) -> Output {
         .expect("run dafny-cli")
 }
 
+// The options naming each deck file for the command in `arguments`.
+fn named_decks(arguments: &[&str], files: &[std::path::PathBuf]) -> Vec<std::ffi::OsString> {
+    let flags: &[&str] = match arguments.first() {
+        Some(&"match" | &"montecarlo") => &["--deck-a", "--deck-b"],
+        _ => &["--deck"],
+    };
+    flags
+        .iter()
+        .zip(files)
+        .flat_map(|(flag, file)| [flag.into(), file.into()])
+        .collect()
+}
+
 // Use real decklists for the CLI integration tests and remove them after each invocation.
 fn cli_decks(arguments: &[&str], decks: &[&str]) -> Output {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -83,7 +96,7 @@ fn cli_decks(arguments: &[&str], decks: &[&str]) -> Output {
         .collect();
     let output = Command::new(env!("CARGO_BIN_EXE_dafny-cli"))
         .args(arguments)
-        .args(files)
+        .args(named_decks(arguments, &files))
         .output()
         .unwrap();
     std::fs::remove_dir_all(path).unwrap();
@@ -97,7 +110,7 @@ fn accepts_both_help_flags() {
         assert!(output.status.success());
         assert!(output.stdout.is_empty());
         let help = String::from_utf8(output.stderr).unwrap();
-        for option in ["DECK.txt", "--lookahead", "--progress"] {
+        for option in ["--deck FILE", "--lookahead", "--progress"] {
             assert!(help.contains(option), "missing {option} in {help}");
         }
     }
@@ -150,9 +163,10 @@ fn goldfish_progress_goes_to_stderr() {
 #[test]
 fn rejects_invalid_arguments_and_overflow() {
     let cases: &[(&[&str], &str)] = &[
-        (&["deck.txt", "--mountain", "1"], "Unknown option"),
-        (&["match", "deck.txt"], "Expected 2 deck file(s)"),
-        (&[], "Expected 1 deck file(s)"),
+        (&["--deck", "deck.txt", "--mountain", "1"], "Unknown option"),
+        (&["match", "deck.txt"], "use --deck-a and --deck-b."),
+        (&["match", "--deck-a", "deck.txt"], "--deck-b is required."),
+        (&[], "--deck is required."),
         (
             &["--progress", "--progress"],
             "was specified more than once",
@@ -238,10 +252,18 @@ fn report(arguments: &[&str], decks: &[&str]) -> String {
 #[test]
 fn subcommands_explain_their_usage() {
     for (arguments, usage) in [
-        (["match", "--help"], "DECK_A.txt DECK_B.txt"),
-        (["match", "-h"], "DECK_A.txt DECK_B.txt"),
-        (["decklist", "--help"], "Usage: dafny-cli decklist DECK.txt"),
-        (["decklist", "-h"], "Usage: dafny-cli decklist DECK.txt"),
+        (["match", "--help"], "--deck-a FILE --deck-b FILE"),
+        (["match", "-h"], "--deck-a FILE --deck-b FILE"),
+        (
+            ["montecarlo", "--help"],
+            "--errorbar POINTS --confidence PERCENT",
+        ),
+        (["montecarlo", "-h"], "Usage: dafny-cli montecarlo"),
+        (
+            ["decklist", "--help"],
+            "Usage: dafny-cli decklist --deck FILE",
+        ),
+        (["decklist", "-h"], "Usage: dafny-cli decklist --deck FILE"),
     ] {
         let output = cli(&arguments);
         assert!(output.status.success() && output.stdout.is_empty());
@@ -309,9 +331,15 @@ fn budgeted(match_mode: bool, options: &[&str], environment: &str) -> Output {
     if match_mode {
         command.arg("match");
     }
-    command.args(["--lookahead", "0"]).args(options).arg(&decks);
+    command.args(["--lookahead", "0"]).args(options);
     if match_mode {
-        command.arg(&decks);
+        command
+            .arg("--deck-a")
+            .arg(&decks)
+            .arg("--deck-b")
+            .arg(&decks);
+    } else {
+        command.arg("--deck").arg(&decks);
     }
     let output = command.env("MTG_MAX_STATES", environment).output().unwrap();
     std::fs::remove_file(decks).unwrap();
@@ -398,9 +426,11 @@ fn sampled_report_depends_only_on_the_seed() {
         "3 Black Lotus\n9 Lightning Bolt\n",
     ];
     let sampled = [
-        "match",
-        "--monte-carlo",
+        "montecarlo",
+        "--errorbar",
         "10",
+        "--confidence",
+        "95",
         "--seed",
         "4",
         "--progress",
@@ -435,7 +465,7 @@ fn sampled_report_depends_only_on_the_seed() {
     let reordered = Command::new("taskset")
         .args(["--cpu-list", &first_cpu(), env!("CARGO_BIN_EXE_dafny-cli")])
         .args(sampled)
-        .args(&files)
+        .args(named_decks(&sampled, &files))
         .env("MTG_CARD_CATALOG", &path)
         .output()
         .unwrap();
@@ -487,28 +517,28 @@ fn first_cpu() -> String {
 fn rejects_sampling_where_it_does_not_apply() {
     for (arguments, diagnostic) in [
         (
-            &["--monte-carlo", "1", "Cargo.toml"][..],
-            "--monte-carlo requires match",
+            &["--errorbar", "1", "--deck", "Cargo.toml"][..],
+            "Unknown option '--errorbar'",
         ),
         (
-            &["match", "--monte-carlo", "1", "--check-reference", "a", "b"],
-            "--monte-carlo requires match",
+            &["match", "--monte-carlo", "1"],
+            "Unknown option '--monte-carlo'",
         ),
         (
-            &["match", "--monte-carlo", "1", "--max-states", "5", "a", "b"],
-            "--monte-carlo requires match",
+            &["match", "--confidence", "9"],
+            "Unknown option '--confidence'",
         ),
         (
-            &["match", "--seed", "1", "--seed", "2"],
+            &["montecarlo", "--seed", "1", "--seed", "2"],
             "--seed requires one value",
         ),
         (
-            &["match", "--monte-carlo"],
-            "--monte-carlo requires one value",
+            &["montecarlo", "--errorbar"],
+            "--errorbar requires one value",
         ),
         (
-            &["match", "--confidence", "9", "a", "b"],
-            "require --monte-carlo",
+            &["montecarlo", "a", "b"],
+            "Unexpected argument 'a'. Name deck and strategy files with options",
         ),
     ] {
         let output = cli(arguments);

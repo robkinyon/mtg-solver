@@ -188,13 +188,13 @@ class DeckSearchTests(unittest.TestCase):
 
                 binary = ROOT / "build" / ("dafny-cli-go" if target == "go" else "cli-target/release/dafny-cli")
                 normalized = subprocess.run(
-                    [str(binary), "decklist", str(ROOT.parent / "decks/lotus-bolt-10-sectioned-format.txt")],
+                    [str(binary), "decklist", "--deck", str(ROOT.parent / "decks/lotus-bolt-10-sectioned-format.txt")],
                     capture_output=True, text=True, check=True,
                 )
                 self.assertEqual(normalized.stdout, "7 Lightning Bolt\n3 Black Lotus\n")
                 large = ROOT.parent / "decks/mountain-30.txt"
                 exact = subprocess.run(
-                    [str(binary), "match", "--json", "--lookahead", "0", str(large), str(large)],
+                    [str(binary), "match", "--json", "--lookahead", "0", "--deck-a", str(large), "--deck-b", str(large)],
                     capture_output=True, text=True, check=True, timeout=30,
                 )
                 result = json.loads(exact.stdout)

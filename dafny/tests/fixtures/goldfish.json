@@ -2,6 +2,7 @@
   {
     "name": "bolt_mountains",
     "args": [
+      "--deck",
       "decks/mountain-10-bolt-15.txt"
     ],
     "expected": [
@@ -57,6 +58,7 @@
   {
     "name": "bolt_moxes",
     "args": [
+      "--deck",
       "decks/mox-10-bolt-15.txt"
     ],
     "expected": [
@@ -112,6 +114,7 @@
   {
     "name": "bolt_lotus",
     "args": [
+      "--deck",
       "decks/lotus-3-bolt-7.txt"
     ],
     "expected": [
@@ -143,6 +146,7 @@
   {
     "name": "bolt_mixed",
     "args": [
+      "--deck",
       "decks/mountain-12-mox-8-bolt-20.txt"
     ],
     "expected": [
@@ -221,6 +225,7 @@
   {
     "name": "pup_mox",
     "args": [
+      "--deck",
       "decks/mox-3-pup-7.txt"
     ],
     "expected": [
@@ -254,6 +259,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/lotus-2-pup-7.txt"
     ],
     "expected": [
@@ -285,6 +291,7 @@
     "args": [
       "--lookahead",
       "1",
+      "--deck",
       "decks/lotus-2-pup-7.txt"
     ],
     "expected": [
@@ -317,6 +324,7 @@
     "args": [
       "--lookahead",
       "2",
+      "--deck",
       "decks/lotus-2-pup-7.txt"
     ],
     "expected": [
@@ -347,6 +355,7 @@
   {
     "name": "pup_lotus_large",
     "args": [
+      "--deck",
       "decks/lotus-18-pup-42.txt"
     ],
     "expected": [
@@ -467,6 +476,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/lotus-18-pup-42.txt"
     ],
     "expected": [
@@ -586,6 +596,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/mountain-12-pup-28.txt"
     ],
     "expected": [
@@ -669,6 +680,7 @@
   {
     "name": "empty",
     "args": [
+      "--deck",
       "decks/empty.txt"
     ],
     "expected": [
@@ -689,6 +701,7 @@
   {
     "name": "no_mana",
     "args": [
+      "--deck",
       "decks/bolt-10.txt"
     ],
     "expected": [
@@ -719,6 +732,7 @@
   {
     "name": "bolt_lotus_large",
     "args": [
+      "--deck",
       "decks/lotus-18-bolt-42.txt"
     ],
     "expected": [
@@ -837,6 +851,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/mox-4-fanatic-8.txt"
     ],
     "expected": [
@@ -872,6 +887,7 @@
   {
     "name": "fanatic_mox_lookahead",
     "args": [
+      "--deck",
       "decks/mox-4-fanatic-8.txt"
     ],
     "expected": [
@@ -909,6 +925,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/mox-4-wardriver-4-flunkies-4.txt"
     ],
     "expected": [
@@ -945,6 +962,7 @@
   {
     "name": "wardriver_flunkies_mox_lookahead",
     "args": [
+      "--deck",
       "decks/mox-4-wardriver-4-flunkies-4.txt"
     ],
     "expected": [
@@ -981,6 +999,7 @@
   {
     "name": "deck_file_plain",
     "args": [
+      "--deck",
       "decks/lotus-bolt-10-plain-format.txt"
     ],
     "expected": [
@@ -1012,6 +1031,7 @@
   {
     "name": "deck_file_sectioned",
     "args": [
+      "--deck",
       "decks/lotus-bolt-10-sectioned-format.txt"
     ],
     "expected": [
@@ -1044,6 +1064,7 @@
     "name": "external_card_catalog",
     "catalog": "catalogs/custom.tsv",
     "args": [
+      "--deck",
       "decks/test-lotus-3-test-spell-7.txt"
     ],
     "expected": [
@@ -1076,6 +1097,7 @@
     "name": "duplicate_card_catalog",
     "catalog": "catalogs/duplicate.tsv",
     "args": [
+      "--deck",
       "decks/test-lotus-3.txt"
     ],
     "expected_error": "duplicate card name"
@@ -1085,6 +1107,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/green-black-aggro-12.txt"
     ],
     "expected": [
@@ -1121,6 +1144,7 @@
     "args": [
       "--lookahead",
       "2",
+      "--deck",
       "decks/green-black-aggro-12.txt"
     ],
     "expected": [
@@ -1155,6 +1179,7 @@
   {
     "name": "wrong_color_mana",
     "args": [
+      "--deck",
       "decks/forest-3-walking-corpse-7.txt"
     ],
     "expected": [
@@ -1185,6 +1210,7 @@
   {
     "name": "dual_land_mana",
     "args": [
+      "--deck",
       "decks/taiga-pup-tusker-12.txt",
       "--lookahead",
       "0"
@@ -1221,6 +1247,7 @@
   {
     "name": "elves_and_growth",
     "args": [
+      "--deck",
       "decks/green-elves-growth-beast-16.txt",
       "--lookahead",
       "0"
@@ -1265,6 +1292,7 @@
   {
     "name": "four_mana_red_creature",
     "args": [
+      "--deck",
       "decks/mountain-5-hill-giant-7.txt",
       "--lookahead",
       "0"
@@ -1301,6 +1329,7 @@
     "args": [
       "--strategy",
       "dafny/tests/fixtures/strategies/no-attack.toml",
+      "--deck",
       "decks/mox-3-pup-7.txt"
     ],
     "expected": [
@@ -1333,6 +1362,7 @@
     "args": [
       "--strategy",
       "dafny/tests/fixtures/strategies/duplicate.toml",
+      "--deck",
       "decks/mox-3-pup-7.txt"
     ],
     "expected_error": "duplicate strategy key"
@@ -1340,6 +1370,7 @@
   {
     "name": "budgeted_bolt",
     "args": [
+      "--deck",
       "decks/mountain-12-mox-8-bolt-20.txt",
       "--max-states",
       "40"
@@ -1473,6 +1504,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/green-black-aggro-12.txt",
       "--max-states",
       "100"
@@ -1534,6 +1566,7 @@
     "args": [
       "--lookahead",
       "0",
+      "--deck",
       "decks/lotus-18-pup-42.txt",
       "--max-states",
       "8"

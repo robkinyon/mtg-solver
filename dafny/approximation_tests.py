@@ -91,7 +91,7 @@ def main():
             log.flush()
         def run(case, method, parameters, options):
             print(f'{case}: {method} {parameters}', flush=True)
-            command = launcher + (['match', '--json'] if method=='exact' else ['experiment-match', method, *map(str, parameters)]) + options
+            command = launcher + (['match', '--json'] if method=='exact' else ['experiment-match', '--method', method, '--value', str(parameters[0]), '--seed', str(parameters[1])]) + options
             start = time.monotonic()
             try:
                 proc = subprocess.run(command, cwd=ROOT.parent, capture_output=True, text=True, timeout=args.timeout, check=True)

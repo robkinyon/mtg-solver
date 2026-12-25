@@ -174,7 +174,7 @@ run() {
     cli="$ROOT_DIR/$BUILD_DIR/cli-target/release/dafny-cli"
   fi
   if [[ "${1:-}" == --help || "${1:-}" == -h ||
-        ( "${1:-}" == match && ( "${2:-}" == --help || "${2:-}" == -h ) ) ]]; then
+        ( ( "${1:-}" == match || "${1:-}" == montecarlo ) && ( "${2:-}" == --help || "${2:-}" == -h ) ) ]]; then
     printf 'run.sh resource options: --num-cpus COUNT --max-ram SIZE (GiB by default, e.g. 8G).\n' >&2
   fi
   exec python3 "$ROOT_DIR/resource_limits.py" "$cli" "$@"

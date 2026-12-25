@@ -56,10 +56,10 @@ They cover Dafny, Z3, Go, Rust, and the test dependencies for every `run.sh` mod
 ### Usage
 
 ```sh
-./dafny/run.sh decks/mountain-12-bolt-28.txt
-./dafny/run.sh decks/red-aggro-40.txt
-./dafny/run.sh match decks/mountain-12-pup-28.txt decks/mountain-14-pup-26.txt
-./dafny/run.sh --target rust match decks/mountain-8-bolt-7.txt decks/mox-5-pup-9.txt
+./dafny/run.sh --deck decks/mountain-12-bolt-28.txt
+./dafny/run.sh --deck decks/red-aggro-40.txt
+./dafny/run.sh match --deck-a decks/mountain-12-pup-28.txt --deck-b decks/mountain-14-pup-26.txt
+./dafny/run.sh --target rust match --deck-a decks/mountain-8-bolt-7.txt --deck-b decks/mox-5-pup-9.txt
 ```
 
 The [decks directory](decks/) contains analyzed decks and test fixtures.

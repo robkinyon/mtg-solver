@@ -32,10 +32,10 @@ func winsCover(t *testing.T, result map[string]any, total *big.Int) {
 func TestExperimentTruncation(t *testing.T) {
 	a := writeDeck(t, "4 Mountain\n4 Jackal Pup\n")
 	b := writeDeck(t, "5 Mountain\n4 Jackal Pup\n")
-	options := []string{"--lookahead", "0", a, b}
+	options := []string{"--lookahead", "0", "--deck-a", a, "--deck-b", b}
 	exact := decodeJSON(t, output(t, append([]string{"match", "--json"}, options...)...))
 	run := func(method, value string) map[string]any {
-		return decodeJSON(t, output(t, append([]string{"experiment-match", method, value, "1"}, options...)...))
+		return decodeJSON(t, output(t, append([]string{"experiment-match", "--method", method, "--value", value, "--seed", "1"}, options...)...))
 	}
 	for _, method := range []string{"joint", "independent", "pairs"} {
 		full := run(method, "100")
@@ -76,8 +76,8 @@ func TestExperimentSampling(t *testing.T) {
 		{"8 Mountain\n", "8 Mountain\n"},
 		{"", "8 Mountain\n"},
 	} {
-		args := []string{"experiment-match", "sample", "40", "7", "--lookahead", "0",
-			writeDeck(t, decks[0]), writeDeck(t, decks[1])}
+		args := []string{"experiment-match", "--method", "sample", "--value", "40", "--seed", "7", "--lookahead", "0",
+			"--deck-a", writeDeck(t, decks[0]), "--deck-b", writeDeck(t, decks[1])}
 		first := decodeJSON(t, output(t, args...))
 		if !reflect.DeepEqual(first, decodeJSON(t, output(t, args...))) {
 			t.Errorf("%q: the same seed gave different counts", decks)
@@ -87,24 +87,30 @@ func TestExperimentSampling(t *testing.T) {
 }
 
 func TestParseExperiment(t *testing.T) {
-	for _, arguments := range [][]string{
-		{"experiment-match", "joint", "100", "-3"},
-		{"experiment-match", "sample", "1000", "0"},
-	} {
-		method, _, _, err := parseExperiment(arguments)
-		if err != nil || method != arguments[1] {
-			t.Errorf("parseExperiment(%q) = %q, %v", arguments, method, err)
+	named := func(method, value, seed string) []string {
+		return []string{"experiment-match", "--method", method, "--value", value, "--seed", seed}
+	}
+	for _, arguments := range [][]string{named("joint", "100", "-3"), named("sample", "1000", "0")} {
+		method, _, _, rest, err := parseExperiment(arguments)
+		if err != nil || method != arguments[2] || !reflect.DeepEqual(rest, []string{"match"}) {
+			t.Errorf("parseExperiment(%q) = %q, %q, %v", arguments, method, rest, err)
 		}
 	}
+	// A repeated or incomplete option is left for the match command to reject.
+	repeated := append(named("joint", "1", "1"), "--seed", "2", "--method")
+	if _, _, seed, rest, err := parseExperiment(repeated); err != nil || seed != 1 ||
+		!reflect.DeepEqual(rest, []string{"match", "--seed", "2", "--method"}) {
+		t.Errorf("parseExperiment(%q) = %d, %q, %v", repeated, seed, rest, err)
+	}
 	for _, arguments := range [][]string{
-		{"experiment-match", "joint", "1"},
-		{"experiment-match", "joint", "x", "1"},
-		{"experiment-match", "joint", "1", "x"},
-		{"experiment-match", "joint", "0", "1"},
-		{"experiment-match", "pairs", "101", "1"},
-		{"experiment-match", "other", "50", "1"},
+		{"experiment-match", "--method", "joint", "--value", "1"},
+		named("joint", "x", "1"),
+		named("joint", "1", "x"),
+		named("joint", "0", "1"),
+		named("pairs", "101", "1"),
+		named("other", "50", "1"),
 	} {
-		if _, _, _, err := parseExperiment(arguments); err == nil {
+		if _, _, _, _, err := parseExperiment(arguments); err == nil {
 			t.Errorf("parseExperiment(%q) accepted invalid arguments", arguments)
 		}
 	}

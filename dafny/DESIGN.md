@@ -156,12 +156,12 @@ compatible with the opening-hand and draw rules, then groups deals by outcome.
 Run the solver from the repository root with a decklist.
 
 ```sh
-./dafny/run.sh decks/mountain-12-mox-8-bolt-20.txt
+./dafny/run.sh --deck decks/mountain-12-mox-8-bolt-20.txt
 ```
 
 The CLI resolves printed card names through the shared catalog and reads
-only the main deck. Both targets require one decklist for goldfish analysis
-or two for a match. The CLI checks counts and native deck size. Both targets
+only the main deck. Both targets require `--deck` for goldfish analysis,
+or `--deck-a` and `--deck-b` for a match. The CLI checks counts and native deck size. Both targets
 request an opening hand of up to seven cards and start the opponent at 20
 life. Dafny callers may supply a different opening size and initial life.
 The optional `--lookahead TURNS` flag defaults to two future turns.

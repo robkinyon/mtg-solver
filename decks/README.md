@@ -9,6 +9,6 @@ The `test-*` decks use the synthetic catalogs under `dafny/tests/fixtures/catalo
 Run a deck or a matchup from the repository root:
 
 ```sh
-./dafny/run.sh decks/red-aggro-40.txt
-./dafny/run.sh match decks/mountain-12-pup-28.txt decks/mountain-14-pup-26.txt
+./dafny/run.sh --deck decks/red-aggro-40.txt
+./dafny/run.sh match --deck-a decks/mountain-12-pup-28.txt --deck-b decks/mountain-14-pup-26.txt
 ```

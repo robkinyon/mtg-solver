@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,14 +54,19 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		cardNames[index] = definitions.Select(index).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false)
 	}
 	if len(arguments) > 0 && arguments[0] == "decklist" {
-		if len(arguments) != 2 {
-			return fmt.Errorf("Usage: dafny-cli decklist DECK.txt")
-		}
-		if arguments[1] == "--help" || arguments[1] == "-h" {
-			fmt.Fprintln(stderr, "Usage: dafny-cli decklist DECK.txt")
+		const usage = "Usage: dafny-cli decklist --deck FILE"
+		if len(arguments) == 2 && (arguments[1] == "--help" || arguments[1] == "-h") {
+			fmt.Fprintln(stderr, usage)
 			return nil
 		}
-		counts, err := readDeckFile(arguments[1], cardNames)
+		path, err := fileArgument(arguments[1:], "--deck", usage)
+		if err != nil {
+			return err
+		}
+		if path == "" {
+			return fmt.Errorf(usage)
+		}
+		counts, err := readDeckFile(path, cardNames)
 		if err != nil {
 			return err
 		}
@@ -76,36 +83,35 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	var experimentValue int
 	var experimentSeed int64
 	if len(arguments) > 0 && arguments[0] == "experiment-match" {
-		experimentMethod, experimentValue, experimentSeed, err = parseExperiment(arguments)
+		experimentMethod, experimentValue, experimentSeed, arguments, err = parseExperiment(arguments)
 		if err != nil {
 			return err
 		}
-		arguments = append([]string{"match"}, arguments[4:]...)
 	}
-	matchMode := len(arguments) > 0 && arguments[0] == "match"
-	seats := 1
+	command := ""
+	if len(arguments) > 0 && (arguments[0] == "match" || arguments[0] == "montecarlo") {
+		command, arguments = arguments[0], arguments[1:]
+	}
+	matchMode, sampled := command != "", command == "montecarlo"
+	seats, deckOptions := 1, []string{"--deck"}
 	if matchMode {
-		arguments = arguments[1:]
-		seats = 2
+		seats, deckOptions = 2, []string{"--deck-a", "--deck-b"}
 	}
 	if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
-		printUsage(stderr, matchMode)
+		printUsage(stderr, command)
 		return nil
 	}
 	counts := make([]uint, seats*int(cardCount))
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	progressRequested, checkReference, jsonOutput := false, false, false
-	var deckFiles []string
-	strategyPaths, maxStates := map[string]string{}, ""
-	var halfWidth, confidence, seed string
+	paths, maxStates := map[string]string{}, ""
+	var errorBar, confidence, seed string
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
 		if !strings.HasPrefix(option, "-") {
-			deckFiles = append(deckFiles, option)
-			index++
-			continue
+			return unexpectedArgument(option, strings.Join(deckOptions, " and "))
 		}
-		if option == "--progress" || option == "--check-reference" || option == "--json" {
+		if option == "--progress" || option == "--check-reference" && !sampled || option == "--json" {
 			if (option == "--progress" && progressRequested) || (option == "--check-reference" && checkReference) || (option == "--json" && jsonOutput) {
 				return fmt.Errorf("Option '%s' was specified more than once.", option)
 			}
@@ -120,15 +126,16 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			index++
 			continue
 		}
-		if option == "--strategy" || matchMode && (option == "--strategy-a" || option == "--strategy-b") {
-			if strategyPaths[option] != "" || index+1 == len(arguments) || arguments[index+1] == "" {
+		if option == "--strategy" || slices.Contains(deckOptions, option) ||
+			matchMode && (option == "--strategy-a" || option == "--strategy-b") {
+			if paths[option] != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one file", option)
 			}
-			strategyPaths[option] = arguments[index+1]
+			paths[option] = arguments[index+1]
 			index += 2
 			continue
 		}
-		if option == "--max-states" {
+		if option == "--max-states" && !sampled {
 			if maxStates != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("--max-states requires one count")
 			}
@@ -136,7 +143,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			index += 2
 			continue
 		}
-		if target := map[string]*string{"--monte-carlo": &halfWidth, "--confidence": &confidence, "--seed": &seed}[option]; target != nil {
+		if target := map[string]*string{"--errorbar": &errorBar, "--confidence": &confidence, "--seed": &seed}[option]; target != nil && sampled {
 			if *target != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one value", option)
 			}
@@ -145,7 +152,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			continue
 		}
 		if option != "--lookahead" {
-			printUsage(stderr, matchMode)
+			printUsage(stderr, command)
 			return fmt.Errorf("Unknown option '%s'.", option)
 		}
 		if lookaheadSpecified {
@@ -161,24 +168,24 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		lookahead, lookaheadSpecified = dafny.IntOfUint(count), true
 		index += 2
 	}
-	if len(deckFiles) != seats {
-		return fmt.Errorf("Expected %d deck file(s), got %d.", seats, len(deckFiles))
+	for _, option := range deckOptions {
+		if paths[option] == "" {
+			return fmt.Errorf("%s is required.", option)
+		}
 	}
 	var sample *sampling
-	if halfWidth != "" {
-		if !matchMode || checkReference || maxStates != "" {
-			return fmt.Errorf("--monte-carlo requires match, without --check-reference or --max-states.")
+	if sampled {
+		if errorBar == "" || confidence == "" {
+			return fmt.Errorf("montecarlo requires --errorbar and --confidence.")
 		}
-		parsed, err := parseSampling(halfWidth, confidence, seed)
+		parsed, err := parseSampling(errorBar, confidence, seed)
 		if err != nil {
 			return err
 		}
 		sample = &parsed
-	} else if confidence != "" || seed != "" {
-		return fmt.Errorf("--confidence and --seed require --monte-carlo.")
 	}
-	for seat, path := range deckFiles {
-		loaded, err := readDeckFile(path, cardNames)
+	for seat, option := range deckOptions {
+		loaded, err := readDeckFile(paths[option], cardNames)
 		if err != nil {
 			return err
 		}
@@ -213,7 +220,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	policy, err := loadStrategy(strategyPaths["--strategy"])
+	policy, err := loadStrategy(paths["--strategy"])
 	if err != nil {
 		return err
 	}
@@ -222,7 +229,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if matchMode {
 		policies := []TurnEngine.Strategy{policy, policy}
 		for seat, option := range []string{"--strategy-a", "--strategy-b"} {
-			if path := strategyPaths[option]; path != "" {
+			if path := paths[option]; path != "" {
 				if policies[seat], err = loadStrategy(path); err != nil {
 					return err
 				}
@@ -288,17 +295,14 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 
 // Print what the strategy in a file, or the default one, tells a player to do.
 func showStrategy(arguments []string, stdout, stderr io.Writer) error {
-	const usage = "Usage: dafny-cli strategy [FILE]"
-	if len(arguments) > 1 {
-		return fmt.Errorf(usage)
+	const usage = "Usage: dafny-cli strategy [--strategy FILE]"
+	if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
+		fmt.Fprintln(stderr, usage)
+		return nil
 	}
-	path := ""
-	if len(arguments) == 1 {
-		if arguments[0] == "--help" || arguments[0] == "-h" {
-			fmt.Fprintln(stderr, usage)
-			return nil
-		}
-		path = arguments[0]
+	path, err := fileArgument(arguments, "--strategy", usage)
+	if err != nil {
+		return err
 	}
 	policy, err := loadStrategy(path)
 	if err != nil {
@@ -306,6 +310,28 @@ func showStrategy(arguments []string, stdout, stderr io.Writer) error {
 	}
 	_, err = io.WriteString(stdout, describeStrategy(policy))
 	return err
+}
+
+// Read a subcommand's only argument, a named file, which may be absent.
+func fileArgument(arguments []string, option, usage string) (path string, err error) {
+	if len(arguments) >= 2 && arguments[0] == option {
+		path, arguments = arguments[1], arguments[2:]
+		if path == "" {
+			return "", errors.New(usage)
+		}
+	}
+	if len(arguments) == 0 {
+		return path, nil
+	}
+	if !strings.HasPrefix(arguments[0], "-") {
+		return "", unexpectedArgument(arguments[0], option)
+	}
+	return "", errors.New(usage)
+}
+
+// Files are always named, so a bare argument is a mistake.
+func unexpectedArgument(argument, options string) error {
+	return fmt.Errorf("Unexpected argument '%s'. Name deck and strategy files with options: use %s.", argument, options)
 }
 
 // Print the goldfish report, unless its comparison with the reference failed.
@@ -410,15 +436,19 @@ func parseCount(value, option string) (uint, error) {
 }
 
 // Describe the required decklists and analysis options.
-func printUsage(stderr io.Writer, matchMode bool) {
-	if matchMode {
-		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] DECK_A.txt DECK_B.txt")
-		fmt.Fprintln(stderr, "To estimate by sampling instead: dafny-cli match --monte-carlo HALF_WIDTH_POINTS [--confidence PERCENT] [--seed N] DECK_A.txt DECK_B.txt")
-	} else {
-		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] DECK.txt")
+func printUsage(stderr io.Writer, command string) {
+	switch command {
+	case "match":
+		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate by sampling instead.")
+	case "montecarlo":
+		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+	default:
+		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")
-		fmt.Fprintln(stderr, "Use dafny-cli decklist DECK.txt to validate and normalize a decklist.")
-		fmt.Fprintln(stderr, "Use dafny-cli strategy [FILE] to read a strategy in plain language.")
+		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate a match by sampling.")
+		fmt.Fprintln(stderr, "Use dafny-cli decklist --deck FILE to validate and normalize a decklist.")
+		fmt.Fprintln(stderr, "Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language.")
 	}
 	fmt.Fprintf(stderr, "Lookahead defaults to %s future turns. Use 0 for the default card policy without forecasts.\n",
 		Lookahead.Companion_Default___.DefaultHorizon())

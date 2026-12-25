@@ -22,18 +22,12 @@ fn parse_within(option: &str, text: &str, low: f64, high: f64) -> Result<f64, St
 }
 
 impl Sampling {
-    /// Read the three sampling options' text. An absent option takes the default.
-    pub fn parse(
-        half_width: &str,
-        confidence: Option<&str>,
-        seed: Option<&str>,
-    ) -> Result<Self, String> {
+    /// Read the three sampling options' text. An absent seed takes the clock's.
+    pub fn parse(half_width: &str, confidence: &str, seed: Option<&str>) -> Result<Self, String> {
         Ok(Sampling {
             // The limits keep the number of games within the solver's 2^32.
-            half_width: parse_within("--monte-carlo", half_width, 0.01, 50.0)?,
-            confidence: confidence.map_or(Ok(95.0), |text| {
-                parse_within("--confidence", text, 50.0, 99.9999)
-            })?,
+            half_width: parse_within("--errorbar", half_width, 0.01, 50.0)?,
+            confidence: parse_within("--confidence", confidence, 50.0, 99.9999)?,
             seed: match seed {
                 Some(text) => text.parse().map_err(|_| {
                     format!("--seed must be an integer from 0 to 2^64-1, got '{text}'.")
@@ -379,7 +373,7 @@ mod tests {
         for n in [1, 2, 9, 100, 1001] {
             assert!((0..=n).all(|k| width(k, n, 0.0125) <= width(n / 2, n, 0.0125) + 1e-12));
         }
-        let tail = Sampling::parse("1", None, None).unwrap().tail();
+        let tail = Sampling::parse("1", "95", None).unwrap().tail();
         let n = games_needed(1.0, tail);
         assert!((11_000..13_000).contains(&n), "{n}");
         assert!(width(n / 2, n, tail) <= 0.02 && width((n - 1) / 2, n - 1, tail) > 0.02);
@@ -387,20 +381,21 @@ mod tests {
 
     #[test]
     fn reads_sampling_options() {
-        let parsed = Sampling::parse("0.5", Some("99"), Some("18446744073709551615")).unwrap();
+        let parsed = Sampling::parse("0.5", "99", Some("18446744073709551615")).unwrap();
         assert_eq!(
             (parsed.half_width, parsed.confidence, parsed.seed),
             (0.5, 99.0, u64::MAX)
         );
-        assert_eq!(Sampling::parse("2", None, None).unwrap().confidence, 95.0);
+        assert_eq!(Sampling::parse("2", "95", None).unwrap().confidence, 95.0);
         for (half_width, confidence, seed) in [
-            ("0", None, None),
-            ("51", None, None),
-            ("NaN", None, None),
-            ("x", None, None),
-            ("1", Some("49"), None),
-            ("1", Some("100"), None),
-            ("1", None, Some("-1")),
+            ("0", "95", None),
+            ("51", "95", None),
+            ("NaN", "95", None),
+            ("x", "95", None),
+            ("1", "49", None),
+            ("1", "100", None),
+            ("1", "", None),
+            ("1", "95", Some("-1")),
         ] {
             assert!(Sampling::parse(half_width, confidence, seed).is_err());
         }
@@ -423,7 +418,7 @@ mod tests {
     // once whatever the speed makes of the batches.
     #[test]
     fn plays_every_game_once() {
-        let sampling = Sampling::parse("3", None, Some("9")).unwrap();
+        let sampling = Sampling::parse("3", "95", Some("9")).unwrap();
         let start = Instant::now();
         let elapsed = std::cell::Cell::new(Duration::ZERO);
         let mut next = 0;

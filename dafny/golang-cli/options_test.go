@@ -46,23 +46,33 @@ func TestRejectedOptions(t *testing.T) {
 		args       []string
 		diagnostic string
 	}{
-		{[]string{"decklist"}, "Usage: dafny-cli decklist"},
-		{[]string{"decklist", deck, deck}, "Usage: dafny-cli decklist"},
-		{[]string{"decklist", missing}, "read deck file"},
-		{[]string{missing}, "read deck file"},
-		{[]string{t.TempDir()}, "read deck file"},
-		{[]string{writeDeck(t, "1 Mountain () 183\n")}, "unsupported card"},
+		{[]string{"decklist"}, "Usage: dafny-cli decklist --deck FILE"},
+		{[]string{"decklist", "--deck"}, "Usage: dafny-cli decklist"},
+		{[]string{"decklist", "--deck", ""}, "Usage: dafny-cli decklist"},
+		{[]string{"decklist", deck}, "use --deck."},
+		{[]string{"decklist", "--deck", deck, deck}, "use --deck."},
+		{[]string{"decklist", "--deck", deck, "--deck", deck}, "Usage: dafny-cli decklist"},
+		{[]string{"decklist", "--deck", missing}, "read deck file"},
+		{[]string{"--deck", missing}, "read deck file"},
+		{[]string{"--deck", t.TempDir()}, "read deck file"},
+		{[]string{"--deck", writeDeck(t, "1 Mountain () 183\n")}, "unsupported card"},
+		{[]string{deck}, "use --deck."},
+		{[]string{}, "--deck is required."},
+		{[]string{"match", deck, deck}, "use --deck-a and --deck-b."},
+		{[]string{"match", "--deck-a", deck}, "--deck-b is required."},
+		{[]string{"match", "--deck", deck}, "Unknown option '--deck'"},
+		{[]string{"--deck-a", deck}, "Unknown option '--deck-a'"},
 		{[]string{"--json", "--json"}, "'--json' was specified more than once"},
 		{[]string{"--check-reference", "--check-reference"}, "'--check-reference' was specified more than once"},
 		{[]string{"--strategy"}, "--strategy requires one file"},
-		{[]string{"--strategy", "", deck}, "--strategy requires one file"},
+		{[]string{"--strategy", "", "--deck", deck}, "--strategy requires one file"},
 		{[]string{"--strategy", deck, "--strategy", deck}, "--strategy requires one file"},
-		{[]string{"--strategy", missing, deck}, "missing"},
-		{[]string{"--strategy-a", deck, deck}, "Unknown option '--strategy-a'"},
+		{[]string{"--strategy", missing, "--deck", deck}, "missing"},
+		{[]string{"--strategy-a", deck, "--deck", deck}, "Unknown option '--strategy-a'"},
 		{[]string{"match", "--strategy-b"}, "--strategy-b requires one file"},
-		{[]string{"match", "--strategy-a", missing, deck, deck}, "missing"},
-		{[]string{"experiment-match", "joint", "101", "1", deck, deck}, "invalid experimental method"},
-		{[]string{"experiment-match", "joint"}, "METHOD VALUE SEED"},
+		{[]string{"match", "--strategy-a", missing, "--deck-a", deck, "--deck-b", deck}, "missing"},
+		{[]string{"experiment-match", "--method", "joint", "--value", "101", "--seed", "1", "--deck-a", deck, "--deck-b", deck}, "requires a valid --method"},
+		{[]string{"experiment-match", "joint", "1", "1"}, "requires a valid --method"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := runCLI(test.args, &stdout, &stderr)
@@ -85,10 +95,12 @@ func TestSubcommandHelp(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"match", "--help"}, "DECK_A.txt DECK_B.txt"},
-		{[]string{"match", "-h"}, "DECK_A.txt DECK_B.txt"},
-		{[]string{"decklist", "--help"}, "Usage: dafny-cli decklist DECK.txt"},
-		{[]string{"decklist", "-h"}, "Usage: dafny-cli decklist DECK.txt"},
+		{[]string{"match", "--help"}, "--deck-a FILE --deck-b FILE"},
+		{[]string{"match", "-h"}, "--deck-a FILE --deck-b FILE"},
+		{[]string{"montecarlo", "--help"}, "--errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE"},
+		{[]string{"montecarlo", "-h"}, "Usage: dafny-cli montecarlo"},
+		{[]string{"decklist", "--help"}, "Usage: dafny-cli decklist --deck FILE"},
+		{[]string{"decklist", "-h"}, "Usage: dafny-cli decklist --deck FILE"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := runCLI(test.args, &stdout, &stderr); code != 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), test.want) {
@@ -103,13 +115,13 @@ func (closedPipe) Write([]byte) (int, error) { return 0, errors.New("closed pipe
 
 func TestDecklistNormalizesNamesAndReportsWriteFailures(t *testing.T) {
 	deck := writeDeck(t, "\uFEFFDeck\n\n2  jackal   PUP (TMP) 183\n1 Mountain\n0 Forest\n3 Mountain\nSideboard\n9 Mountain\n")
-	got := output(t, "decklist", deck)
+	got := output(t, "decklist", "--deck", deck)
 	lines := strings.Split(strings.TrimSpace(got), "\n")
 	if len(lines) != 2 || !strings.Contains(got, "4 Mountain\n") || !strings.Contains(got, "2 Jackal Pup\n") {
 		t.Errorf("decklist = %q", got)
 	}
 	var stderr bytes.Buffer
-	if code := runCLI([]string{"decklist", deck}, closedPipe{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "closed pipe") {
+	if code := runCLI([]string{"decklist", "--deck", deck}, closedPipe{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "closed pipe") {
 		t.Errorf("exit %d, stderr %q", code, &stderr)
 	}
 }
@@ -117,8 +129,8 @@ func TestDecklistNormalizesNamesAndReportsWriteFailures(t *testing.T) {
 // The exact counts agree with the reports, the reference solvers, and each other.
 func TestJSONAndReferenceChecks(t *testing.T) {
 	pups := writeDeck(t, "4 Mountain\n4 Jackal Pup\n")
-	goldfish := decodeJSON(t, output(t, "--json", "--check-reference", pups))
-	if !reflect.DeepEqual(goldfish, decodeJSON(t, output(t, "--json", pups))) {
+	goldfish := decodeJSON(t, output(t, "--json", "--check-reference", "--deck", pups))
+	if !reflect.DeepEqual(goldfish, decodeJSON(t, output(t, "--json", "--deck", pups))) {
 		t.Errorf("--check-reference changed the counts: %v", goldfish)
 	}
 	total := 0
@@ -130,7 +142,7 @@ func TestJSONAndReferenceChecks(t *testing.T) {
 	if deals := strconv.Itoa(total + exhausted); deals != goldfish["deals"] {
 		t.Errorf("buckets sum to %s, deals %v", deals, goldfish["deals"])
 	}
-	match := decodeJSON(t, output(t, "match", "--json", "--check-reference", "--lookahead", "0", pups, pups))
+	match := decodeJSON(t, output(t, "match", "--json", "--check-reference", "--lookahead", "0", "--deck-a", pups, "--deck-b", pups))
 	for _, seating := range []string{"a_on_play", "b_on_play"} {
 		wins := match[seating].(map[string]any)
 		a, _ := strconv.Atoi(wins["a_wins"].(string))
@@ -155,7 +167,7 @@ func TestReferenceMismatchFails(t *testing.T) {
 		return DealAnalysis.Companion_OutcomeCounts_.Create_OutcomeCounts_(dafny.SeqOf(), dafny.Zero, dafny.Zero)
 	}
 	deck := writeDeck(t, "8 Mountain\n")
-	for _, args := range [][]string{{"--check-reference", deck}, {"match", "--check-reference", deck, deck}} {
+	for _, args := range [][]string{{"--check-reference", "--deck", deck}, {"match", "--check-reference", "--deck-a", deck, "--deck-b", deck}} {
 		var stdout, stderr bytes.Buffer
 		if code := runCLI(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "counts differ") {
 			t.Errorf("args %q: exit %d, stdout %q, stderr %q", args, code, &stdout, &stderr)
@@ -170,9 +182,10 @@ func TestStrategyCommand(t *testing.T) {
 		output    string
 	}{
 		{[]string{"strategy"}, 0, "Attacks with every creature that can."},
-		{[]string{"strategy", "--help"}, 0, "Usage: dafny-cli strategy [FILE]"},
-		{[]string{"strategy", "a", "b"}, 2, "Usage: dafny-cli strategy [FILE]"},
-		{[]string{"strategy", "absent.toml"}, 2, "absent.toml"},
+		{[]string{"strategy", "--help"}, 0, "Usage: dafny-cli strategy [--strategy FILE]"},
+		{[]string{"strategy", "a", "b"}, 2, "Unexpected argument 'a'. Name deck and strategy files with options: use --strategy."},
+		{[]string{"strategy", "--other"}, 2, "Usage: dafny-cli strategy [--strategy FILE]"},
+		{[]string{"strategy", "--strategy", "absent.toml"}, 2, "absent.toml"},
 	} {
 		var output strings.Builder
 		if status := runCLI(test.arguments, &output, &output); status != test.status || !strings.Contains(output.String(), test.output) {
@@ -184,7 +197,7 @@ func TestStrategyCommand(t *testing.T) {
 func TestStrategyFromEnvironment(t *testing.T) {
 	t.Setenv("MTG_STRATEGY", filepath.Join(t.TempDir(), "absent.toml"))
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{writeDeck(t, "8 Mountain\n")}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "absent.toml") {
+	if code := runCLI([]string{"--deck", writeDeck(t, "8 Mountain\n")}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "absent.toml") {
 		t.Errorf("exit %d, stderr %q", code, &stderr)
 	}
 }
@@ -279,7 +292,7 @@ func TestSeatStrategies(t *testing.T) {
 	passive := dataFile(t, `block = "never"`)
 	average := func(option string) []string {
 		var stdout, stderr strings.Builder
-		if code := runCLI([]string{"match", "--lookahead", "0", option, passive, deck, deck}, &stdout, &stderr); code != 0 {
+		if code := runCLI([]string{"match", "--lookahead", "0", option, passive, "--deck-a", deck, "--deck-b", deck}, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s: exit %d, stderr %q", option, code, stderr.String())
 		}
 		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")

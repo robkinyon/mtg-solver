@@ -5,7 +5,9 @@
       "match",
       "--lookahead",
       "0",
+      "--deck-a",
       "decks/mountain-12-pup-28.txt",
+      "--deck-b",
       "decks/mountain-14-pup-26.txt"
     ],
     "expected": [
