@@ -30,7 +30,7 @@ cards in the initial hand.
 I'm doing all this development in Termux on my Samsung S20+ using DeX via a
 portable touchscreen monitor and bluetooth keyboard (no mouse).
 
-The Ruby and Rust implementations described below are in [attic/](attic/README.md).
+The Ruby, Rust and Python implementations described below are in [attic/](attic/README.md).
 
 ## Ruby
 
@@ -77,5 +77,5 @@ architecture. See [historical backtesting](dafny/BACKTESTING.md) and
 
 ## Python
 
-The [Python implementation](python/README.md) is a standalone exact
+The [Python implementation](attic/python/README.md) is a standalone exact
 Mountain/Jackal Pup match solver using weighted turn layers.

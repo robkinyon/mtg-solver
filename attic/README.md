@@ -13,3 +13,5 @@ In the order they were built:
    over and extended until December 2026.
 4. [`ruby_v2/`](ruby_v2/) (from November 2025): a rewrite of the Ruby version
    that groups identical cards and memoizes equivalent states.
+5. [`python/`](python/) (December 2026): a standalone exact match solver for
+   Mountain and Jackal Pup only, written alongside the Dafny solver.
