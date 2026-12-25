@@ -152,6 +152,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_defender() {
 		names = append(names, "defender")
 	}
+	if traits.Dtor_indestructible() {
+		names = append(names, "indestructible")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

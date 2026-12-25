@@ -46,19 +46,20 @@ module TurnEngine {
     var blockerLethal := LethalDamage(attacker, blockerToughness);
     var attackerEarly := attacker.traits.firstStrike || attacker.traits.doubleStrike;
     var blockerEarly := blocker.traits.firstStrike || blocker.traits.doubleStrike;
-    var attackerFalls := blockerEarly && !attackerEarly && blockerPower >= attackerLethal;
-    var blockerFalls := attackerEarly && !blockerEarly && power >= blockerLethal;
+    var attackerFalls := !attacker.traits.indestructible && blockerEarly && !attackerEarly && blockerPower >= attackerLethal;
+    var blockerFalls := !blocker.traits.indestructible && attackerEarly && !blockerEarly && power >= blockerLethal;
     // Early strikes are dealt first, so a creature that survives them may strike later.
     var attackerFirst: nat := if attackerEarly then power else 0;
     var blockerFirst: nat := if blockerEarly then blockerPower else 0;
-    var attackerLater := !attackerFalls && blockerFirst < attackerLethal &&
-      (!attackerEarly || (attacker.traits.doubleStrike && (attacker.traits.trample || attackerFirst < blockerLethal)));
-    var blockerLater := !blockerFalls && attackerFirst < blockerLethal &&
-      (!blockerEarly || (blocker.traits.doubleStrike && blockerFirst < attackerLethal));
+    var attackerLater := !attackerFalls && (attacker.traits.indestructible || blockerFirst < attackerLethal) &&
+      (!attackerEarly || (attacker.traits.doubleStrike && (attacker.traits.trample || blocker.traits.indestructible || attackerFirst < blockerLethal)));
+    var blockerLater := !blockerFalls && (blocker.traits.indestructible || attackerFirst < blockerLethal) &&
+      (!blockerEarly || (blocker.traits.doubleStrike && (attacker.traits.indestructible || blockerFirst < attackerLethal)));
     var toBlocker: nat := attackerFirst + (if attackerLater then power else 0);
     var toAttacker: nat := blockerFirst + (if blockerLater then blockerPower else 0);
     var through: nat := if attacker.traits.trample && toBlocker > blockerLethal then toBlocker - blockerLethal else 0;
-    Clash(toAttacker, toBlocker - through, toAttacker >= attackerLethal, toBlocker >= blockerLethal, through)
+    Clash(toAttacker, toBlocker - through, !attacker.traits.indestructible && toAttacker >= attackerLethal,
+      !blocker.traits.indestructible && toBlocker >= blockerLethal, through)
   }
 
   // When to pay life for an advantage: only when it costs no turn of the race, whenever
@@ -148,7 +149,8 @@ module TurnEngine {
     doubleStrike: bool := false,
     trample: bool := false,
     lifelink: bool := false,
-    defender: bool := false)
+    defender: bool := false,
+    indestructible: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -622,7 +624,7 @@ module TurnEngine {
   // A removal spell spares black and artifact creatures unless it says otherwise.
   predicate Kills(spell: Traits, destroy: bool, damage: nat, creature: EngineCard, toughness: nat)
   {
-    (destroy || 0 < toughness <= damage) &&
+    !creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
     (spell.maxToughness == 0 || toughness <= spell.maxToughness) &&
     (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)
   }
