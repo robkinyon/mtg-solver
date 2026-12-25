@@ -94,6 +94,10 @@ module MatchAnalysis {
     ensures Counted(a,b,requestedOpening,life,cards,seats,A,result.aStarts)
     ensures Counted(a,b,requestedOpening,life,cards,seats,B,result.bStarts)
   {
+    // With nothing unknown, the bounds are the counts; what they bound is
+    // costly to reason with and does not matter here.
+    hide *;
+    reveal Bounded, Counted, WinnerCount;
     var aUnknown, bUnknown;
     result, aUnknown, bUnknown :=
       AnalyzeDeckMatchWithProgress(a, b, requestedOpening, life, cards, seats, 0, null);
