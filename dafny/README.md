@@ -329,8 +329,10 @@ Without `--max-states`, the budget is read from `MTG_MAX_STATES`, and 0 means
 unlimited. `run.sh` and the test runner set that variable from the memory limit
 when it is not already set, so `--max-ram` also sizes the budget. A compiled
 binary run directly is unlimited unless given either one. The budget is an
-estimate from typical state sizes, not a memory guarantee; lower `--max-states`
-if a run still fails to allocate. A tighter budget widens the ranges, and very
+estimate, not a memory guarantee: opening hands are dealt before any state and
+are not covered by it, so a matchup with many different cards can run out of
+memory at any budget. Lower `--max-states`, or raise `--max-ram`, if a run fails
+to allocate. A tighter budget widens the ranges, and very
 large decks can leave most deals unknown.
 
 ## Heuristic deck search

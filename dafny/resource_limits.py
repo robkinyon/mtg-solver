@@ -7,8 +7,11 @@ import re
 import resource
 import sys
 
-# Memory allowed per state of the layer budget: two layers and their indexes,
-# the opening hands, and garbage collection headroom.
+# Address space allowed per state of the layer budget. Filling both layers cost up
+# to 1.4 KiB per budgeted state (Go; 1.0 KiB Rust), so this is a 3x margin. The
+# rest is for what the budget does not cover: the opening hands, which alone can
+# pass 4 GiB in Go on wide matchups, and allocator and runtime reservations.
+# It does not guarantee that a run fits.
 BYTES_PER_STATE = 4096
 
 
