@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The latest finished milestone.
-milestone=2
+milestone=3
 
 if grep -rnwE 'sorry|native_decide|unsafe|partial|extern' --include='*.lean' --exclude-dir=.lake .; then
   echo "forbidden word in a Lean source" >&2

@@ -1,7 +1,7 @@
 # mtg, the Lean version
 
-Estimates Magic: The Gathering matchups by playing sampled games. So far it only
-identifies itself and shuffles decks. The specification is in `spec/`.
+Estimates Magic: The Gathering matchups by playing sampled games. So far it
+shuffles decks and plays games between decks of creatures that cost nothing. The specification is in `spec/`.
 
 You need [elan](https://github.com/leanprover/elan), which installs the Lean
 version named in `lean-toolchain`, and for coverage `gcc` with `gcov`, on x86-64
@@ -11,6 +11,7 @@ Linux.
 lake build                     # build .lake/build/bin/mtg
 lake exe mtg --help            # run it
 lake exe mtg shuffle --cards 3,2,2 --seed 42 --stream 7
+lake exe mtg play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 40
 lake test                      # build and test it
 (cd packages/seeded-shuffle && lake test)   # test the package alone
 ./check.sh                     # everything CI runs
@@ -18,7 +19,8 @@ lake test                      # build and test it
 
 ## Layout
 
-`Main.lean` and `Mtg/` are the program. Code meant for other projects goes in a
+`Main.lean` and `Mtg/` are the program: the decks in `Deck.lean`, the game's
+rules and their proofs in `Game.lean`, and the command line in the rest. Code meant for other projects goes in a
 Lake package of its own under `packages/<name>/`, which the program requires by
 path:
 
@@ -37,6 +39,11 @@ The guarantees of `spec/guarantees.md` are named where they are shown.
 | SHUFFLE-2 | by the type of `shuffle`: a Lean function depends only on its arguments |
 | SHUFFLE-3 | proved: `every_ordering_once`, `shuffle_eq_swapAll` and `accept_unbiased` |
 | SHUFFLE-4 | proved: `shuffle_map` |
+| DECK-1 | proved: `State.fromLibrary_removes` for the library, `State.draw_takes` for the hand |
+| GAME-1 | proved: `State.turn_alternates`, `play_opening` and `play_later`; only `State.start` makes an opening state |
+| GAME-2 | proved: `play_empty` |
+| GAME-3 | `play` is a total function into the two sides, with its termination proof; stated in `game_one_winner` |
+| SAMPLE-1 | by the type of `game`; proved: `winners_game`, `Deck.ofEntries?_perm` and `Deck.ofTexts?_perm` |
 
 The proofs cover the program's own code and packages, not the dependencies.
 
