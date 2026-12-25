@@ -3,14 +3,48 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The latest finished milestone.
+milestone=2
+
 if grep -rnwE 'sorry|native_decide|unsafe|partial|extern' --include='*.lean' --exclude-dir=.lake .; then
   echo "forbidden word in a Lean source" >&2
   exit 1
 fi
 
+# The package also builds on its own, with the same compiler.
+cmp lean-toolchain packages/seeded-shuffle/lean-toolchain
+
+# SAFE-1: indexing carries a proof; the accessors that panic instead are not used.
+if grep -rnE '\]!|(get|head|getLast|flag|as)!|panic' Main.lean Mtg.lean Mtg packages/seeded-shuffle/SeededShuffle; then
+  echo "panicking accessor in the program" >&2
+  exit 1
+fi
+
+# Every guarantee up to the milestone is named where the version demonstrates it.
+guarantees=spec/guarantees.md
+[[ -f $guarantees ]] || guarantees=../spec/guarantees.md
+ids=$(awk -F'|' -v milestone="$milestone" \
+  '$2 ~ /^ [A-Z]+-[0-9]+ $/ && $3 + 0 <= milestone { print $2 }' "$guarantees")
+[[ -n $ids ]] || { echo "no guarantees found in $guarantees" >&2; exit 1; }
+for id in $ids; do
+  grep -rqw --include='*.lean' --exclude-dir=.lake "$id" Mtg packages ||
+    { echo "guarantee $id is not named in the program or its packages" >&2; exit 1; }
+done
+
 lake build --wfail mtg tests
 lake test
+(cd packages/seeded-shuffle && lake build --wfail SeededShuffle tests && lake test)
 
 mapfile -t program < <(find Main.lean Mtg.lean Mtg -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
-lake env lean -DwarningAsError=true --run scripts/Audit.lean "${program[@]}" Tests
-scripts/coverage.sh "${program[@]}"
+mapfile -t package < <(cd packages/seeded-shuffle &&
+  find SeededShuffle.lean SeededShuffle -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
+audit=(lean -DwarningAsError=true --run)
+lake env "${audit[@]}" scripts/Audit.lean "${program[@]}" "${package[@]}" Tests
+(cd packages/seeded-shuffle && lake env "${audit[@]}" ../../scripts/Audit.lean SeededShuffleTests)
+
+sources=()
+for module in "${program[@]}"; do sources+=(".lake/build/ir/${module//.//}.c"); done
+for module in "${package[@]}"; do
+  sources+=("packages/seeded-shuffle/.lake/build/ir/${module//.//}.c")
+done
+scripts/coverage.sh "${sources[@]}"
