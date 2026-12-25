@@ -20,6 +20,9 @@ exercise the claim over many generated inputs, not a few chosen ones.
 | GAME-2 | 3 | A player who must draw from an empty library loses at once. |
 | GAME-3 | 3 | Every game ends, with exactly one of the two players winning. |
 | SAMPLE-1 | 3 | A game's result depends only on the decks, the strategy, the seed and the game's number. |
+| PLAY-1 | 4 | A game only ever makes a move that is legal where it is made. |
+| PLAY-2 | 4 | Every game of a turn game ends with one winner. |
+| PLAY-3 | 4 | A strategy's choice depends only on what its player can see. |
 | CARDS-1 | 5 | Card names in a catalog are non-empty and unique. |
 | CARDS-2 | 5 | The order of the catalog's rows changes nothing. |
 | CARDS-3 | 5 | The order a card's colors are written in changes nothing. |

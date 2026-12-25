@@ -51,7 +51,7 @@ one.
 ### G1. A matchup's reported win rate is within its stated error, at the stated confidence
 
 - **G1.1 Games follow the rules.** The GAME, DECK, CARDS, MANA, TURN, COMBAT and
-  SPELL guarantees. Proved or tested against these chapters; that the chapters
+  SPELL and PLAY guarantees. Proved or tested against these chapters; that the chapters
   match the real game is checked by examples and rulings only.
 - **G1.2 Each game is a fair, independent sample.** SHUFFLE-1 to 4, SAMPLE-1.
   Given that the generator's draws behave as uniform and independent.
@@ -112,12 +112,16 @@ is the shuffle's business.
 | GAME-1.1 | 3 | After a turn that does not end the game, the other player moves. | proved | proved |
 | GAME-1.2 | 3 | No turn after the first is a first turn. | proved | proved |
 | GAME-1.3 | 3 | The first turn takes no card from a library. | proved | proved |
-| GAME-1.4 | 3 | Every later turn takes one card from the mover's library. | proved | proved |
+| GAME-1.4 | 3 | Every later turn takes the front card of the mover's library. | proved | proved |
 | GAME-2.1 | 3 | A turn after the first, with an empty library, is won by the opponent. | proved | proved |
 | GAME-3.1 | 3 | Playing turn after turn from any state reaches a winner, the one the program reports. | proved | typed |
 | GAME-3.2 | 3 | No state and libraries lead to two different winners. | proved | typed |
 | SAMPLE-1.1 | 3 | In a run of any length, entry `n` is the winner of game `n`. | proved | proved |
 | SAMPLE-1.2 | 3 | The order a deck's entries are written in changes nothing. | proved | tested |
+| PLAY-1.1 | 4 | Each step of a game applies one of the legal moves of its state. | proved | none |
+| PLAY-2.1 | 4 | In the creature game, every legal move that does not end it lowers the count. | proved | none |
+| PLAY-2.2 | 4 | Making the chosen moves from any state reaches a winner, the one reported. | proved | none |
+| PLAY-3.1 | 4 | What a player sees does not change with the order of either library. | proved | none |
 
 The strategy named in SAMPLE-1 is fixed at milestone 3: play every creature.
 

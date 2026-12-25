@@ -5,7 +5,7 @@ Where the Dafny solver stands on each entry of
 
 - **proved**: the verifier checks the declarations named.
 - **assumed**: stated as an axiom over native code, which the native tests cover.
-- **not covered**: native code with no contract in Dafny.
+- **not covered**: native code with no contract in Dafny, or a layer Dafny lacks.
 
 From milestone 3, [the goals](../spec/goals.md) split a guarantee into clauses,
 stated in `src/Statements.dfy` and proved in `src/Guarantees.dfy`.
@@ -23,6 +23,9 @@ stated in `src/Statements.dfy` and proved in `src/Guarantees.dfy`.
 | GAME-2 | proved | `MatchPlay.TakeMatchTurn` |
 | GAME-3 | proved | `MatchGame.Rank` `MatchSample.Winner` |
 | SAMPLE-1 | proved | `MatchSample.PlayGames` `MatchSample.SampledWinner` |
+| PLAY-1 | not covered | |
+| PLAY-2 | not covered | |
+| PLAY-3 | not covered | |
 | CARDS-1 | proved | `CardCatalog.LoadCatalog` `CardCatalog.DistinctNames` |
 | CARDS-2 | proved | `CardCatalog.CatalogOrderIrrelevant` `CatalogOrder.SortIgnoresOrder` |
 | CARDS-3 | proved | `CardCatalog.Normalized` |
