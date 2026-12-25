@@ -43,6 +43,7 @@ jobs:
           git checkout -q origin/lean4-exploration -- lean
           curl --fail --silent --show-error --location https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
           (cd lean && "$HOME/.elan/bin/lake" build) && cp lean/.lake/build/bin/mtg bin/lean
+          git show origin/lean4-exploration:dafny/cards.tsv > bin/lean-cards.tsv
       - name: Compare
         run: |
           cat > "$RUNNER_TEMP/compare.py" <<'PY'
@@ -60,10 +61,11 @@ jobs:
               for _ in range(3):
                   for n in builds:
                       size = ["--games", games] if n == "lean" else ["--errorbar", str(bar), "--confidence", "95"]
+                      env = dict(os.environ, MTG_CARD_CATALOG="bin/lean-cards.tsv") if n == "lean" else None
                       start = time.monotonic()
                       report = json.loads(subprocess.check_output(
                           ["taskset", "-c", "0", f"bin/{n}", "montecarlo", "--seed", "3", "--json", "--lookahead", str(look),
-                           "--deck-a", f"decks/{a}.txt", "--deck-b", f"decks/{b}.txt", *size]))
+                           "--deck-a", f"decks/{a}.txt", "--deck-b", f"decks/{b}.txt", *size], env=env))
                       times[n].append(time.monotonic() - start)
                       games = report.get("games_per_seating", games)
                       wins[n] = [report[s]["a_wins"] for s in ("a_on_play", "b_on_play")]
