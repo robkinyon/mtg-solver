@@ -120,7 +120,8 @@ fn accepts_both_help_flags() {
 
 #[test]
 fn match_reports_both_seatings_and_average() {
-    let output = cli_decks(&["match"], &["8 Mountain\n", "8 Mountain\n"]);
+    // A card listed with no copies stays out of the game.
+    let output = cli_decks(&["match"], &["8 Mountain\n0 Forest\n", "8 Mountain\n"]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert_eq!(

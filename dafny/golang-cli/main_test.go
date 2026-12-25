@@ -285,7 +285,8 @@ func TestHelpFlags(t *testing.T) {
 
 func TestMatchReportsBothSeatingsAndAverage(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	args := []string{"match", "--deck-a", writeDeck(t, "8 Mountain\n"), "--deck-b", writeDeck(t, "8 Mountain\n")}
+	// A card listed with no copies stays out of the game.
+	args := []string{"match", "--deck-a", writeDeck(t, "8 Mountain\n0 Forest\n"), "--deck-b", writeDeck(t, "8 Mountain\n")}
 	if code := runCLI(args, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 		t.Fatalf("got exit %d, stderr %q", code, &stderr)
 	}
