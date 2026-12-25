@@ -8,7 +8,8 @@ Where the Dafny solver stands on each entry of
 - **not covered**: native code with no contract in Dafny.
 
 From milestone 3, [the goals](../spec/goals.md) split a guarantee into clauses,
-stated in `src/Statements.dfy` and proved in `src/Guarantees.dfy`.
+stated and proved in three pairs of files: `src/SharedStatements.dfy` and
+`src/SharedGuarantees.dfy`, then `Sampling…` and `Exact…`.
 
 | ID | Status | Declarations |
 |---|---|---|
@@ -48,5 +49,7 @@ stated in `src/Statements.dfy` and proved in `src/Guarantees.dfy`.
 | SIDE-3 | proved | `BestOf.SeriesIsMajority` |
 | BOUNDS-1 | not covered | |
 | BOUNDS-2 | not covered | |
+| EXACT-1 | proved | `ExactGuarantees.EXACT_1_1` `ExactGuarantees.EXACT_1_6` |
+| EXACT-2 | proved | `ExactGuarantees.EXACT_2_1` `ExactGuarantees.EXACT_2_2` |
 
 Every result also relies on the two assumed modules, `Shuffle` and `ParallelMap`.

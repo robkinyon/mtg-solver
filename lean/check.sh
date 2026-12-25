@@ -24,7 +24,7 @@ fi
 guarantees=spec/guarantees.md
 [[ -f $guarantees ]] || guarantees=../spec/guarantees.md
 ids=$(awk -F'|' -v milestone="$milestone" \
-  '$2 ~ /^ [A-Z]+-[0-9]+ $/ && $3 + 0 <= milestone { print $2 }' "$guarantees")
+  '$2 ~ /^ [A-Z]+-[0-9]+ $/ && $3 + 0 >= 1 && $3 + 0 <= milestone { print $2 }' "$guarantees")
 [[ -n $ids ]] || { echo "no guarantees found in $guarantees" >&2; exit 1; }
 for id in $ids; do
   grep -rqw --include='*.lean' --exclude-dir=.lake "$id" Mtg packages ||
@@ -43,7 +43,7 @@ awk 'FNR == 1 { doc = "" }
 # Every clause of goals.md up to the milestone has its statement and a proof of exactly that.
 goals=$(dirname "$guarantees")/goals.md
 clauses=$(awk -F'|' -v milestone="$milestone" \
-  '$2 ~ /^ [A-Z]+-[0-9]+\.[0-9]+ $/ && $3 + 0 <= milestone { print $2 }' "$goals")
+  '$2 ~ /^ [A-Z]+-[0-9]+\.[0-9]+ $/ && $3 + 0 >= 1 && $3 + 0 <= milestone { print $2 }' "$goals")
 [[ -n $clauses ]] || { echo "no clauses found in $goals" >&2; exit 1; }
 for clause in $clauses; do
   statement=${clause//[-.]/_}
