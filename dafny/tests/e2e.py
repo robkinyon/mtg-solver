@@ -159,9 +159,11 @@ def main():
                 wide.write_text("".join(f"3 {name}\n" for name in lands[:19]))
                 single = ["--deck", str(narrow)]
                 both = ["--deck-a", str(narrow), "--deck-b", str(narrow)]
-                sample = ["montecarlo", "--errorbar", "25", "--confidence", "50", "--seed", "1", *both]
+                sampled = ["montecarlo", "--errorbar", "25", "--confidence", "50", "--seed", "1"]
+                sample = [*sampled, *both]
+                others = [[*sampled, *single], [*sample, "--compare-deck", str(narrow)]]
                 # Too little to start: every solving subcommand says so.
-                for arguments in (single, ["match", *both], sample):
+                for arguments in (single, ["match", *both], sample, *others):
                     result = self.solve("1M", arguments)
                     self.assertEqual(result.returncode, 3, result.stderr)
                     self.assertEqual(result.stdout, "")
@@ -171,7 +173,7 @@ def main():
                 self.assertEqual(result.returncode, 3, result.stderr)
                 self.assertIn("distinct opening hands alone takes about", result.stderr)
                 # Enough to finish, with the same report as with plenty.
-                for arguments in (single, [*single, "--max-states", "0"], sample):
+                for arguments in (single, [*single, "--max-states", "0"], sample, *others):
                     tight = self.solve("64M", arguments)
                     self.assertEqual(tight.returncode, 0, tight.stderr)
                     self.assertEqual(tight.stdout, self.solve("1G", arguments).stdout)
