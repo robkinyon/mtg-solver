@@ -2199,5 +2199,160 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "drain_on_entry",
+    "args": [
+      "--deck",
+      "decks/mountain-8-leech-4.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Leech: 4, Mountain: 8)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 93.33%",
+      "Turn 3: 4.85%",
+      "Turn 4: 1.82%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "88704",
+        "4608",
+        "1728",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "mill_can_take_the_finisher",
+    "args": [
+      "--deck",
+      "decks/mountain-10-grinder-1-colossus-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 3 card types (Test Colossus: 1, Test Grinder: 1, Mountain: 10)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 58.33%",
+      "Turn 3: 3.03%",
+      "Turn 4: 2.27%",
+      "Turn 5: 1.52%",
+      "Turn 6: 0.76%",
+      "Exhausted: 34.09%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "32400",
+      "turns": [
+        "0",
+        "0",
+        "55440",
+        "2880",
+        "2160",
+        "1440",
+        "720",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "graveyard_returns_an_instant",
+    "args": [
+      "--deck",
+      "decks/mountain-10-jolt-1-scholar-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 3 card types (Test Scholar: 1, Test Jolt: 1, Mountain: 10)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 3: 43.18%",
+      "Turn 4: 12.12%",
+      "Turn 5: 7.58%",
+      "Exhausted: 37.12%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "35280",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "41040",
+        "11520",
+        "7200",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "cycling_digs_for_burn",
+    "args": [
+      "--deck",
+      "decks/mountain-8-jolt-2-cycler-4.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 14 cards across 3 card types (Test Cycler: 4, Test Jolt: 2, Mountain: 8)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 1.72e+7",
+      "Turn 2: 31.86%",
+      "Turn 3: 20.63%",
+      "Turn 4: 24.76%",
+      "Turn 5: 16.42%",
+      "Turn 6: 0.26%",
+      "Turn 7: 0.02%",
+      "Exhausted: 6.06%"
+    ],
+    "exact_counts": {
+      "deals": "17297280",
+      "exhausted": "1048320",
+      "turns": [
+        "0",
+        "0",
+        "5510400",
+        "3567744",
+        "4282368",
+        "2840064",
+        "44928",
+        "3456",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

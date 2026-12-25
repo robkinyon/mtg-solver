@@ -9,7 +9,7 @@ module TurnEngine {
   import Utilities
 
   datatype PlayPhase = LandPhase | SpellPhase
-  datatype PolicyAction = Pass | Cast(index: nat) | UseAbility(index: nat, color: Color)
+  datatype PolicyAction = Pass | Cast(index: nat) | UseAbility(index: nat, color: Color) | Recover(index: nat)
   datatype PhaseMove = PhaseMove(next: GameState, action: PolicyAction)
   datatype CardType = Land | Instant | Artifact | Creature
 
@@ -88,7 +88,12 @@ module TurnEngine {
     budget: nat := 0
   ,
     // Cards to draw before the next turn, beyond its usual draw.
-    owed: nat := 0)
+    owed: nat := 0,
+    // Cards to mill from the library before anything else is dealt.
+    milling: nat := 0,
+    // Copies of each card no longer in the library, or none where no card reads
+    // the graveyard, and how many more cards may come back from it this turn.
+    seen: seq<nat> := [], regrowths: nat := 0)
 
   // Read a count if its coordinate exists, otherwise return zero.
   function CountAt(counts: seq<nat>, index: nat): nat
@@ -126,10 +131,25 @@ module TurnEngine {
     after.(permanents := state.permanents[index := state.permanents[index] + 1])
   }
 
+  // Cards in hand, or still able to come back to it.
+  function Held(state: GameState): nat { SumCounts(state.hand) + state.regrowths }
+
+  // The decklist if any card reads the graveyard, so that other decks do not derive it.
+  function Decklist(cards: seq<EngineCard>, counts: seq<nat>): seq<nat>
+  {
+    if exists card <- cards :: card.traits.returnCreature > 0 || card.traits.returnPermanent > 0 ||
+        card.traits.returnInstant > 0 || card.traits.returnAny > 0 || TotalCost(card.traits.recur) > 0
+    then counts else []
+  }
+
+  // What each card has left the library for, when anything reads the graveyard.
+  function Seen(deck: seq<nat>, library: seq<nat>): seq<nat>
+  { seq(|deck|, i requires 0 <= i < |deck| => Difference(deck[i], if i < |library| then library[i] else 0)) }
+
   // Rank states for action-loop termination. A hand card counts twice so moving it to permanents
   // strictly decreases the rank.
   function ActionCount(state: GameState): nat {
-    2 * SumCounts(state.hand) + SumCounts(state.permanents)
+    2 * SumCounts(state.hand) + SumCounts(state.permanents) + 3 * state.regrowths
   }
 
   datatype Activation = NoActivation | SacrificeForMana(amount: nat) | SacrificeForFixedMana(fixed: ManaPool) | SacrificeForDamage(amount: nat)
@@ -156,7 +176,18 @@ module TurnEngine {
     hexproof: bool := false,
     drawCost: nat := 0,
     basic: bool := false,
-    fetchBasic: bool := false)
+    fetchBasic: bool := false,
+    drain: nat := 0,
+    mill: nat := 0,
+    returnCreature: nat := 0,
+    returnPermanent: nat := 0,
+    returnInstant: nat := 0,
+    returnAny: nat := 0,
+    // Paid to return this card from the graveyard to hand; nothing means it cannot.
+    recur: ManaCost := ManaCost(0, EmptyMana),
+    // Paid to discard this card from hand and draw another; nothing means it cannot.
+    cycling: ManaCost := ManaCost(0, EmptyMana),
+    bounce: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -195,7 +226,7 @@ module TurnEngine {
     requires i < |cards| && CanCastTargeted(cards, i, state)
     ensures next == state.(hand := next.hand, mana := next.mana, sources := next.sources)
     ensures |next.hand| == |state.hand| && ActionCount(next) < ActionCount(state)
-    ensures SumCounts(next.hand) < SumCounts(state.hand)
+    ensures Held(next) < Held(state)
   {
     RemoveFromHand(PayCost(state, cards[i].cost), i)
   }
@@ -255,7 +286,7 @@ module TurnEngine {
   { (card.kind == Land && UnpayableSpell(state, cards, 0)) || HandShort(state, cards) }
 
   predicate Recommended(card: EngineCard, state: GameState, cards: seq<EngineCard>)
-  { card.ShouldBePlayed(state) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
+  { card.ShouldBePlayed(state) && HasReturn(state, cards, card) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
 
   // Untap all permanents at the start of their controller's turn.
   function ReadySources(state: GameState, cards: seq<EngineCard>, index: nat): seq<TapSource>
@@ -472,7 +503,7 @@ module TurnEngine {
     requires i <= |cards|
     ensures result.0 == state.(hand := result.0.hand, mana := result.0.mana, sources := result.0.sources)
     ensures |result.0.hand| == |state.hand|
-    ensures SumCounts(result.0.hand) <= SumCounts(state.hand)
+    ensures Held(result.0) <= Held(state)
     decreases ActionCount(state), |cards| - i
   {
     if i == |cards| || target >= |cards| || !strategy.pumpCombat then (state, CombatBoost(target, amount)) else
@@ -510,7 +541,7 @@ module TurnEngine {
     requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
     ensures next.turn == state.turn && next.phase == state.phase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-    ensures SumCounts(next.hand) < SumCounts(state.hand)
+    ensures Held(next) < Held(state)
     ensures ActionCount(next) < ActionCount(state)
     ensures next.life <= state.life
     ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if cards[i].kind == Land then 1 else 0)
@@ -518,9 +549,12 @@ module TurnEngine {
     var card := cards[i];
     var paid := PayCost(state, card.cost).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.kind == Land then 1 else 0));
     var paid := if PaysLife(cards, i, state) then paid.(budget := state.budget - card.traits.payLife) else paid;
-    if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
+    // A resolving instant is not yet in the graveyard it reads.
+    if card.kind == Instant then RemoveFromHand(Returned(paid, cards, card.traits), i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
-      var moved := MoveToPermanents(paid, i);
+      var entered := Returned(MoveToPermanents(paid, i), cards, card.traits);
+      var moved := entered.(life := Utilities.Max(0, entered.life - card.traits.drain) as nat,
+        milling := entered.milling + card.traits.mill);
       if card.kind == Creature || EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
@@ -614,7 +648,7 @@ module TurnEngine {
     decreases |cards| - i
   {
     if i == |cards| then 0 else
-      ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
+      ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife + cards[i].traits.drain) + EnterLifeGain(before, after, cards, i+1)
   }
 
   // Life from the other permanents that watch this creature enter.
@@ -635,9 +669,9 @@ module TurnEngine {
   // A removal spell spares black and artifact creatures unless it says otherwise.
   predicate Kills(spell: Traits, destroy: bool, damage: nat, creature: EngineCard, toughness: nat)
   {
-    !creature.traits.hexproof && !creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
+    !creature.traits.hexproof && (spell.bounce || (!creature.traits.indestructible && (destroy || 0 < toughness <= damage) &&
     (spell.maxToughness == 0 || toughness <= spell.maxToughness) &&
-    (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)
+    (!destroy || creature.destroyable || spell.destroyCreature || spell.maxToughness > 0)))
   }
 
   // The lands among a controller's permanents.
@@ -674,7 +708,7 @@ module TurnEngine {
     ensures next == state.(hand := next.hand, permanents := next.permanents, sources := next.sources,
       landPlaysThisTurn := next.landPlaysThisTurn)
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-    ensures SumCounts(next.hand) <= SumCounts(state.hand)
+    ensures Held(next) <= Held(state)
     decreases |cards| - i
   {
     if i == |cards| || state.landPlaysThisTurn > 0 then state else
@@ -685,15 +719,37 @@ module TurnEngine {
       if EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, cards[i].tap))
   }
 
-  // With mana left at the end of the opponent's turn, sacrifice such a land and
-  // owe its controller a card.
+  // The first held card to discard for another: a spell too expensive to cast even
+  // next turn, or a land beyond those kept, or the number of cards.
+  function CycledCard(state: GameState, cards: seq<EngineCard>, strategy: Strategy, i: nat): (card: nat)
+    requires i <= |cards|
+    ensures card <= |cards|
+    ensures card < |cards| ==> card < |state.hand| && state.hand[card] > 0 && CanFund(state, cards[card].traits.cycling)
+    decreases |cards| - i
+  {
+    if i == |cards| then i else
+    if TotalCost(cards[i].traits.cycling) == 0 || i >= |state.hand| || state.hand[i] == 0 ||
+        !CanFund(state, cards[i].traits.cycling) then CycledCard(state, cards, strategy, i+1)
+    else
+      var lands := LandCount(state.permanents, cards, 0);
+      var spare := if cards[i].kind == Land then lands > strategy.cycleLandsAbove else TotalCost(cards[i].cost) > lands + 1;
+      if spare then i else CycledCard(state, cards, strategy, i+1)
+  }
+
+  // With mana left at the end of the opponent's turn, sacrifice such a land or
+  // cycle such a card, and owe its controller a card.
   function CycleLand(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
-    ensures next == state.(permanents := next.permanents, owed := next.owed)
-    ensures |next.permanents| == |state.permanents|
+    ensures next == state.(hand := next.hand, permanents := next.permanents, mana := next.mana,
+      sources := next.sources, owed := next.owed)
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents| && Held(next) <= Held(state)
   {
     var i := CycledLand(state.permanents, state.sources, cards, strategy, 0);
-    if i == |cards| then state else
-      state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
+    if i < |cards| then state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
+    else
+      var held := CycledCard(state, cards, strategy, 0);
+      if held == |cards| then state else
+        var discarded := RemoveFromHand(PayCost(state, cards[held].traits.cycling), held);
+        discarded.(owed := discarded.owed + 1)
   }
 
   // The first land on the battlefield that can be sacrificed to find a basic land.
@@ -747,6 +803,58 @@ module TurnEngine {
     var land := SearchLand(state.permanents, cards, 0);
     var sacrificed := state.permanents[land := state.permanents[land] - 1];
     state.(permanents := sacrificed[found := sacrificed[found] + 1])
+  }
+
+  function Graveyard(state: GameState, i: nat): nat
+  { Difference(CountAt(state.seen, i), CountAt(state.hand, i) + CountAt(state.permanents, i)) }
+
+  datatype CardFilter = AnyCard | CreatureCard | PermanentCard | InstantCard
+
+  predicate Matches(card: EngineCard, filter: CardFilter)
+  {
+    match filter
+    case AnyCard => true
+    case CreatureCard => card.kind == Creature
+    case PermanentCard => card.kind != Instant
+    case InstantCard => card.kind == Instant
+  }
+
+  // Return up to `count` matching cards from the graveyard to hand, taking the
+  // first of them in card order.
+  function ReturnCards(state: GameState, cards: seq<EngineCard>, filter: CardFilter, count: nat, i: nat): (next: GameState)
+    requires i <= |cards|
+    ensures next == state.(hand := next.hand, regrowths := next.regrowths)
+    ensures |next.hand| == |state.hand| && Held(next) == Held(state) && ActionCount(next) <= ActionCount(state)
+    ensures forall j | 0 <= j < |state.hand| :: next.hand[j] >= state.hand[j]
+    decreases |cards| - i, count
+  {
+    if i == |cards| || count == 0 || state.regrowths == 0 || i >= |state.hand| then state else
+    if Graveyard(state, i) == 0 || !Matches(cards[i], filter) then ReturnCards(state, cards, filter, count, i+1)
+    else
+      Decks.SumCountsUpdate(state.hand, 0, i, state.hand[i] + 1);
+      var returned := state.(hand := state.hand[i := state.hand[i] + 1], regrowths := state.regrowths - 1);
+      ReturnCards(returned, cards, filter, count - 1, i)
+  }
+
+  // Everything a card brings back as it resolves.
+  function Returned(state: GameState, cards: seq<EngineCard>, traits: Traits): (next: GameState)
+    ensures next == state.(hand := next.hand, regrowths := next.regrowths)
+    ensures |next.hand| == |state.hand| && Held(next) == Held(state) && ActionCount(next) <= ActionCount(state)
+    ensures forall j | 0 <= j < |state.hand| :: next.hand[j] >= state.hand[j]
+  {
+    var creatures := ReturnCards(state, cards, CreatureCard, traits.returnCreature, 0);
+    var permanents := ReturnCards(creatures, cards, PermanentCard, traits.returnPermanent, 0);
+    var instants := ReturnCards(permanents, cards, InstantCard, traits.returnInstant, 0);
+    ReturnCards(instants, cards, AnyCard, traits.returnAny, 0)
+  }
+
+  // Whether an instant has something to do: one that only returns cards waits for one.
+  predicate HasReturn(state: GameState, cards: seq<EngineCard>, card: EngineCard)
+  {
+    card.kind != Instant || card.castDamage > 0 ||
+      (card.traits.returnCreature == 0 && card.traits.returnPermanent == 0 &&
+        card.traits.returnInstant == 0 && card.traits.returnAny == 0) ||
+      Returned(state, cards, card.traits).hand != state.hand
   }
 
   // Whether a card would enter tapped, including one whose controller will not pay life.
@@ -864,7 +972,7 @@ module TurnEngine {
   function FirstAbility(state: GameState, cards: seq<EngineCard>, strategy: Strategy, i: nat): (move: PhaseMove)
     requires i <= |cards|
     ensures move.next.turn == state.turn && move.next.phase == state.phase && move.next.landPlaysThisTurn == state.landPlaysThisTurn
-    ensures move.next.hand == state.hand && |move.next.permanents| == |state.permanents|
+    ensures move.next.hand == state.hand && |move.next.permanents| == |state.permanents| && move.next.regrowths == state.regrowths
     ensures move.next.life <= state.life
     ensures move.action.Pass? <==> move.next == state
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
@@ -879,11 +987,33 @@ module TurnEngine {
     else FirstAbility(state,cards,strategy,i+1)
   }
 
+  // Pay to return a card that can come back from the graveyard on its own.
+  function FirstRecursion(state: GameState, cards: seq<EngineCard>, i: nat): (move: PhaseMove)
+    requires i <= |cards|
+    ensures move.next == state.(hand := move.next.hand, mana := move.next.mana, sources := move.next.sources,
+      regrowths := move.next.regrowths)
+    ensures |move.next.hand| == |state.hand| && Held(move.next) == Held(state)
+    ensures move.action.Pass? <==> move.next == state
+    ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
+    decreases |cards| - i
+  {
+    if i == |cards| || state.regrowths == 0 then PhaseMove(state, Pass) else
+    var cost := cards[i].traits.recur;
+    if TotalCost(cost) == 0 || Graveyard(state, i) == 0 || i >= |state.hand| ||
+        !CanFund(state, cost) then FirstRecursion(state, cards, i+1)
+    else
+      var paid := PayCost(state, cost);
+      Decks.SumCountsUpdate(paid.hand, 0, i, paid.hand[i] + 1);
+      var recovered := paid.(hand := paid.hand[i := paid.hand[i] + 1], regrowths := paid.regrowths - 1);
+      assert recovered.regrowths != state.regrowths;
+      PhaseMove(recovered, Recover(i))
+  }
+
   // Pure default action, including the selected strategy preferences.
   function {:isolate_assertions} PolicyMove(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (move: PhaseMove)
     ensures move.next.turn == state.turn && move.next.phase == state.phase
     ensures |move.next.hand| == |state.hand| && |move.next.permanents| == |state.permanents|
-    ensures SumCounts(move.next.hand) <= SumCounts(state.hand) && move.next.life <= state.life
+    ensures Held(move.next) <= Held(state) && move.next.life <= state.life
     ensures move.action.Pass? <==> move.next == state
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> move.next.landPlaysThisTurn <= 1
@@ -894,7 +1024,9 @@ module TurnEngine {
         else if strategy.preferAffordableLands then PreferredLand(state,cards,i,i+1)
         else i;
       PhaseMove(PlayCard(cards,selected,state), Cast(selected))
-    else if state.phase == SpellPhase then FirstAbility(state,cards,strategy,0)
+    else if state.phase == SpellPhase then
+      var recovery := FirstRecursion(state,cards,0);
+      if recovery.action.Pass? then FirstAbility(state,cards,strategy,0) else recovery
     else PhaseMove(state,Pass)
   }
 
@@ -902,7 +1034,7 @@ module TurnEngine {
   function {:isolate_assertions} ResolveCardBehaviors(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
     ensures next.turn == state.turn && next.phase == state.phase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-    ensures SumCounts(next.hand) <= SumCounts(state.hand)
+    ensures Held(next) <= Held(state)
     ensures next.life <= state.life
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> next.landPlaysThisTurn <= 1
     decreases ActionCount(state)
@@ -949,7 +1081,7 @@ module TurnEngine {
     ensures next.turn == afterLand.turn && next.phase == SpellPhase
     ensures next.life <= afterLand.life
     ensures |next.hand| == |afterLand.hand| && next.permanents == afterLand.permanents
-    ensures SumCounts(next.hand) <= SumCounts(afterLand.hand)
+    ensures Held(next) <= Held(afterLand)
   {
     var attackers := CombatParticipants(AttackReady(before, cards, strategy), cards, true);
     var tapped := TapAttackers(afterLand, attackers, cards, 0);
@@ -964,7 +1096,7 @@ module TurnEngine {
     ensures next.life <= state.life
     ensures next.phase == SpellPhase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
-    ensures SumCounts(next.hand) <= SumCounts(state.hand)
+    ensures Held(next) <= Held(state)
   {
     var refreshed := StartTurn(state, cards, strategy);
     var afterCards := ResolveCardBehaviors(refreshed, cards, strategy);

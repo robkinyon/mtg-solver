@@ -145,6 +145,39 @@ class Classification:
         if kind == "Land" and shock:
             self.abilities.add(f"pay_life={shock[1]}")
             return
+        drain = re.fullmatch(r"When this creature enters, each opponent loses (\d+) life and you gain \1 life\.", line)
+        if kind == "Creature" and drain:
+            self.abilities.add(f"drain={drain[1]}")
+            return
+        mill = re.fullmatch(r"When this creature enters, mill (two|three|four) cards(?: and you gain (\d+) life)?\.", line)
+        if kind == "Creature" and mill:
+            self.abilities.add(f"mill={dict(two=2, three=3, four=4)[mill[1]]}")
+            if mill[2]:
+                self.abilities.add(f"gain_life={mill[2]}")
+            return
+        back = re.fullmatch(r"When this creature enters, (?:you may )?return (?:up to one )?target "
+                            r"(creature|permanent|instant or sorcery) card from your graveyard to your hand\.", line)
+        if kind == "Creature" and back:
+            self.abilities.add(f"return_{back[1].split()[0]}=1")
+            return
+        if kind == "Creature" and line == ("When this creature enters, return up to one target creature or Food card "
+                                           "from your graveyard to your hand."):
+            # No supported card is a Food.
+            self.abilities.add("return_creature=1")
+            return
+        recur = re.fullmatch(r"((?:\{[0-9WUBRGC]\})+): Return this card from your graveyard to your hand\."
+                             r"(?: Activate only as a sorcery\.)?", line)
+        if kind == "Creature" and line == ("When this creature enters, return target creature an opponent "
+                                           "controls to its owner's hand."):
+            self.abilities.add("bounce")
+            return
+        cycling = re.fullmatch(r"Cycling ((?:\{[0-9WUBRGC]\})+)", line)
+        if cycling:
+            self.abilities.add("cycling=" + "".join(re.findall(r"\{(.)\}", cycling[1])))
+            return
+        if kind == "Creature" and recur:
+            self.abilities.add("recur=" + "".join(re.findall(r"\{(.)\}", recur[1])))
+            return
         watcher = re.fullmatch(r"Whenever another creature you control enters, you gain (\d+) life\.", line)
         if kind == "Creature" and watcher:
             self.abilities.add(f"creature_gain_life={watcher[1]}")
@@ -156,6 +189,11 @@ class Classification:
             self.abilities.add("enters_tapped")
             return
         if kind == "Instant":
+            returns = {"Return target card from your graveyard to your hand.": "return_any=1",
+                       "Return up to two target creature cards from your graveyard to your hand.": "return_creature=2"}
+            if line in returns:
+                self.abilities.add(returns[line])
+                return
             if line == "Destroy target creature.":
                 self.abilities.add("destroy_creature")
                 return

@@ -454,7 +454,9 @@ builds the lists of opening hands, so its cost does not grow with the number of
 distinct hands.
 
 `PlayOut` does the same for one deck alone with `GoldfishGame.Successor`.
-Owed cards come off the front of the order like any draw. After a search takes a
+Owed and milled cards come off the front of the order like any draw. The
+graveyard is what has left the library and is neither in hand nor on the
+battlefield, so it follows from the orders too. After a search takes a
 land out of a library, both shuffle what is left again, with a stream set by the
 deck's stream and the number of cards left.
 
@@ -494,7 +496,9 @@ library but its size and the card drawn: `TakeMatchTurn` hands
 player can look and whether the defender can spare a card. A search does read
 the contents, and the shuffle after it depends on all of them, so once A has a
 searching land at the start of its turn, `Winner` counts every card of A's order
-as read and the second game is always played. A new rule that reads a library
+as read and the second game is always played. A card that reads its graveyard
+tells it from the library's contents, so a deck with one is counted the same
+way. A new rule that reads a library
 has to be counted the same way. After a search the two decks of a pair shuffle
 separately, which keeps each one uniform and only weakens the pairing.
 

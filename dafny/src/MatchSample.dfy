@@ -104,18 +104,19 @@ module MatchSample {
     Order(library, seed, stream + 0x2_0000_0000 * (1 + DeckSize(library) % 0x4000_0000))
   }
 
-  // Whether a search by A at this turn boundary depends on what A has left.
-  predicate SearchReadsA(r: MatchGame.Rules, key: MatchKey)
+  // Whether this turn boundary depends on everything A has left: a search by A,
+  // or a turn of A's when A's decklist is read to tell the graveyard.
+  predicate ReadsAllOfA(r: MatchGame.Rules, key: MatchKey)
   {
-    key.active == A && SumCounts(key.position.library.counts,0) > 1 &&
-      TurnEngine.SearchLand(key.position.permanents, r.cards, 0) < |r.cards|
+    key.active == A && (r.seats.aList != [] || (SumCounts(key.position.library.counts,0) > 1 &&
+      TurnEngine.SearchLand(key.position.permanents, r.cards, 0) < |r.cards|))
   }
 
   // What one step of play leaves: the winner, or the next turn boundary with what
   // remains of each order. Either way, `a` is what remains of A's.
   datatype Progress = Over(winner: nat, a: seq<CardIndex>) | More(next: MatchKey, a: seq<CardIndex>, b: seq<CardIndex>)
 
-  // Search, draw an owed card, or play a turn, drawing from the front of an order.
+  // Mill, search, draw an owed card, or play a turn, drawing from the front of an order.
   opaque function Advance(r: MatchGame.Rules, key: MatchKey, a: seq<CardIndex>, b: seq<CardIndex>,
       seed: nat, game: nat): (step: Progress)
     requires MatchGame.Valid(r, key)
@@ -128,7 +129,12 @@ module MatchSample {
   {
     var order := if key.active == A then a else b;
     var draws := !key.skipDraw && |order| > 0;
-    if MatchGame.Searching(r, key) then
+    var victim := if key.active == A then b else a;
+    if key.milling > 0 && |victim| > 0 then
+      TakeFront(victim, key.defender.library);
+      var next := MatchGame.Milled(r, key, victim[0]).state;
+      More(next, if key.active == B then victim[1..] else a, if key.active == A then victim[1..] else b)
+    else if MatchGame.Searching(r, key) then
       var next := MatchGame.Searched(r, key).state;
       var shuffled := Reshuffled(next.position.library, seed, 2 * game + (if key.active == A then 0 else 1));
       More(next, if key.active == A then shuffled else a, if key.active == B then shuffled else b)
@@ -151,21 +157,21 @@ module MatchSample {
   // Play to the end. Outcome 0 is a win for A and outcome 1 a win for B. Also
   // returns how many cards of A's order were never read: none once A has a land
   // to search with, as whether it finds one, and the shuffle after, depend on
-  // the whole library.
+  // the whole library, and none if a card of A's reads its graveyard.
   opaque function Winner(r: MatchGame.Rules, key: MatchKey, a: seq<CardIndex>, b: seq<CardIndex>,
       seed: nat, game: nat): (end: (nat, nat))
     requires MatchGame.Valid(r, key)
     requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
     requires Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
     ensures end.0 < 2 && end.1 <= |a|
-    ensures SearchReadsA(r, key) ==> end.1 == 0
+    ensures ReadsAllOfA(r, key) ==> end.1 == 0
     decreases MatchGame.Rank(r, key)
   {
     var step := Advance(r, key, a, b, seed, game);
     var end := match step
       case Over(winner, rest) => (winner, |rest|)
       case More(next, restA, restB) => Winner(r, next, restA, restB, seed, game);
-    (end.0, if SearchReadsA(r, key) then 0 else end.1)
+    (end.0, if ReadsAllOfA(r, key) then 0 else end.1)
   }
 
   // Deal both opening hands from their libraries' orders and play the game.
@@ -190,10 +196,12 @@ module MatchSample {
     else key.(defender := key.defender.(library := library))
   }
 
-  // A turn reads nothing of a library but its size and the card drawn.
+  // A turn reads nothing of a library but its size and the card drawn, unless a
+  // decklist tells the graveyard from it.
   lemma TurnIgnoresLibrary(r: MatchGame.Rules, key: MatchKey, library: Deck, draw: nat)
     requires MatchGame.Valid(r, key) && MatchGame.Valid(r, WithLibrary(key, library))
     requires DeckSize(library) == DeckSize(Library(key, A))
+    requires key.active == A ==> r.seats.aList == []
     requires key.skipDraw || DeckSize(key.position.library) == 0 ||
       (draw < |r.cards| && key.position.library.counts[draw] > 0 &&
        (key.active == A ==> library.counts[draw] > 0))
@@ -228,6 +236,40 @@ module MatchSample {
       MatchGame.Valid(r, WithLibrary(next, after))
   }
 
+  lemma MillIgnoresUndrawn(r: MatchGame.Rules, key: MatchKey, library: Deck,
+      a: seq<CardIndex>, other: seq<CardIndex>, b: seq<CardIndex>, seed: nat, game: nat)
+      returns (after: Deck)
+    requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
+    requires MatchGame.Valid(r, key) && Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
+    requires |library.counts| == |r.cards| && Arranges(other, library) && |other| == |a|
+    requires MatchGame.Valid(r, WithLibrary(key, library))
+    requires !ReadsAllOfA(r, key)
+    requires key.milling > 0 && |if key.active == A then b else a| > 0
+    requires var used := |a| - |Advance(r, key, a, b, seed, game).a|; a[..used] == other[..used]
+    ensures SameStep(r, Advance(r, key, a, b, seed, game),
+      Advance(r, WithLibrary(key, library), other, b, seed, game), a, other, after)
+  {
+    hide *;
+    reveal Advance, SameStep, Library, WithLibrary, DeckSize, TurnEngine.SumCounts, MatchGame.Valid,
+      MatchGame.Milled, MatchPlay.PlayerWidth,
+      RemoveAvailableCard;
+    assert DeckSize(library) == DeckSize(Library(key, A)) by {
+      reveal Arranges;
+    }
+    var victim := if key.active == A then b else a;
+    var swapped := WithLibrary(key, library);
+    after := library;
+    TakeFront(victim, key.defender.library);
+    var card := victim[0];
+    var next := MatchGame.Milled(r, key, card).state;
+    if key.active == B {
+      assert a[..1][0] == other[..1][0];
+      TakeFront(other, library);
+      after := RemoveAvailableCard(library, card);
+    }
+    assert MatchGame.Milled(r, swapped, card).state == WithLibrary(next, after);
+  }
+
   // Only B searches when A's library is not read, and B's is the same in both games.
   lemma SearchIgnoresUndrawn(r: MatchGame.Rules, key: MatchKey, library: Deck,
       a: seq<CardIndex>, other: seq<CardIndex>, b: seq<CardIndex>, seed: nat, game: nat)
@@ -236,7 +278,8 @@ module MatchSample {
     requires MatchGame.Valid(r, key) && Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
     requires |library.counts| == |r.cards| && Arranges(other, library) && |other| == |a|
     requires MatchGame.Valid(r, WithLibrary(key, library))
-    requires !SearchReadsA(r, key)
+    requires !ReadsAllOfA(r, key)
+    requires !(key.milling > 0 && |if key.active == A then b else a| > 0)
     requires MatchGame.Searching(r, key)
     requires var used := |a| - |Advance(r, key, a, b, seed, game).a|; a[..used] == other[..used]
     ensures SameStep(r, Advance(r, key, a, b, seed, game),
@@ -250,6 +293,29 @@ module MatchSample {
     assert MatchGame.Searched(r, WithLibrary(key, library)).state == WithLibrary(next, library);
   }
 
+  // Nor does it make a land search where none did.
+  lemma SwapSearchesNone(r: MatchGame.Rules, key: MatchKey, library: Deck, a: seq<CardIndex>, other: seq<CardIndex>)
+    requires Arranges(a, Library(key, A)) && Arranges(other, library) && |other| == |a|
+    requires !ReadsAllOfA(r, key) && !MatchGame.Searching(r, key)
+    ensures !MatchGame.Searching(r, WithLibrary(key, library))
+  {
+    assert DeckSize(library) == DeckSize(Library(key, A));
+  }
+
+  // An owed draw from the other library leaves the other library less that card.
+  lemma OwedSwaps(r: MatchGame.Rules, key: MatchKey, library: Deck, card: nat)
+    requires MatchGame.Valid(r, key) && MatchGame.Valid(r, WithLibrary(key, library))
+    requires card < |r.cards| && key.owed > 0
+    requires key.position.library.counts[card] > 0 && DeckSize(key.position.library) > 0
+    requires key.active == A ==> |library.counts| == |r.cards| && library.counts[card] > 0
+    requires WithLibrary(key, library).position.library.counts[card] > 0
+    requires DeckSize(WithLibrary(key, library).position.library) > 0
+    ensures MatchGame.Owed(r, WithLibrary(key, library), card).state ==
+      WithLibrary(MatchGame.Owed(r, key, card).state,
+        if key.active == A then RemoveAvailableCard(library, card) else library)
+  {
+  }
+
   lemma OwedIgnoresUndrawn(r: MatchGame.Rules, key: MatchKey, library: Deck,
       a: seq<CardIndex>, other: seq<CardIndex>, b: seq<CardIndex>, seed: nat, game: nat)
       returns (after: Deck)
@@ -257,7 +323,8 @@ module MatchSample {
     requires MatchGame.Valid(r, key) && Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
     requires |library.counts| == |r.cards| && Arranges(other, library) && |other| == |a|
     requires MatchGame.Valid(r, WithLibrary(key, library))
-    requires !SearchReadsA(r, key)
+    requires !ReadsAllOfA(r, key)
+    requires !(key.milling > 0 && |if key.active == A then b else a| > 0)
     requires !MatchGame.Searching(r, key) && key.owed > 0
     requires |if key.active == A then a else b| > 0
     requires var used := |a| - |Advance(r, key, a, b, seed, game).a|; a[..used] == other[..used]
@@ -266,15 +333,15 @@ module MatchSample {
   {
     // The rest of the game's rules are costly to reason with.
     hide *;
-    reveal Advance, SameStep, Library, WithLibrary, SearchReadsA, DeckSize, MatchGame.Valid, MatchGame.Searching,
-      MatchGame.Searcher, TurnEngine.Searches, TurnEngine.SumCounts, MatchGame.Owed, RemoveAvailableCard;
+    reveal Advance, SameStep, Library, WithLibrary, DeckSize, TurnEngine.SumCounts, MatchGame.Valid, MatchGame.Owed,
+      RemoveAvailableCard;
     assert DeckSize(library) == DeckSize(Library(key, A)) by {
       reveal Arranges;
     }
     var order := if key.active == A then a else b;
     var swapped := WithLibrary(key, library);
     after := library;
-    assert !MatchGame.Searching(r, swapped);
+    SwapSearchesNone(r, key, library, a, other);
     TakeFront(order, key.position.library);
     var card := order[0];
     var next := MatchGame.Owed(r, key, card).state;
@@ -283,7 +350,7 @@ module MatchSample {
       TakeFront(other, library);
       after := RemoveAvailableCard(library, card);
     }
-    assert MatchGame.Owed(r, swapped, card).state == WithLibrary(next, after);
+    OwedSwaps(r, key, library, card);
   }
 
   lemma PlayedTurnIgnoresUndrawn(r: MatchGame.Rules, key: MatchKey, library: Deck,
@@ -293,7 +360,8 @@ module MatchSample {
     requires MatchGame.Valid(r, key) && Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
     requires |library.counts| == |r.cards| && Arranges(other, library) && |other| == |a|
     requires MatchGame.Valid(r, WithLibrary(key, library))
-    requires !SearchReadsA(r, key)
+    requires !ReadsAllOfA(r, key)
+    requires !(key.milling > 0 && |if key.active == A then b else a| > 0)
     requires !MatchGame.Searching(r, key) && !(key.owed > 0 && |if key.active == A then a else b| > 0)
     requires var used := |a| - |Advance(r, key, a, b, seed, game).a|; a[..used] == other[..used]
     ensures SameStep(r, Advance(r, key, a, b, seed, game),
@@ -303,7 +371,7 @@ module MatchSample {
     var order := if key.active == A then a else b;
     var swapped := WithLibrary(key, library);
     after := library;
-    assert !MatchGame.Searching(r, swapped);
+    SwapSearchesNone(r, key, library, a, other);
     var card := 0;
     if !key.skipDraw && |order| > 0 {
       TakeFront(order, key.position.library);
@@ -317,6 +385,32 @@ module MatchSample {
     TurnIgnoresLibrary(r, key, library, card);
   }
 
+  // Whatever the next step of play is, it does not read A's undrawn cards.
+  lemma StepIgnoresUndrawn(r: MatchGame.Rules, key: MatchKey, library: Deck,
+      a: seq<CardIndex>, other: seq<CardIndex>, b: seq<CardIndex>, seed: nat, game: nat)
+      returns (after: Deck)
+    requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
+    requires MatchGame.Valid(r, key) && Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
+    requires |library.counts| == |r.cards| && Arranges(other, library) && |other| == |a|
+    requires MatchGame.Valid(r, WithLibrary(key, library))
+    requires !ReadsAllOfA(r, key)
+    requires var used := |a| - |Advance(r, key, a, b, seed, game).a|; a[..used] == other[..used]
+    ensures SameStep(r, Advance(r, key, a, b, seed, game),
+      Advance(r, WithLibrary(key, library), other, b, seed, game), a, other, after)
+  {
+    // Only which kind of step this is matters here.
+    hide *;
+    if key.milling > 0 && |if key.active == A then b else a| > 0 {
+      after := MillIgnoresUndrawn(r, key, library, a, other, b, seed, game);
+    } else if MatchGame.Searching(r, key) {
+      after := SearchIgnoresUndrawn(r, key, library, a, other, b, seed, game);
+    } else if key.owed > 0 && |if key.active == A then a else b| > 0 {
+      after := OwedIgnoresUndrawn(r, key, library, a, other, b, seed, game);
+    } else {
+      after := PlayedTurnIgnoresUndrawn(r, key, library, a, other, b, seed, game);
+    }
+  }
+
   // The game ends as it does from where one step of play leaves it.
   lemma WinnerAdvances(r: MatchGame.Rules, key: MatchKey, a: seq<CardIndex>, b: seq<CardIndex>, seed: nat, game: nat)
     requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
@@ -324,9 +418,27 @@ module MatchSample {
     ensures var step := Advance(r, key, a, b, seed, game);
       var end := Winner(r, key, a, b, seed, game);
       var later := if step.Over? then (step.winner, |step.a|) else Winner(r, step.next, step.a, step.b, seed, game);
-      end == (later.0, if SearchReadsA(r, key) then 0 else later.1)
+      end == (later.0, if ReadsAllOfA(r, key) then 0 else later.1)
   {
     reveal Winner();
+  }
+
+  // A library with the same order as A's is A's library.
+  lemma SameOrderSameKey(r: MatchGame.Rules, key: MatchKey, library: Deck, a: seq<CardIndex>)
+    requires MatchGame.Valid(r, key) && MatchGame.Valid(r, WithLibrary(key, library))
+    requires Arranges(a, Library(key, A)) && Arranges(a, library) && |library.counts| == |r.cards|
+    ensures WithLibrary(key, library) == key
+  {
+    reveal MatchGame.Valid();
+    SameLibrary(a, Library(key, A), library);
+  }
+
+  // Another library of the same size leaves a search as dependent on it.
+  lemma SwapReadsAlike(r: MatchGame.Rules, key: MatchKey, library: Deck, a: seq<CardIndex>, other: seq<CardIndex>)
+    requires Arranges(a, Library(key, A)) && Arranges(other, library) && |other| == |a|
+    ensures ReadsAllOfA(r, WithLibrary(key, library)) == ReadsAllOfA(r, key)
+  {
+    assert DeckSize(library) == DeckSize(Library(key, A));
   }
 
   // Two games that differ only in A's undrawn cards end the same way.
@@ -342,31 +454,21 @@ module MatchSample {
   {
     // Nothing here needs the rules of the game, which are costly to reason with.
     hide *;
-    reveal SearchReadsA, Library, WithLibrary, SameStep, MatchGame.Valid, DeckSize;
-    assert DeckSize(library) == DeckSize(Library(key, A)) by {
-      reveal Arranges;
-    }
+    reveal SameStep, Library, WithLibrary;
     var drawn := |a| - Winner(r, key, a, b, seed, game).1;
-    if SearchReadsA(r, key) {
+    if ReadsAllOfA(r, key) {
       // Every card was read, so the two libraries are the same.
       assert a == a[..drawn] == other[..drawn] == other;
-      SameLibrary(a, Library(key, A), library);
-      assert WithLibrary(key, library) == key;
+      SameOrderSameKey(r, key, library, a);
     } else {
       WinnerAdvances(r, key, a, b, seed, game);
       var step := Advance(r, key, a, b, seed, game);
       var used := |a| - |step.a|;
       assert used <= drawn;
       assert a[..used] == a[..drawn][..used] == other[..drawn][..used] == other[..used];
-      var after;
-      if MatchGame.Searching(r, key) {
-        after := SearchIgnoresUndrawn(r, key, library, a, other, b, seed, game);
-      } else if key.owed > 0 && |if key.active == A then a else b| > 0 {
-        after := OwedIgnoresUndrawn(r, key, library, a, other, b, seed, game);
-      } else {
-        after := PlayedTurnIgnoresUndrawn(r, key, library, a, other, b, seed, game);
-      }
+      var after := StepIgnoresUndrawn(r, key, library, a, other, b, seed, game);
       WinnerAdvances(r, WithLibrary(key, library), other, b, seed, game);
+      SwapReadsAlike(r, key, library, a, other);
       if step.More? {
         var rest := other[used..];
         assert step.a[..drawn - used] == a[..drawn][used..];
@@ -404,6 +506,26 @@ module MatchSample {
     }
   }
 
+  // PlayDeal's own step from the game Winner plays to its result, proved where
+  // nothing about how that game was reached is in scope.
+  lemma PlayDealEnds(r: MatchGame.Rules, a: Deck, b: Deck, requestedOpening: nat, life: nat, first: Side,
+      aOrder: seq<CardIndex>, bOrder: seq<CardIndex>, seed: nat, game: nat, winner: nat, left: nat)
+    requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
+    requires |a.counts| == |r.cards| == |b.counts| && Arranges(aOrder, a) && Arranges(bOrder, b)
+    requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
+    requires var (aOpening, aRest) := DealHand(Deal.Undealt(a), aOrder, OpeningDraw(a, requestedOpening));
+      var (bOpening, bRest) := DealHand(Deal.Undealt(b), bOrder, OpeningDraw(b, requestedOpening));
+      var key := MatchAnalysis.OpeningKey(r.untapped, aOpening, bOpening, first, life);
+      MatchGame.Valid(r, key) && Arranges(aRest, Library(key, A)) && Arranges(bRest, Library(key, B)) &&
+      Winner(r, key, aRest, bRest, seed, game) == (winner, left)
+    ensures left <= |aOrder|
+    ensures PlayDeal(r, a, b, requestedOpening, life, first, aOrder, bOrder, seed, game) == (winner, |aOrder| - left)
+  {
+    // The requirements spell out PlayDeal's body; nothing else about it matters.
+    hide *;
+    reveal PlayDeal;
+  }
+
   // A deal is decided by the cards A draws: another deck of the same size that
   // gives A those cards in the same places gives the same game.
   lemma {:isolate_assertions} UndrawnCardsAreUnread(r: MatchGame.Rules, a: Deck, other: Deck, b: Deck, requestedOpening: nat, life: nat,
@@ -412,6 +534,7 @@ module MatchSample {
     requires |a.counts| == |other.counts| == |b.counts| == |r.cards| && DeckSize(a) == DeckSize(other)
     requires Arranges(aOrder, a) && Arranges(otherOrder, other) && Arranges(bOrder, b)
     requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
+    requires TurnEngine.Decklist(r.cards, other.counts) == r.seats.aList
     requires var drawn := PlayDeal(r, a, b, requestedOpening, life, first, aOrder, bOrder, seed, game).1;
       aOrder[..drawn] == otherOrder[..drawn]
     ensures r == MatchAnalysis.MatchRules(other, b, requestedOpening, r.cards, r.seats)
@@ -432,8 +555,23 @@ module MatchSample {
     assert otherRest[..drawn - draw] == otherOrder[..drawn][draw..];
     assert MatchAnalysis.OpeningKey(r.untapped, otherOpening, bOpening, first, life) ==
       WithLibrary(key, otherOpening.library);
+    var swapped := WithLibrary(key, otherOpening.library);
+    assert MatchGame.Valid(r, key) && MatchGame.Valid(r, swapped);
+    var read := |aRest| - Winner(r, key, aRest, bRest, seed, game).1;
+    assert read == drawn - draw;
+    assert aRest[..read] == otherRest[..read];
     WinnerIgnoresUndrawn(r, key, otherOpening.library, aRest, otherRest, bRest, seed, game);
     assert |aOrder| == DeckSize(a) == |otherOrder|;
+    var winner := Winner(r, key, aRest, bRest, seed, game).0;
+    assert Winner(r, swapped, otherRest, bRest, seed, game) == (winner, left);
+    PlayDealEnds(r, other, b, requestedOpening, life, first, otherOrder, bOrder, seed, game, winner, left);
+    PlayDealEnds(r, a, b, requestedOpening, life, first, aOrder, bOrder, seed, game, winner, left);
+  }
+
+  // Seats that know the decklists a graveyard is told from.
+  function Listing(seats: Seats, cards: seq<TurnEngine.EngineCard>, a: Deck, b: Deck): Seats
+  {
+    seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts))
   }
 
   // Winners of consecutive sampled games. Even games have A on the play and odd
@@ -445,7 +583,7 @@ module MatchSample {
     requires seed < 0x1_0000_0000_0000_0000 && from + count <= 0x1_0000_0000
     ensures |winners| == count && forall winner <- winners :: winner < 2
   {
-    var r := MatchGame.Rules(cards, seats, ZeroCounts(|cards|),
+    var r := MatchGame.Rules(cards, Listing(seats, cards, a, b), ZeroCounts(|cards|),
       Factorials(DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
     var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
     winners := ParallelMap.Map(
@@ -475,6 +613,9 @@ module MatchSample {
   {
     if GoldfishGame.Finished(s) then
       if s.game.life == 0 then s.game.turn else r.lastTurn + 1
+    else if s.game.milling > 0 then
+      TakeFront(order, Deck(s.remaining));
+      PlayOut(r, GoldfishGame.Milled(r, s, order[0]), order[1..], seed, game)
     else if TurnEngine.Searches(s.game, r.cards, s.remaining) then
       var next := GoldfishGame.Searched(r, s);
       var shuffled := Reshuffled(Deck(next.remaining), seed, game);
@@ -497,7 +638,7 @@ module MatchSample {
   {
     var draw := OpeningDraw(deck, requestedOpening);
     var r := GoldfishGame.Rules(cards, strategy, lookahead, DeckSize(deck) + 1,
-      Factorials(DeckSize(deck) - draw));
+      Factorials(DeckSize(deck) - draw), TurnEngine.Decklist(cards, deck.counts));
     var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
     outcomes := ParallelMap.Map(
       (game: nat) requires game < 0x1_0000_0000 => SampledOutcome(r, deck, draw, life, seed, game),
@@ -561,11 +702,11 @@ module MatchSample {
     ensures |games| == count
     ensures forall game <- games :: game.original < 2 && game.variant < 2
   {
-    var r := MatchGame.Rules(cards, seats, ZeroCounts(|cards|),
+    var r := MatchGame.Rules(cards, Listing(seats, cards, a, b), ZeroCounts(|cards|),
       Factorials(DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
-    var s := MatchGame.Rules(cards, variant, ZeroCounts(|cards|),
+    var s := MatchGame.Rules(cards, Listing(variant, cards, other, b), ZeroCounts(|cards|),
       Factorials(DeckSize(other) - OpeningDraw(other, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
-    var alike := seats == variant && DeckSize(a) == DeckSize(other);
+    var alike := r.seats == s.seats && DeckSize(a) == DeckSize(other);
     var numbers: seq<nat> := seq(count, i requires 0 <= i => from + i);
     games := ParallelMap.Map(
       (game: nat) requires game < 0x1_0000_0000 =>

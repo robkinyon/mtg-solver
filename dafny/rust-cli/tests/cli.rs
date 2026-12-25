@@ -26,6 +26,7 @@ fn parallel_map_preserves_exact_transitions() {
         strategy: TurnEngine::_default::DefaultStrategy(),
         lookahead: DafnyInt::from(2_usize),
         lastTurn: DafnyInt::from(20_usize),
+        deck: Sequence::from_array_owned(Vec::new()),
         factorials: Combinatorics::_default::Factorials(&DafnyInt::from(9_usize)),
     });
     let inputs = Sequence::from_array_owned(
@@ -44,6 +45,9 @@ fn parallel_map_preserves_exact_transitions() {
                         sources: Sequence::from_array_owned(Vec::new()),
                         budget: DafnyInt::from(0_usize),
                         owed: DafnyInt::from(0_usize),
+                        milling: DafnyInt::from(0_usize),
+                        seen: Sequence::from_array_owned(Vec::new()),
+                        regrowths: DafnyInt::from(0_usize),
                     }),
                     remaining: remaining.clone(),
                 })
@@ -577,6 +581,23 @@ fn each_seat_takes_its_own_strategy() {
     assert_eq!(a, (b.1.clone(), b.0.clone()));
     assert_ne!(a.0, a.1);
     std::fs::remove_file(passive).unwrap();
+}
+
+#[test]
+fn mill_cannot_mix_with_graveyard_returns() {
+    let path = std::env::temp_dir().join(format!("mtg-mill-{}.txt", std::process::id()));
+    std::fs::write(&path, "1 Test Grinder\n1 Test Revenant\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dafny-cli"))
+        .args(["--deck", path.to_str().unwrap()])
+        .env(
+            "MTG_CARD_CATALOG",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/catalogs/abilities.tsv"),
+        )
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot mix milling"));
 }
 
 // A sampled run logs its plan, so only its success is required.

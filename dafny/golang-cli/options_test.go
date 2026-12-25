@@ -94,6 +94,16 @@ func TestMissingCardCatalog(t *testing.T) {
 	}
 }
 
+// A mill is dealt after its turn, so no card may read the graveyard before then.
+func TestMillCannotMixWithGraveyardReturns(t *testing.T) {
+	t.Setenv("MTG_CARD_CATALOG", "../tests/fixtures/catalogs/abilities.tsv")
+	var stdout, stderr bytes.Buffer
+	deck := writeDeck(t, "1 Test Grinder\n1 Test Revenant\n")
+	if code := runCLI([]string{"--deck", deck}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "cannot mix milling") {
+		t.Errorf("exit %d, stderr %q", code, &stderr)
+	}
+}
+
 func TestSubcommandHelp(t *testing.T) {
 	for _, test := range []struct {
 		args []string
