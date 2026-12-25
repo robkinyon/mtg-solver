@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'dafny/**'
+      - 'spec/guarantees.md'
       - '.github/workflows/dafny.yml'
   pull_request:
     paths:
       - 'dafny/**'
+      - 'spec/guarantees.md'
       - '.github/workflows/dafny.yml'
 
 permissions:
@@ -122,6 +124,7 @@ jobs:
           ./dafny/run.sh --target rust build
           python3 dafny/tests/deck_search_test.py
           python3 dafny/tests/history_test.py
+          python3 dafny/tests/guarantees_test.py
 
       - name: Report proof dependencies
         # Advisory only: the analysis can crash inside Dafny after every proof has passed.
