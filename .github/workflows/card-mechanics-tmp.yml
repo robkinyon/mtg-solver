@@ -2,7 +2,7 @@ name: card-mechanics temporary CI
 
 on:
   push:
-    branches: [card-mechanics]
+    branches: [card-mechanics, card-mechanics-2]
 
 permissions:
   contents: read
