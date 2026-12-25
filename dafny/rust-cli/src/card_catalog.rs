@@ -1,6 +1,8 @@
-use dafny_generated::CardCatalog::{self, CardDefinition, LoadedCatalog};
+use dafny_generated::CardCatalog::{self, CardDefinition};
 use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
-use dafny_generated::TurnEngine::{self, Activation, CardType, CombatStyle, Strategy};
+use dafny_generated::TurnEngine::{
+    self, Activation, CardType, CombatStyle, PayStyle, Strategy, Traits,
+};
 use dafny_runtime::{
     dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, DafnyInt, Rc, Sequence,
 };
@@ -28,25 +30,15 @@ pub fn find_data_file(name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("data file {name} not found"))
 }
 
-/// Read and validate the external catalog, returning its definitions in canonical order.
-pub fn load_definitions() -> Result<Sequence<Rc<CardDefinition>>, String> {
+/// Read and validate the external catalog, returning in canonical order the definitions of
+/// the cards with a wanted normalized name, or of every card when none are given.
+pub fn load_definitions(
+    wanted: Option<&HashSet<String>>,
+) -> Result<Sequence<Rc<CardDefinition>>, String> {
     let path = catalog_path()?;
     let content = std::fs::read_to_string(&path)
         .map_err(|error| format!("read card catalog {path:?}: {error}"))?;
-    let definitions =
-        parse_catalog(&content).map_err(|error| format!("{}:{error}", path.display()))?;
-    let mut names = HashSet::new();
-    for card in definitions.iter() {
-        let name = text(card.name());
-        let normalized = normalized_card_name(&name);
-        if normalized.is_empty() || !names.insert(normalized) {
-            return Err(format!(
-                "{}: ambiguous printed card name {name:?}",
-                path.display()
-            ));
-        }
-    }
-    Ok(definitions)
+    parse_catalog(&content, wanted).map_err(|error| format!("{}:{error}", path.display()))
 }
 
 /// Convert a generated Dafny string into a native string.
@@ -76,54 +68,60 @@ pub fn load_strategy(path: Option<&str>) -> Result<Rc<Strategy>, String> {
     parse_strategy(&content).map_err(|error| format!("{}:{error}", path.display()))
 }
 
-// The readers below own the file syntax; the Dafny solver checks card names and
-// imposes the catalog order. The Go reader in golang-cli/parse.go accepts the same
+// The readers below own the file syntax and card names; the Dafny solver imposes the
+// catalog order. The Go reader in golang-cli/parse.go accepts the same
 // files with the same diagnostics, and both are tested against tests/parsing.
 
-const CATALOG_HEADER: &str = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors";
+const CATALOG_HEADER: &str = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors\tabilities";
 
-/// Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
-pub fn parse_catalog(content: &str) -> Result<Sequence<Rc<CardDefinition>>, String> {
+/// Parse the unquoted tab-separated catalog. Every row is checked, but only the cards with
+/// a wanted normalized name, or all of them when none are given, are put into canonical
+/// order. Errors read "line: reason".
+pub fn parse_catalog(
+    content: &str,
+    wanted: Option<&HashSet<String>>,
+) -> Result<Sequence<Rc<CardDefinition>>, String> {
     let mut lines = content
         .split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line));
     if lines.next() != Some(CATALOG_HEADER) {
         return Err("1: invalid card catalog header".to_owned());
     }
-    let mut records = Vec::new();
-    let mut numbers = Vec::new();
-    let mut syntax = None;
+    let mut selected = Vec::new();
+    let (mut names, mut printed) = (HashSet::new(), HashSet::new());
+    let mut ambiguous = None;
     for (number, line) in (2..).zip(lines) {
         if line.is_empty() {
             continue;
         }
-        match parse_definition(&line.split('\t').collect::<Vec<_>>()) {
-            Ok(record) => {
-                records.push(Rc::new(record));
-                numbers.push(number);
-            }
-            Err(reason) => {
-                syntax = Some(format!("{number}: {reason}"));
-                break;
-            }
+        let record = parse_definition(&line.split('\t').collect::<Vec<_>>())
+            .map_err(|reason| format!("{number}: {reason}"))?;
+        let name = text(record.name());
+        if name.is_empty() {
+            return Err(format!("{number}: missing printed card name"));
+        }
+        if !names.insert(name.clone()) {
+            return Err(format!("{number}: duplicate card name"));
+        }
+        let normalized = normalized_card_name(&name);
+        if wanted.is_none_or(|wanted| wanted.contains(&normalized)) {
+            selected.push(Rc::new(record));
+        }
+        if normalized.is_empty() || !printed.insert(normalized) {
+            ambiguous.get_or_insert(name);
         }
     }
-    // A bad name on an earlier line is reported before a later syntax error.
-    match CardCatalog::_default::LoadCatalog(&Sequence::from_array_owned(records)).as_ref() {
-        LoadedCatalog::RejectedCatalog { index, reason } => {
-            let index: usize = index.clone().into();
-            Err(format!("{}: {}", numbers[index], text(reason)))
-        }
-        LoadedCatalog::Catalog { definitions } => match syntax {
-            Some(error) => Err(error),
-            None => Ok(definitions.clone()),
-        },
+    match ambiguous {
+        Some(name) => Err(format!(" ambiguous printed card name {name:?}")),
+        None => Ok(CardCatalog::_default::LoadCatalog(
+            &Sequence::from_array_owned(selected),
+        )),
     }
 }
 
 fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
-    if fields.len() != 15 {
-        return Err("expected 15 tab-separated fields");
+    if fields.len() != 16 {
+        return Err("expected 16 tab-separated fields");
     }
     let kind = match fields[1] {
         "Land" => CardType::Land {},
@@ -146,6 +144,7 @@ fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
     };
     let flexible = amount.unwrap_or_else(|| DafnyInt::from(0));
     let colors = parse_colors(fields[14]).ok_or("invalid card colors")?;
+    let traits = parse_abilities(fields[15]).ok_or("invalid card abilities")?;
     let number = |index: usize| {
         parse_number(fields[index])
             .ok_or("expected a nonnegative integer for card effect or statistic")
@@ -186,6 +185,102 @@ fn parse_definition(fields: &[&str]) -> Result<CardDefinition, &'static str> {
         destroy: destroy > zero,
         colors,
         artifactCreature: fields[1] == "Artifact Creature",
+        traits: Rc::new(traits),
+    })
+}
+
+/// Space-separated abilities without repeats, with "0" for none: "enters_tapped"
+/// and "gain_life=N" for a positive N.
+fn parse_abilities(text: &str) -> Option<Traits> {
+    let abilities = (text != "0").then(|| text.split(' '));
+    let (mut enters_tapped, mut gain_life) = (false, DafnyInt::from(0));
+    let mut unless_lands = DafnyInt::from(0);
+    let mut legendary = false;
+    let mut flying = false;
+    let mut reach = false;
+    let mut discard = false;
+    let mut destroy_creature = false;
+    let mut max_toughness = DafnyInt::from(0);
+    let mut ally_gain_life = DafnyInt::from(0);
+    let mut pay_life = DafnyInt::from(0);
+    let mut deathtouch = false;
+    let mut vigilance = false;
+    let mut first_strike = false;
+    let mut double_strike = false;
+    let mut trample = false;
+    let mut lifelink = false;
+    let mut defender = false;
+    let mut indestructible = false;
+    let mut hexproof = false;
+    let mut draw_cost = DafnyInt::from(0);
+    let mut basic = false;
+    let mut fetch_basic = false;
+    let mut seen = HashSet::new();
+    for ability in abilities.into_iter().flatten() {
+        let (name, amount) = match ability.split_once('=') {
+            Some((name, amount)) => (name, Some(amount)),
+            None => (ability, None),
+        };
+        if !seen.insert(name) {
+            return None;
+        }
+        match (name, amount.map(parse_number)) {
+            ("enters_tapped", None) => enters_tapped = true,
+            ("gain_life", Some(Some(value))) if value > DafnyInt::from(0) => gain_life = value,
+            ("unless_lands", Some(Some(value))) if value > DafnyInt::from(0) => {
+                unless_lands = value
+            }
+            ("legendary", None) => legendary = true,
+            ("flying", None) => flying = true,
+            ("reach", None) => reach = true,
+            ("opponent_discards", None) => discard = true,
+            ("destroy_creature", None) => destroy_creature = true,
+            ("kill_toughness", Some(Some(value))) if value > DafnyInt::from(0) => {
+                max_toughness = value
+            }
+            ("creature_gain_life", Some(Some(value))) if value > DafnyInt::from(0) => {
+                ally_gain_life = value
+            }
+            ("pay_life", Some(Some(value))) if value > DafnyInt::from(0) => pay_life = value,
+            ("deathtouch", None) => deathtouch = true,
+            ("vigilance", None) => vigilance = true,
+            ("first_strike", None) => first_strike = true,
+            ("double_strike", None) => double_strike = true,
+            ("trample", None) => trample = true,
+            ("lifelink", None) => lifelink = true,
+            ("defender", None) => defender = true,
+            ("indestructible", None) => indestructible = true,
+            ("hexproof", None) => hexproof = true,
+            ("draw_cost", Some(Some(value))) if value > DafnyInt::from(0) => draw_cost = value,
+            ("basic", None) => basic = true,
+            ("fetch_basic", None) => fetch_basic = true,
+            _ => return None,
+        }
+    }
+    Some(Traits::Traits {
+        entersTapped: enters_tapped,
+        gainLife: gain_life,
+        unlessLands: unless_lands,
+        legendary: legendary,
+        flying: flying,
+        reach: reach,
+        discard: discard,
+        destroyCreature: destroy_creature,
+        maxToughness: max_toughness,
+        allyGainLife: ally_gain_life,
+        payLife: pay_life,
+        deathtouch: deathtouch,
+        vigilance: vigilance,
+        firstStrike: first_strike,
+        doubleStrike: double_strike,
+        trample: trample,
+        lifelink: lifelink,
+        defender: defender,
+        indestructible: indestructible,
+        hexproof: hexproof,
+        drawCost: draw_cost,
+        basic: basic,
+        fetchBasic: fetch_basic,
     })
 }
 
@@ -242,7 +337,7 @@ fn parse_cost(text: &str) -> Option<ManaCost> {
 }
 
 /// Every strategy key, in the order the documentation lists them.
-const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
+const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, cycle_lands_above, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
 
 /// The written form of a combat style. The booleans that attack and block once took
 /// still read as "always" and "never".
@@ -256,8 +351,18 @@ fn parse_style(text: &str) -> Option<Rc<CombatStyle>> {
     }))
 }
 
+/// The written form of when life is paid.
+fn parse_pay_style(text: &str) -> Option<Rc<PayStyle>> {
+    Some(Rc::new(match text {
+        "\"safe\"" => PayStyle::PaySafely {},
+        "\"always\"" => PayStyle::PayAlways {},
+        "\"never\"" => PayStyle::PayNever {},
+        _ => return None,
+    }))
+}
+
 /// Parse the flat TOML subset used by strategies: natural numbers, booleans and the
-/// quoted combat styles, with comments and whitespace. Unset keys keep their
+/// quoted styles, with comments and whitespace. Unset keys keep their
 /// defaults. Errors read "line: reason".
 pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
     let defaults = TurnEngine::_default::DefaultStrategy();
@@ -265,6 +370,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         ("lookahead", defaults.lookahead().clone()),
         ("go_face_at_life", defaults.goFaceAtLife().clone()),
         ("kill_min_power", defaults.killMinPower().clone()),
+        ("cycle_lands_above", defaults.cycleLandsAbove().clone()),
     ]);
     let mut styles = HashMap::from([
         ("attack", defaults.attack().clone()),
@@ -280,6 +386,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         ("redirect_damage", *defaults.redirectDamage()),
         ("defensive_replies", *defaults.defensiveReplies()),
     ]);
+    let mut pay_life = defaults.payLife().clone();
     let mut seen = HashMap::new();
     let space = [' ', '\t', '\r'];
     for (number, line) in (1..).zip(content.split('\n')) {
@@ -316,6 +423,12 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
                 return Err(fail(format!("{key} must be true or false, got {value}")));
             }
             *slot = value == "true";
+        } else if key == "pay_life" {
+            pay_life = parse_pay_style(value).ok_or_else(|| {
+                fail(format!(
+                    "{key} must be \"safe\", \"always\" or \"never\", got {value}"
+                ))
+            })?;
         } else {
             return Err(fail(format!(
                 "unknown strategy key {key}; the keys are {STRATEGY_KEYS}"
@@ -336,6 +449,8 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         defensiveReplies: flags["defensive_replies"],
         goFaceAtLife: numbers["go_face_at_life"].clone(),
         killMinPower: numbers["kill_min_power"].clone(),
+        cycleLandsAbove: numbers["cycle_lands_above"].clone(),
+        payLife: pay_life,
     }))
 }
 
@@ -421,6 +536,16 @@ pub fn describe_strategy(s: &Strategy) -> String {
             s.defensiveReplies(),
             "Responds on the opponent's turn with burn, removal or abilities.",
             "Never responds on the opponent's turn.",
+        ),
+        match &**s.payLife() {
+            PayStyle::PaySafely {} => "Pays life for an advantage used this turn only if that brings no death closer against the opposing creatures, or it still expects to win first.",
+            PayStyle::PayAlways {} => "Pays life for an advantage used this turn whenever it survives the payment.",
+            PayStyle::PayNever {} => "Never pays life, so a land that asks for it enters tapped.",
+        }
+        .to_owned(),
+        format!(
+            "Sacrifices a land for a card with mana to spare once it has more than {:?} lands.",
+            s.cycleLandsAbove()
         ),
         choose(
             s.preferCreatures(),

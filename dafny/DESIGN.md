@@ -71,10 +71,12 @@ well-formed costs and statistics and supported effect constructors. Dafny
 does not prove this. Neither infers restrictions on printed cards from their
 types. Both report an error with a line number, and the shared cases in
 [tests/parsing](tests/parsing) require them to agree.
-`LoadCatalog` checks the records and returns them in canonical order,
-satisfying `ValidDefinitions`, or names the first record with a missing or
-repeated name. It also puts color lists in a fixed order. Both CLIs select the definitions used by either deck and
-call `BuildCatalog`, which compiles each one to an `EngineCard` holding only what
+The readers check every row, including that names are present and unique, and
+pass `LoadCatalog` only the cards that the decks name. It puts color lists in a
+fixed order and returns the records in canonical order, satisfying
+`ValidDefinitions`. Ordering compares every pair of records it is given, so
+ordering the whole catalog would dominate startup as it grows. Both CLIs call
+`BuildCatalog` on the definitions used by either deck, which compiles each one to an `EngineCard` holding only what
 the rules read. A card's position is its index, and the strategy is passed
 alongside the cards.
 
@@ -451,6 +453,9 @@ builds the lists of opening hands, so its cost does not grow with the number of
 distinct hands.
 
 `PlayOut` does the same for one deck alone with `GoldfishGame.Successor`.
+Owed cards come off the front of the order like any draw. After a search takes a
+land out of a library, both shuffle what is left again, with a stream set by the
+deck's stream and the number of cards left.
 
 The orders come from the native [Shuffle](src/Shuffle.dfy) contract: the same
 cards in an order that depends only on the cards, seed and stream. Dafny lists a
@@ -484,8 +489,13 @@ sizes are equal, and the two orders agree on every card A drew in the first
 game. `UndrawnCardsAreUnread` proves that the variant's game is then identical,
 so skipping cannot change a result. It rests on a turn reading nothing of a
 library but its size and the card drawn: `TakeMatchTurn` hands
-`PlayDrawnTurn` a state without library contents. A rule that searches or
-reveals a library would have to change that split and this proof.
+`PlayDrawnTurn` a state without library contents, only how far ahead the active
+player can look and whether the defender can spare a card. A search does read
+the contents, and the shuffle after it depends on all of them, so once A has a
+searching land at the start of its turn, `Winner` counts every card of A's order
+as read and the second game is always played. A new rule that reads a library
+has to be counted the same way. After a search the two decks of a pair shuffle
+separately, which keeps each one uniform and only weakens the pairing.
 
 For each seating let `p+` be the chance that only the variant wins a pair and
 `p-` that only the original wins. The difference of the two win rates is exactly

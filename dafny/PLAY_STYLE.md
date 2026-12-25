@@ -24,7 +24,13 @@ each player, and evaluates each deck both on the play and on the draw.
    sources remain available to pay for replies during the opponent's turn.
    Surviving attackers stay tapped until their controller's next turn.
 
+A permanent that gains life as it enters adds it to its controller's total at
+once. Forecasts ignore life gain, which cannot change a passive opponent's life.
+
 ## Choosing cards to play
+
+The legend rule would keep only one of two copies of a legendary permanent, so
+a player never plays a second while the first remains.
 
 The solver ranks cards itself, so the row order of the catalog has no effect.
 Where two plays are otherwise equal, the card with the higher mana cost comes
@@ -64,7 +70,9 @@ When several lands are available, the default policy chooses the land that
 makes the most copies of spells in hand individually affordable. For ties,
 it chooses the land that covers more of the hand's colored mana requirements.
 Remaining ties follow the card order above. Lookahead can select a different
-legal land if the resulting forecast wins earlier.
+legal land if the resulting forecast wins earlier. A land that enters tapped
+adds no mana this turn, so it is preferred only when an untapped land would
+enable nothing more now.
 
 | Card | Default behavior |
 | --- | --- |
@@ -88,7 +96,49 @@ and attacks with eligible creatures except those reserved for mana.
 Unused mana can fund defensive spells, but the default policy does not
 deliberately reserve mana for that purpose.
 
+## Drawing from a land
+
+A turn that makes no other land drop ends by playing a held land that can be
+sacrificed for a card or a basic land. A land that draws a card is kept while its
+controller has four lands or fewer. Beyond that it is sacrificed at the end of the opponent's turn
+if the mana is still unused, and the card is drawn before the next turn. One
+card stays in the library for the draw step. The `cycle_lands_above`
+[strategy setting](STRATEGIES.md) changes the number of lands kept.
+
+## Searching for a land
+
+A land sacrificed to find a basic land is played the same way, and searches
+before its controller's next draw. The land it finds would have entered tapped
+at the end of the turn before, so it is untapped from then on. It is the basic
+land whose color the hand needs most. The last card of a library is not searched
+for.
+
+## Paying life
+
+A land that offers to enter untapped for a payment of life is paid for when the
+untapped mana casts something this turn that would otherwise wait, and the
+payment is one the player can spare. By default that means paying brings their
+death no turn closer against the power of the creatures opposing them, or they
+still expect to win first: the opponent's life over their own creatures' power
+is no more turns than they can survive. Only the battlefield and life totals are
+judged, never a hidden hand. Against no opponent only the payment itself matters.
+The `pay_life` [strategy setting](STRATEGIES.md) changes this.
+
 ## Combat and spell interaction
+
+A player who must discard a card gives up the last in card order, which is the
+cheapest one held.
+
+A creature with flying can be blocked only by one with flying or reach. Pump
+spells on defense go to a creature that can block some attacker. Any damage
+from a creature with deathtouch destroys a creature, and attack and block
+choices are judged that way. A creature with vigilance
+attacks without tapping, so it can still block and, if it makes mana, still
+produce it. A creature with first strike
+that kills the creature it fights takes no damage from it, unless that one
+strikes first too. Double strike deals damage with the first strikers and again
+with the rest. A trampling attacker gives its blocker only lethal damage and
+the player the rest. Life gained from lifelink arrives with the damage.
 
 This section describes the default player. [Strategy settings](STRATEGIES.md)
 can make attacks and blocks cautious, stop them altogether, save kills for

@@ -186,17 +186,18 @@ pub mod NativeMap {
 
     // Encode the fields in the order listed. The pattern names every field, so a
     // new field does not compile until it is encoded.
+    // A field listed as zero is not encoded: every packed value holds zero there.
     macro_rules! packed_record {
-        ($kind:ident { $($field:ident),+ }) => {
+        ($kind:ident { $($field:ident),+ } $(zero $zero:ident)?) => {
             impl PackedKey for $kind {
                 fn pack(&self, out: &mut Vec<u8>) {
-                    let $kind::$kind { $($field),+ } = self;
+                    let $kind::$kind { $($field,)+ $($zero: _)? } = self;
                     $($field.pack(out);)+
                 }
 
                 fn unpack(input: &mut &[u8]) -> Self {
                     $(let $field = PackedKey::unpack(input);)+
-                    $kind::$kind { $($field),+ }
+                    $kind::$kind { $($field,)+ $($zero: Default::default())? }
                 }
             }
         };
@@ -225,8 +226,9 @@ pub mod NativeMap {
         turn,
         landPlaysThisTurn,
         phase,
-        sources
-    });
+        sources,
+        owed
+    } zero budget);
     packed_record!(State { game, remaining });
     packed_record!(ActivePosition {
         hand,
@@ -248,7 +250,8 @@ pub mod NativeMap {
         position,
         defender,
         active,
-        skipDraw
+        skipDraw,
+        owed
     });
 
     struct WeightStorage {
@@ -519,6 +522,8 @@ pub mod NativeMap {
                         landPlaysThisTurn: number("7"),
                         phase: Arc::new(phase),
                         sources: sources.clone(),
+                        budget: number("0"),
+                        owed: number(life),
                     }),
                     remaining: large.clone(),
                 })
@@ -567,6 +572,7 @@ pub mod NativeMap {
                     }),
                     active: Arc::new(active),
                     skipDraw,
+                    owed: number("5"),
                 })
             };
             let opening = |hand: &Sequence<DafnyInt>, counts: &Sequence<DafnyInt>| {

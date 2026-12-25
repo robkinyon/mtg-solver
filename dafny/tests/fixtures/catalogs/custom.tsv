@@ -1,7 +1,7 @@
-name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors
-Test Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0
-Test Spell	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R
-Test Artifact Creature	Artifact Creature	4	0	0	0	0	5	5	0	0	0	0	0	0
-Test Black Creature	Creature	4	0	0	0	0	4	4	0	0	0	0	0	B
-Test Vanilla Creature	Creature	1G	0	0	0	0	2	2	0	0	0	0	0	G
-Test Utility Land	Land	0	0	0	0	0	0	0	0	0	0	0	0	0
+name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
+Test Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0
+Test Spell	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R	0
+Test Artifact Creature	Artifact Creature	4	0	0	0	0	5	5	0	0	0	0	0	0	0
+Test Black Creature	Creature	4	0	0	0	0	4	4	0	0	0	0	0	B	0
+Test Vanilla Creature	Creature	1G	0	0	0	0	2	2	0	0	0	0	0	G	0
+Test Utility Land	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	0

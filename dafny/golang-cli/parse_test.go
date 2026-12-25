@@ -9,6 +9,7 @@ import (
 
 	"CardCatalog"
 	"Mana"
+	"TurnEngine"
 	"dafny"
 )
 
@@ -89,9 +90,87 @@ func renderCatalog(definitions dafny.Sequence) string {
 			card.Dtor_castDamage().String(), mana, damage, card.Dtor_attack().String(), card.Dtor_defense().String(),
 			card.Dtor_cry().String(), flag[card.Dtor_companion()], flag[card.Dtor_reflect()],
 			card.Dtor_pump().String(), flag[card.Dtor_destroy()], colorSymbols(card.Dtor_colors()),
+			abilityNames(card.Dtor_traits()),
 		}, "\t") + "\n")
 	}
 	return text.String()
+}
+
+func abilityNames(traits TurnEngine.Traits) string {
+	var names []string
+	if traits.Dtor_entersTapped() {
+		names = append(names, "enters_tapped")
+	}
+	if traits.Dtor_gainLife().Sign() > 0 {
+		names = append(names, "gain_life="+traits.Dtor_gainLife().String())
+	}
+	if traits.Dtor_unlessLands().Sign() > 0 {
+		names = append(names, "unless_lands="+traits.Dtor_unlessLands().String())
+	}
+	if traits.Dtor_legendary() {
+		names = append(names, "legendary")
+	}
+	if traits.Dtor_flying() {
+		names = append(names, "flying")
+	}
+	if traits.Dtor_reach() {
+		names = append(names, "reach")
+	}
+	if traits.Dtor_discard() {
+		names = append(names, "opponent_discards")
+	}
+	if traits.Dtor_destroyCreature() {
+		names = append(names, "destroy_creature")
+	}
+	if traits.Dtor_maxToughness().Sign() > 0 {
+		names = append(names, "kill_toughness="+traits.Dtor_maxToughness().String())
+	}
+	if traits.Dtor_allyGainLife().Sign() > 0 {
+		names = append(names, "creature_gain_life="+traits.Dtor_allyGainLife().String())
+	}
+	if traits.Dtor_payLife().Sign() > 0 {
+		names = append(names, "pay_life="+traits.Dtor_payLife().String())
+	}
+	if traits.Dtor_deathtouch() {
+		names = append(names, "deathtouch")
+	}
+	if traits.Dtor_vigilance() {
+		names = append(names, "vigilance")
+	}
+	if traits.Dtor_firstStrike() {
+		names = append(names, "first_strike")
+	}
+	if traits.Dtor_doubleStrike() {
+		names = append(names, "double_strike")
+	}
+	if traits.Dtor_trample() {
+		names = append(names, "trample")
+	}
+	if traits.Dtor_lifelink() {
+		names = append(names, "lifelink")
+	}
+	if traits.Dtor_defender() {
+		names = append(names, "defender")
+	}
+	if traits.Dtor_indestructible() {
+		names = append(names, "indestructible")
+	}
+	if traits.Dtor_hexproof() {
+		names = append(names, "hexproof")
+	}
+	if traits.Dtor_drawCost().Sign() > 0 {
+		names = append(names, "draw_cost="+traits.Dtor_drawCost().String())
+	}
+	if traits.Dtor_basic() {
+		names = append(names, "basic")
+	}
+	if traits.Dtor_fetchBasic() {
+		names = append(names, "fetch_basic")
+	}
+	if len(names) == 0 {
+		return "0"
+	}
+	return strings.Join(names, " ")
 }
 
 // Row order in the file never affects the parsed catalog.
@@ -101,7 +180,7 @@ func TestParseCatalog(t *testing.T) {
 	reversed := strings.Split(rows, "\n")
 	slices.Reverse(reversed)
 	for _, input := range []string{contents, header + "\n" + strings.Join(reversed, "\n")} {
-		definitions, err := parseCatalog(input)
+		definitions, err := parseCatalog(input, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +192,7 @@ func TestParseCatalog(t *testing.T) {
 
 func TestParseCatalogErrors(t *testing.T) {
 	for contents, want := range errorCases(t, "catalog-errors.txt") {
-		_, err := parseCatalog(strings.ReplaceAll(contents, "HEADER", catalogHeader))
+		_, err := parseCatalog(strings.ReplaceAll(contents, "HEADER", catalogHeader), nil)
 		if err == nil || err.Error() != want {
 			t.Errorf("catalog %q: error %v, want %q", contents, err, want)
 		}
@@ -126,6 +205,8 @@ func TestParseStrategy(t *testing.T) {
 		{parsingFile(t, "strategy.toml"), parsingFile(t, "strategy.out")},
 		{"lookahead = 0\nattack = false\nblock = \"safe\"", "without looking ahead.\nNever attacks.\nBlocks when its blocker survives,"},
 		{`attack = "trade"` + "\nblock = true", "block, kill and survive.\nBlocks every attacker"},
+		{`pay_life = "never"`, "Never pays life"},
+		{`pay_life = "safe"`, "Pays life for an advantage used this turn only if"},
 	} {
 		s, err := parseStrategy(test.contents)
 		if err != nil {
@@ -165,7 +246,7 @@ func wantError(t *testing.T, err error, fragment string) {
 
 func TestLoadDefinitionsFailures(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	row := "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"
+	row := "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"
 	for _, test := range []struct{ path, diagnostic string }{
 		{missing, "read card catalog"},
 		{dataFile(t, "name"), ":1: invalid card catalog header"},

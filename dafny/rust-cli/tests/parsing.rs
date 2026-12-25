@@ -8,7 +8,7 @@ use card_catalog::{
 };
 use dafny_generated::CardCatalog::CardDefinition;
 use dafny_generated::Mana::{self, Color, ManaPool};
-use dafny_generated::TurnEngine::{Activation, CardType};
+use dafny_generated::TurnEngine::{Activation, CardType, Traits};
 use dafny_runtime::{DafnyInt, Rc, Sequence};
 
 fn parsing_file(name: &str) -> String {
@@ -55,6 +55,84 @@ fn color_symbols(colors: &Sequence<Rc<Color>>) -> String {
     }
 }
 
+fn ability_names(traits: &Traits) -> String {
+    let mut names = Vec::new();
+    if *traits.entersTapped() {
+        names.push("enters_tapped".to_owned());
+    }
+    if *traits.gainLife() > DafnyInt::from(0) {
+        names.push(format!("gain_life={:?}", traits.gainLife()));
+    }
+    if *traits.unlessLands() > DafnyInt::from(0) {
+        names.push(format!("unless_lands={:?}", traits.unlessLands()));
+    }
+    if *traits.legendary() {
+        names.push("legendary".to_owned());
+    }
+    if *traits.flying() {
+        names.push("flying".to_owned());
+    }
+    if *traits.reach() {
+        names.push("reach".to_owned());
+    }
+    if *traits.discard() {
+        names.push("opponent_discards".to_owned());
+    }
+    if *traits.destroyCreature() {
+        names.push("destroy_creature".to_owned());
+    }
+    if *traits.maxToughness() > DafnyInt::from(0) {
+        names.push(format!("kill_toughness={:?}", traits.maxToughness()));
+    }
+    if *traits.allyGainLife() > DafnyInt::from(0) {
+        names.push(format!("creature_gain_life={:?}", traits.allyGainLife()));
+    }
+    if *traits.payLife() > DafnyInt::from(0) {
+        names.push(format!("pay_life={:?}", traits.payLife()));
+    }
+    if *traits.deathtouch() {
+        names.push("deathtouch".to_owned());
+    }
+    if *traits.vigilance() {
+        names.push("vigilance".to_owned());
+    }
+    if *traits.firstStrike() {
+        names.push("first_strike".to_owned());
+    }
+    if *traits.doubleStrike() {
+        names.push("double_strike".to_owned());
+    }
+    if *traits.trample() {
+        names.push("trample".to_owned());
+    }
+    if *traits.lifelink() {
+        names.push("lifelink".to_owned());
+    }
+    if *traits.defender() {
+        names.push("defender".to_owned());
+    }
+    if *traits.indestructible() {
+        names.push("indestructible".to_owned());
+    }
+    if *traits.hexproof() {
+        names.push("hexproof".to_owned());
+    }
+    if *traits.drawCost() > DafnyInt::from(0) {
+        names.push(format!("draw_cost={:?}", traits.drawCost()));
+    }
+    if *traits.basic() {
+        names.push("basic".to_owned());
+    }
+    if *traits.fetchBasic() {
+        names.push("fetch_basic".to_owned());
+    }
+    if names.is_empty() {
+        "0".to_owned()
+    } else {
+        names.join(" ")
+    }
+}
+
 /// Write one parsed record back in the catalog's columns.
 fn render(card: &CardDefinition) -> String {
     let kind = match card.kind().as_ref() {
@@ -93,6 +171,7 @@ fn render(card: &CardDefinition) -> String {
         format!("{:?}", card.pump()),
         flag(card.destroy()),
         color_symbols(card.colors()),
+        ability_names(card.traits()),
     ]
     .join("\t")
         + "\n"
@@ -108,7 +187,7 @@ fn parses_catalog_in_canonical_order() {
         contents.clone(),
         format!("{header}\n{}", reversed.join("\n")),
     ] {
-        let definitions = parse_catalog(&input).unwrap();
+        let definitions = parse_catalog(&input, None).unwrap();
         let got: String = definitions.iter().map(|card| render(&card)).collect();
         assert_eq!(got, parsing_file("catalog.out"));
     }
@@ -119,7 +198,7 @@ fn reports_catalog_errors() {
     let header = parsing_file("catalog.tsv");
     let header = header.lines().next().unwrap();
     for (contents, expected) in error_cases("catalog-errors.txt") {
-        let result = parse_catalog(&contents.replace("HEADER", header));
+        let result = parse_catalog(&contents.replace("HEADER", header), None);
         assert_eq!(result.err(), Some(expected), "{contents:?}");
     }
 }
@@ -136,6 +215,14 @@ fn parses_strategy() {
         (
             "attack = \"trade\"\nblock = true".to_owned(),
             "block, kill and survive.\nBlocks every attacker".to_owned(),
+        ),
+        (
+            "pay_life = \"never\"".to_owned(),
+            "Never pays life".to_owned(),
+        ),
+        (
+            "pay_life = \"safe\"".to_owned(),
+            "Pays life for an advantage used this turn only if".to_owned(),
         ),
     ] {
         let described = describe_strategy(&parse_strategy(&contents).unwrap());
@@ -171,10 +258,10 @@ fn assert_error<T>(result: Result<T, String>, fragment: &str) {
 fn loads_files_named_by_the_environment_or_found_nearby() {
     let header = parsing_file("catalog.tsv");
     let header = header.lines().next().unwrap();
-    let row = "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
+    let row = "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
     std::env::remove_var("MTG_CARD_CATALOG");
     std::env::remove_var("MTG_STRATEGY");
-    assert!(load_definitions().is_ok());
+    assert!(load_definitions(None).is_ok());
     assert!(load_strategy(None).is_ok());
 
     let missing = data_file("missing", "");
@@ -198,11 +285,11 @@ fn loads_files_named_by_the_environment_or_found_nearby() {
     ] {
         let path = data_file(name, &contents);
         std::env::set_var("MTG_CARD_CATALOG", &path);
-        assert_error(load_definitions(), diagnostic);
+        assert_error(load_definitions(None), diagnostic);
         std::fs::remove_file(path).unwrap();
     }
     std::env::set_var("MTG_CARD_CATALOG", &missing);
-    assert_error(load_definitions(), "read card catalog");
+    assert_error(load_definitions(None), "read card catalog");
 
     let strategy = data_file("strategy", "attack");
     assert_error(
@@ -223,6 +310,6 @@ fn loads_files_named_by_the_environment_or_found_nearby() {
     std::fs::remove_dir(&removed).unwrap();
     std::env::remove_var("MTG_CARD_CATALOG");
     std::env::remove_var("MTG_STRATEGY");
-    assert_error(load_definitions(), "No such file");
+    assert_error(load_definitions(None), "No such file");
     assert_error(load_strategy(None), "No such file");
 }

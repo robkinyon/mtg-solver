@@ -132,11 +132,42 @@ func samplePlayer(deck dafny.Sequence, rng *rand.Rand) MatchPlay.Player {
 	}
 	return openPlayer(deck, deckCounts(hand), dafny.IntOfInt(20))
 }
+
+// Copy card counts with one of them changed.
+func changeCount(counts dafny.Sequence, card uint32, change dafny.Int) dafny.Sequence {
+	values := make([]interface{}, counts.Cardinality())
+	for i := range values {
+		values[i] = counts.Select(uint32(i))
+	}
+	values[card] = values[card].(dafny.Int).Plus(change)
+	return dafny.SeqOf(values...)
+}
+
+// Give the active player one of the cards owed before its turn.
+func drawOwed(state MatchPlay.MatchState, rng *rand.Rand) MatchPlay.MatchState {
+	side := state.Dtor_active()
+	player := MatchPlay.Companion_Default___.Seat(state, side)
+	i := uint32(sampleIndex(player.Dtor_library(), rng).Uint64())
+	hand, library := player.Dtor_hand(), player.Dtor_library()
+	drawn := MatchPlay.Companion_Player_.Create_Player_(
+		changeCount(hand, i, dafny.One), player.Dtor_permanents(),
+		changeCount(library, i, dafny.IntOfInt(-1)),
+		player.Dtor_life(), player.Dtor_turn(), player.Dtor_tapped(), player.Dtor_readySources())
+	next := MatchPlay.Companion_Default___.WithSeat(state, side, drawn)
+	return MatchPlay.Companion_MatchState_.Create_MatchState_(next.Dtor_a(), next.Dtor_b(), side,
+		next.Dtor_skipDraw(), next.Dtor_owed().Minus(dafny.One))
+}
+
 func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPlay.Side, n int, rng *rand.Rand) MatchAnalysis.MatchWins {
 	wins := 0
 	for i := 0; i < n; i++ {
-		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng), first, true)
+		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng),
+			first, true, dafny.Zero)
 		for {
+			state = searchLand(state, cards, seats)
+			for state.Dtor_owed().Sign() > 0 {
+				state = drawOwed(state, rng)
+			}
 			draw := dafny.Zero
 			if !state.Dtor_skipDraw() {
 				draw = sampleIndex(MatchPlay.Companion_Default___.Seat(state, state.Dtor_active()).Dtor_library(), rng)
@@ -152,6 +183,18 @@ func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPl
 		}
 	}
 	return MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.IntOfInt(wins), dafny.IntOfInt(n-wins))
+}
+
+// Let the active player's searching land find its basic land before it draws.
+func searchLand(state MatchPlay.MatchState, cards dafny.Sequence, seats MatchPlay.Seats) MatchPlay.MatchState {
+	untapped := deckCounts(make([]uint, cards.Cardinality()))
+	rules := MatchGame.Companion_Rules_.Create_Rules_(cards, seats, untapped, dafny.SeqOf())
+	key := MatchPlay.Companion_Default___.MatchKeyOf(state)
+	if !MatchGame.Companion_Default___.Searching(rules, key) {
+		return state
+	}
+	found := MatchGame.Companion_Default___.Searched(rules, key).Dtor_state()
+	return MatchPlay.Companion_Default___.RestoreMatchKey(found, untapped)
 }
 
 func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, seats MatchPlay.Seats, method string, value int, seed int64) error {

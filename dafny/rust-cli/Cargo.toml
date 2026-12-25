@@ -13,3 +13,4 @@ path = "../build/DealAnalysis-rust/src/DealAnalysis.rs"
 
 [dependencies]
 dafny_runtime = { path = "../build/DealAnalysis-rust/runtime", features = ["sync"] }
+tikv-jemallocator = "0.8"

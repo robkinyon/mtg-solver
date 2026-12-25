@@ -127,13 +127,13 @@ module Lookahead {
 
   // The semantic turn transition is a pure function of the exact input.
   opaque function RunPlannedTurn(state: GameState, cards: seq<EngineCard>, strategy: Strategy, horizon: nat): (next: GameState)
-    ensures next.turn == state.turn + 1 && next.life <= state.life
+    ensures next.turn == state.turn + 1 && next.life <= state.life && next.budget == 0
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
   {
     var resolved := if horizon == 0 then RunTurn(state,cards,strategy) else
-      var land := PlannedPhase(state,StartTurn(state,cards),cards,strategy,horizon).end;
+      var land := PlannedPhase(state,StartTurn(state,cards,strategy),cards,strategy,horizon).end;
       var begun := FinishLandPhase(state,land,cards,strategy);
       if begun.life > 0 then PlannedPhase(state,begun,cards,strategy,horizon).end else begun;
-    resolved.(mana := EmptyMana,sources := [])
+    CycleLand(DeployIdleLand(resolved,cards,0),cards,strategy).(mana := EmptyMana,sources := [],budget := 0)
   }
 }

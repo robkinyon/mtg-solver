@@ -118,7 +118,7 @@ module CardVerificationExamples {
     var cards := [EngineCard(Artifact, EmptyCost, [Red], 0, NoActivation, 0, 0, 0, false, false)];
     var state := GameState([0], [1], EmptyMana, 20, 1, 0, SpellPhase);
     assert ReadySources(state, cards, 0) == [TapSource(0, [Red], 1)];
-    var refreshed := StartTurn(state, cards);
+    var refreshed := StartTurn(state, cards, DefaultStrategy);
     assert refreshed.mana == EmptyMana && refreshed.sources == [TapSource(0, [Red], 1)] && refreshed.permanents == [1];
   }
 

@@ -9,7 +9,7 @@ module CardCatalog {
   // The supported card mechanics are parameters of one verified implementation.
   datatype CardDefinition = CardDefinition(name: string, kind: CardType,
     cost: ManaCost, tap: seq<Color>, castDamage: nat, ability: Activation, attack: nat, defense: nat,
-    cry: nat, companion: bool, reflect: bool, pump: nat := 0, destroy: bool := false, colors: seq<Color> := [], artifactCreature: bool := false)
+    cry: nat, companion: bool, reflect: bool, pump: nat := 0, destroy: bool := false, colors: seq<Color> := [], artifactCreature: bool := false, traits: Traits := NoTraits)
 
   // Catalog identity is a nonempty, unique printed name. Card mechanics may combine
   // independently; type-specific rules belong in the simulator.
@@ -37,6 +37,30 @@ module CardCatalog {
   function PoolKey(pool: ManaPool): seq<int>
   { [pool.white, pool.blue, pool.black, pool.red, pool.green, pool.colorless] }
 
+  function TraitKey(traits: Traits): seq<int>
+  { [Flag(traits.entersTapped), -(traits.gainLife as int),
+      -(traits.unlessLands as int),
+      Flag(traits.legendary),
+      Flag(traits.flying),
+      Flag(traits.reach),
+      Flag(traits.discard),
+      Flag(traits.destroyCreature),
+      -(traits.maxToughness as int),
+      -(traits.allyGainLife as int),
+      -(traits.payLife as int),
+      Flag(traits.deathtouch),
+      Flag(traits.vigilance),
+      Flag(traits.firstStrike),
+      Flag(traits.doubleStrike),
+      Flag(traits.trample),
+      Flag(traits.lifelink),
+      Flag(traits.defender),
+      Flag(traits.indestructible),
+      Flag(traits.hexproof),
+      -(traits.drawCost as int),
+      Flag(traits.basic),
+      Flag(traits.fetchBasic)] }
+
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make
   // the order total. The name separates cards with identical mechanics and nothing else.
@@ -52,7 +76,7 @@ module CardCatalog {
       case SacrificeForFixedMana(fixed) => [2, 0] + PoolKey(fixed)
       case SacrificeForDamage(amount) => [3, -(amount as int)] + PoolKey(EmptyMana)) +
     [-(card.cry as int), Flag(card.companion), Flag(card.reflect), -(card.pump as int), Flag(card.destroy)] +
-    ColorKey(card.colors) + [Flag(card.artifactCreature)] +
+    ColorKey(card.colors) + [Flag(card.artifactCreature)] + TraitKey(card.traits) +
     seq(|card.name|, i requires 0 <= i < |card.name| => card.name[i] as int)
   }
 
@@ -127,8 +151,10 @@ module CardCatalog {
   function Compile(card: CardDefinition): EngineCard
   {
     EngineCard(card.kind, card.cost, card.tap, card.castDamage, card.ability, card.attack, card.defense,
-      card.cry, card.companion, card.reflect, card.pump, card.destroy,
-      Black !in card.colors && card.kind != Artifact && !card.artifactCreature)
+      card.cry, card.companion, card.reflect, card.pump,
+      card.destroy || card.traits.destroyCreature || card.traits.maxToughness > 0,
+      Black !in card.colors && card.kind != Artifact && !card.artifactCreature,
+      card.traits)
   }
 
   // Compile the selected definitions for the rules engine; their order is the deck order.
@@ -138,8 +164,6 @@ module CardCatalog {
     seq(|definitions|, i requires 0 <= i < |definitions| => Compile(definitions[i]))
   }
 
-  datatype LoadedCatalog = Catalog(definitions: seq<CardDefinition>) | RejectedCatalog(index: nat, reason: string)
-
   // Records with their color lists in the fixed order.
   function Normalized(definitions: seq<CardDefinition>): seq<CardDefinition>
   {
@@ -147,26 +171,14 @@ module CardCatalog {
       definitions[i].(tap := InOrder(definitions[i].tap), colors := InOrder(definitions[i].colors)))
   }
 
-  // The boundary with the native parsers, which own the file syntax: each record's fields mean
-  // what the file says. Records arrive in file order with colors as written. A rejection names
-  // the first record with a missing or repeated name.
-  method LoadCatalog(definitions: seq<CardDefinition>) returns (result: LoadedCatalog)
-    ensures result.Catalog? ==> ValidDefinitions(definitions) && ValidDefinitions(result.definitions)
-    ensures result.Catalog? ==> result.definitions == CatalogOrder.Sort(Normalized(definitions), PriorityKey)
-    ensures result.RejectedCatalog? ==> result.index < |definitions|
+  // The boundary with the native parsers, which own the file syntax and reject bad rows and
+  // names: each record's fields mean what the file says. Records arrive in file order with
+  // colors as written, and may be any selection of the file's rows.
+  method LoadCatalog(definitions: seq<CardDefinition>) returns (ordered: seq<CardDefinition>)
+    requires ValidDefinitions(definitions)
+    ensures ValidDefinitions(ordered)
+    ensures ordered == CatalogOrder.Sort(Normalized(definitions), PriorityKey)
   {
-    var names: set<string> := {};
-    for i: nat := 0 to |definitions|
-      invariant ValidDefinitions(definitions[..i])
-      invariant forall j | 0 <= j < i :: definitions[j].name in names
-    {
-      var name := definitions[i].name;
-      if name == "" { return RejectedCatalog(i, "missing printed card name"); }
-      if name in names { return RejectedCatalog(i, "duplicate card name"); }
-      names := names + {name};
-    }
-    assert definitions[..|definitions|] == definitions;
-    var ordered := Canonical(Normalized(definitions));
-    return Catalog(ordered);
+    ordered := Canonical(Normalized(definitions));
   }
 }
