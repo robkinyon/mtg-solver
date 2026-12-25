@@ -146,7 +146,8 @@ module TurnEngine {
     vigilance: bool := false,
     firstStrike: bool := false,
     doubleStrike: bool := false,
-    trample: bool := false)
+    trample: bool := false,
+    lifelink: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its

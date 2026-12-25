@@ -121,7 +121,7 @@ produce it. A creature with first strike
 that kills the creature it fights takes no damage from it, unless that one
 strikes first too. Double strike deals damage with the first strikers and again
 with the rest. A trampling attacker gives its blocker only lethal damage and
-the player the rest.
+the player the rest. Life gained from lifelink arrives with the damage.
 
 This section describes the default player. [Strategy settings](STRATEGIES.md)
 can make attacks and blocks cautious, stop them altogether, save kills for

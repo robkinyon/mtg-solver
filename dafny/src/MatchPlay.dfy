@@ -156,12 +156,12 @@ module MatchPlay {
     var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,blocking,attackBoost,defenseBoost);
     var defender := AfterMove(defender,PhaseMove(defenseState,Cast(0)));
     var spells := ReconcilePermanents(attackState,combat.attacking).(
-      life := Utilities.Max(0,land.life-combat.damage-combat.defendingControllerDamage) as nat,phase := SpellPhase,mana := EmptyMana);
+      life := Utilities.Max(0,land.life+combat.defendingControllerGain-combat.damage-combat.defendingControllerDamage) as nat,phase := SpellPhase,mana := EmptyMana);
     if spells.life == 0 then Won(state.active) else
     var defender := defender.(tapped := ClipTaps(defender.tapped,combat.defending),
       modifiers := MarkModifierTaps(combat.defendingModifiers,defender.tapped,combat.defending),
       game := ReconcilePermanents(defender.game,combat.defending).(mana := EmptyMana,
-        life := Utilities.Max(0,defender.game.life-combat.attackingControllerDamage) as nat));
+        life := Utilities.Max(0,defender.game.life+combat.attackingControllerGain-combat.attackingControllerDamage) as nat));
     if defender.game.life == 0 then Won(Opponent(state.active)) else
     var activeTaps := MergeTaps(combat.tapped,precombatTaps,combat.attacking);
     var castTaps := ClipTaps(AfterMove(SpellSide(beforeCombat,activeTaps),PhaseMove(attackState,Cast(0))).tapped,combat.attacking);

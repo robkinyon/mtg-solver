@@ -123,7 +123,8 @@ one remains. `flying` creatures can be blocked only by creatures with `flying`
 or `reach`. A `deathtouch` creature destroys any
 creature it damages in combat. A `vigilance` creature does not tap to attack. A `first_strike` creature deals its damage first, and a
 `double_strike` creature deals it first and again. A
-`trample` creature deals the player the damage its blocker does not need to die. `opponent_discards` makes the opponent discard a card as the
+`trample` creature deals the player the damage its blocker does not need to die. The
+controller of a `lifelink` creature gains the combat damage it deals. `opponent_discards` makes the opponent discard a card as the
 creature enters. A land with `pay_life=N` enters tapped
 unless its controller pays `N` life. A creature with `creature_gain_life=N` gains its controller
 `N` life whenever another creature of theirs enters. `destroy_creature` destroys any creature, and

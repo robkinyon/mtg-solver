@@ -146,6 +146,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_trample() {
 		names = append(names, "trample")
 	}
+	if traits.Dtor_lifelink() {
+		names = append(names, "lifelink")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

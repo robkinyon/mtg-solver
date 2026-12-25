@@ -52,7 +52,8 @@ module CardCatalog {
       Flag(traits.vigilance),
       Flag(traits.firstStrike),
       Flag(traits.doubleStrike),
-      Flag(traits.trample)] }
+      Flag(traits.trample),
+      Flag(traits.lifelink)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

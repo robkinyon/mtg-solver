@@ -159,6 +159,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	firstStrike := false
 	doubleStrike := false
 	trample := false
+	lifelink := false
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -199,13 +200,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				doubleStrike = true
 			case name == "trample" && !hasAmount:
 				trample = true
+			case name == "lifelink" && !hasAmount:
+				lifelink = true
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink), true
 }
 
 // A nonnegative base-ten integer of any size.
