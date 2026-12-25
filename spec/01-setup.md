@@ -7,7 +7,10 @@ that does nothing yet but identify itself.
 
 - `mtg --version` prints `mtg 0.1.0` and exits 0.
 - `mtg --help` prints the usage and exits 0.
-- Every option is named; there are no positional arguments.
+- Every option is named; there are no positional arguments. Later milestones add
+  subcommands, which are not arguments in this sense.
+- One bad argument fails the whole command line, even beside `--help` or
+  `--version`.
 - No arguments, an unknown option or a positional argument prints a message
   naming the problem and the usage on standard error, prints nothing on standard
   output, and exits 2.
