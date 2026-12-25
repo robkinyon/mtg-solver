@@ -59,7 +59,19 @@ module CardCatalog {
       Flag(traits.hexproof),
       -(traits.drawCost as int),
       Flag(traits.basic),
-      Flag(traits.fetchBasic)] }
+      Flag(traits.fetchBasic),
+      -(traits.drain as int),
+      -(traits.mill as int),
+      -(traits.returnCreature as int),
+      -(traits.returnPermanent as int),
+      -(traits.returnInstant as int),
+      -(traits.returnAny as int)] + [-(TotalCost(traits.recur) as int), -(traits.recur.colored.white as int),
+      -(traits.recur.colored.blue as int), -(traits.recur.colored.black as int),
+      -(traits.recur.colored.red as int), -(traits.recur.colored.green as int) ] +
+      [-(TotalCost(traits.cycling) as int), -(traits.cycling.colored.white as int),
+      -(traits.cycling.colored.blue as int), -(traits.cycling.colored.black as int),
+      -(traits.cycling.colored.red as int), -(traits.cycling.colored.green as int),
+      Flag(traits.bounce)] }
 
   // The strategy scans cards in this order, so it decides every tie: higher mana cost first, then
   // higher power, then higher toughness, then fewer mana colors. The remaining mechanics only make

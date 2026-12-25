@@ -13,7 +13,8 @@ module MatchPlay {
   datatype Side = A | B
 
   // Each player's own strategy, including how far that player looks ahead.
-  datatype Seats = Seats(a: Strategy, b: Strategy)
+  // `aList` and `bList` are the decklists, which tell a graveyard from a library.
+  datatype Seats = Seats(a: Strategy, b: Strategy, aList: seq<nat> := [], bList: seq<nat> := [])
 
   // Give both players one forecast horizon.
   function WithLookahead(seats: Seats, lookahead: nat): Seats
@@ -21,14 +22,16 @@ module MatchPlay {
 
   datatype Player = Player(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat, tapped: seq<nat>, readySources: seq<TapSource>)
   // `owed` counts the extra cards the active player draws before the turn.
-  datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool, owed: nat := 0)
+  // `milling` counts the cards the defender mills before anything else is dealt.
+  datatype MatchState = MatchState(a: Player, b: Player, active: Side, skipDraw: bool, owed: nat := 0,
+    milling: nat := 0)
   datatype MatchStep = Continues(state: MatchState) | Won(winner: Side)
 
   // The active player refreshes tapped creatures and mana before taking any action,
   // so a turn boundary keeps neither for the active seat.
   datatype ActivePosition = ActivePosition(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat)
   datatype MatchKey = MatchKey(position: ActivePosition, defender: Player, active: Side, skipDraw: bool,
-    owed: nat := 0)
+    owed: nat := 0, milling: nat := 0)
 
   function Position(player: Player): ActivePosition
   {
@@ -37,7 +40,7 @@ module MatchPlay {
 
   function MatchKeyOf(state: MatchState): MatchKey
   {
-    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw, state.owed)
+    MatchKey(Position(Seat(state, state.active)), Seat(state, Opponent(state.active)), state.active, state.skipDraw, state.owed, state.milling)
   }
 
   // Reconstruct all fields observed by the next turn. Old active mana and taps are refreshed.
@@ -46,8 +49,8 @@ module MatchPlay {
   {
     var position := key.position;
     var player := Player(position.hand, position.permanents, position.library, position.life, position.turn, untapped, []);
-    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw, key.owed)
-    else MatchState(key.defender, player, key.active, key.skipDraw, key.owed)
+    if key.active == A then MatchState(player, key.defender, key.active, key.skipDraw, key.owed, key.milling)
+    else MatchState(key.defender, player, key.active, key.skipDraw, key.owed, key.milling)
   }
 
   // Return the opponent of the supplied side.
@@ -104,10 +107,12 @@ module MatchPlay {
   {
     var active := Position(Seat(state,state.active));
     if !state.skipDraw && DeckSize(active.library) == 0 then Won(Opponent(state.active)) else
+    var library := if state.skipDraw then active.library else RemoveAvailableCard(active.library,draw);
+    // What has left the library, the drawn card included, tells the graveyard.
+    var seen := Seen(if state.active == A then seats.aList else seats.bList,library.counts);
     var initial := GameState(active.hand,active.permanents,EmptyMana,Seat(state,Opponent(state.active)).life,
-      active.turn,0,SpellPhase);
-    var (library,turn) := if state.skipDraw then (active.library,initial) else
-      (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
+      active.turn,0,SpellPhase).(seen := seen,regrowths := TurnEngine.SumCounts(seen));
+    var turn := if state.skipDraw then initial else AddDrawnCardToHand(initial,draw);
     var strategy := if state.active == A then seats.a else seats.b;
     var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
     var cycles := DeckSize(Seat(state,Opponent(state.active)).library) >= 2;
@@ -212,6 +217,7 @@ module MatchPlay {
     var waiting := if !cycles then defense.game else CycleLand(defense.game,cards,opposing);
     var updated := WithSeat(updated,Opponent(state.active),defending.(hand := waiting.hand,permanents := waiting.permanents,
       tapped := ZeroCounts(|cards|),life := played.game.life,readySources := []));
-    Continues(updated.(active := Opponent(state.active),skipDraw := false,owed := waiting.owed))
+    Continues(updated.(active := Opponent(state.active),skipDraw := false,owed := waiting.owed,
+      milling := played.game.milling))
   }
 }

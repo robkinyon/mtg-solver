@@ -14,7 +14,7 @@ func (key State) Pack(encoding []byte) []byte {
 	encoding = NativeMap.AppendCounts(encoding, state.Dtor_hand(), state.Dtor_permanents(), key.Dtor_remaining())
 	encoding = NativeMap.AppendNaturals(encoding, mana.Dtor_white(), mana.Dtor_blue(), mana.Dtor_black(),
 		mana.Dtor_red(), mana.Dtor_green(), mana.Dtor_colorless(),
-		state.Dtor_life(), state.Dtor_turn(), state.Dtor_landPlaysThisTurn(), state.Dtor_owed())
+		state.Dtor_life(), state.Dtor_turn(), state.Dtor_landPlaysThisTurn(), state.Dtor_owed(), state.Dtor_milling())
 	phase := byte(0)
 	if state.Dtor_phase().Is_SpellPhase() {
 		phase = 1
@@ -28,12 +28,13 @@ func (State) Unpack(decoder *NativeMap.Decoder) any {
 	// Go evaluates these calls from left to right, in the order Pack wrote them.
 	mana := Mana.Companion_ManaPool_.Create_ManaPool_(decoder.Natural(), decoder.Natural(), decoder.Natural(),
 		decoder.Natural(), decoder.Natural(), decoder.Natural())
-	life, turn, landPlays, owed := decoder.Natural(), decoder.Natural(), decoder.Natural(), decoder.Natural()
+	life, turn, landPlays := decoder.Natural(), decoder.Natural(), decoder.Natural()
+	owed, milling := decoder.Natural(), decoder.Natural()
 	phase := TurnEngine.Companion_PlayPhase_.Create_LandPhase_()
 	if decoder.Byte() == 1 {
 		phase = TurnEngine.Companion_PlayPhase_.Create_SpellPhase_()
 	}
 	game := TurnEngine.Companion_GameState_.Create_GameState_(
-		hand, permanents, mana, life, turn, landPlays, phase, NativeMap.DecodeSources(decoder), dafny.Zero, owed)
+		hand, permanents, mana, life, turn, landPlays, phase, NativeMap.DecodeSources(decoder), dafny.Zero, owed, milling, dafny.SeqOf(), dafny.Zero)
 	return Companion_State_.Create_State_(game, remaining)
 }

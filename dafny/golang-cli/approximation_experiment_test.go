@@ -90,7 +90,8 @@ func TestExperimentSampling(t *testing.T) {
 // the same library.
 func TestExperimentSamplingSacrificedLands(t *testing.T) {
 	t.Setenv("MTG_CARD_CATALOG", "../tests/fixtures/catalogs/abilities.tsv")
-	for _, contents := range []string{"11 Test Canopy\n1 Test Colossus\n", "10 Test Wilds\n1 Mountain\n1 Test Colossus\n"} {
+	for _, contents := range []string{"11 Test Canopy\n1 Test Colossus\n", "10 Test Wilds\n1 Mountain\n1 Test Colossus\n",
+		"10 Mountain\n1 Test Grinder\n1 Test Colossus\n", "10 Mountain\n1 Test Jolt\n1 Test Scholar\n"} {
 		deck := writeDeck(t, contents)
 		counts := decodeJSON(t, output(t, "experiment-match", "--method", "sample", "--value", "40", "--seed", "7",
 			"--strategy", "../tests/fixtures/strategies/cycle-above-1.toml", "--deck-a", deck, "--deck-b", deck))

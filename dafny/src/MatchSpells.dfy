@@ -326,6 +326,19 @@ module MatchSpells {
     if hand[i-1] > 0 then hand[i-1 := hand[i-1] - 1] else DiscardLast(hand, i-1)
   }
 
+  // An entering creature returns the opposing creature removal would choose to its owner's hand.
+  function Bounce(side: SpellSide, cards: seq<EngineCard>, strategy: Strategy, spell: Traits): (next: SpellSide)
+    requires |side.game.hand| == |side.game.permanents| == |side.tapped| == |cards|
+    ensures next.game.turn == side.game.turn && next.game.phase == side.game.phase && next.game.life == side.game.life
+    ensures |next.game.hand| == |next.game.permanents| == |next.tapped| == |cards|
+  {
+    var target := TargetCreature(Board(side),cards,strategy,0,true,spell);
+    if target.index == |cards| then side else
+    var left := RemoveTarget(Board(side),target);
+    var returned := side.game.(hand := side.game.hand[target.index := side.game.hand[target.index] + 1]);
+    side.(game := ReconcilePermanents(returned,left.permanents),tapped := left.tapped,modifiers := left.modifiers)
+  }
+
   // Resolve one decision at a time, applying a defensive reply before each active cast.
   opaque function ResolveMatchSpells(priorTurn: GameState, start: SpellSide,
       defender: SpellSide, cards: seq<EngineCard>, strategy: Strategy, opposing: Strategy, horizon: nat): (result: (SpellSide,SpellSide))
@@ -362,6 +375,7 @@ module MatchSpells {
     var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
     var defense := if entered.discard then
       defense.(game := defense.game.(hand := DiscardLast(defense.game.hand,|defense.game.hand|))) else defense;
+    var defense := if entered.bounce then Bounce(defense,cards,strategy,entered) else defense;
     ResolveMatchSpells(priorTurn,next,defense,cards,strategy,opposing,horizon)
   }
 }
