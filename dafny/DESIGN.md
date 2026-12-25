@@ -507,6 +507,21 @@ Results from several matchups, such as before and after sideboarding, can
 therefore be combined by giving each a share of the failure chance and combining
 their limits.
 
+### Split runs
+
+A sampled run is a sequence of stages, each a range of game numbers fixed by
+the settings and the counts of earlier stages: one stage for a match or a
+single deck, and the pilot then the pairs for a comparison. A game depends only
+on the seed and its number, so a stage's counts are the sum of the counts over
+any partition of its range. A single machine and a merge build their reports
+from the same per-stage sums, which is why the reports are identical and the
+guarantees above are unchanged. The number of games is still fixed in advance.
+
+A shard file carries digests of the binary, catalog rows (order ignored), deck
+counts and strategies, and the seed and settings, so files from different runs
+are not added together. The digests catch mistakes, not forgery. This is all
+native code; nothing in it is proved.
+
 ## Layer storage and verification
 
 A layer is a native weighted map of pending states. Each distinct key has a

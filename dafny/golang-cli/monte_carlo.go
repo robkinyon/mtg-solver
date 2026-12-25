@@ -184,27 +184,54 @@ func (r runner) playAll(from, total int, play func(from, to int)) {
 	}
 }
 
-// Play sampled games with the generated solver on every available CPU, adding
-// A's wins to its seating: even games have A on the play.
-func matchPlayer(a, b, cards dafny.Sequence, seats MatchPlay.Seats, seed uint64, wins *[2]int) func(from, to int) {
-	return func(from, to int) {
-		winners := MatchSample.Companion_Default___.PlayGames(a, b, dafny.IntOfInt(7), dafny.IntOfInt(20),
-			cards, seats, dafny.IntOfUint64(seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
-		for i := from; i < to; i++ {
-			if winners.Select(uint32(i-from)).(dafny.Int).Sign() == 0 {
-				wins[i%2]++
-			}
-		}
-	}
+// A sampled run: stages of games whose counts add up, so any split of a stage's
+// games into ranges gives the same report.
+type job struct {
+	mode, strategies string
+	width, stages    int
+	// The games of the next stage, given the counts of those before it, and what
+	// to say about them.
+	stage  func(done [][]int) (from, total int, plan string)
+	play   func(from, to int, counts []int)
+	report func(stdout io.Writer, done [][]int, jsonOutput bool) error
 }
 
-// Fix the number of games, say how long they will take, and play them all.
-func sampleMatch(r runner, s sampling, a, b, cards dafny.Sequence, seats MatchPlay.Seats) (games int, wins [2]int) {
-	games = gamesNeeded(s.halfWidth, s.tail(4), 1)
-	fmt.Fprintf(r.stderr, "Monte Carlo: %d games per seating, %d in total, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
-		games, 2*games, s.halfWidth, s.confidence, s.seed)
-	r.playAll(0, 2*games, matchPlayer(a, b, cards, seats, s.seed, &wins))
-	return games, wins
+// Play every stage here and report.
+func (j job) run(r runner, stdout io.Writer, jsonOutput bool) error {
+	var done [][]int
+	for len(done) < j.stages {
+		from, total, plan := j.stage(done)
+		fmt.Fprint(r.stderr, plan)
+		counts := make([]int, j.width)
+		r.playAll(from, total, func(from, to int) { j.play(from, to, counts) })
+		done = append(done, counts)
+	}
+	return j.report(stdout, done, jsonOutput)
+}
+
+// Play sampled games with the generated solver on every available CPU, adding
+// A's wins to its seating: even games have A on the play.
+func matchJob(s sampling, a, b, cards dafny.Sequence, seats MatchPlay.Seats) job {
+	games := gamesNeeded(s.halfWidth, s.tail(4), 1)
+	return job{
+		mode: "match", strategies: fmt.Sprint(seats), width: 2, stages: 1,
+		stage: func([][]int) (int, int, string) {
+			return 0, 2 * games, fmt.Sprintf("Monte Carlo: %d games per seating, %d in total, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
+				games, 2*games, s.halfWidth, s.confidence, s.seed)
+		},
+		play: func(from, to int, wins []int) {
+			winners := MatchSample.Companion_Default___.PlayGames(a, b, dafny.IntOfInt(7), dafny.IntOfInt(20),
+				cards, seats, dafny.IntOfUint64(s.seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
+			for i := from; i < to; i++ {
+				if winners.Select(uint32(i-from)).(dafny.Int).Sign() == 0 {
+					wins[i%2]++
+				}
+			}
+		},
+		report: func(stdout io.Writer, done [][]int, jsonOutput bool) error {
+			return printSample(stdout, s, games, [2]int(done[0]), jsonOutput)
+		},
+	}
 }
 
 // Round a fraction outward to a whole number of the given units.
@@ -255,11 +282,4 @@ func printSample(stdout io.Writer, s sampling, games int, wins [2]int, jsonOutpu
 	line("Average", wins[0]+wins[1], 2*games, average)
 	fmt.Fprintf(stdout, "With at least %v%% confidence, every interval holds its true value.\n", s.confidence)
 	return nil
-}
-
-// Estimate the match and report it.
-func runSample(stdout, stderr io.Writer, s sampling, show, jsonOutput bool,
-	a, b, cards dafny.Sequence, seats MatchPlay.Seats) error {
-	games, wins := sampleMatch(newRunner(stderr, show), s, a, b, cards, seats)
-	return printSample(stdout, s, games, wins, jsonOutput)
 }

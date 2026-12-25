@@ -644,3 +644,94 @@ fn compares_two_arrangements() {
         "{same}"
     );
 }
+
+// Splitting every stage of a run into ranges, merged in any order, reports
+// exactly what one run does.
+#[test]
+fn merged_shards_report_what_one_run_does() {
+    let lotus_pups = "3 Black Lotus\n9 Jackal Pup\n";
+    let lotus_bolts = "3 Black Lotus\n9 Lightning Bolt\n";
+    let other = "3 Black Lotus\n5 Jackal Pup\n4 Mogg Flunkies\n";
+    let settings = [
+        "montecarlo",
+        "--errorbar",
+        "5",
+        "--confidence",
+        "95",
+        "--seed",
+        "11",
+        "--lookahead",
+        "0",
+    ];
+    let directory = std::env::temp_dir().join(format!("mtg-shards-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    for decks in [
+        &[lotus_pups][..],
+        &[lotus_pups, lotus_bolts],
+        &[lotus_pups, lotus_bolts, other],
+    ] {
+        let run = |extra: &[&str]| estimate(&[&settings[..], extra].concat(), decks);
+        let want = run(&[]);
+        let mut files: Vec<String> = Vec::new();
+        loop {
+            let merged: Vec<&str> = files
+                .iter()
+                .flat_map(|file| ["--merge", file.as_str()])
+                .collect();
+            let plan = run(&[&merged[..], &["--plan"]].concat());
+            let Some(line) = plan.lines().next() else {
+                assert_eq!(run(&merged), want);
+                break;
+            };
+            let numbers: Vec<usize> = line
+                .split(' ')
+                .filter_map(|word| word.parse().ok())
+                .collect();
+            let (from, games) = (numbers[0], numbers[1]);
+            // The later part first.
+            for (from, games) in [(from + games / 3, games - games / 3), (from, games / 3)] {
+                let text = run(&[
+                    "--from-game",
+                    &from.to_string(),
+                    "--games",
+                    &games.to_string(),
+                ]);
+                let file = directory.join(format!("{}-{from}", decks.len()));
+                std::fs::write(&file, text).unwrap();
+                files.push(file.to_str().unwrap().to_owned());
+            }
+        }
+    }
+    for (extra, diagnostic) in [
+        (&["--games", "1"][..], "go together"),
+        (
+            &["--from-game", "0", "--games", "1", "--plan"],
+            "neither --plan nor --merge",
+        ),
+        (&["--from-game", "0", "--games", "0"], "must give games"),
+        (&["--from-game", "0", "--games", "4000000"], "cross the end"),
+        (&["--merge", "absent.shard"], "absent.shard"),
+    ] {
+        let output = cli_decks(&[&settings[..], extra].concat(), &[lotus_pups]);
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains(diagnostic), "{extra:?}: {error}");
+    }
+    let part = estimate(
+        &[&settings[..], &["--from-game", "0", "--games", "1"]].concat(),
+        &[lotus_pups],
+    );
+    let file = directory.join("part");
+    std::fs::write(&file, part).unwrap();
+    let merge = ["--merge", file.to_str().unwrap()];
+    for (extra, diagnostic) in [
+        (&merge[..], "are missing from the merged files"),
+        (&[merge, merge].concat()[..], "overlaps"),
+    ] {
+        let output = cli_decks(&[&settings[..], extra].concat(), &[lotus_pups]);
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains(diagnostic), "{extra:?}: {error}");
+    }
+    let unseeded = cli_decks(&[&settings[..5], &["--plan"]].concat(), &[lotus_pups]);
+    assert!(String::from_utf8_lossy(&unseeded.stderr).contains("require --seed"));
+    std::fs::remove_dir_all(directory).unwrap();
+}

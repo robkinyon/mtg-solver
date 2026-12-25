@@ -5,6 +5,7 @@ mod deck_file;
 mod goldfish_sample;
 mod monte_carlo;
 mod progress;
+mod shard;
 
 use dafny_generated::{CardCatalog, DealAnalysis, Decks, Lookahead, MatchAnalysis, MatchPlay};
 use dafny_runtime::Rc;
@@ -81,6 +82,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut paths = std::collections::HashMap::new();
     let mut max_states = None;
     let [mut error_bar, mut confidence, mut seed] = [None; 3];
+    let mut shards = shard::Options::default();
     let mut progress_requested = false;
     let mut check_reference = false;
     let mut json_output = false;
@@ -137,10 +139,26 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             index += 2;
             continue;
         }
+        if option == "--plan" && sampled {
+            shards.plan = true;
+            index += 1;
+            continue;
+        }
+        if option == "--merge" && sampled {
+            let path = arguments
+                .get(index + 1)
+                .filter(|path| !path.is_empty())
+                .ok_or("--merge requires one file")?;
+            shards.merge.push(path.as_str());
+            index += 2;
+            continue;
+        }
         if let Some(target) = match option.as_str() {
             "--errorbar" if sampled => Some(&mut error_bar),
             "--confidence" if sampled => Some(&mut confidence),
             "--seed" if sampled => Some(&mut seed),
+            "--from-game" if sampled => Some(&mut shards.from),
+            "--games" if sampled => Some(&mut shards.games),
             _ => None,
         } {
             let value = arguments
@@ -177,6 +195,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         let (Some(error_bar), Some(confidence)) = (error_bar, confidence) else {
             return Err("montecarlo requires --errorbar and --confidence.".to_owned());
         };
+        shards.check(seed)?;
         Some(monte_carlo::Sampling::parse(error_bar, confidence, seed)?)
     } else {
         None
@@ -250,34 +269,39 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let lookahead = lookahead.unwrap_or_else(|| policy.lookahead().clone());
     if let Some(sample) = sample {
         let show = progress_requested || io::stderr().is_terminal();
-        let a = deck_counts(&active_counts[0]);
-        if compared {
+        let decks: Vec<_> = active_counts.iter().map(|c| deck_counts(c)).collect();
+        let job = if compared {
             let comparison = comparison::Comparison {
-                a: &a,
-                other: &deck_counts(&active_counts[2]),
-                b: &deck_counts(&active_counts[1]),
+                a: &decks[0],
+                other: &decks[2],
+                b: &decks[1],
                 cards: &cards,
                 seats: &players,
                 variant: &variant,
             };
-            comparison::run_comparison(&sample, show, json_output, &comparison);
+            comparison::comparison_job(&sample, comparison)
         } else if match_mode {
-            let b = deck_counts(&active_counts[1]);
-            monte_carlo::run_sample(&sample, show, json_output, &a, &b, &cards, &players);
+            monte_carlo::match_job(&sample, &decks[0], &decks[1], &cards, &players)
         } else {
-            goldfish_sample::run_goldfish(
+            goldfish_sample::goldfish_job(
                 &sample,
-                show,
-                json_output,
-                &a,
+                &decks[0],
                 &cards,
                 &policy,
                 &lookahead,
                 deck_size - 7.min(deck_size) + 1,
                 deck_size + 2,
-            );
-        }
-        return Ok(());
+            )
+        };
+        return monte_carlo::with_runner(show, |runner| {
+            if !shards.requested() {
+                print!("{}", job.run(runner, json_output));
+                return Ok(());
+            }
+            let identity = shard::identity(&job, &sample, &card_names, &counts)?;
+            print!("{}", shards.run(job, &identity, runner, json_output)?);
+            Ok(())
+        });
     }
     let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
         let (reporter, worker) = progress::start(match_mode);
@@ -516,6 +540,7 @@ fn print_usage(command: &str) {
             eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE");
             eprintln!("       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
             eprintln!("--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.");
+            eprintln!("To split a run across machines, with --seed N: --plan lists the games still to play, --from-game N --games COUNT plays some and prints their counts, and --merge FILE (repeated) combines them.");
         }
         _ => {
             eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE");
@@ -564,6 +589,7 @@ mod tests {
                 &["montecarlo", "--deck-a", "a", "--deck-b", "b"],
                 "requires --errorbar and --confidence",
             ),
+            (&["montecarlo", "--merge"], "--merge requires one file"),
             (&["--strategy-a", "a"], "Unknown option '--strategy-a'"),
             (&["match", "--strategy-b"], "--strategy-b requires a file"),
             (

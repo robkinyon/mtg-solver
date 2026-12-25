@@ -290,6 +290,35 @@ and `--strategy-a` and `--strategy-b` with two decks. `--check-reference` and
 The intervals are statistical statements about the deterministic strategy's win
 rates, not proven bounds like those of a state budget.
 
+### Running on several machines
+
+`distribute.py` spreads one `montecarlo` run across machines you can log in to
+with SSH. List one destination per line, as `ssh` takes it, in a file of your
+own (`#` starts a comment), and pass the usual options:
+
+```sh
+python3 dafny/distribute.py --hosts ~/mtg-hosts.txt --cli dafny/build/dafny-cli-go \
+  --errorbar 0.5 --confidence 95 \
+  --deck-a decks/red-aggro-40.txt --deck-b decks/green-black-aggro-20.txt
+```
+
+It copies the binary, decks, strategies and card catalog to each host under
+`--remote-dir` (default `.cache/mtg-montecarlo` in the remote home), times each
+host on `--probe-games` games, shares the rest in proportion to speed, gives a
+failed host's games to the others, and prints the same report as one machine
+with that `--seed` would. Hosts need the same operating system and processor
+type as the binary, Python is needed only here, and SSH must log in without a
+password prompt. Name this machine in the hosts file to use it too, if you can
+SSH to it. Each host uses all its CPUs.
+
+The pieces also work by hand. All take the run's own options and `--seed`:
+`--plan` lists the ranges of games still to play, `--from-game N --games COUNT`
+plays one range and prints its counts, and `--merge FILE`, repeated, combines
+such files. Merging rejects files from another binary, card catalog, deck,
+strategy, seed or setting, and ranges that overlap or leave a gap. A comparison
+takes two rounds, because its pilot fixes the number of pairs: `--plan` lists
+the pilot's games first and the rest once the pilot's files are merged in.
+
 ## State budget and error bounds
 
 The size of the exact-state layers depends on the deck. `--max-states COUNT`

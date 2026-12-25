@@ -185,6 +185,11 @@ impl Runner<'_> {
         let _ = writeln!(self.log, "{line}");
     }
 
+    /// Write lines that already end with their newlines.
+    pub(crate) fn log(&mut self, lines: &str) {
+        let _ = write!(self.log, "{lines}");
+    }
+
     /// Play games `from` to `from + total` in batches, saying how long they will take.
     pub(crate) fn play_all(
         &mut self,
@@ -223,22 +228,59 @@ impl Runner<'_> {
     }
 }
 
-/// Fix the number of games, say how long they will take, and play them all.
-/// `play` plays games `from` up to `to`, adding A's wins to its seating: even
-/// games have A on the play.
-fn sample_match(
-    runner: &mut Runner,
-    sampling: &Sampling,
-    mut play: impl FnMut(usize, usize, &mut [usize; 2]),
-) -> (usize, [usize; 2]) {
+/// A sampled run: stages of games whose counts add up, so any split of a
+/// stage's games into ranges gives the same report.
+pub struct Job<'a> {
+    pub(crate) mode: &'static str,
+    pub(crate) strategies: String,
+    pub(crate) width: usize,
+    pub(crate) stages: usize,
+    /// The games of the next stage, given the counts of those before it, and
+    /// what to say about them.
+    pub(crate) stage: Box<dyn Fn(&[Vec<usize>]) -> (usize, usize, String) + 'a>,
+    pub(crate) play: Box<dyn FnMut(usize, usize, &mut [usize]) + 'a>,
+    pub(crate) report: Box<dyn Fn(&[Vec<usize>], bool) -> String + 'a>,
+}
+
+impl Job<'_> {
+    /// Play every stage here and return the report.
+    pub(crate) fn run(mut self, runner: &mut Runner, json_output: bool) -> String {
+        let mut done = Vec::new();
+        while done.len() < self.stages {
+            let (from, total, plan) = (self.stage)(&done);
+            runner.log(&plan);
+            let mut counts = vec![0; self.width];
+            runner.play_all(from, total, |from, to| (self.play)(from, to, &mut counts));
+            done.push(counts);
+        }
+        (self.report)(&done, json_output)
+    }
+}
+
+/// The match between `a` and `b`, playing games `from` up to `to` with `play`,
+/// which adds A's wins to its seating: even games have A on the play.
+fn match_stages<'a>(
+    sampling: &'a Sampling,
+    strategies: String,
+    play: impl FnMut(usize, usize, &mut [usize]) + 'a,
+) -> Job<'a> {
     let games = games_needed(sampling.half_width, sampling.tail(4), 1.0);
-    let mut wins = [0; 2];
-    runner.say(format_args!(
-        "Monte Carlo: {games} games per seating, {} in total, for intervals within ±{} points at {}% joint confidence. Seed {}.",
-        2 * games, sampling.half_width, sampling.confidence, sampling.seed
-    ));
-    runner.play_all(0, 2 * games, |from, to| play(from, to, &mut wins));
-    (games, wins)
+    Job {
+        mode: "match",
+        strategies,
+        width: 2,
+        stages: 1,
+        stage: Box::new(move |_| {
+            (0, 2 * games, format!(
+                "Monte Carlo: {games} games per seating, {} in total, for intervals within ±{} points at {}% joint confidence. Seed {}.\n",
+                2 * games, sampling.half_width, sampling.confidence, sampling.seed
+            ))
+        }),
+        play: Box::new(play),
+        report: Box::new(move |done, json_output| {
+            sample_report(sampling, games, [done[0][0], done[0][1]], json_output)
+        }),
+    }
 }
 
 /// An interval in percent, rounded outward, as a JSON array.
@@ -311,15 +353,15 @@ fn sample_report(sampling: &Sampling, games: usize, wins: [usize; 2], json_outpu
         )
 }
 
-/// Play sampled games with the generated solver on every available CPU.
-fn match_player<'a>(
+/// The match, played by the generated solver on every available CPU.
+pub fn match_job<'a>(
+    sampling: &'a Sampling,
     a: &'a Rc<Decks::Deck>,
     b: &'a Rc<Decks::Deck>,
     cards: &'a Sequence<Rc<TurnEngine::EngineCard>>,
     players: &'a Rc<MatchPlay::Seats>,
-    seed: u64,
-) -> impl FnMut(usize, usize, &mut [usize; 2]) + 'a {
-    move |from, to, wins| {
+) -> Job<'a> {
+    match_stages(sampling, format!("{players:?}"), move |from, to, wins| {
         let winners = MatchSample::_default::PlayGames(
             a,
             b,
@@ -327,7 +369,7 @@ fn match_player<'a>(
             &DafnyInt::from(20_usize),
             cards,
             players,
-            &DafnyInt::from(seed as usize),
+            &DafnyInt::from(sampling.seed as usize),
             &DafnyInt::from(from),
             &DafnyInt::from(to - from),
         );
@@ -336,27 +378,7 @@ fn match_player<'a>(
                 wins[game % 2] += 1;
             }
         }
-    }
-}
-
-/// Estimate the match and report it.
-pub fn run_sample(
-    sampling: &Sampling,
-    show: bool,
-    json_output: bool,
-    a: &Rc<Decks::Deck>,
-    b: &Rc<Decks::Deck>,
-    cards: &Sequence<Rc<TurnEngine::EngineCard>>,
-    players: &Rc<MatchPlay::Seats>,
-) {
-    let (games, wins) = with_runner(show, |runner| {
-        sample_match(
-            runner,
-            sampling,
-            match_player(a, b, cards, players, sampling.seed),
-        )
-    });
-    print!("{}", sample_report(sampling, games, wins, json_output));
+    })
 }
 
 #[cfg(test)]
@@ -472,14 +494,18 @@ mod tests {
             workers: 2,
             clock: &mut clock,
         };
-        let (games, wins) = sample_match(&mut runner, &sampling, |from, to, wins| {
+        let job = match_stages(&sampling, String::new(), |from, to, wins| {
             assert_eq!(from, next);
             next = to;
             // A game takes a twentieth of a second.
             elapsed.set(elapsed.get() + Duration::from_millis(50) * (to - from) as u32);
-            wins[0] += to - from;
+            for game in from..to {
+                wins[game % 2] += 1;
+            }
         });
-        assert_eq!((next, wins), (2 * games, [2 * games, 0]));
+        let report = job.run(&mut runner, false);
+        assert_eq!(next, 2852);
+        assert!(report.contains("A on the play: A 100.00%"), "{report}");
         let log = String::from_utf8(log).unwrap();
         for line in [
             "Monte Carlo: 1426 games per seating, 2852 in total, for intervals within ±3 points at 95% joint confidence. Seed 9.\n",

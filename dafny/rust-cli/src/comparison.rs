@@ -7,11 +7,13 @@
 //! the difference of the win rates. A pilot of separate games chooses the number
 //! of pairs, which affects how narrow the intervals are but not their validity.
 
-use crate::monte_carlo::{
-    clopper_pearson, games_needed, upper_limit, with_runner, Interval, Runner, Sampling,
-};
+use crate::monte_carlo::{clopper_pearson, games_needed, upper_limit, Interval, Job, Sampling};
 use dafny_generated::{Decks, MatchPlay, MatchSample, TurnEngine};
 use dafny_runtime::{DafnyInt, Rc, Sequence};
+
+/// Each seating's tally is four counts, followed by the games actually played.
+const SEATING_COUNTS: usize = 4;
+const PLAYED: usize = 2 * SEATING_COUNTS;
 
 /// What one seating's pairs showed.
 #[derive(Clone, Copy, Default)]
@@ -23,11 +25,15 @@ struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, original: bool, variant: bool) {
-        self.original_wins += usize::from(original);
-        self.variant_wins += usize::from(variant);
-        self.gained += usize::from(variant && !original);
-        self.lost += usize::from(original && !variant);
+    /// Read a seating's tally from the counts.
+    fn of(counts: &[usize], seating: usize) -> Tally {
+        let c = &counts[seating * SEATING_COUNTS..];
+        Tally {
+            original_wins: c[0],
+            variant_wins: c[1],
+            gained: c[2],
+            lost: c[3],
+        }
     }
 
     fn plus(self, other: Tally) -> Tally {
@@ -61,14 +67,8 @@ pub struct Comparison<'a> {
 }
 
 impl Comparison<'_> {
-    /// Play pairs into the seatings' tallies and count the games actually played.
-    fn play(
-        &self,
-        seed: u64,
-        (from, to): (usize, usize),
-        seatings: &mut [Tally; 2],
-        played: &mut usize,
-    ) {
+    /// Play pairs, adding to the counts. A pair's seating is its number's parity.
+    fn play(&self, seed: u64, from: usize, to: usize, counts: &mut [usize]) {
         let games = MatchSample::_default::PlayPairedGames(
             self.a,
             self.other,
@@ -84,8 +84,13 @@ impl Comparison<'_> {
         );
         let zero = DafnyInt::from(0_usize);
         for (number, game) in (from..to).zip(games.iter()) {
-            *played += 1 + usize::from(*game.replayed());
-            seatings[number % 2].add(game.original() == &zero, game.variant() == &zero);
+            counts[PLAYED] += 1 + usize::from(*game.replayed());
+            let (original, variant) = (game.original() == &zero, game.variant() == &zero);
+            let seating = &mut counts[number % 2 * SEATING_COUNTS..];
+            seating[0] += usize::from(original);
+            seating[1] += usize::from(variant);
+            seating[2] += usize::from(variant && !original);
+            seating[3] += usize::from(original && !variant);
         }
     }
 }
@@ -101,47 +106,52 @@ struct Outcome {
 /// The share of a failed pilot bound. It only risks wider intervals than asked.
 const PILOT_TAIL: f64 = 0.005;
 
-/// Run the pilot, fix the number of pairs from it, and play them.
-fn compare(
-    runner: &mut Runner,
-    sampling: &Sampling,
-    mut play: impl FnMut((usize, usize), &mut [Tally; 2], &mut usize),
-) -> Outcome {
+/// A pilot fixes the number of pairs, and then they are played.
+pub fn comparison_job<'a>(sampling: &'a Sampling, comparison: Comparison<'a>) -> Job<'a> {
     // Eight interval sides: two seatings, two counts, two limits.
     let tail = sampling.tail(8);
     // Each of two separate estimates would need half the half-width. That many
     // pairs also suffice whatever the games turn out to be.
     let each = games_needed(sampling.half_width / 2.0, tail, 1.0);
     let pilot = each.min(100.max(each / 20));
-    runner.say(format_args!(
-        "Paired comparison for differences within ±{} points at {}% joint confidence. Seed {}.",
-        sampling.half_width, sampling.confidence, sampling.seed
-    ));
-    runner.say(format_args!("Pilot: {pilot} pairs per seating."));
-    let mut played = 0;
-    let mut trial = [Tally::default(); 2];
-    runner.play_all(0, 2 * pilot, |from, to| {
-        play((from, to), &mut trial, &mut played)
-    });
-    let share = trial
-        .iter()
-        .map(|seating| upper_limit(seating.gained + seating.lost, pilot, PILOT_TAIL))
-        .fold(0.0, f64::max);
-    let pairs = games_needed(sampling.half_width / 2.0, tail, share);
-    runner.say(format_args!(
-        "Monte Carlo: {pairs} pairs per seating, {} in total.",
-        2 * pairs
-    ));
-    let mut seatings = [Tally::default(); 2];
-    runner.play_all(2 * pilot, 2 * pairs, |from, to| {
-        play((from, to), &mut seatings, &mut played)
-    });
-    Outcome {
-        pilot,
-        pairs,
-        played,
-        independent: 4 * each,
-        seatings,
+    let pairs_after = move |counts: &[usize]| {
+        let share = (0..2)
+            .map(|seating| Tally::of(counts, seating))
+            .map(|seen| upper_limit(seen.gained + seen.lost, pilot, PILOT_TAIL))
+            .fold(0.0, f64::max);
+        games_needed(sampling.half_width / 2.0, tail, share)
+    };
+    Job {
+        mode: "paired",
+        strategies: format!("{:?} {:?}", comparison.seats, comparison.variant),
+        width: PLAYED + 1,
+        stages: 2,
+        stage: Box::new(move |done| {
+            match done.first() {
+            None => (0, 2 * pilot, format!(
+                "Paired comparison for differences within ±{} points at {}% joint confidence. Seed {}.\nPilot: {pilot} pairs per seating.\n",
+                sampling.half_width, sampling.confidence, sampling.seed
+            )),
+            Some(counts) => {
+                let pairs = pairs_after(counts);
+                (2 * pilot, 2 * pairs, format!(
+                    "Monte Carlo: {pairs} pairs per seating, {} in total.\n",
+                    2 * pairs
+                ))
+            }
+        }
+        }),
+        play: Box::new(move |from, to, counts| comparison.play(sampling.seed, from, to, counts)),
+        report: Box::new(move |done, json_output| {
+            let outcome = Outcome {
+                pilot,
+                pairs: pairs_after(&done[0]),
+                played: done[0][PLAYED] + done[1][PLAYED],
+                independent: 4 * each,
+                seatings: [Tally::of(&done[1], 0), Tally::of(&done[1], 1)],
+            };
+            comparison_report(sampling, &outcome, json_output)
+        }),
     }
 }
 
@@ -227,16 +237,6 @@ fn comparison_report(sampling: &Sampling, result: &Outcome, json_output: bool) -
             result.independent,
             result.independent as f64 / result.played as f64
         )
-}
-
-/// Estimate the difference between the two arrangements and report it.
-pub fn run_comparison(sampling: &Sampling, show: bool, json_output: bool, comparison: &Comparison) {
-    let result = with_runner(show, |runner| {
-        compare(runner, sampling, |games, seatings, played| {
-            comparison.play(sampling.seed, games, seatings, played)
-        })
-    });
-    print!("{}", comparison_report(sampling, &result, json_output));
 }
 
 #[cfg(test)]

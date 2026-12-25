@@ -40,35 +40,39 @@ type comparison struct {
 	seats, variant     MatchPlay.Seats
 }
 
-// Play pairs into the seatings' tallies and count the games actually played.
-func (c comparison) player(seed uint64, seatings *[2]tally, played *int) func(from, to int) {
-	return func(from, to int) {
-		games := MatchSample.Companion_Default___.PlayPairedGames(c.a, c.other, c.b, dafny.IntOfInt(7),
-			dafny.IntOfInt(20), c.cards, c.seats, c.variant, dafny.IntOfUint64(seed),
-			dafny.IntOfInt(from), dafny.IntOfInt(to-from))
-		for i := from; i < to; i++ {
-			game := games.Select(uint32(i - from)).(MatchSample.Paired)
-			original := game.Dtor_original().Sign() == 0
-			variant := game.Dtor_variant().Sign() == 0
-			seating := &seatings[i%2]
-			*played++
-			if game.Dtor_replayed() {
-				*played++
-			}
-			if original {
-				seating.originalWins++
-				if !variant {
-					seating.lost++
-				}
-			}
-			if variant {
-				seating.variantWins++
-				if !original {
-					seating.gained++
-				}
-			}
+// Each seating's tally is four counts, followed by the games actually played.
+const (
+	seatingCounts = 4
+	playedCount   = 2 * seatingCounts
+)
+
+// Play pairs, adding to the counts. A pair's seating is its number's parity.
+func (c comparison) play(seed uint64, from, to int, counts []int) {
+	games := MatchSample.Companion_Default___.PlayPairedGames(c.a, c.other, c.b, dafny.IntOfInt(7),
+		dafny.IntOfInt(20), c.cards, c.seats, c.variant, dafny.IntOfUint64(seed),
+		dafny.IntOfInt(from), dafny.IntOfInt(to-from))
+	one := func(condition bool) int {
+		if condition {
+			return 1
 		}
+		return 0
 	}
+	for i := from; i < to; i++ {
+		game := games.Select(uint32(i - from)).(MatchSample.Paired)
+		original := game.Dtor_original().Sign() == 0
+		variant := game.Dtor_variant().Sign() == 0
+		seating := counts[i%2*seatingCounts:]
+		seating[0] += one(original)
+		seating[1] += one(variant)
+		seating[2] += one(variant && !original)
+		seating[3] += one(original && !variant)
+		counts[playedCount] += 1 + one(game.Dtor_replayed())
+	}
+}
+
+func seatingTally(counts []int, seating int) tally {
+	c := counts[seating*seatingCounts:]
+	return tally{c[0], c[1], c[2], c[3]}
 }
 
 type comparisonResult struct {
@@ -79,27 +83,39 @@ type comparisonResult struct {
 // The share of a failed pilot bound. It only risks wider intervals than asked.
 const pilotTail = 0.005
 
-// Run the pilot, fix the number of pairs from it, and play them.
-func compare(r runner, s sampling, c comparison) comparisonResult {
+// A pilot fixes the number of pairs, and then they are played.
+func comparisonJob(s sampling, c comparison) job {
 	// Eight interval sides: two seatings, two counts, two limits.
 	tail := s.tail(8)
 	// Each of two separate estimates would need half the half-width. That many
 	// pairs also suffice whatever the games turn out to be.
 	each := gamesNeeded(s.halfWidth/2, tail, 1)
-	result := comparisonResult{pilot: min(each, max(100, each/20)), independent: 4 * each}
-	fmt.Fprintf(r.stderr, "Paired comparison for differences within ±%v points at %v%% joint confidence. Seed %d.\n",
-		s.halfWidth, s.confidence, s.seed)
-	fmt.Fprintf(r.stderr, "Pilot: %d pairs per seating.\n", result.pilot)
-	var pilot [2]tally
-	r.playAll(0, 2*result.pilot, c.player(s.seed, &pilot, &result.played))
-	share := 0.0
-	for _, seating := range pilot {
-		share = max(share, upperLimit(seating.gained+seating.lost, result.pilot, pilotTail))
+	pilot := min(each, max(100, each/20))
+	pairsAfter := func(counts []int) int {
+		share := 0.0
+		for seating := range 2 {
+			t := seatingTally(counts, seating)
+			share = max(share, upperLimit(t.gained+t.lost, pilot, pilotTail))
+		}
+		return gamesNeeded(s.halfWidth/2, tail, share)
 	}
-	result.pairs = gamesNeeded(s.halfWidth/2, tail, share)
-	fmt.Fprintf(r.stderr, "Monte Carlo: %d pairs per seating, %d in total.\n", result.pairs, 2*result.pairs)
-	r.playAll(2*result.pilot, 2*result.pairs, c.player(s.seed, &result.seatings, &result.played))
-	return result
+	return job{
+		mode: "paired", strategies: fmt.Sprint(c.seats, c.variant), width: playedCount + 1, stages: 2,
+		stage: func(done [][]int) (int, int, string) {
+			if len(done) == 0 {
+				return 0, 2 * pilot, fmt.Sprintf("Paired comparison for differences within ±%v points at %v%% joint confidence. Seed %d.\nPilot: %d pairs per seating.\n",
+					s.halfWidth, s.confidence, s.seed, pilot)
+			}
+			pairs := pairsAfter(done[0])
+			return 2 * pilot, 2 * pairs, fmt.Sprintf("Monte Carlo: %d pairs per seating, %d in total.\n", pairs, 2*pairs)
+		},
+		play: func(from, to int, counts []int) { c.play(s.seed, from, to, counts) },
+		report: func(stdout io.Writer, done [][]int, jsonOutput bool) error {
+			return printComparison(stdout, s, comparisonResult{pilot: pilot, pairs: pairsAfter(done[0]),
+				played: done[0][playedCount] + done[1][playedCount], independent: 4 * each,
+				seatings: [2]tally{seatingTally(done[1], 0), seatingTally(done[1], 1)}}, jsonOutput)
+		},
+	}
 }
 
 // A difference in percentage points, rounded outward, without a negative zero.

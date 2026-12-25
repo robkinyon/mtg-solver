@@ -13,23 +13,34 @@ import (
 	"dafny"
 )
 
-// Fix the number of games, play them, and report the share of each winning turn
-// up to `finalTurn` and of exhaustion, whose outcome is `exhausted`.
-func runGoldfishSample(stdout, stderr io.Writer, s sampling, show, jsonOutput bool,
-	deck, cards dafny.Sequence, policy TurnEngine.Strategy, lookahead dafny.Int, finalTurn, exhausted int) error {
+// Estimate the share of each winning turn up to `finalTurn` and of exhaustion,
+// whose outcome is `exhausted`.
+func goldfishJob(s sampling, deck, cards dafny.Sequence, policy TurnEngine.Strategy, lookahead dafny.Int,
+	finalTurn, exhausted int) job {
 	// Every turn and exhaustion has an interval with two sides.
 	tail := s.tail(2 * (finalTurn + 1))
 	games := gamesNeeded(s.halfWidth, tail, 1)
-	fmt.Fprintf(stderr, "Monte Carlo: %d games, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
-		games, s.halfWidth, s.confidence, s.seed)
-	counts := make([]int, exhausted+1)
-	newRunner(stderr, show).playAll(0, games, func(from, to int) {
-		outcomes := MatchSample.Companion_Default___.PlayGoldfish(deck, dafny.IntOfInt(7), dafny.IntOfInt(20),
-			cards, policy, lookahead, dafny.IntOfUint64(s.seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
-		for i := range to - from {
-			counts[outcomes.Select(uint32(i)).(dafny.Int).Uint64()]++
-		}
-	})
+	return job{
+		mode: "goldfish", strategies: fmt.Sprint(policy, lookahead), width: exhausted + 1, stages: 1,
+		stage: func([][]int) (int, int, string) {
+			return 0, games, fmt.Sprintf("Monte Carlo: %d games, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
+				games, s.halfWidth, s.confidence, s.seed)
+		},
+		play: func(from, to int, counts []int) {
+			outcomes := MatchSample.Companion_Default___.PlayGoldfish(deck, dafny.IntOfInt(7), dafny.IntOfInt(20),
+				cards, policy, lookahead, dafny.IntOfUint64(s.seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
+			for i := range to - from {
+				counts[outcomes.Select(uint32(i)).(dafny.Int).Uint64()]++
+			}
+		},
+		report: func(stdout io.Writer, done [][]int, jsonOutput bool) error {
+			return printGoldfishSample(stdout, s, games, finalTurn, exhausted, tail, done[0], jsonOutput)
+		},
+	}
+}
+
+func printGoldfishSample(stdout io.Writer, s sampling, games, finalTurn, exhausted int, tail float64,
+	counts []int, jsonOutput bool) error {
 	limits := func(count int) interval { return clopperPearson(count, games, tail) }
 	if jsonOutput {
 		turns, intervals := make([]string, finalTurn+1), make([][2]float64, finalTurn+1)
