@@ -109,10 +109,14 @@ module MatchPlay {
     var (library,turn) := if state.skipDraw then (active.library,initial) else
       (RemoveAvailableCard(active.library,draw),AddDrawnCardToHand(initial,draw));
     var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
-    var started := StartTurn(turn,cards);
+    // Life to pay is judged against the creatures now on the battlefield.
+    var budget := LifeBudget(strategy.payLife,active.life,
+      SumAttackDamage(defending.permanents,cards,0,0),SumAttackDamage(active.permanents,cards,0,0),defending.life);
+    var started := StartTurn(turn,cards,strategy).(budget := budget);
     var land := if horizon == 0 then ResolveCardBehaviors(started,cards,strategy) else PlannedPhase(turn,started,cards,strategy,horizon).end;
     if land.life == 0 then Won(state.active) else
-    var life := active.life + EnterLifeGain(turn.permanents,land.permanents,cards,0);
+    var paid := Utilities.Max(0,budget-land.budget);
+    var life := Utilities.Max(0,active.life-paid) as nat + EnterLifeGain(turn.permanents,land.permanents,cards,0);
     var (land,damagedBoard) := ResolveDamageAbilities(land,Defense(defending.permanents,defending.tapped),cards,strategy);
     if land.life == 0 then Won(state.active) else
     var reply := GameState(defending.hand,damagedBoard.permanents,EmptyMana,life,defending.turn,0,SpellPhase,

@@ -1,6 +1,8 @@
 use dafny_generated::CardCatalog::{self, CardDefinition};
 use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
-use dafny_generated::TurnEngine::{self, Activation, CardType, CombatStyle, Strategy, Traits};
+use dafny_generated::TurnEngine::{
+    self, Activation, CardType, CombatStyle, PayStyle, Strategy, Traits,
+};
 use dafny_runtime::{
     dafny_runtime_conversions::unicode_chars_true::string_to_dafny_string, DafnyInt, Rc, Sequence,
 };
@@ -200,6 +202,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut destroy_creature = false;
     let mut max_toughness = DafnyInt::from(0);
     let mut ally_gain_life = DafnyInt::from(0);
+    let mut pay_life = DafnyInt::from(0);
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -226,6 +229,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("creature_gain_life", Some(Some(value))) if value > DafnyInt::from(0) => {
                 ally_gain_life = value
             }
+            ("pay_life", Some(Some(value))) if value > DafnyInt::from(0) => pay_life = value,
             _ => return None,
         }
     }
@@ -240,6 +244,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         destroyCreature: destroy_creature,
         maxToughness: max_toughness,
         allyGainLife: ally_gain_life,
+        payLife: pay_life,
     })
 }
 
@@ -296,7 +301,7 @@ fn parse_cost(text: &str) -> Option<ManaCost> {
 }
 
 /// Every strategy key, in the order the documentation lists them.
-const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
+const STRATEGY_KEYS: &str = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana";
 
 /// The written form of a combat style. The booleans that attack and block once took
 /// still read as "always" and "never".
@@ -310,8 +315,18 @@ fn parse_style(text: &str) -> Option<Rc<CombatStyle>> {
     }))
 }
 
+/// The written form of when life is paid.
+fn parse_pay_style(text: &str) -> Option<Rc<PayStyle>> {
+    Some(Rc::new(match text {
+        "\"safe\"" => PayStyle::PaySafely {},
+        "\"always\"" => PayStyle::PayAlways {},
+        "\"never\"" => PayStyle::PayNever {},
+        _ => return None,
+    }))
+}
+
 /// Parse the flat TOML subset used by strategies: natural numbers, booleans and the
-/// quoted combat styles, with comments and whitespace. Unset keys keep their
+/// quoted styles, with comments and whitespace. Unset keys keep their
 /// defaults. Errors read "line: reason".
 pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
     let defaults = TurnEngine::_default::DefaultStrategy();
@@ -334,6 +349,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         ("redirect_damage", *defaults.redirectDamage()),
         ("defensive_replies", *defaults.defensiveReplies()),
     ]);
+    let mut pay_life = defaults.payLife().clone();
     let mut seen = HashMap::new();
     let space = [' ', '\t', '\r'];
     for (number, line) in (1..).zip(content.split('\n')) {
@@ -370,6 +386,12 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
                 return Err(fail(format!("{key} must be true or false, got {value}")));
             }
             *slot = value == "true";
+        } else if key == "pay_life" {
+            pay_life = parse_pay_style(value).ok_or_else(|| {
+                fail(format!(
+                    "{key} must be \"safe\", \"always\" or \"never\", got {value}"
+                ))
+            })?;
         } else {
             return Err(fail(format!(
                 "unknown strategy key {key}; the keys are {STRATEGY_KEYS}"
@@ -390,6 +412,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         defensiveReplies: flags["defensive_replies"],
         goFaceAtLife: numbers["go_face_at_life"].clone(),
         killMinPower: numbers["kill_min_power"].clone(),
+        payLife: pay_life,
     }))
 }
 

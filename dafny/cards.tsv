@@ -162,3 +162,13 @@ Bilbo's Deadly Slice	Instant	1BB	0	0	0	0	0	0	0	0	0	0	0	B	destroy_creature
 Dazzling Angel	Creature	2W	0	0	0	0	2	3	0	0	0	0	0	W	creature_gain_life=1 flying
 Hinterland Sanctifier	Creature	W	0	0	0	0	1	2	0	0	0	0	0	W	creature_gain_life=1
 Greenhouse Propagator	Creature	2G	G	0	0	0	2	3	0	0	0	0	0	G	creature_gain_life=1
+Breeding Pool	Land	0	UG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Godless Shrine	Land	0	WB	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Sacred Foundry	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Stomping Ground	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Watery Grave	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Blood Crypt	Land	0	BR	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Hallowed Fountain	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Overgrown Tomb	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Steam Vents	Land	0	UR	0	0	0	0	0	0	0	0	0	0	0	pay_life=2
+Temple Garden	Land	0	WG	0	0	0	0	0	0	0	0	0	0	0	pay_life=2

@@ -96,6 +96,17 @@ and attacks with eligible creatures except those reserved for mana.
 Unused mana can fund defensive spells, but the default policy does not
 deliberately reserve mana for that purpose.
 
+## Paying life
+
+A land that offers to enter untapped for a payment of life is paid for when the
+untapped mana casts something this turn that would otherwise wait, and the
+payment is one the player can spare. By default that means paying brings their
+death no turn closer against the power of the creatures opposing them, or they
+still expect to win first: the opponent's life over their own creatures' power
+is no more turns than they can survive. Only the battlefield and life totals are
+judged, never a hidden hand. Against no opponent only the payment itself matters.
+The `pay_life` [strategy setting](STRATEGIES.md) changes this.
+
 ## Combat and spell interaction
 
 A player who must discard a card gives up the last in card order, which is the

@@ -131,6 +131,10 @@ class Classification:
         if kind == "Creature" and line == "When this creature enters, each opponent discards a card.":
             self.abilities.add("opponent_discards")
             return
+        shock = re.fullmatch(r"As this land enters, you may pay (\d+) life\. If you don't, it enters tapped\.", line)
+        if kind == "Land" and shock:
+            self.abilities.add(f"pay_life={shock[1]}")
+            return
         watcher = re.fullmatch(r"Whenever another creature you control enters, you gain (\d+) life\.", line)
         if kind == "Creature" and watcher:
             self.abilities.add(f"creature_gain_life={watcher[1]}")

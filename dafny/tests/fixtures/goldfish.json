@@ -1895,5 +1895,75 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "shock_land_pays",
+    "args": [
+      "decks/foundry-5-lions-7.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 7, Sacred Foundry: 5)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 31.82%",
+      "Turn 5: 68.18%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "30240",
+        "64800",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  },
+  {
+    "name": "shock_land_never_pays",
+    "args": [
+      "--strategy",
+      "dafny/tests/fixtures/strategies/pay-never.toml",
+      "decks/foundry-5-lions-7.txt"
+    ],
+    "expected": [
+      "Deck: 12 cards across 2 card types (Savannah Lions: 7, Sacred Foundry: 5)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 5: 63.64%",
+      "Turn 6: 36.36%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "60480",
+        "34560",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

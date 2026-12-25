@@ -8,3 +8,4 @@ prefer_creatures = false
 go_face_at_life = 5
 kill_min_power = 2
 pump_combat = true
+pay_life = "always"

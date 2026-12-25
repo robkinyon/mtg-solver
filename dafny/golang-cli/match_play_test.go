@@ -552,7 +552,7 @@ func TestLotusManaPersistsAcrossRepliesInPhase(t *testing.T) {
 	hand := testCounts(t, cards, 0, 2)
 	battlefield := testCounts(t, cards, 0, 0, 0, 1)
 	state := TurnEngine.Companion_GameState_.Create_GameState_(hand, battlefield, Mana.Companion_Default___.EmptyMana(),
-		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf())
+		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_SpellPhase_(), dafny.SeqOf(), dafny.Zero)
 	defender := MatchSpells.Companion_SpellSide_.Create_SpellSide_(state, empty, dafny.SeqOf())
 	threat := MatchSpells.Companion_Defense_.Create_Defense_(testCounts(t, cards, 0, 0, 0, 0, 2), empty, dafny.SeqOf())
 	spells := MatchSpells.Companion_Default___

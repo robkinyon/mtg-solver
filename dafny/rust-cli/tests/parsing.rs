@@ -87,6 +87,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.allyGainLife() > DafnyInt::from(0) {
         names.push(format!("creature_gain_life={:?}", traits.allyGainLife()));
     }
+    if *traits.payLife() > DafnyInt::from(0) {
+        names.push(format!("pay_life={:?}", traits.payLife()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {
@@ -176,6 +179,14 @@ fn parses_strategy() {
         (
             "attack = \"trade\"\nblock = true".to_owned(),
             "block, kill and survive.\nBlocks every attacker".to_owned(),
+        ),
+        (
+            "pay_life = \"never\"".to_owned(),
+            "Never pays life".to_owned(),
+        ),
+        (
+            "pay_life = \"safe\"".to_owned(),
+            "Pays life for an advantage used this turn only if".to_owned(),
         ),
     ] {
         let described = describe_strategy(&parse_strategy(&contents).unwrap());

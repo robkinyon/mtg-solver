@@ -4,9 +4,10 @@ import (
 	"Mana"
 	"NativeMap"
 	"TurnEngine"
+	"dafny"
 )
 
-// Pack encodes every field of a frontier state.
+// Pack encodes every field of a frontier state but the budget, which no turn leaves behind.
 func (key State) Pack(encoding []byte) []byte {
 	state := key.Dtor_game()
 	mana := state.Dtor_mana()
@@ -33,6 +34,6 @@ func (State) Unpack(decoder *NativeMap.Decoder) any {
 		phase = TurnEngine.Companion_PlayPhase_.Create_SpellPhase_()
 	}
 	game := TurnEngine.Companion_GameState_.Create_GameState_(
-		hand, permanents, mana, life, turn, landPlays, phase, NativeMap.DecodeSources(decoder))
+		hand, permanents, mana, life, turn, landPlays, phase, NativeMap.DecodeSources(decoder), dafny.Zero)
 	return Companion_State_.Create_State_(game, remaining)
 }

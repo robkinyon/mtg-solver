@@ -153,6 +153,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	destroyCreature := false
 	maxToughness := dafny.Zero
 	allyGainLife := dafny.Zero
+	payLife := dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -181,13 +182,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				maxToughness = value
 			case name == "creature_gain_life" && isNumber && value.Sign() > 0:
 				allyGainLife = value
+			case name == "pay_life" && isNumber && value.Sign() > 0:
+				payLife = value
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife), true
 }
 
 // A nonnegative base-ten integer of any size.
@@ -265,7 +268,7 @@ func parseCost(text string) (Mana.ManaCost, bool) {
 const strategySpace = " \t\r"
 
 // Every strategy key, in the order the documentation lists them.
-const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
+const strategyKeys = "lookahead, attack, block, go_face_at_life, kill_min_power, redirect_damage, prefer_strongest_target, pump_combat, defensive_replies, pay_life, prefer_creatures, prefer_affordable_lands, reserve_mana_creatures, conserve_sacrifice_mana"
 
 // The written form of a combat style. The booleans that attack and block once took
 // still read as "always" and "never".
@@ -284,8 +287,22 @@ func parseStyle(text string) (TurnEngine.CombatStyle, bool) {
 	return TurnEngine.CombatStyle{}, false
 }
 
+// The written form of when life is paid.
+func parsePayStyle(text string) (TurnEngine.PayStyle, bool) {
+	styles := TurnEngine.Companion_PayStyle_
+	switch text {
+	case `"safe"`:
+		return styles.Create_PaySafely_(), true
+	case `"always"`:
+		return styles.Create_PayAlways_(), true
+	case `"never"`:
+		return styles.Create_PayNever_(), true
+	}
+	return TurnEngine.PayStyle{}, false
+}
+
 // Parse the flat TOML subset used by strategies: natural numbers, booleans and the
-// quoted combat styles, with comments and whitespace. Unset keys keep their
+// quoted styles, with comments and whitespace. Unset keys keep their
 // defaults. Errors read "line: reason".
 func parseStrategy(text string) (TurnEngine.Strategy, error) {
 	defaults := TurnEngine.Companion_Default___.DefaultStrategy()
@@ -308,6 +325,7 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 		"redirect_damage":         defaults.Dtor_redirectDamage(),
 		"defensive_replies":       defaults.Dtor_defensiveReplies(),
 	}
+	payLife := defaults.Dtor_payLife()
 	seen := make(map[string]int)
 	for i, line := range strings.Split(text, "\n") {
 		fail := func(reason string) (TurnEngine.Strategy, error) {
@@ -341,6 +359,10 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 				return fail(key + " must be true or false, got " + value)
 			}
 			flags[key] = value == "true"
+		} else if key == "pay_life" {
+			if payLife, ok = parsePayStyle(value); !ok {
+				return fail(key + ` must be "safe", "always" or "never", got ` + value)
+			}
 		} else {
 			return fail("unknown strategy key " + key + "; the keys are " + strategyKeys)
 		}
@@ -349,7 +371,7 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 		flags["prefer_creatures"], flags["prefer_affordable_lands"], flags["reserve_mana_creatures"],
 		flags["conserve_sacrifice_mana"], styles["attack"], styles["block"], flags["pump_combat"],
 		flags["prefer_strongest_target"], flags["redirect_damage"], flags["defensive_replies"],
-		numbers["go_face_at_life"], numbers["kill_min_power"]), nil
+		numbers["go_face_at_life"], numbers["kill_min_power"], payLife), nil
 }
 
 // Say in plain language what a player with this strategy does, one setting a line.
@@ -383,6 +405,13 @@ func describeStrategy(s TurnEngine.Strategy) string {
 	if s.Dtor_killMinPower().Sign() > 0 {
 		kill = fmt.Sprintf("Spends burn, removal and abilities only on creatures with power %s or more.", s.Dtor_killMinPower())
 	}
+	pay := "Never pays life, so a land that asks for it enters tapped."
+	switch {
+	case s.Dtor_payLife().Is_PaySafely():
+		pay = "Pays life for an advantage used this turn only if that brings no death closer against the opposing creatures, or it still expects to win first."
+	case s.Dtor_payLife().Is_PayAlways():
+		pay = "Pays life for an advantage used this turn whenever it survives the payment."
+	}
 	return strings.Join([]string{
 		lookahead,
 		style(s.Dtor_attack(),
@@ -401,6 +430,7 @@ func describeStrategy(s TurnEngine.Strategy) string {
 		choose(s.Dtor_preferStrongestTarget(), "Aims kills at the strongest creature it can.", "Aims kills at the first creature it can, strongest or not."),
 		choose(s.Dtor_pumpCombat(), "Casts pump spells on a creature in combat.", "Never casts pump spells."),
 		choose(s.Dtor_defensiveReplies(), "Responds on the opponent's turn with burn, removal or abilities.", "Never responds on the opponent's turn."),
+		pay,
 		choose(s.Dtor_preferCreatures(), "Casts creatures before burn spells.", "Weighs creatures and burn spells together by how soon each wins."),
 		choose(s.Dtor_preferAffordableLands(), "Plays the land that enables the most spells in hand.", "Plays the first land available, whatever the hand needs."),
 		choose(s.Dtor_reserveManaCreatures(), "Keeps mana creatures home while it has colored spells to cast.", "Attacks with mana creatures even when their mana is wanted."),

@@ -27,11 +27,16 @@ module TurnEngine {
     case NeverFight => false
   }
 
+  // When to pay life for an advantage: only when it costs no turn of the race, whenever
+  // the payment leaves the player alive, or never.
+  datatype PayStyle = PaySafely | PayAlways | PayNever
+
   // Immutable policy parameters of one player.
   datatype Strategy = Strategy(lookahead: nat, preferCreatures: bool,
     preferAffordableLands: bool, reserveManaCreatures: bool, conserveSacrificeMana: bool,
     attack: CombatStyle, block: CombatStyle, pumpCombat: bool, preferStrongestTarget: bool,
-    redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0)
+    redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0,
+    payLife: PayStyle := PaySafely)
 
   const DefaultStrategy := Strategy(2, true, true, true, true, AlwaysFight, AlwaysFight, true, true, true, true)
 
@@ -43,7 +48,9 @@ module TurnEngine {
     turn: nat,
     landPlaysThisTurn: nat,
     phase: PlayPhase,
-    sources: seq<TapSource> := []
+    sources: seq<TapSource> := [],
+    // The life the player is still willing to pay for advantages this turn.
+    budget: nat := 0
   )
 
   // Read a count if its coordinate exists, otherwise return zero.
@@ -99,7 +106,8 @@ module TurnEngine {
     discard: bool := false,
     destroyCreature: bool := false,
     maxToughness: nat := 0,
-    allyGainLife: nat := 0)
+    allyGainLife: nat := 0,
+    payLife: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -266,10 +274,12 @@ module TurnEngine {
   function LandPreference(state: GameState, i: nat, cards: seq<EngineCard>): nat
     requires i < |cards|
   {
-    var tapped := EntersTapped(cards[i], state.permanents, cards);
+    var tapped := EntersTapped(cards, i, state);
     var candidate := if tapped then state else state.(sources := AddSource(state.sources, i, cards[i].tap));
-    // On equal mana now, play the land that enters tapped while that costs nothing.
-    2 * ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0)) + (if tapped then 1 else 0)
+    // On equal mana now, play the land that enters tapped while that costs nothing, and
+    // an untapped land that is free before one that is paid for.
+    4 * ManaPreference(candidate, candidate.mana, cards, ManaDemand(state, cards, 0)) +
+      (if tapped then 2 else if PaysLife(cards, i, state) then 0 else 1)
   }
 
   // Find the preferred color for an ability that produces mana of any one color.
@@ -448,10 +458,11 @@ module TurnEngine {
   {
     var card := cards[i];
     var paid := PayCost(state, card.cost).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.kind == Land then 1 else 0));
+    var paid := if PaysLife(cards, i, state) then paid.(budget := state.budget - card.traits.payLife) else paid;
     if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
       var moved := MoveToPermanents(paid, i);
-      if card.kind == Creature || EntersTapped(card, state.permanents, cards) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
+      if card.kind == Creature || EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
   // Delay sacrificing a mana source until the mana can be used; spend damage abilities on lethal.
@@ -578,11 +589,71 @@ module TurnEngine {
       (if cards[i].kind == Land then CountAt(permanents, i) else 0) + LandCount(permanents, cards, i+1)
   }
 
-  // Whether a card would enter tapped beside the permanents already there.
-  predicate EntersTapped(card: EngineCard, permanents: seq<nat>, cards: seq<EngineCard>)
+  // Whether a card would enter tapped, including one whose controller will not pay life.
+  predicate EntersTapped(cards: seq<EngineCard>, i: nat, state: GameState)
+    requires i < |cards|
   {
-    card.traits.entersTapped &&
-      (card.traits.unlessLands == 0 || LandCount(permanents, cards, 0) < card.traits.unlessLands)
+    var traits := cards[i].traits;
+    (traits.entersTapped && (traits.unlessLands == 0 || LandCount(state.permanents, cards, 0) < traits.unlessLands)) ||
+      (traits.payLife > 0 && !PaysLife(cards, i, state))
+  }
+
+  // Pay a land's life cost when the player can spare the life and the untapped mana
+  // casts something this turn that would otherwise wait.
+  predicate PaysLife(cards: seq<EngineCard>, i: nat, state: GameState)
+    requires i < |cards|
+  {
+    var cost := cards[i].traits.payLife;
+    0 < cost <= state.budget &&
+      Spendable(state.(sources := AddSource(state.sources, i, cards[i].tap)), cards, 0, CountAt(state.hand, 0)) >
+        Spendable(state, cards, 0, CountAt(state.hand, 0))
+  }
+
+  // The mana spent by casting the nonland cards in hand in catalog order while the
+  // resources last. `copies` counts those of card k still to try.
+  function Spendable(state: GameState, cards: seq<EngineCard>, k: nat, copies: nat): nat
+    requires k <= |cards|
+    decreases |cards| - k, copies
+  {
+    if k == |cards| then 0
+    else if copies == 0 || cards[k].kind == Land || !CanFund(state, cards[k].cost) then
+      Spendable(state, cards, k+1, CountAt(state.hand, k+1))
+    else
+      var paid := PayCost(state, cards[k].cost);
+      assert paid.hand == state.hand;
+      TotalCost(cards[k].cost) + Spendable(paid, cards, k, copies-1)
+  }
+
+  // The life a player starts with.
+  const StartingLife: nat := 20
+
+  // The life worth risking on this turn's advantages, judged from the battlefield: the
+  // player's life, the power opposing it, its own power and the opponent's life. A safe
+  // payment costs no turn of survival, unless the player still expects to win first.
+  function LifeBudget(style: PayStyle, life: nat, threat: nat, power: nat, opposingLife: nat): nat
+  {
+    if life == 0 || style == PayNever then 0
+    else if style == PayAlways || threat == 0 then life - 1
+    else
+      var survives := (life + threat - 1) / threat;
+      // Turns of attacks that must be survived to win, at most those now survived.
+      var needed := if power == 0 then survives else Utilities.Min(survives, (opposingLife + power - 1) / power);
+      Utilities.Max(0, life - 1 - (needed - 1) * threat) as nat
+  }
+
+  // Against no opponent, only life already paid counts: assume every permanent with a
+  // life cost was paid for.
+  function UnopposedBudget(permanents: seq<nat>, cards: seq<EngineCard>, style: PayStyle): nat
+  {
+    LifeBudget(style, Utilities.Max(0, StartingLife - LifeCosts(permanents, cards, 0)) as nat, 0, 0, 0)
+  }
+
+  function LifeCosts(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): nat
+    requires i <= |cards|
+    decreases |cards| - i
+  {
+    if i == |cards| then 0 else
+      ScaleAmount(CountAt(permanents, i), cards[i].traits.payLife) + LifeCosts(permanents, cards, i+1)
   }
 
   // Stands for a board that cannot attack. It is the same at every life total, so
@@ -706,10 +777,11 @@ module TurnEngine {
   }
 
   // Refresh resources from the prior turn and reset the shared land allowance.
-  function StartTurn(state: GameState, cards: seq<EngineCard>): GameState
+  function StartTurn(state: GameState, cards: seq<EngineCard>, strategy: Strategy): GameState
   {
     state.(mana := EmptyMana, sources := ReadySources(state, cards, 0), turn := state.turn + 1,
-      landPlaysThisTurn := 0, phase := LandPhase)
+      landPlaysThisTurn := 0, phase := LandPhase,
+      budget := UnopposedBudget(state.permanents, cards, strategy.payLife))
   }
 
   // Apply combat from creatures already in play before this turn.
@@ -734,7 +806,7 @@ module TurnEngine {
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
     ensures SumCounts(next.hand) <= SumCounts(state.hand)
   {
-    var refreshed := StartTurn(state, cards);
+    var refreshed := StartTurn(state, cards, strategy);
     var afterCards := ResolveCardBehaviors(refreshed, cards, strategy);
     FinishLandPhase(state,afterCards,cards,strategy)
   }

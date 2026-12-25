@@ -128,6 +128,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_allyGainLife().Sign() > 0 {
 		names = append(names, "creature_gain_life="+traits.Dtor_allyGainLife().String())
 	}
+	if traits.Dtor_payLife().Sign() > 0 {
+		names = append(names, "pay_life="+traits.Dtor_payLife().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}
@@ -166,6 +169,8 @@ func TestParseStrategy(t *testing.T) {
 		{parsingFile(t, "strategy.toml"), parsingFile(t, "strategy.out")},
 		{"lookahead = 0\nattack = false\nblock = \"safe\"", "without looking ahead.\nNever attacks.\nBlocks when its blocker survives,"},
 		{`attack = "trade"` + "\nblock = true", "block, kill and survive.\nBlocks every attacker"},
+		{`pay_life = "never"`, "Never pays life"},
+		{`pay_life = "safe"`, "Pays life for an advantage used this turn only if"},
 	} {
 		s, err := parseStrategy(test.contents)
 		if err != nil {

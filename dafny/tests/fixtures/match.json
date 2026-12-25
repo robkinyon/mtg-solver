@@ -1670,5 +1670,84 @@
       "half_width": 8,
       "seed": "1"
     }
+  },
+  {
+    "name": "pay_life_always_vs_pups",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/pay-always.toml",
+      "decks/foundry-5-lions-7.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.34%, B 99.66%",
+      "Average: A 50.17%, B 49.83%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "30689280",
+        "b_wins": "9001912320"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "pay_life_safe_vs_pups",
+    "args": [
+      "match",
+      "decks/foundry-5-lions-7.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.20%, B 99.80%",
+      "Average: A 50.10%, B 49.90%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "18247680",
+        "b_wins": "9014353920"
+      },
+      "deals_per_seating": "9032601600"
+    }
+  },
+  {
+    "name": "pay_life_never_vs_pups",
+    "args": [
+      "match",
+      "--strategy-a",
+      "dafny/tests/fixtures/strategies/pay-never.toml",
+      "decks/foundry-5-lions-7.txt",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 0.00%, B 100.00%",
+      "Average: A 50.00%, B 50.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "0",
+        "b_wins": "9032601600"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]
