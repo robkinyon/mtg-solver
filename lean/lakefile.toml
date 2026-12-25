@@ -1,0 +1,25 @@
+name = "mtg"
+defaultTargets = ["mtg"]
+testDriver = "tests"
+
+[[require]]
+name = "Cli"
+git = "https://github.com/leanprover/lean4-cli"
+rev = "34f029c3662d55f9d83b8231c636030769aaa555" # v4.37.0
+
+[[require]]
+name = "LSpec"
+git = "https://github.com/argumentcomputer/LSpec"
+rev = "b12338b60c87cc2d2dfeeeaa16d859100ec038c8" # 3.0.0
+
+[[lean_lib]]
+name = "Mtg"
+
+[[lean_exe]]
+name = "mtg"
+root = "Main"
+
+[[lean_exe]]
+name = "tests"
+root = "Tests"
+needs = ["mtg"]
