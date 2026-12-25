@@ -1,0 +1,47 @@
+# Guarantees
+
+The truths every version has to demonstrate. Lean proves them; Haskell and C++
+test them. Each applies from the milestone shown, where its chapter defines the
+terms exactly.
+
+A version marks where it demonstrates one by naming the ID there. A test must
+exercise the claim over many generated inputs, not a few chosen ones.
+
+| ID | From | Guarantee |
+|---|---|---|
+| SAFE-1 | 2 | No index is out of range and no count goes below zero. |
+| SAFE-2 | 2 | Every loop and recursion ends. |
+| SHUFFLE-1 | 2 | A shuffle lists exactly the cards it was given, each as often. |
+| SHUFFLE-2 | 2 | A shuffle depends only on the cards, the seed and the stream. |
+| SHUFFLE-3 | 2 | Given uniform random draws, every ordering of positions is equally likely. |
+| SHUFFLE-4 | 2 | Which positions move depends only on the seed, the stream and the number of cards, never on which cards they are. |
+| DECK-1 | 3 | A draw removes exactly one copy of the card drawn and changes nothing else. |
+| GAME-1 | 3 | Turns alternate between the players, and only the player who opens skips a draw. |
+| GAME-2 | 3 | A player who must draw from an empty library loses at once. |
+| GAME-3 | 3 | Every game ends, with exactly one of the two players winning. |
+| SAMPLE-1 | 3 | A game's result depends only on the decks, the strategy, the seed and the game's number. |
+| CARDS-1 | 5 | Card names in a catalog are non-empty and unique. |
+| CARDS-2 | 5 | The order of the catalog's rows changes nothing. |
+| CARDS-3 | 5 | The order a card's colors are written in changes nothing. |
+| DECK-2 | 5 | The opening hand and the cards left add up to the deck, card by card. |
+| MANA-1 | 5 | Paying a cost spends exactly its total, and only mana that was there. |
+| MANA-2 | 5 | Tapping sources to fund a cost leaves the total mana available unchanged. |
+| TURN-1 | 5 | A turn advances the turn number by exactly one. |
+| TURN-2 | 5 | Nothing raises a life total. |
+| TURN-3 | 5 | Playing cards never adds a card to the hand; only draws and returns do. |
+| TURN-4 | 5 | A player makes at most one land play a turn. |
+| TURN-5 | 5 | Every action uses something up, so a phase ends. |
+| TURN-6 | 5 | A card is played only if it is held, affordable and legal in that phase. |
+| COMBAT-1 | 6 | A creature that has blocked is not available to block again in that combat. |
+| COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
+| SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |
+| SPELL-2 | 6 | A chosen target is on the battlefield. |
+| LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
+| SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
+| SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |
+| PARALLEL-1 | 9 | Running in parallel gives the same results, in the same order, as running one at a time. |
+| SIDE-1 | 9 | A legal sideboarded deck, with its sideboard, holds the same cards as before, and both keep their sizes. |
+| SIDE-2 | 9 | Better odds in a single game never lower the odds of winning the match. |
+| SIDE-3 | 9 | Letting the loser of each game choose to start gives the same match odds as giving each player a fixed number of games to start. |
+| BOUNDS-1 | 9 | Error bars lie between 0 and 1 and contain the observed rate. |
+| BOUNDS-2 | 9 | More confidence never narrows the error bars. |
