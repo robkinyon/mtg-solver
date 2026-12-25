@@ -70,32 +70,29 @@ whoever takes it.
 
 - **Play a land** held in hand, if this player has played no land this turn. It
   enters untapped.
-- **Cast a creature** held in hand, if its cost can be paid. It goes to the
-  battlefield.
+- **Cast a creature** held in hand, tapping a set of untapped lands that pays
+  its cost. It goes to the battlefield.
 - **End the turn**, always.
 
 ### Paying a cost
 
-There is no mana left over between moves. To pay, tap untapped lands one at a
-time until the cost is met:
+A set of lands pays a cost when it holds as many lands as the cost's total and
+each colour letter can be given its own land in the set that makes that colour.
+The other lands of the set pay the generic part. Every such set is a legal
+choice. There is no mana left over between moves. Lands of the same card are
+interchangeable, so a choice is a number of copies of each land card.
 
-1. If a colour letter of the cost is unpaid, the mana wanted is the first unpaid
-   colour in the order `W`, `U`, `B`, `R`, `G`. Otherwise any colour will do.
-2. Tap the first untapped land, in card order, that can make the mana wanted.
-   Card order puts lands that make fewer colours first.
-3. If no untapped land can, the cost cannot be paid, and nothing is tapped.
-
-This procedure can fail where some other choice of lands would have paid. That is
-a known limit, kept until the versions reach parity.
+A cost **can be paid** with some lands when some set of them pays it. So can the
+**combined cost** of several creatures: their costs added together.
 
 ## The strategy
 
 After the attack:
 
 1. **Land.** If a land is wanted, play the best one held. A land is wanted when
-   - some creature in either deck could not be paid for with the untapped lands;
-     or
-   - the creatures held, costs added together, could not be paid for at once.
+   - some creature in the player's own deck could not be paid for with the
+     untapped lands; or
+   - the combined cost of the creatures held could not be paid.
 
    The best land maximises `a × (d + 1) + m`, counted as if it were on the
    battlefield: `a` is the number of creature cards held that could each be paid
@@ -103,10 +100,15 @@ After the attack:
    cards held; `m` is, summed over the colours, the smaller of the untapped lands
    that make the colour and the letters of that colour in those costs. Ties go to
    the earlier land in card order.
-2. **Creatures.** While one can be cast, cast the one with the highest power;
-   among those, the one with the lowest total cost; among those, the earliest in
-   card order.
-3. End the turn.
+2. **Choose creatures.** Go through the creature cards held, highest power first;
+   among equals, lowest total cost first; among those, in card order. Choose each
+   one whose cost, combined with those already chosen, can be paid.
+3. **Cast them** in that order. To pay for one, take the mana wanted one at a
+   time: each colour letter of its cost in the order `W`, `U`, `B`, `R`, `G`, and
+   then its generic mana, which any colour will do. For each, tap the first
+   untapped land in card order that makes it and leaves everything still to be
+   paid, for this creature and the other chosen ones, payable.
+4. End the turn.
 
 The strategy knows both decks' lists. A player still sees only what
 [milestone 4](04-turn-game.md) says, plus the turn number, each battlefield's
