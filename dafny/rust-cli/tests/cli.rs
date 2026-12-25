@@ -65,7 +65,8 @@ fn cli(arguments: &[&str]) -> Output {
 // The options naming each deck file for the command in `arguments`.
 fn named_decks(arguments: &[&str], files: &[std::path::PathBuf]) -> Vec<std::ffi::OsString> {
     let flags: &[&str] = match arguments.first() {
-        Some(&"match" | &"montecarlo") => &["--deck-a", "--deck-b"],
+        Some(&"match") => &["--deck-a", "--deck-b"],
+        Some(&"montecarlo") if files.len() > 1 => &["--deck-a", "--deck-b"],
         _ => &["--deck"],
     };
     flags
@@ -573,4 +574,35 @@ fn each_seat_takes_its_own_strategy() {
     assert_eq!(a, (b.1.clone(), b.0.clone()));
     assert_ne!(a.0, a.1);
     std::fs::remove_file(passive).unwrap();
+}
+
+// Sampled reports are deterministic for a seed, and catalog row order is covered
+// by the Go tests and the end-to-end fixtures.
+#[test]
+fn samples_one_deck() {
+    let report = |arguments: &[&str], decks: &[&str]| {
+        let output = cli_decks(arguments, decks);
+        assert!(output.status.success(), "{arguments:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let pups = "4 Mountain\n8 Jackal Pup\n";
+    let goldfish = [
+        "montecarlo",
+        "--errorbar",
+        "3",
+        "--confidence",
+        "99",
+        "--seed",
+        "5",
+        "--lookahead",
+        "0",
+    ];
+    let text = report(&goldfish, &[pups]);
+    assert!(text.starts_with("Sampled games: "), "{text}");
+    assert!(
+        text.contains("\nExhausted: ") && text.contains("\nTurns not listed: "),
+        "{text}"
+    );
+    let json = report(&[&goldfish[..], &["--json"]].concat(), &[pups]);
+    assert!(json.contains("\"turn_intervals\":[[0,0],"), "{json}");
 }

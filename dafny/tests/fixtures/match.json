@@ -986,7 +986,7 @@
     }
   },
   {
-    "name": "sampling_needs_a_match",
+    "name": "sampling_is_one_mode",
     "args": [
       "montecarlo",
       "--errorbar",
@@ -994,9 +994,11 @@
       "--confidence",
       "95",
       "--deck",
+      "decks/mountain-8.txt",
+      "--deck-b",
       "decks/mountain-8.txt"
     ],
-    "expected_error": "Unknown option '--deck'."
+    "expected_error": "Unknown option '--deck-b'."
   },
   {
     "name": "giants_vs_pups",
@@ -1342,6 +1344,91 @@
       "games_per_seating": "206",
       "half_width": 8,
       "seed": "5"
+    }
+  },
+  {
+    "name": "sampled_goldfish_pup",
+    "args": [
+      "montecarlo",
+      "--errorbar",
+      "5",
+      "--confidence",
+      "95",
+      "--seed",
+      "3",
+      "--deck",
+      "decks/mountain-4-pup-10.txt"
+    ],
+    "expected": [
+      "Sampled games: 785; seed 3",
+      "Turn 4: 43.18% [38.28%, 48.19%]",
+      "Turn 5: 53.50% [48.49%, 58.47%]",
+      "Turn 6: 2.42% [1.16%, 4.37%]",
+      "Turn 7: 0.64% [0.11%, 1.90%]",
+      "Turn 8: 0.25% [0.00%, 1.27%]",
+      "Exhausted: 0.00% [0.00%, 0.75%]",
+      "Turns not listed: at most 0.75% each",
+      "With at least 95% confidence, every interval holds its true value."
+    ],
+    "exact_counts": {
+      "confidence": 95,
+      "exhausted": "0",
+      "exhausted_interval": [
+        0,
+        0.7471
+      ],
+      "games": "785",
+      "half_width": 5,
+      "seed": "3",
+      "turn_intervals": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0.7471
+        ],
+        [
+          0,
+          0.7471
+        ],
+        [
+          0,
+          0.7471
+        ],
+        [
+          38.2805,
+          48.1851
+        ],
+        [
+          48.4924,
+          58.4646
+        ],
+        [
+          1.1677,
+          4.3677
+        ],
+        [
+          0.1195,
+          1.8997
+        ],
+        [
+          0.0097,
+          1.267
+        ]
+      ],
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "339",
+        "420",
+        "19",
+        "5",
+        "2"
+      ]
     }
   }
 ]

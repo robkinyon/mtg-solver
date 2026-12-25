@@ -231,32 +231,40 @@ solver process after the build. Match analysis currently evaluates states serial
 
 ## Sampled estimates
 
-For matchups too large to solve exactly, `montecarlo` estimates the win rates
-from sampled games. It requires `--errorbar POINTS`, the half-width wanted for
-each interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50
-to 99.9999), the chance that all reported intervals hold their true values
-together.
+For decks too large to solve exactly, `montecarlo` estimates the results from
+sampled games. It requires `--errorbar POINTS`, the half-width wanted for each
+interval in percentage points (0.01 to 50), and `--confidence PERCENT` (50 to
+99.9999), the chance that all reported intervals hold their true values
+together. Name one deck with `--deck`, or two with `--deck-a` and `--deck-b`.
 
 ```sh
+./dafny/run.sh montecarlo --errorbar 1 --confidence 95 \
+  --deck decks/red-aggro-40.txt
 ./dafny/run.sh montecarlo --errorbar 1 --confidence 95 \
   --deck-a decks/mountain-8-bolt-7.txt --deck-b decks/mox-5-pup-9.txt
 ```
 
 The number of games is fixed before any is played, from the widest case of the
 exact binomial (Clopper-Pearson) interval, so results never stop a run early.
-At ±1 point and 95% it is about 12,500 games for each starting player. The
-command prints that number, times a first batch, prints the estimated duration,
-and carries on without asking. Each seating gets its own interval at half the
-allowed failure chance. The average's limits are the means of the two seatings'
-limits, so it holds whenever they do.
+The command prints that number, times a first batch, prints the estimated
+duration, and carries on without asking. Every interval is an exact binomial one
+at its share of the allowed failure chance.
+
+For one deck the report gives the chance of winning on each turn and of
+exhaustion. Turns that no sampled game won are summed up in one line giving the
+most each could be. All turns share the failure chance, so a 40-card deck needs
+about three times the games of a single interval.
+
+For a match each seating gets an interval, about 12,500 games for each starting
+player at ±1 point and 95%. The average's limits are the means of the two
+seatings' limits, so it holds whenever they do.
 
 `--seed N` repeats a run: the same seed, decks and settings give the same report
 on both targets, with any number of CPUs and any catalog row order. Without it
 the seed comes from the clock and is printed with the report. `--json`,
-`--progress`, `--lookahead`, `--strategy`, `--strategy-a`, `--strategy-b`,
-`--num-cpus` and `--max-ram` apply.
-`--check-reference` and `--max-states` belong to exact solves and are rejected.
-Goldfish sampling is not supported.
+`--progress`, `--lookahead`, `--strategy`, `--num-cpus` and `--max-ram` apply,
+and `--strategy-a` and `--strategy-b` with two decks. `--check-reference` and
+`--max-states` belong to exact solves and are rejected.
 
 The intervals are statistical statements about the deterministic strategy's win
 rates, not proven bounds like those of a state budget.

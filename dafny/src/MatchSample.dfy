@@ -1,8 +1,9 @@
 include "MatchAnalysis.dfy"
 include "ParallelMap.dfy"
 include "Shuffle.dfy"
+include "DealAnalysis.dfy"
 
-// Sampled games for estimating match win rates. Each game is one deal the exact
+// Sampled games for estimating win rates. Each game is one deal the exact
 // solver counts, played through the same turn transition. Drawing the front card
 // of a uniformly shuffled library takes each card type with probability
 // proportional to its remaining copies, which are the solver's draw weights.
@@ -16,6 +17,8 @@ module MatchSample {
   import MatchAnalysis
   import ParallelMap
   import TurnEngine
+  import GoldfishGame
+  import DealAnalysis
 
   lemma TakeFront(order: seq<CardIndex>, library: Deck)
     requires Arranges(order, library) && |order| > 0
@@ -97,4 +100,52 @@ module MatchSample {
           Order(a, seed, 2 * game), Order(b, seed, 2 * game + 1)),
       games);
   }
+
+  // Play one deck from the front of its order against a passive opponent. The
+  // outcome is the winning turn, or one past the last turn for exhaustion.
+  function PlayOut(r: GoldfishGame.Rules, s: GoldfishGame.State, order: seq<CardIndex>): (outcome: nat)
+    requires GoldfishGame.Valid(r, s) && Arranges(order, Deck(s.remaining))
+    ensures outcome <= r.lastTurn + 1
+    decreases |order|
+  {
+    if GoldfishGame.Finished(s) then
+      if s.game.life == 0 then s.game.turn else r.lastTurn + 1
+    else
+      TakeFront(order, Deck(s.remaining));
+      PlayOut(r, GoldfishGame.Successor(r, s, order[0]), order[1..])
+  }
+
+  // Outcomes of consecutive sampled games of one deck alone.
+  method PlayGoldfish(deck: Deck, requestedOpening: nat, life: nat, cards: seq<TurnEngine.EngineCard>,
+      strategy: TurnEngine.Strategy, lookahead: nat, seed: nat, from: nat, count: nat) returns (outcomes: seq<nat>)
+    requires |deck.counts| == |cards|
+    requires seed < 0x1_0000_0000_0000_0000 && from + count <= 0x1_0000_0000
+    ensures |outcomes| == count && forall outcome <- outcomes :: outcome <= DeckSize(deck) + 2
+  {
+    var draw := OpeningDraw(deck, requestedOpening);
+    var r := GoldfishGame.Rules(cards, strategy, lookahead, DeckSize(deck) + 1,
+      Factorials(DeckSize(deck) - draw));
+    var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
+    outcomes := ParallelMap.Map(
+      (game: nat) requires game < 0x1_0000_0000 => SampledOutcome(r, deck, draw, life, seed, game),
+      games);
+  }
+
+  function SampledOutcome(r: GoldfishGame.Rules, deck: Deck, draw: nat, life: nat, seed: nat,
+      game: nat): (outcome: nat)
+    requires |deck.counts| == |r.cards| && draw <= DeckSize(deck)
+    requires r.lastTurn == DeckSize(deck) + 1 && r.factorials == Factorials(DeckSize(deck) - draw)
+    requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
+    ensures outcome <= DeckSize(deck) + 2
+  {
+    var (opening, rest) := DealHand(Deal.Undealt(deck), Order(deck, seed, game), draw);
+    ListedRest(opening.library, rest);
+    PlayOut(r, DealAnalysis.Join(r, life)(opening), rest)
+  }
+
+  // An order of a library is as long as the library is large.
+  lemma ListedRest(library: Deck, order: seq<CardIndex>)
+    requires Arranges(order, library)
+    ensures |order| == DeckSize(library)
+  {}
 }

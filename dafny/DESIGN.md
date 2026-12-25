@@ -450,6 +450,8 @@ that every draw is a card still in the library and that play ends. It never
 builds the lists of opening hands, so its cost does not grow with the number of
 distinct hands.
 
+`PlayOut` does the same for one deck alone with `GoldfishGame.Successor`.
+
 The orders come from the native [Shuffle](src/Shuffle.dfy) contract. Dafny
 assumes that each order lists exactly the deck's cards and depends only on the
 deck, seed and stream. That it is uniform is assumed outside Dafny: the next
@@ -461,9 +463,10 @@ rejection sampling. The positions swapped depend only on the seed, stream and
 deck size, which leaves room to give two similar decks the same shuffles.
 
 Game `g` uses streams `2g` and `2g + 1` for the two decks, and A is on the play
-in the even games. The native CLIs choose the number of games and compute the
-intervals; see [sampled estimates](README.md#sampled-estimates). Those
-statistics are not verified.
+in the even games. A goldfish game uses stream `g`. The native CLIs choose the
+number of games and compute the intervals; see
+[sampled estimates](README.md#sampled-estimates). Those statistics are not
+verified.
 
 ## Layer storage and verification
 

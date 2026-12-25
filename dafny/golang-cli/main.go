@@ -92,7 +92,9 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if len(arguments) > 0 && (arguments[0] == "match" || arguments[0] == "montecarlo") {
 		command, arguments = arguments[0], arguments[1:]
 	}
-	matchMode, sampled := command != "", command == "montecarlo"
+	sampled := command == "montecarlo"
+	// Sampling takes one deck or two, as its deck options say.
+	matchMode := command == "match" || sampled && !slices.Contains(arguments, "--deck")
 	seats, deckOptions := 1, []string{"--deck"}
 	if matchMode {
 		seats, deckOptions = 2, []string{"--deck-a", "--deck-b"}
@@ -208,7 +210,11 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	var activeDefinitions []interface{}
 	activeCounts := make([][]uint, seats)
 	for i := 0; i < int(cardCount); i++ {
-		if counts[i] == 0 && (!matchMode || counts[int(cardCount)+i] == 0) {
+		used := false
+		for seat := 0; seat < seats; seat++ {
+			used = used || counts[seat*int(cardCount)+i] > 0
+		}
+		if !used {
 			continue
 		}
 		activeDefinitions = append(activeDefinitions, definitions.Select(uint32(i)))
@@ -248,8 +254,13 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		return experimentMatch(stdout, deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players, experimentMethod, experimentValue, experimentSeed)
 	}
 	if sample != nil {
-		return runSample(stdout, stderr, *sample, progressRequested || terminalOutput(stderr), jsonOutput,
-			deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players)
+		show := progressRequested || terminalOutput(stderr)
+		if matchMode {
+			return runSample(stdout, stderr, *sample, show, jsonOutput,
+				deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), cards, players)
+		}
+		return runGoldfishSample(stdout, stderr, *sample, show, jsonOutput, deckCounts(activeCounts[0]), cards,
+			policy, lookahead, int(deckSize-min(7, deckSize))+1, int(deckSize)+2)
 	}
 	reporter, stop := startProgress(stderr, progressRequested || terminalOutput(stderr), matchMode)
 	if matchMode {
@@ -442,11 +453,12 @@ func printUsage(stderr io.Writer, command string) {
 		fmt.Fprintln(stderr, "Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] --deck-a FILE --deck-b FILE")
 		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate by sampling instead.")
 	case "montecarlo":
-		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE")
+		fmt.Fprintln(stderr, "       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
 	default:
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE")
 		fmt.Fprintln(stderr, "Use dafny-cli match --help for two-deck options.")
-		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate a match by sampling.")
+		fmt.Fprintln(stderr, "Use dafny-cli montecarlo --help to estimate by sampling.")
 		fmt.Fprintln(stderr, "Use dafny-cli decklist --deck FILE to validate and normalize a decklist.")
 		fmt.Fprintln(stderr, "Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language.")
 	}

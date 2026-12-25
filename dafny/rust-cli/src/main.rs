@@ -1,6 +1,7 @@
 mod bounds;
 mod card_catalog;
 mod deck_file;
+mod goldfish_sample;
 mod monte_carlo;
 mod progress;
 
@@ -59,9 +60,10 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         Some("montecarlo") => "montecarlo",
         _ => "",
     };
-    let match_mode = !command.is_empty();
     let sampled = command == "montecarlo";
-    let arguments = &arguments[usize::from(match_mode)..];
+    let arguments = &arguments[usize::from(!command.is_empty())..];
+    // Sampling takes one deck or two, as its deck options say.
+    let match_mode = command == "match" || sampled && !arguments.iter().any(|a| a == "--deck");
     let deck_options: &[&str] = if match_mode {
         &["--deck-a", "--deck-b"]
     } else {
@@ -192,7 +194,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut active_definitions = Vec::new();
     let mut active_counts = vec![Vec::new(); seats];
     for i in 0..card_count {
-        if counts[i] == 0 && (!match_mode || counts[card_count + i] == 0) {
+        if (0..seats).all(|seat| counts[seat * card_count + i] == 0) {
             continue;
         }
         active_definitions.push(definitions.get_usize(i));
@@ -207,9 +209,11 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         Some(path) => card_catalog::load_strategy(Some(path)),
         None => Ok(policy.clone()),
     };
+    let seat_a = seat_policy("--strategy-a")?;
+    let seat_b = seat_policy("--strategy-b")?;
     let mut players = Rc::new(MatchPlay::Seats::Seats {
-        a: seat_policy("--strategy-a")?,
-        b: seat_policy("--strategy-b")?,
+        a: seat_a,
+        b: seat_b,
     });
     let cards =
         CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));
@@ -220,15 +224,24 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     }
     let lookahead = lookahead.unwrap_or_else(|| policy.lookahead().clone());
     if let Some(sample) = sample {
-        monte_carlo::run_sample(
-            &sample,
-            progress_requested || io::stderr().is_terminal(),
-            json_output,
-            &deck_counts(&active_counts[0]),
-            &deck_counts(&active_counts[1]),
-            &cards,
-            &players,
-        );
+        let show = progress_requested || io::stderr().is_terminal();
+        let a = deck_counts(&active_counts[0]);
+        if match_mode {
+            let b = deck_counts(&active_counts[1]);
+            monte_carlo::run_sample(&sample, show, json_output, &a, &b, &cards, &players);
+        } else {
+            goldfish_sample::run_goldfish(
+                &sample,
+                show,
+                json_output,
+                &a,
+                &cards,
+                &policy,
+                &lookahead,
+                deck_size - 7.min(deck_size) + 1,
+                deck_size + 2,
+            );
+        }
         return Ok(());
     }
     let (reporter, worker) = if progress_requested || io::stderr().is_terminal() {
@@ -464,13 +477,18 @@ fn print_usage(command: &str) {
             eprintln!("Usage: dafny-cli match [--progress] [--check-reference] [--json] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] [--max-states COUNT] --deck-a FILE --deck-b FILE");
             eprintln!("Use dafny-cli montecarlo --help to estimate by sampling instead.");
         }
-        "montecarlo" => eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE"),
+        "montecarlo" => {
+            eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE");
+            eprintln!("       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
+        }
         _ => {
             eprintln!("Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE");
             eprintln!("Use dafny-cli match --help for two-deck options.");
-            eprintln!("Use dafny-cli montecarlo --help to estimate a match by sampling.");
+            eprintln!("Use dafny-cli montecarlo --help to estimate by sampling.");
             eprintln!("Use dafny-cli decklist --deck FILE to validate and normalize a decklist.");
-            eprintln!("Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language.");
+            eprintln!(
+                "Use dafny-cli strategy [--strategy FILE] to read a strategy in plain language."
+            );
         }
     }
     eprintln!(

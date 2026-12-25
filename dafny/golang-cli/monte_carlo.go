@@ -1,7 +1,8 @@
 package main
 
-// Monte Carlo estimates of match win rates, over games sampled by the verified
-// MatchSample module. The number of games is fixed before any is played.
+// Monte Carlo estimates of win rates, over games sampled by the verified
+// MatchSample module. The number of games behind an interval is fixed before
+// any of them is played.
 
 import (
 	"encoding/json"
@@ -49,10 +50,12 @@ func parseWithin(option, text string, low, high float64) (float64, error) {
 	return value, nil
 }
 
-// The chance each side of one seating's interval may miss. Two seatings with
-// two sides each share the total, so all intervals hold together. The small
-// reduction covers floating-point error in the binomial sums.
-func (s sampling) tail() float64 { return (1 - s.confidence/100) / 4 * (1 - 1e-4) }
+// The chance one side of one interval may miss, when `sides` of them share the
+// total so that all hold together. The small reduction covers floating-point
+// error in the binomial sums.
+func (s sampling) tail(sides int) float64 {
+	return (1 - s.confidence/100) / float64(sides) * (1 - 1e-4)
+}
 
 func logFactorial(n int) float64 {
 	if n < 16 {
@@ -141,43 +144,48 @@ func formatDuration(seconds float64) string {
 	}
 }
 
-// Play games `from` up to `to`, adding A's wins to its seating: even games have
-// A on the play.
-type player func(from, to int, wins *[2]int)
+// How sampled games are run and reported while they run.
+type runner struct {
+	stderr  io.Writer
+	show    bool
+	workers int
+	clock   func() time.Time
+}
 
-// Fix the number of games, say how long they will take, and play them all.
-func sampleMatch(stderr io.Writer, s sampling, show bool, workers int, clock func() time.Time, play player) (games int, wins [2]int) {
-	games = gamesNeeded(s.halfWidth, s.tail())
-	total := 2 * games
-	fmt.Fprintf(stderr, "Monte Carlo: %d games per seating, %d in total, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
-		games, total, s.halfWidth, s.confidence, s.seed)
+func newRunner(stderr io.Writer, show bool) runner {
+	return runner{stderr, show, runtime.GOMAXPROCS(0), time.Now}
+}
+
+// Play `total` games in batches, saying how long they will take.
+func (r runner) playAll(total int, play func(from, to int)) {
 	// A first batch, large enough to occupy every worker, times the rest.
-	first := min(total, max(32, 8*workers))
-	start := clock()
-	play(0, first, &wins)
-	fmt.Fprintf(stderr, "Estimated time: %s\n", formatDuration(clock().Sub(start).Seconds()*float64(total)/float64(first)))
+	first := min(total, max(32, 8*r.workers))
+	start := r.clock()
+	play(0, first)
+	fmt.Fprintf(r.stderr, "Estimated time: %s\n", formatDuration(r.clock().Sub(start).Seconds()*float64(total)/float64(first)))
 	reported := start
 	for done := first; ; {
-		now := clock()
+		now := r.clock()
 		rate := float64(done) / max(now.Sub(start).Seconds(), 1e-6)
-		if show && (done == total || now.Sub(reported) >= 5*time.Second) {
-			fmt.Fprintf(stderr, "Sampling progress: %d/%d games, %s left\n", done, total,
+		if r.show && (done == total || now.Sub(reported) >= 5*time.Second) {
+			fmt.Fprintf(r.stderr, "Sampling progress: %d/%d games, %s left\n", done, total,
 				formatDuration(float64(total-done)/rate))
 			reported = now
 		}
 		if done == total {
-			return games, wins
+			return
 		}
 		// About two seconds of games, within bounds on the memory a batch holds.
 		batch := min(total-done, max(first, int(min(2*rate, 16384))))
-		play(done, done+batch, &wins)
+		play(done, done+batch)
 		done += batch
 	}
 }
 
-// Play sampled games with the generated solver on every available CPU.
-func matchPlayer(a, b, cards dafny.Sequence, seats MatchPlay.Seats, seed uint64) player {
-	return func(from, to int, wins *[2]int) {
+// Play sampled games with the generated solver on every available CPU, adding
+// A's wins to its seating: even games have A on the play.
+func matchPlayer(a, b, cards dafny.Sequence, seats MatchPlay.Seats, seed uint64, wins *[2]int) func(from, to int) {
+	return func(from, to int) {
 		winners := MatchSample.Companion_Default___.PlayGames(a, b, dafny.IntOfInt(7), dafny.IntOfInt(20),
 			cards, seats, dafny.IntOfUint64(seed), dafny.IntOfInt(from), dafny.IntOfInt(to-from))
 		for i := from; i < to; i++ {
@@ -188,23 +196,42 @@ func matchPlayer(a, b, cards dafny.Sequence, seats MatchPlay.Seats, seed uint64)
 	}
 }
 
+// Fix the number of games, say how long they will take, and play them all.
+func sampleMatch(r runner, s sampling, a, b, cards dafny.Sequence, seats MatchPlay.Seats) (games int, wins [2]int) {
+	games = gamesNeeded(s.halfWidth, s.tail(4))
+	fmt.Fprintf(r.stderr, "Monte Carlo: %d games per seating, %d in total, for intervals within ±%v points at %v%% joint confidence. Seed %d.\n",
+		games, 2*games, s.halfWidth, s.confidence, s.seed)
+	r.playAll(2*games, matchPlayer(a, b, cards, seats, s.seed, &wins))
+	return games, wins
+}
+
 // Round a fraction outward to a whole number of the given units.
 func outward(limits interval, units float64) interval {
 	return interval{math.Floor(limits.low * units), math.Ceil(limits.high * units)}
+}
+
+// An interval in percent, rounded outward.
+func percent(limits interval) [2]float64 {
+	rounded := outward(limits, 1e6)
+	return [2]float64{rounded.low / 1e4, rounded.high / 1e4}
+}
+
+// An observed rate with its interval.
+func estimate(count, total int, limits interval) string {
+	rounded := outward(limits, 1e4)
+	low, high := int(rounded.low), int(rounded.high)
+	return fmt.Sprintf("%s [%d.%02d%%, %d.%02d%%]", formatPercentage(dafny.IntOfInt(count), dafny.IntOfInt(total)),
+		low/100, low%100, high/100, high%100)
 }
 
 // Report each seating and their average: the observed rates and their intervals.
 // The average's limits are the means of the seatings' limits, so it holds
 // whenever they do.
 func printSample(stdout io.Writer, s sampling, games int, wins [2]int, jsonOutput bool) error {
-	first, second := clopperPearson(wins[0], games, s.tail()), clopperPearson(wins[1], games, s.tail())
+	first, second := clopperPearson(wins[0], games, s.tail(4)), clopperPearson(wins[1], games, s.tail(4))
 	average := interval{(first.low + second.low) / 2, (first.high + second.high) / 2}
 	complement := func(limits interval) interval { return interval{1 - limits.high, 1 - limits.low} }
 	if jsonOutput {
-		percent := func(limits interval) [2]float64 {
-			rounded := outward(limits, 1e6)
-			return [2]float64{rounded.low / 1e4, rounded.high / 1e4}
-		}
 		seating := func(aWins, total int, limits interval) map[string]any {
 			return map[string]any{"a_wins": strconv.Itoa(aWins), "b_wins": strconv.Itoa(total - aWins),
 				"a_interval": percent(limits), "b_interval": percent(complement(limits))}
@@ -216,16 +243,10 @@ func printSample(stdout io.Writer, s sampling, games int, wins [2]int, jsonOutpu
 			"average": seating(wins[0]+wins[1], 2*games, average),
 		})
 	}
-	text := func(count, total int, limits interval) string {
-		rounded := outward(limits, 1e4)
-		low, high := int(rounded.low), int(rounded.high)
-		return fmt.Sprintf("%s [%d.%02d%%, %d.%02d%%]", formatPercentage(dafny.IntOfInt(count), dafny.IntOfInt(total)),
-			low/100, low%100, high/100, high%100)
-	}
 	fmt.Fprintf(stdout, "Sampled games per seating: %d; seed %d\n", games, s.seed)
 	line := func(label string, aWins, total int, limits interval) {
 		fmt.Fprintf(stdout, "%s: A %s, B %s\n", label,
-			text(aWins, total, limits), text(total-aWins, total, complement(limits)))
+			estimate(aWins, total, limits), estimate(total-aWins, total, complement(limits)))
 	}
 	line("A on the play", wins[0], games, first)
 	line("B on the play", wins[1], games, second)
@@ -237,7 +258,6 @@ func printSample(stdout io.Writer, s sampling, games int, wins [2]int, jsonOutpu
 // Estimate the match and report it.
 func runSample(stdout, stderr io.Writer, s sampling, show, jsonOutput bool,
 	a, b, cards dafny.Sequence, seats MatchPlay.Seats) error {
-	games, wins := sampleMatch(stderr, s, show, runtime.GOMAXPROCS(0), time.Now,
-		matchPlayer(a, b, cards, seats, s.seed))
+	games, wins := sampleMatch(newRunner(stderr, show), s, a, b, cards, seats)
 	return printSample(stdout, s, games, wins, jsonOutput)
 }
