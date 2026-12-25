@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [perf]
+        part: [perf, profile]
     env:
       DAFNY_VERSION: '4.11.0'
       Z3_VERSION: '4.12.1'
@@ -71,3 +71,19 @@ jobs:
       - name: Exact goldfish check
         if: matrix.part == 'diagnostic'
         run: python3 lean/bench/bench.py goldfish
+      - name: Where the sampler spends time
+        if: matrix.part == 'profile'
+        run: |
+          sudo apt-get install -y -q "linux-tools-$(uname -r)"
+          sudo sysctl -q kernel.perf_event_paranoid=-1
+          export MTG_CARD_CATALOG=dafny/cards.tsv MTG_STRATEGY=dafny/strategies/aggro.toml
+          for build in dafny/build/cli-target/release/dafny-cli lean/.lake/build/bin/mtg; do
+            size=(--games 3000)
+            case $build in *dafny*) size=(--errorbar 3 --confidence 95) ;; esac
+            perf record -q -e cpu-clock -o "$RUNNER_TEMP/perf.data" -- taskset -c 0 "$build" montecarlo \
+              --deck-a decks/red-aggro-40.txt --deck-b decks/red-aggro-40.txt --lookahead 0 --seed 3 "${size[@]}" --json
+            echo "PROFILE $build by library"
+            perf report -i "$RUNNER_TEMP/perf.data" --sort dso 2>/dev/null | head -20
+            echo "PROFILE $build by function"
+            perf report -i "$RUNNER_TEMP/perf.data" --sort symbol 2>/dev/null | head -45
+          done
