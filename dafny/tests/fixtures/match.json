@@ -2175,5 +2175,33 @@
       "half_width": 2,
       "seed": "5"
     }
+  },
+  {
+    "name": "drain_on_entry_match",
+    "args": [
+      "match",
+      "--deck-a",
+      "decks/mountain-8-leech-4.txt",
+      "--deck-b",
+      "decks/mountain-4-pup-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Complete deal pairs per seating: 9032601600",
+      "A on the play: A 100.00%, B 0.00%",
+      "B on the play: A 100.00%, B 0.00%",
+      "Average: A 100.00%, B 0.00%"
+    ],
+    "exact_counts": {
+      "a_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "b_on_play": {
+        "a_wins": "9032601600",
+        "b_wins": "0"
+      },
+      "deals_per_seating": "9032601600"
+    }
   }
 ]

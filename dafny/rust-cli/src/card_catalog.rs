@@ -215,6 +215,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut draw_cost = DafnyInt::from(0);
     let mut basic = false;
     let mut fetch_basic = false;
+    let mut drain = DafnyInt::from(0);
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -254,6 +255,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("draw_cost", Some(Some(value))) if value > DafnyInt::from(0) => draw_cost = value,
             ("basic", None) => basic = true,
             ("fetch_basic", None) => fetch_basic = true,
+            ("drain", Some(Some(value))) if value > DafnyInt::from(0) => drain = value,
             _ => return None,
         }
     }
@@ -281,6 +283,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         drawCost: draw_cost,
         basic: basic,
         fetchBasic: fetch_basic,
+        drain: drain,
     })
 }
 

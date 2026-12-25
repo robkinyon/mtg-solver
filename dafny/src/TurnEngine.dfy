@@ -156,7 +156,8 @@ module TurnEngine {
     hexproof: bool := false,
     drawCost: nat := 0,
     basic: bool := false,
-    fetchBasic: bool := false)
+    fetchBasic: bool := false,
+    drain: nat := 0)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -520,7 +521,8 @@ module TurnEngine {
     var paid := if PaysLife(cards, i, state) then paid.(budget := state.budget - card.traits.payLife) else paid;
     if card.kind == Instant then RemoveFromHand(paid, i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
     else
-      var moved := MoveToPermanents(paid, i);
+      var entered := MoveToPermanents(paid, i);
+      var moved := entered.(life := Utilities.Max(0, entered.life - card.traits.drain) as nat);
       if card.kind == Creature || EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, card.tap))
   }
 
@@ -614,7 +616,7 @@ module TurnEngine {
     decreases |cards| - i
   {
     if i == |cards| then 0 else
-      ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife) + EnterLifeGain(before, after, cards, i+1)
+      ScaleAmount(Difference(after[i], before[i]), cards[i].traits.gainLife + cards[i].traits.drain) + EnterLifeGain(before, after, cards, i+1)
   }
 
   // Life from the other permanents that watch this creature enter.

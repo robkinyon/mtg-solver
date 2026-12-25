@@ -203,3 +203,6 @@ Sun-Blessed Peak	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
 Evolving Wilds	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
 Vibrant Cityscape	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
 Terramorphic Expanse	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
+Vampire Spawn	Creature	2B	0	0	0	0	2	3	0	0	0	0	0	B	drain=2
+Skirmish Rhino	Creature	WBG	0	0	0	0	3	4	0	0	0	0	0	BGW	drain=2 trample
+Sneering Shadewriter	Creature	4B	0	0	0	0	3	3	0	0	0	0	0	B	drain=2 flying

@@ -126,6 +126,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.fetchBasic() {
         names.push("fetch_basic".to_owned());
     }
+    if *traits.drain() > DafnyInt::from(0) {
+        names.push(format!("drain={:?}", traits.drain()));
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

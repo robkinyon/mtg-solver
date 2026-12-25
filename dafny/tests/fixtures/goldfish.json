@@ -2199,5 +2199,42 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "drain_on_entry",
+    "args": [
+      "--deck",
+      "decks/mountain-8-leech-4.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Leech: 4, Mountain: 8)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 93.33%",
+      "Turn 3: 4.85%",
+      "Turn 4: 1.82%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "88704",
+        "4608",
+        "1728",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

@@ -167,6 +167,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_fetchBasic() {
 		names = append(names, "fetch_basic")
 	}
+	if traits.Dtor_drain().Sign() > 0 {
+		names = append(names, "drain="+traits.Dtor_drain().String())
+	}
 	if len(names) == 0 {
 		return "0"
 	}

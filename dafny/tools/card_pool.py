@@ -145,6 +145,10 @@ class Classification:
         if kind == "Land" and shock:
             self.abilities.add(f"pay_life={shock[1]}")
             return
+        drain = re.fullmatch(r"When this creature enters, each opponent loses (\d+) life and you gain \1 life\.", line)
+        if kind == "Creature" and drain:
+            self.abilities.add(f"drain={drain[1]}")
+            return
         watcher = re.fullmatch(r"Whenever another creature you control enters, you gain (\d+) life\.", line)
         if kind == "Creature" and watcher:
             self.abilities.add(f"creature_gain_life={watcher[1]}")
