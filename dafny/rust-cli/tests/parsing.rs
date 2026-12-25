@@ -144,6 +144,10 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.returnAny() > DafnyInt::from(0) {
         names.push(format!("return_any={:?}", traits.returnAny()));
     }
+    let cycling = traits.cycling();
+    if *cycling.generic() > DafnyInt::from(0) || !pool_symbols(cycling.colored()).is_empty() {
+        names.push(format!("cycling={:?}{}", cycling.generic(), pool_symbols(cycling.colored())));
+    }
     let recur = traits.recur();
     if *recur.generic() > DafnyInt::from(0) || !pool_symbols(recur.colored()).is_empty() {
         names.push(format!("recur={:?}{}", recur.generic(), pool_symbols(recur.colored())));

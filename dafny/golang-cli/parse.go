@@ -172,7 +172,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	returnPermanent := dafny.Zero
 	returnInstant := dafny.Zero
 	returnAny := dafny.Zero
-	recur := noCost()
+	recur, cycling := noCost(), noCost()
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -239,19 +239,23 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				returnInstant = value
 			case name == "return_any" && isNumber && value.Sign() > 0:
 				returnAny = value
-			case name == "recur" && hasAmount:
+			case (name == "recur" || name == "cycling") && hasAmount:
 				cost, ok := parseCost(amount)
 				if !ok || cost.Equals(noCost()) {
 					return TurnEngine.Traits{}, false
 				}
-				recur = cost
+				if name == "recur" {
+					recur = cost
+				} else {
+					cycling = cost
+				}
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling), true
 }
 
 // A nonnegative base-ten integer of any size.

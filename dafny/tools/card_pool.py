@@ -167,6 +167,10 @@ class Classification:
             return
         recur = re.fullmatch(r"((?:\{[0-9WUBRGC]\})+): Return this card from your graveyard to your hand\."
                              r"(?: Activate only as a sorcery\.)?", line)
+        cycling = re.fullmatch(r"Cycling ((?:\{[0-9WUBRGC]\})+)", line)
+        if cycling:
+            self.abilities.add("cycling=" + "".join(re.findall(r"\{(.)\}", cycling[1])))
+            return
         if kind == "Creature" and recur:
             self.abilities.add("recur=" + "".join(re.findall(r"\{(.)\}", recur[1])))
             return

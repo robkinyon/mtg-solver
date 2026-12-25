@@ -185,6 +185,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_returnAny().Sign() > 0 {
 		names = append(names, "return_any="+traits.Dtor_returnAny().String())
 	}
+	if cycling := traits.Dtor_cycling(); cycling.Dtor_generic().Sign() > 0 || poolSymbols(cycling.Dtor_colored()) != "" {
+		names = append(names, "cycling="+cycling.Dtor_generic().String()+poolSymbols(cycling.Dtor_colored()))
+	}
 	if recur := traits.Dtor_recur(); recur.Dtor_generic().Sign() > 0 || poolSymbols(recur.Dtor_colored()) != "" {
 		names = append(names, "recur="+recur.Dtor_generic().String()+poolSymbols(recur.Dtor_colored()))
 	}

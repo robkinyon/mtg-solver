@@ -25,3 +25,4 @@ Test Grinder	Creature	R	0	0	0	0	0	1	0	0	0	0	0	R	mill=4
 Test Jolt	Instant	R	0	10	0	0	0	0	0	0	0	0	0	R	0
 Test Scholar	Creature	1R	0	0	0	0	0	1	0	0	0	0	0	R	return_instant=1
 Test Revenant	Creature	R	0	0	0	0	2	1	0	0	0	0	0	R	recur=1R
+Test Cycler	Creature	6	0	0	0	0	0	1	0	0	0	0	0	R	cycling=1

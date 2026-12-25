@@ -2312,5 +2312,47 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "cycling_digs_for_burn",
+    "args": [
+      "--deck",
+      "decks/mountain-8-jolt-2-cycler-4.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 14 cards across 3 card types (Test Cycler: 4, Test Jolt: 2, Mountain: 8)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 1.72e+7",
+      "Turn 2: 31.86%",
+      "Turn 3: 20.63%",
+      "Turn 4: 24.76%",
+      "Turn 5: 16.42%",
+      "Turn 6: 0.26%",
+      "Turn 7: 0.02%",
+      "Exhausted: 6.06%"
+    ],
+    "exact_counts": {
+      "deals": "17297280",
+      "exhausted": "1048320",
+      "turns": [
+        "0",
+        "0",
+        "5510400",
+        "3567744",
+        "4282368",
+        "2840064",
+        "44928",
+        "3456",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

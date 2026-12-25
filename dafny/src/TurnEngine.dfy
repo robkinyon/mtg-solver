@@ -176,7 +176,9 @@ module TurnEngine {
     returnInstant: nat := 0,
     returnAny: nat := 0,
     // Paid to return this card from the graveyard to hand; nothing means it cannot.
-    recur: ManaCost := ManaCost(0, EmptyMana))
+    recur: ManaCost := ManaCost(0, EmptyMana),
+    // Paid to discard this card from hand and draw another; nothing means it cannot.
+    cycling: ManaCost := ManaCost(0, EmptyMana))
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -708,15 +710,36 @@ module TurnEngine {
       if EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, cards[i].tap))
   }
 
-  // With mana left at the end of the opponent's turn, sacrifice such a land and
-  // owe its controller a card.
+  // The first held card to discard for another: a spell too expensive to cast even
+  // next turn, or a land beyond those kept, or the number of cards.
+  function CycledCard(state: GameState, cards: seq<EngineCard>, strategy: Strategy, i: nat): (card: nat)
+    requires i <= |cards|
+    ensures card <= |cards| && (card < |cards| ==> card < |state.hand| && state.hand[card] > 0 &&
+      CanFund(state, cards[card].traits.cycling))
+    decreases |cards| - i
+  {
+    if i == |cards| then i else
+    var lands := LandCount(state.permanents, cards, 0);
+    var spare := if cards[i].kind == Land then lands > strategy.cycleLandsAbove else TotalCost(cards[i].cost) > lands + 1;
+    if TotalCost(cards[i].traits.cycling) > 0 && i < |state.hand| && state.hand[i] > 0 && spare &&
+        CanFund(state, cards[i].traits.cycling) then i
+    else CycledCard(state, cards, strategy, i+1)
+  }
+
+  // With mana left at the end of the opponent's turn, sacrifice such a land or
+  // cycle such a card, and owe its controller a card.
   function CycleLand(state: GameState, cards: seq<EngineCard>, strategy: Strategy): (next: GameState)
-    ensures next == state.(permanents := next.permanents, owed := next.owed)
-    ensures |next.permanents| == |state.permanents|
+    ensures next == state.(hand := next.hand, permanents := next.permanents, mana := next.mana,
+      sources := next.sources, owed := next.owed)
+    ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents| && Held(next) <= Held(state)
   {
     var i := CycledLand(state.permanents, state.sources, cards, strategy, 0);
-    if i == |cards| then state else
-      state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
+    if i < |cards| then state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
+    else
+      var held := CycledCard(state, cards, strategy, 0);
+      if held == |cards| then state else
+        var discarded := RemoveFromHand(PayCost(state, cards[held].traits.cycling), held);
+        discarded.(owed := discarded.owed + 1)
   }
 
   // The first land on the battlefield that can be sacrificed to find a basic land.
