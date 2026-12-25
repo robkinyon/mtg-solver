@@ -13,6 +13,13 @@ statement covers.
   being turned into checks.
 - The work is in committed steps small enough to attack one at a time.
 
+## When to run it
+
+- **Lagging:** against a commit already on the main branch. It delays no work,
+  and a fault can be live until the run finds it.
+- **In the pull request:** before merging. Nothing it finds reaches the main
+  branch, and every merge waits for it.
+
 ## Who the adversary is
 
 - A different model from the author. A second copy of the author shares its
@@ -76,6 +83,12 @@ physics.
   implementation.
 - Count wins by cause: weak statement, missing statement, wrong specification.
   Over several steps this shows where review effort belongs.
+
+## Records
+
+Each run is one file here, `YYYY-MM-DD-target.md`, holding the table below filled
+in, what was tried, each win or finding with how to reproduce it, and what was
+done about it. A run that finds nothing is recorded too.
 
 ## To fill in for a project
 
