@@ -1,3 +1,6 @@
+# The statements are named after the clauses of spec/goals.md.
+- ignore: {name: Use camelCase, within: Statements}
+
 # The library functions that are partial: they fail on some inputs.
 - functions:
     - name:

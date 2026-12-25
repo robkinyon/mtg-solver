@@ -48,6 +48,48 @@ for id in $ids; do
   fi
 done
 
+# Each clause of spec/goals.md up to the milestone has its statement, named
+# after it, and a check that ran.
+goals=$(dirname "$guarantees")/goals.md
+clauses=$(awk -F'|' -v milestone="$milestone" \
+  '$2 ~ /^ *[A-Z]+-[0-9]+\.[0-9]+ *$/ && $3 + 0 >= 1 && $3 + 0 <= milestone { print $2 }' "$goals")
+if [[ -z $clauses ]]; then
+  echo "check.sh: no clauses found in $goals" >&2
+  exit 1
+fi
+for id in $clauses; do
+  name=$(tr 'A-Z.-' 'a-z__' <<<"$id")
+  if ! grep -q "^$name ::" mtg/test/Statements.hs; then
+    echo "check.sh: no statement $name in mtg/test/Statements.hs" >&2
+    exit 1
+  fi
+  # The check: from its label to the next blank line.
+  if ! awk -v RS= -v label="prop \"$id:" -v name="$name" \
+    'index($0, label) && substr($0, index($0, label)) ~ "(^|[^a-z0-9_])" name "([^a-z0-9_]|$)" { found = 1 }
+     END { exit !found }' mtg/test/Checks.hs; then
+    echo "check.sh: no check of $name is labelled $id in mtg/test/Checks.hs" >&2
+    exit 1
+  fi
+  if ! grep -qF -- "$id:" "$build/test.log"; then
+    echo "check.sh: the check of $id did not run" >&2
+    exit 1
+  fi
+done
+
+# A test that names a clause or a SHUFFLE guarantee says which part of the
+# specification it serves and why, in the comment just above it.
+git ls-files -z --cached --others --exclude-standard '*.hs' | xargs -0 awk '
+  /^ *--/ { comment = comment "\n" $0; next }
+  /^ *(prop|it) "[^"]*([A-Z]+-[0-9]+\.[0-9]+|SHUFFLE-[0-9]+)/ {
+    if (comment !~ /-- Spec: +"[^\n]+"/ || comment !~ /-- Why: +[^ \n]/) {
+      print "check.sh: " FILENAME ":" FNR ": no Spec: and Why: comment above the test" > "/dev/stderr"
+      failed = 1
+    }
+  }
+  # The comment may sit above the line that sets how often the test runs.
+  !/modifyMaxSuccess/ { comment = "" }
+  END { exit failed }'
+
 # Fails unless the tix file shows every part of the package's code as run.
 coverage() {
   local tix=$1 package=$2 report
