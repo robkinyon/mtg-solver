@@ -2009,5 +2009,42 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "double_strike_duelist",
+    "args": [
+      "--deck",
+      "decks/mountain-4-duelist-8.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 2 card types (Test Duelist: 8, Mountain: 4)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 4: 98.99%",
+      "Turn 5: 0.81%",
+      "Turn 6: 0.20%",
+      "Exhausted: 0.00%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "0",
+      "turns": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "94080",
+        "768",
+        "192",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

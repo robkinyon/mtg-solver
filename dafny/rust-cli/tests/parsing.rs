@@ -99,6 +99,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.firstStrike() {
         names.push("first_strike".to_owned());
     }
+    if *traits.doubleStrike() {
+        names.push("double_strike".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

@@ -145,7 +145,7 @@ module MatchPlay {
     var beforeCombat := TapAttackers(ReconcilePermanents(land,battlefield),attackers,cards,0);
     var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,strategy,BoostTarget(attackers,cards,0),0,0);
     // A defender who would otherwise die blocks with everything, unless they never block.
-    var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+attackBoost.amount >= defender.game.life;
+    var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+BoostDamage(cards,attackBoost) >= defender.game.life;
     var blocking := if lethal && opposing.block != NeverFight then opposing.(block := AlwaysFight) else opposing;
     var blockers := if opposing.block != NeverFight then CombatParticipants(untappedDefenders,cards,TurnEngine.SumCounts(attackers)>=2) else ZeroCounts(|cards|);
     // Pumps go to a creature that has some attacker to block.

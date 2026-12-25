@@ -33,18 +33,29 @@ module TurnEngine {
   // The damage an attacker and its blocker deal each other, and which of them die.
   datatype Clash = Clash(toAttacker: nat, toBlocker: nat, attackerDies: bool, blockerDies: bool)
 
-  // A first striker that kills takes no damage from a creature that strikes later.
+  // The times an unblocked creature deals its combat damage.
+  function Strikes(card: EngineCard): nat { if card.traits.doubleStrike then 2 else 1 }
+
+  // A creature that kills as it strikes first takes no damage from one that strikes
+  // later, and a blocker killed by the first strike leaves nothing for a second one.
   function Fight(attacker: EngineCard, power: nat, toughness: nat,
       blocker: EngineCard, blockerPower: nat, blockerToughness: nat): Clash
   {
     var attackerLethal := LethalDamage(blocker, toughness);
     var blockerLethal := LethalDamage(attacker, blockerToughness);
-    var attackerFirst := attacker.traits.firstStrike;
-    var blockerFirst := blocker.traits.firstStrike;
-    var attackerFalls := blockerFirst && !attackerFirst && blockerPower >= attackerLethal;
-    var blockerFalls := attackerFirst && !blockerFirst && power >= blockerLethal;
-    var toBlocker: nat := if attackerFalls then 0 else power;
-    var toAttacker: nat := if blockerFalls then 0 else blockerPower;
+    var attackerEarly := attacker.traits.firstStrike || attacker.traits.doubleStrike;
+    var blockerEarly := blocker.traits.firstStrike || blocker.traits.doubleStrike;
+    var attackerFalls := blockerEarly && !attackerEarly && blockerPower >= attackerLethal;
+    var blockerFalls := attackerEarly && !blockerEarly && power >= blockerLethal;
+    // Early strikes are dealt first, so a creature that survives them may strike later.
+    var attackerFirst: nat := if attackerEarly then power else 0;
+    var blockerFirst: nat := if blockerEarly then blockerPower else 0;
+    var attackerLater := !attackerFalls && blockerFirst < attackerLethal &&
+      (!attackerEarly || (attacker.traits.doubleStrike && attackerFirst < blockerLethal));
+    var blockerLater := !blockerFalls && attackerFirst < blockerLethal &&
+      (!blockerEarly || (blocker.traits.doubleStrike && blockerFirst < attackerLethal));
+    var toBlocker: nat := attackerFirst + (if attackerLater then power else 0);
+    var toAttacker: nat := blockerFirst + (if blockerLater then blockerPower else 0);
     Clash(toAttacker, toBlocker, toAttacker >= attackerLethal, toBlocker >= blockerLethal)
   }
 
@@ -131,7 +142,8 @@ module TurnEngine {
     payLife: nat := 0,
     deathtouch: bool := false,
     vigilance: bool := false,
-    firstStrike: bool := false)
+    firstStrike: bool := false,
+    doubleStrike: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -372,7 +384,7 @@ module TurnEngine {
     decreases |cards| - index
   {
     if index == |cards| then 0 else
-      (if attackers[index] == 0 then 0 else attackers[index] * AttackPower(cards[index], bonus)) +
+      (if attackers[index] == 0 then 0 else attackers[index] * AttackPower(cards[index], bonus) * Strikes(cards[index])) +
         SumAttackDamage(attackers, cards, bonus, index + 1)
   }
 
@@ -427,6 +439,10 @@ module TurnEngine {
 
   // Identical surviving copies with the same temporary power and toughness adjustments.
   datatype CreatureModifier = CreatureModifier(index: nat, powerBonus: nat, toughnessBonus: nat, copies: nat, tapped: bool)
+
+  // What a boost adds to the damage of its creature when that goes unblocked.
+  function BoostDamage(cards: seq<EngineCard>, boost: CombatBoost): nat
+  { if boost.target < |cards| then boost.amount * Strikes(cards[boost.target]) else boost.amount }
 
   // Choose a participating creature and cast available pump spells on that one copy.
   function BoostTarget(participants: seq<nat>, cards: seq<EngineCard>, i: nat): nat
@@ -819,7 +835,7 @@ module TurnEngine {
     var attackers := CombatParticipants(AttackReady(before, cards, strategy), cards, true);
     var tapped := TapAttackers(afterLand, attackers, cards, 0);
     var (pumped, boost) := PumpCombat(tapped, cards, strategy, BoostTarget(attackers, cards, 0), 0, 0);
-    pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, strategy) - boost.amount) as nat, phase := SpellPhase, mana := EmptyMana)
+    pumped.(life := Utilities.Max(0, afterLand.life - CombatDamage(before, cards, strategy) - BoostDamage(cards, boost)) as nat, phase := SpellPhase, mana := EmptyMana)
   }
 
   // Refresh mana, resolve the land phase, and attack with the permanents from the previous turn

@@ -119,7 +119,8 @@ choices are judged that way. A creature with vigilance
 attacks without tapping, so it can still block and, if it makes mana, still
 produce it. A creature with first strike
 that kills the creature it fights takes no damage from it, unless that one
-strikes first too.
+strikes first too. Double strike deals damage with the first strikers and again
+with the rest.
 
 This section describes the default player. [Strategy settings](STRATEGIES.md)
 can make attacks and blocks cautious, stop them altogether, save kills for

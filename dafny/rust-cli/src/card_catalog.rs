@@ -206,6 +206,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut deathtouch = false;
     let mut vigilance = false;
     let mut first_strike = false;
+    let mut double_strike = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -236,6 +237,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("deathtouch", None) => deathtouch = true,
             ("vigilance", None) => vigilance = true,
             ("first_strike", None) => first_strike = true,
+            ("double_strike", None) => double_strike = true,
             _ => return None,
         }
     }
@@ -254,6 +256,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         deathtouch: deathtouch,
         vigilance: vigilance,
         firstStrike: first_strike,
+        doubleStrike: double_strike,
     })
 }
 
