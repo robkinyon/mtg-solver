@@ -181,6 +181,11 @@ module TurnEngine {
     { if kind == Land then state.phase == LandPhase else state.phase == SpellPhase && pump == 0 && !destroy }
   }
 
+  // Equal cards rebuilt as new values.
+  function CopyCards(cards: seq<EngineCard>): (copy: seq<EngineCard>)
+    ensures copy == cards
+  { seq(|cards|, i requires 0 <= i < |cards| => cards[i].(kind := cards[i].kind)) }
+
   // Targeted instants are selected by combat and interaction policies with a legal target.
   predicate CanCastTargeted(cards: seq<EngineCard>, i: nat, state: GameState)
     requires i < |cards|

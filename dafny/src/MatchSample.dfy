@@ -115,7 +115,7 @@ module MatchSample {
     var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
     winners := ParallelMap.Map(
       (game: nat) requires game < 0x1_0000_0000 =>
-        PlayDeal(r, a, b, requestedOpening, life, if game % 2 == 0 then A else B,
+        PlayDeal(MatchGame.Unshared(r), a, b, requestedOpening, life, if game % 2 == 0 then A else B,
           Order(a, seed, 2 * game), Order(b, seed, 2 * game + 1), seed, game),
       games);
   }

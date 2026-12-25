@@ -36,6 +36,8 @@ module GoldfishGame refines Game {
 
   function Outcomes(r: Rules): nat { r.lastTurn + 2 }
 
+  function Unshared(r: Rules): (copy: Rules) { r.(cards := CopyCards(r.cards)) }
+
   predicate Finished(s: State) { s.game.life == 0 || Left(s) == 0 }
 
   // A finished game keeps every order of its undrawn cards.
