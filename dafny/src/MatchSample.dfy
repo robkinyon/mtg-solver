@@ -71,19 +71,8 @@ module MatchSample {
     var cards := Listed(shared) + Listed(own);
     var order := Shuffled(cards, seed, stream);
     assert |order| == |multiset(order)| == |multiset(cards)| == |cards|;
-    ListedSum(deck.counts, shared, own, 0);
+    SumCountsAdd(deck.counts, shared, own, 0);
     order
-  }
-
-  lemma ListedSum(counts: seq<nat>, left: seq<nat>, right: seq<nat>, from: nat)
-    requires |counts| == |left| == |right| && from <= |counts|
-    requires forall i | 0 <= i < |counts| :: counts[i] == left[i] + right[i]
-    ensures SumCounts(counts, from) == SumCounts(left, from) + SumCounts(right, from)
-    decreases |counts| - from
-  {
-    if from < |counts| {
-      ListedSum(counts, left, right, from + 1);
-    }
   }
 
   // Move the first cards of an order into the hand, one draw at a time.

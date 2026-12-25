@@ -104,7 +104,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	progressRequested, checkReference, jsonOutput := false, false, false
 	paths, maxStates := map[string]string{}, ""
-	var errorBar, confidence, seed string
+	var errorBar, confidence, seed, bestOf string
 	var shards shardOptions
 	for index := 0; index < len(arguments); {
 		option := arguments[index]
@@ -128,7 +128,8 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		}
 		if option == "--strategy" || slices.Contains(deckOptions, option) ||
 			matchMode && (option == "--strategy-a" || option == "--strategy-b") ||
-			sampled && matchMode && (option == "--compare-deck" || option == "--compare-strategy") {
+			sampled && matchMode && (option == "--compare-deck" || option == "--compare-strategy" ||
+				slices.Contains(sideboardOptions, option)) {
 			if paths[option] != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one file", option)
 			}
@@ -158,7 +159,8 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			continue
 		}
 		if target := map[string]*string{"--errorbar": &errorBar, "--confidence": &confidence, "--seed": &seed,
-			"--from-game": &shards.from, "--games": &shards.games}[option]; target != nil && sampled {
+			"--from-game": &shards.from, "--games": &shards.games, "--best-of": &bestOf}[option]; target != nil &&
+			sampled && (matchMode || option != "--best-of") {
 			if *target != "" || index+1 == len(arguments) || arguments[index+1] == "" {
 				return fmt.Errorf("%s requires one value", option)
 			}
@@ -202,6 +204,20 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		}
 		sample = &parsed
 	}
+	// A match of several games samples the sideboarded pairing in two more seats.
+	games, err := matchLength(bestOf, paths)
+	if err != nil {
+		return err
+	}
+	if games > 0 {
+		for _, seat := range []string{"a", "b"} {
+			option := "--sideboarded-deck-" + seat
+			if paths[option] == "" {
+				option = "--deck-" + seat
+			}
+			seats, deckOptions = seats+1, append(deckOptions, option)
+		}
+	}
 	// A comparison's variant of deck A takes a third seat of counts.
 	compared := paths["--compare-deck"] != "" || paths["--compare-strategy"] != ""
 	if compared {
@@ -229,8 +245,14 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		}
 		copy(counts[seat*len(cardNames):], loaded)
 	}
+	for seat, option := range deckOptions {
+		if strings.HasPrefix(option, "--sideboarded") {
+			if err := decks[seat-2].checkSideboarded(decks[seat]); err != nil {
+				return err
+			}
+		}
+	}
 
-	// A comparison's variant of deck A takes a third set of counts.
 	var deckSize uint
 	for _, count := range counts {
 		if count > ^uint(0)-deckSize {
@@ -268,7 +290,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	// A seat's own file replaces the shared one for that player.
-	var players, variant MatchPlay.Seats
+	var players, variant, sideboarded MatchPlay.Seats
 	if matchMode {
 		policies := []TurnEngine.Strategy{policy, policy}
 		for seat, option := range []string{"--strategy-a", "--strategy-b"} {
@@ -279,6 +301,15 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 			}
 		}
 		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1])
+		later := slices.Clone(policies)
+		for seat, option := range []string{"--sideboarded-strategy-a", "--sideboarded-strategy-b"} {
+			if path := paths[option]; path != "" {
+				if later[seat], err = loadStrategy(path); err != nil {
+					return err
+				}
+			}
+		}
+		sideboarded = MatchPlay.Companion_Seats_.Create_Seats_(later[0], later[1])
 		if path := paths["--compare-strategy"]; path != "" {
 			if policies[0], err = loadStrategy(path); err != nil {
 				return err
@@ -288,6 +319,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		if lookaheadSpecified {
 			players = MatchPlay.Companion_Default___.WithLookahead(players, lookahead)
 			variant = MatchPlay.Companion_Default___.WithLookahead(variant, lookahead)
+			sideboarded = MatchPlay.Companion_Default___.WithLookahead(sideboarded, lookahead)
 		}
 	}
 	if !lookaheadSpecified {
@@ -300,6 +332,10 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if sample != nil {
 		var sampledRun job
 		switch {
+		case games > 0:
+			sampledRun = bestOfJob(*sample, games,
+				pairing{deckCounts(activeCounts[0]), deckCounts(activeCounts[1]), players},
+				pairing{deckCounts(activeCounts[2]), deckCounts(activeCounts[3]), sideboarded}, cards)
 		case compared:
 			sampledRun = comparisonJob(*sample, comparison{deckCounts(activeCounts[0]), deckCounts(activeCounts[2]),
 				deckCounts(activeCounts[1]), cards, players, variant})
@@ -512,7 +548,9 @@ func printUsage(stderr io.Writer, command string) {
 	case "montecarlo":
 		fmt.Fprintln(stderr, "Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE")
 		fmt.Fprintln(stderr, "       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
+		fmt.Fprintln(stderr, "       dafny-cli montecarlo --best-of GAMES [--sideboarded-deck-a FILE] [--sideboarded-deck-b FILE] [--sideboarded-strategy-a FILE] [--sideboarded-strategy-b FILE] [OPTIONS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE")
 		fmt.Fprintln(stderr, "--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.")
+		fmt.Fprintln(stderr, "--best-of 3, 5, 7 or 9 also reports the chance of winning a match. Games after the first use --sideboarded-deck-a, --sideboarded-deck-b, --sideboarded-strategy-a and --sideboarded-strategy-b, where given.")
 		fmt.Fprintln(stderr, "To split a run across machines, with --seed N: --plan lists the games still to play, --from-game N --games COUNT plays some and prints their counts, and --merge FILE (repeated) combines them.")
 	default:
 		fmt.Fprintln(stderr, "Usage: dafny-cli [--progress] [--check-reference] [--json] [--strategy FILE] [--lookahead TURNS] [--max-states COUNT] --deck FILE")

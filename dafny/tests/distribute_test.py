@@ -72,6 +72,8 @@ class DistributedSampling(unittest.TestCase):
             "goldfish": [*self.settings, "--deck", self.a],
             "paired": [*self.match, "--compare-deck", self.other],
             "json": [*self.match, "--json"],
+            "best of": [*self.match[2:], "--errorbar", "20", "--best-of", "3", "--sideboarded-deck-a", self.a,
+                        "--sideboarded-strategy-b", str(ROOT / "strategies/aggro.toml")],
         }
         for name, options in runs.items():
             with self.subTest(name):

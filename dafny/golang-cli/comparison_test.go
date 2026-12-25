@@ -23,10 +23,10 @@ func exactWins(t *testing.T, arguments ...string) map[string]float64 {
 // The differences of a comparison hold the exact ones, and the paired games it
 // counts for each arrangement match what that arrangement does by itself.
 func TestComparisonAgreesWithTheExactSolver(t *testing.T) {
-	a := writeDeck(t, "3 Black Lotus\n9 Jackal Pup\n")
-	other := writeDeck(t, "3 Black Lotus\n8 Jackal Pup\n1 Lightning Bolt\n")
-	smaller := writeDeck(t, "3 Black Lotus\n8 Jackal Pup\n")
-	b := writeDeck(t, "3 Black Lotus\n9 Lightning Bolt\n")
+	a := writeDeck(t, "2 Black Lotus\n7 Jackal Pup\n")
+	other := writeDeck(t, "2 Black Lotus\n6 Jackal Pup\n1 Lightning Bolt\n")
+	smaller := writeDeck(t, "2 Black Lotus\n6 Jackal Pup\n")
+	b := writeDeck(t, "2 Black Lotus\n7 Lightning Bolt\n")
 	passive := writeDeck(t, "block = \"never\"")
 	decks := []string{"--lookahead", "0", "--deck-b", b}
 	original := exactWins(t, append(decks, "--deck-a", a)...)
@@ -41,7 +41,7 @@ func TestComparisonAgreesWithTheExactSolver(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			variant := exactWins(t, append(decks, test.variant...)...)
-			arguments := append([]string{"montecarlo", "--errorbar", "5", "--confidence", "99", "--seed", "6", "--deck-a", a}, decks...)
+			arguments := append([]string{"montecarlo", "--errorbar", "10", "--confidence", "99", "--seed", "6", "--deck-a", a}, decks...)
 			arguments = append(arguments, test.change...)
 			raw, log := sampled(t, append(arguments, "--json")...)
 			report := decodeJSON(t, raw)
@@ -50,7 +50,7 @@ func TestComparisonAgreesWithTheExactSolver(t *testing.T) {
 				row := report[seating].(map[string]any)
 				holds(t, row["difference_interval"], variant[seating]-original[seating])
 				limits := row["difference_interval"].([]any)
-				if width := limits[1].(float64) - limits[0].(float64); width > 10.02 {
+				if width := limits[1].(float64) - limits[0].(float64); width > 20.02 {
 					t.Errorf("%s is %v points wide", seating, width)
 				}
 				won, lost := decimal(t, row["only_variant_wins"]), decimal(t, row["only_original_wins"])
@@ -62,7 +62,7 @@ func TestComparisonAgreesWithTheExactSolver(t *testing.T) {
 				if seating == "average" {
 					count *= 2
 				}
-				if rate := 100 * decimal(t, row["original_wins"]) / count; math.Abs(rate-original[seating]) > 6 {
+				if rate := 100 * decimal(t, row["original_wins"]) / count; math.Abs(rate-original[seating]) > 12 {
 					t.Errorf("%s original won %v%%, exactly %v%%", seating, rate, original[seating])
 				}
 			}

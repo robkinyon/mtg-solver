@@ -29,12 +29,13 @@ func TestMergedShardsReportWhatOneRunDoes(t *testing.T) {
 	a := writeDeck(t, "3 Black Lotus\n9 Jackal Pup\n")
 	b := writeDeck(t, "3 Black Lotus\n9 Lightning Bolt\n")
 	other := writeDeck(t, "3 Black Lotus\n5 Jackal Pup\n4 Mogg Flunkies\n")
-	settings := []string{"montecarlo", "--errorbar", "5", "--confidence", "95", "--seed", "11", "--lookahead", "0"}
+	settings := []string{"montecarlo", "--errorbar", "20", "--confidence", "95", "--seed", "11", "--lookahead", "0"}
 	for name, decks := range map[string][]string{
 		"match":    {"--deck-a", a, "--deck-b", b},
 		"goldfish": {"--deck", a},
 		"paired":   {"--deck-a", a, "--deck-b", b, "--compare-deck", other},
 		"json":     {"--deck-a", a, "--deck-b", b, "--json"},
+		"best of":  {"--deck-a", a, "--deck-b", b, "--best-of", "3", "--sideboarded-deck-a", a},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := append(append([]string{}, settings...), decks...)

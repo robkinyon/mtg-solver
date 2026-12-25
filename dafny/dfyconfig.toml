@@ -1,1 +1,1 @@
-includes = ["src/DealAnalysis.dfy", "src/MatchAnalysis.dfy", "src/MatchSample.dfy"]
+includes = ["src/DealAnalysis.dfy", "src/MatchAnalysis.dfy", "src/MatchSample.dfy", "src/BestOf.dfy"]

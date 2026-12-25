@@ -1,3 +1,4 @@
+mod best_of;
 mod bounds;
 mod card_catalog;
 mod comparison;
@@ -84,6 +85,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut max_states = None;
     let [mut error_bar, mut confidence, mut seed] = [None; 3];
     let mut shards = shard::Options::default();
+    let mut best_of = None;
     let mut progress_requested = false;
     let mut check_reference = false;
     let mut json_output = false;
@@ -114,7 +116,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             || match_mode && (option == "--strategy-a" || option == "--strategy-b")
             || sampled
                 && match_mode
-                && (option == "--compare-deck" || option == "--compare-strategy")
+                && (option == "--compare-deck"
+                    || option == "--compare-strategy"
+                    || best_of::OPTIONS.contains(&option.as_str()))
         {
             let path = arguments
                 .get(index + 1)
@@ -160,6 +164,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             "--seed" if sampled => Some(&mut seed),
             "--from-game" if sampled => Some(&mut shards.from),
             "--games" if sampled => Some(&mut shards.games),
+            "--best-of" if sampled && match_mode => Some(&mut best_of),
             _ => None,
         } {
             let value = arguments
@@ -209,6 +214,17 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         let path = paths.get("--compare-deck").or(paths.get("--deck-a"));
         deck_files.push(path.ok_or("--deck-a is required.")?);
     }
+    // A match of several games samples the sideboarded pairing in two more seats.
+    let games = best_of::match_length(best_of, &paths)?;
+    if games > 0 {
+        for (option, own) in [
+            ("--sideboarded-deck-a", "--deck-a"),
+            ("--sideboarded-deck-b", "--deck-b"),
+        ] {
+            let path = paths.get(option).or(paths.get(own));
+            deck_files.push(path.ok_or_else(|| format!("{own} is required."))?);
+        }
+    }
     let seats = deck_files.len();
     let decks: Vec<_> = deck_files
         .into_iter()
@@ -221,6 +237,16 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         let loaded = deck.counts(&card_names)?;
         let start = seat * card_count;
         counts[start..start + card_count].copy_from_slice(&loaded);
+    }
+    if games > 0 {
+        for (seat, option) in ["--sideboarded-deck-a", "--sideboarded-deck-b"]
+            .into_iter()
+            .enumerate()
+        {
+            if paths.contains_key(option) {
+                decks[seat].check_sideboarded(&decks[seat + 2])?;
+            }
+        }
     }
 
     let mut deck_size = 0_usize;
@@ -258,6 +284,16 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         },
         b: seat_b.clone(),
     });
+    let later_policy = |option, own| -> Result<Rc<dafny_generated::TurnEngine::Strategy>, String> {
+        match paths.get(option) {
+            Some(path) => card_catalog::load_strategy(Some(path)),
+            None => Ok(Rc::clone(own)),
+        }
+    };
+    let mut sideboarded = Rc::new(MatchPlay::Seats::Seats {
+        a: later_policy("--sideboarded-strategy-a", &seat_a)?,
+        b: later_policy("--sideboarded-strategy-b", &seat_b)?,
+    });
     let mut players = Rc::new(MatchPlay::Seats::Seats {
         a: seat_a,
         b: seat_b,
@@ -269,12 +305,21 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     if let Some(lookahead) = &lookahead {
         players = MatchPlay::_default::WithLookahead(&players, lookahead);
         variant = MatchPlay::_default::WithLookahead(&variant, lookahead);
+        sideboarded = MatchPlay::_default::WithLookahead(&sideboarded, lookahead);
     }
     let lookahead = lookahead.unwrap_or_else(|| policy.lookahead().clone());
     if let Some(sample) = sample {
         let show = progress_requested || io::stderr().is_terminal();
         let decks: Vec<_> = active_counts.iter().map(|c| deck_counts(c)).collect();
-        let job = if compared {
+        let job = if games > 0 {
+            let pairing = |at: usize, seats| best_of::Pairing {
+                a: &decks[at],
+                b: &decks[at + 1],
+                seats,
+            };
+            let (first, later) = (pairing(0, &players), pairing(2, &sideboarded));
+            best_of::best_of_job(&sample, games, first, later, &cards)
+        } else if compared {
             let comparison = comparison::Comparison {
                 a: &decks[0],
                 other: &decks[2],
@@ -559,7 +604,9 @@ fn print_usage(command: &str) {
         "montecarlo" => {
             eprintln!("Usage: dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck FILE");
             eprintln!("       dafny-cli montecarlo [--progress] [--json] [--seed N] [--strategy FILE] [--strategy-a FILE] [--strategy-b FILE] [--compare-deck FILE] [--compare-strategy FILE] [--lookahead TURNS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
+            eprintln!("       dafny-cli montecarlo --best-of GAMES [--sideboarded-deck-a FILE] [--sideboarded-deck-b FILE] [--sideboarded-strategy-a FILE] [--sideboarded-strategy-b FILE] [OPTIONS] --errorbar POINTS --confidence PERCENT --deck-a FILE --deck-b FILE");
             eprintln!("--compare-deck or --compare-strategy changes deck A, and reports the difference in its win rate.");
+            eprintln!("--best-of 3, 5, 7 or 9 also reports the chance of winning a match. Games after the first use --sideboarded-deck-a, --sideboarded-deck-b, --sideboarded-strategy-a and --sideboarded-strategy-b, where given.");
             eprintln!("To split a run across machines, with --seed N: --plan lists the games still to play, --from-game N --games COUNT plays some and prints their counts, and --merge FILE (repeated) combines them.");
         }
         _ => {

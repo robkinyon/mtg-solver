@@ -197,8 +197,8 @@ A player loses on an attempted draw from an empty library.
 Every deck and strategy file is named by an option; a bare file name is an error.
 Deck paths are relative to the directory from which you invoke `run.sh`.
 Each line contains a count and card name, such as `12 Mountain`. The
-`Deck` header is optional. A `Sideboard` header ends the main deck;
-sideboard cards are ignored. Blank lines, repeated card names, case
+`Deck` header is optional. A `Sideboard` header ends the main deck; the
+cards after it matter only to [sideboarding](#matches-of-several-games). Blank lines, repeated card names, case
 differences, and Arena set codes with collector numbers are supported.
 
 Single-deck and match analysis merge equivalent weighted states after each
@@ -335,6 +335,32 @@ and `--strategy-a` and `--strategy-b` with two decks. `--check-reference` and
 
 The intervals are statistical statements about the deterministic strategy's win
 rates, not proven bounds like those of a state budget.
+
+### Matches of several games
+
+`--best-of 3` (or 5, 7 or 9) also estimates the chance of winning a match.
+A sideboarded matchup is just another matchup: the first game uses the main
+decks and strategies, and every later game these, each optional and defaulting
+to what the first game used:
+
+- `--sideboarded-deck-a FILE` and `--sideboarded-deck-b FILE`, whose main deck
+  is the deck as played after sideboarding. It must be made from the cards in
+  the main deck and `Sideboard` of the first game's file, and be no smaller than
+  that main deck. Only cards that are played need to be supported.
+- `--sideboarded-strategy-a FILE` and `--sideboarded-strategy-b FILE`.
+
+```sh
+./dafny/run.sh montecarlo --best-of 3 --errorbar 2 --confidence 95 \
+  --deck-a decks/mountain-4-pup-8-side-bolt-4.txt --deck-b decks/mountain-8-bolt-7.txt \
+  --sideboarded-deck-a decks/mountain-4-pup-4-bolt-4.txt
+```
+
+A coin flip decides who starts the first game, and each game's loser is on the
+play in the next. The report gives both pairings' games, then the match.
+`--errorbar` is the half-width of the match's interval, at most: longer matches
+magnify the uncertainty of each game, so they need more games. All intervals
+hold together with the requested confidence. `--best-of` does not combine with
+`--compare-deck` or `--compare-strategy`.
 
 ### Running on several machines
 
