@@ -1,0 +1,27 @@
+cabal-version: 3.8
+name:          turn-game
+version:       0.1.0
+synopsis:      Games of two players who move one at a time, until one of them wins
+license:       MIT
+build-type:    Simple
+
+common shared
+  default-language: GHC2024
+  build-depends:    base ^>=4.21
+
+library
+  import:          shared
+  hs-source-dirs:  src
+  -- Safe Haskell does not allow this part of GHC2024.
+  default-extensions: NoGeneralizedNewtypeDeriving
+  exposed-modules: TurnGame
+
+test-suite turn-game-test
+  import:         shared
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Spec.hs
+  build-depends:
+    , hspec      ^>=2.11
+    , QuickCheck ^>=2.19
+    , turn-game

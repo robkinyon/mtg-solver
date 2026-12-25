@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The latest finished milestone, whose guarantees have to be demonstrated.
-milestone=3
+milestone=4
 
 # Separate from dist-newstyle: this build is instrumented for coverage.
 build=dist-check
@@ -106,3 +106,4 @@ coverage() {
 coverage mtg/mtg.tix mtg-0.1.0-inplace-mtg
 coverage mtg/mtg-test.tix mtg-0.1.0-inplace
 coverage seeded-shuffle/seeded-shuffle-test.tix seeded-shuffle-0.1.0-inplace
+coverage turn-game/turn-game-test.tix turn-game-0.1.0-inplace
