@@ -1,0 +1,62 @@
+# Temporary: profile the Rust sampler. Never merged.
+name: machine-ints profile
+on:
+  push:
+    branches: [machine-ints]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      DAFNY_VERSION: '4.11.0'
+      Z3_VERSION: '4.12.1'
+      RUSTUP_TOOLCHAIN: '1.93.1'
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Dafny, Rust and perf
+        run: |
+          archive="$RUNNER_TEMP/dafny.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/dafny-lang/dafny/releases/download/v${DAFNY_VERSION}/dafny-${DAFNY_VERSION}-x64-ubuntu-22.04.zip" \
+            --output "$archive"
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/dafny" >> "$GITHUB_PATH"
+          printf 'Z3_SOLVER_PATH=%s\n' "$RUNNER_TEMP/dafny/z3/bin/z3-$Z3_VERSION" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=1
+      - name: Build
+        run: ./dafny/run.sh --target rust build
+      - name: Profile
+        run: |
+          cli=dafny/build/cli-target/release/dafny-cli
+          export MTG_CARD_CATALOG=dafny/cards.tsv MTG_STRATEGY=dafny/strategies/aggro.toml
+          for spec in "red-aggro-40 red-aggro-40 0 2" "red-aggro-20 green-black-aggro-20 2 4"; do
+            read -r a b lookahead errorbar <<<"$spec"
+            echo "=== $a vs $b, lookahead $lookahead"
+            perf record -g -o perf.data -- "$cli" montecarlo --seed 3 --errorbar "$errorbar" --confidence 95 \
+              --lookahead "$lookahead" --deck-a "decks/$a.txt" --deck-b "decks/$b.txt"
+            echo "--- self time by symbol"
+            perf report -i perf.data --no-children -g none --percent-limit 0.7 2>/dev/null | cut -c1-220
+            echo "--- every symbol, for grouping"
+            perf report -i perf.data --no-children -g none -F overhead,symbol 2>/dev/null > symbols.txt
+            python3 - <<'PY'
+          import re
+          groups = [("big integers", r"num_bigint|BigInt|BigUint|DafnyInt|biguint|num_traits|num_integer"),
+                    ("allocator", r"je_|jemalloc|rjem|malloc|free|realloc|alloc::"),
+                    ("sequences and reference counting", r"Sequence|dafny_runtime|Rc<|Arc<|drop_in_place|drop_slow"),
+                    ("copying and comparing", r"memcpy|memmove|memset|memcmp|bcmp")]
+          totals = {}
+          for line in open("symbols.txt"):
+              found = re.match(r"\s*([\d.]+)%\s+\[.\]\s+(.*)", line)
+              if found:
+                  name = next((g for g, p in groups if re.search(p, found[2])), "everything else")
+                  totals[name] = totals.get(name, 0) + float(found[1])
+          for name, total in sorted(totals.items(), key=lambda item: -item[1]):
+              print(f"{total:5.1f}%  {name}")
+          PY
+          done
