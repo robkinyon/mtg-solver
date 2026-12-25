@@ -25,7 +25,9 @@ that does nothing yet but identify itself.
   the first problem.
 - Tests include ones that run the built program.
 - Line coverage of your own code is measured and reported by `check.sh`, and is
-  100%. Say in the README why any line is excluded.
+  100%. Say in the README why any line is excluded. A language with no line
+  coverage tool measures the finest coverage it has, and the README says what
+  that misses.
 - `ci.yml` is a GitHub Actions workflow running `check.sh`. It will be moved to
   `.github/workflows/<language>.yml`, with the project in a directory named
   `lean/`, `haskell/` or `cpp/`; write its paths for that place, and have it run
