@@ -90,15 +90,15 @@ Measured. Unreasonable requests are refused before any work starts.
 Nothing here can be proved: it rests on the strategies playing like good
 players. To be measured against recorded match histories.
 
-## Terms (milestone 3)
+## Terms
 
 | Term | Means | Lean | Dafny |
 |---|---|---|---|
 | library | a player's undrawn cards | a list, front first | a count of each card |
-| turn | one player's draw, attack and plays | `State.turn` | `MatchPlay.TakeMatchTurn` |
+| turn | one player's draw, attack and plays | moves until `.endTurn` | `MatchPlay.TakeMatchTurn` |
 | game | turns from the deal until a winner | `Reaches` | `MatchSample.SampledWinner` |
-| first turn | a game's opening turn | `State.opening` | `skipDraw` |
-| loses | the other player is the winner | `.error` of the other side | `Won(Opponent(..))` |
+| first turn | a game's opening turn | the moves from `State.start` | `skipDraw` |
+| loses | the other player is the winner | `.won` of the other side | `Won(Opponent(..))` |
 
 Dafny draws a card it is given from a library of counts; which card comes next
 is the shuffle's business.
@@ -132,11 +132,12 @@ checked by machine.
 
 - `spec/`, apart from `metrics.md`.
 - Lean statements: `lean/Mtg/Spec.lean`.
-- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean` and `Game.lean`. They hold
-  the few proofs the definitions cannot be written without.
+- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean`, `Game.lean` and
+  `lean/packages/turn-game/TurnGame.lean`. They hold the few proofs the
+  definitions cannot be written without.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.
 - Haskell and C++: the statement files, the input generators (a weak generator
-  tests nothing), the definitions and `check.sh`.
+  tests nothing), the definitions, the turn-game package and `check.sh`.
 - Dafny statements and checks: `dafny/src/Statements.dfy` and
   `dafny/tests/guarantees_test.py`. Dafny's definitions share files with their
   proofs, so they are not separated.
