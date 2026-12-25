@@ -149,6 +149,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_lifelink() {
 		names = append(names, "lifelink")
 	}
+	if traits.Dtor_defender() {
+		names = append(names, "defender")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

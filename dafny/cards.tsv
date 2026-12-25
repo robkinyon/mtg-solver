@@ -188,3 +188,4 @@ Primordial Pachyderm	Creature	3G	0	0	0	0	4	4	0	0	0	0	0	G	gain_life=2 reach tramp
 Bishop's Soldier	Creature	1W	0	0	0	0	2	2	0	0	0	0	0	W	lifelink
 Healer's Hawk	Creature	W	0	0	0	0	1	1	0	0	0	0	0	W	flying lifelink
 Vampire Nighthawk	Creature	1BB	0	0	0	0	2	3	0	0	0	0	0	B	deathtouch flying lifelink
+Monoist Sentry	Artifact Creature	B	0	0	0	0	4	1	0	0	0	0	0	B	defender
