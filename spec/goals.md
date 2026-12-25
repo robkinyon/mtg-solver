@@ -52,7 +52,7 @@ one.
 ### G1. A matchup's reported win rate is within its stated error, at the stated confidence
 
 - **G1.1 Games follow the rules.** The GAME, DECK, CARDS, MANA, TURN, COMBAT and
-  SPELL guarantees. Proved or tested against these chapters; that the chapters
+  SPELL and PLAY guarantees. Proved or tested against these chapters; that the chapters
   match the real game is checked by examples and rulings only.
 - **G1.2 Each game is a fair, independent sample.** SHUFFLE-1 to 4, SAMPLE-1.
   Given that the generator's draws behave as uniform and independent.
@@ -101,15 +101,15 @@ The clauses are kept so that a way around that can be held to them.
 
 Sampled games estimate this rate; no clause says so yet.
 
-## Terms (milestone 3)
+## Terms
 
 | Term | Means | Lean | Dafny |
 |---|---|---|---|
 | library | a player's undrawn cards | a list, front first | a count of each card |
-| turn | one player's draw, attack and plays | `State.turn` | `MatchPlay.TakeMatchTurn` |
+| turn | one player's draw, attack and plays | moves until `.endTurn` | `MatchPlay.TakeMatchTurn` |
 | game | turns from the deal until a winner | `Reaches` | `MatchSample.SampledWinner` |
-| first turn | a game's opening turn | `State.opening` | `skipDraw` |
-| loses | the other player is the winner | `.error` of the other side | `Won(Opponent(..))` |
+| first turn | a game's opening turn | the moves from `State.start` | `skipDraw` |
+| loses | the other player is the winner | `.won` of the other side | `Won(Opponent(..))` |
 
 Dafny draws a card it is given from a library of counts; which card comes next
 is the shuffle's business.
@@ -127,10 +127,14 @@ The game's rules, which sampling and exact solving both rest on.
 | GAME-1.1 | 3 | After a turn that does not end the game, the other player moves. | proved | proved |
 | GAME-1.2 | 3 | No turn after the first is a first turn. | proved | proved |
 | GAME-1.3 | 3 | The first turn takes no card from a library. | proved | proved |
-| GAME-1.4 | 3 | Every later turn takes one card from the mover's library. | proved | proved |
+| GAME-1.4 | 3 | Every later turn takes the front card of the mover's library. | proved | proved |
 | GAME-2.1 | 3 | A turn after the first, with an empty library, is won by the opponent. | proved | proved |
 | GAME-3.1 | 3 | Playing turn after turn from any state reaches a winner, the one the program reports. | proved | typed |
 | GAME-3.2 | 3 | No state and libraries lead to two different winners. | proved | typed |
+| PLAY-1.1 | 4 | Each step of a game applies one of the legal moves of its state. | proved | none |
+| PLAY-2.1 | 4 | In the creature game, every legal move that does not end it lowers the count. | proved | none |
+| PLAY-2.2 | 4 | Making the chosen moves from any state reaches a winner, the one reported. | proved | none |
+| PLAY-3.1 | 4 | What a player sees does not change with the order of either library. | proved | none |
 
 ### Sampling
 
@@ -164,11 +168,12 @@ checked by machine.
 
 - `spec/`, apart from `metrics.md`.
 - Lean statements: `lean/Mtg/Spec.lean`.
-- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean` and `Game.lean`. They hold
-  the few proofs the definitions cannot be written without.
+- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean`, `Game.lean` and
+  `lean/packages/turn-game/TurnGame.lean`. They hold the few proofs the
+  definitions cannot be written without.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.
 - Haskell and C++: the statement files, the input generators (a weak generator
-  tests nothing), the definitions and `check.sh`.
+  tests nothing), the definitions, the turn-game package and `check.sh`.
 - Dafny statements and checks: `dafny/src/*Statements.dfy` and
   `dafny/tests/guarantees_test.py`. Dafny's definitions share files with their
   proofs, so they are not separated.

@@ -4,18 +4,22 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The latest finished milestone.
-milestone=3
+milestone=4
 
 if grep -rnwE 'sorry|native_decide|unsafe|partial|extern' --include='*.lean' --exclude-dir=.lake .; then
   echo "forbidden word in a Lean source" >&2
   exit 1
 fi
 
-# The package also builds on its own, with the same compiler.
-cmp lean-toolchain packages/seeded-shuffle/lean-toolchain
+# Each package also builds on its own, with the same compiler. Its library is named here.
+declare -A packages=([seeded-shuffle]=SeededShuffle [turn-game]=TurnGame)
+for package in "${!packages[@]}"; do
+  cmp lean-toolchain "packages/$package/lean-toolchain"
+done
 
 # SAFE-1: indexing carries a proof; the accessors that panic instead are not used.
-if grep -rnE '\]!|(get|head|getLast|flag|as)!|panic' Main.lean Mtg.lean Mtg packages/seeded-shuffle/SeededShuffle; then
+if grep -rnE '\]!|(get|head|getLast|flag|as)!|panic' --include='*.lean' --exclude-dir=.lake \
+  Main.lean Mtg.lean Mtg packages; then
   echo "panicking accessor in the program" >&2
   exit 1
 fi
@@ -54,18 +58,28 @@ done
 
 lake build --wfail mtg tests
 lake test
-(cd packages/seeded-shuffle && lake build --wfail SeededShuffle tests && lake test)
-
-mapfile -t program < <(find Main.lean Mtg.lean Mtg -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
-mapfile -t package < <(cd packages/seeded-shuffle &&
-  find SeededShuffle.lean SeededShuffle -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort)
-audit=(lean -DwarningAsError=true --run)
-lake env "${audit[@]}" scripts/Audit.lean "${program[@]}" "${package[@]}" Tests
-(cd packages/seeded-shuffle && lake env "${audit[@]}" ../../scripts/Audit.lean SeededShuffleTests)
-
-sources=()
-for module in "${program[@]}"; do sources+=(".lake/build/ir/${module//.//}.c"); done
-for module in "${package[@]}"; do
-  sources+=("packages/seeded-shuffle/.lake/build/ir/${module//.//}.c")
+for package in "${!packages[@]}"; do
+  (cd "packages/$package" && lake build --wfail "${packages[$package]}" tests && lake test)
 done
+
+# The modules of a library in the current directory.
+modules() {
+  find "$1.lean" $([[ -d $1 ]] && echo "$1") -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort
+}
+mapfile -t program < <(echo Main; modules Mtg)
+audit=(lean -DwarningAsError=true --run)
+sources=()
+package_modules=()
+for package in "${!packages[@]}"; do
+  library=${packages[$package]}
+  mapfile -t found < <(cd "packages/$package" && modules "$library")
+  package_modules+=("${found[@]}")
+  for module in "${found[@]}"; do
+    sources+=("packages/$package/.lake/build/ir/${module//.//}.c")
+  done
+  (cd "packages/$package" && lake env "${audit[@]}" ../../scripts/Audit.lean "${library}Tests")
+done
+lake env "${audit[@]}" scripts/Audit.lean "${program[@]}" "${package_modules[@]}" Tests
+
+for module in "${program[@]}"; do sources+=(".lake/build/ir/${module//.//}.c"); done
 scripts/coverage.sh "${sources[@]}"

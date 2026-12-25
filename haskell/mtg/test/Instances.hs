@@ -5,6 +5,7 @@
 module Instances () where
 
 import Mtg.Game
+import TurnGame (Side (..))
 
 deriving instance Eq Card
 
@@ -23,3 +24,11 @@ deriving instance Show Player
 deriving instance Eq State
 
 deriving instance Show State
+
+deriving instance Eq Move
+
+deriving instance Show Move
+
+deriving instance Eq View
+
+deriving instance Show View

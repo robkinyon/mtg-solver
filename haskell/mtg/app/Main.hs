@@ -8,12 +8,13 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
 import Data.Word (Word64)
-import Mtg.Game (Deck, Side (..), deck, maxCards, run)
+import Mtg.Game (Deck, deck, maxCards, run)
 import Numeric.Natural (Natural)
 import Options.Applicative
 import Options.Applicative.Types (Context (..))
 import SeededShuffle (shuffle)
 import System.Environment (getArgs)
+import TurnGame (Side (..))
 
 data Request
   = -- | The usage, of the subcommand if one is named.

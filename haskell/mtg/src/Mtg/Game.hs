@@ -10,16 +10,14 @@ module Mtg.Game
   , cards
 
     -- * A game
-  , Side (..)
-  , other
   , Player (..)
   , State (..)
+  , Move (..)
+  , View (..)
   , deal
   , draw
-  , receive
-  , turn
-  , step
-  , play
+  , creatureGame
+  , greedy
 
     -- * Sampling
   , winner
@@ -27,12 +25,17 @@ module Mtg.Game
   ) where
 
 import Control.Monad (when)
-import Data.List (genericTake)
+import Data.Containers.ListUtils (nubOrd)
+import Data.List (delete, genericLength, genericTake)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Ord (Down (..))
 import Data.Word (Word64)
 import Numeric.Natural (Natural)
 import SeededShuffle (shuffle)
+import TurnGame
 
 -- | A creature of the given power, or a blank if that is 0.
 newtype Card = Card Natural
@@ -57,100 +60,129 @@ deck entries = do
 -- | The deck in card order: creatures from the highest power down, then blanks.
 cards :: Deck -> [Card]
 cards (Deck copies) =
-  concat [replicate (fromIntegral count) (Card power) | (power, count) <- Map.toDescList copies]
-
-data Side = A | B
-
-other :: Side -> Side
-other A = B
-other B = A
+  concat [replicate (fromIntegral n) (Card power) | (power, n) <- Map.toDescList copies]
 
 data Player = Player
   { life :: !Natural
   , attack :: !Natural
   -- ^ The total power of the creatures on the battlefield.
-  , creatures :: ![Card]
-  -- ^ The creatures in hand.
+  , creatures :: ![Natural]
+  -- ^ The powers of the creatures in hand.
   , blanks :: !Natural
   -- ^ How many blanks are in hand.
   , library :: ![Card]
   -- ^ The next card to draw first.
   }
 
--- | A game between two turns.
+-- | A game between two moves, in a turn that has begun.
 data State = State
   { mover :: !Side
-  -- ^ Whose turn is next.
-  , firstTurn :: !Bool
-  -- ^ Whether that is the game's first turn.
+  -- ^ Whose turn it is.
   , moving :: !Player
   -- ^ The mover.
   , waiting :: !Player
   -- ^ The mover's opponent.
   }
 
+data Move
+  = -- | Put a creature of this power from hand onto the battlefield.
+    Play Natural
+  | -- | End the turn.
+    End
+
+-- | What the player to move can see. The fields are lazy: a strategy that does
+-- not look costs nothing.
+data View = View
+  { myLife :: Natural
+  , theirLife :: Natural
+  , myAttack :: Natural
+  , theirAttack :: Natural
+  , myLibrary :: Natural
+  -- ^ How many cards are left to draw.
+  , theirLibrary :: Natural
+  , myCreatures :: [Natural]
+  , myBlanks :: Natural
+  }
+
 hold :: Player -> Card -> Player
 hold player (Card 0) = player {blanks = blanks player + 1}
-hold player card = player {creatures = card : creatures player}
+hold player (Card power) = player {creatures = power : creatures player}
 
--- | The start of a game, from who opens it and the libraries of A and of B.
+-- | The start of a game, from who opens it and the libraries of A and of B. The
+-- first turn has begun, with no card drawn and nothing to attack with.
 deal :: Side -> [Card] -> [Card] -> State
 deal opener libraryA libraryB = case opener of
-  A -> State A True (player libraryA) (player libraryB)
-  B -> State B True (player libraryB) (player libraryA)
+  A -> State A (player libraryA) (player libraryB)
+  B -> State B (player libraryB) (player libraryA)
   where
     player shuffled =
       let (hand, rest) = splitAt 7 shuffled
        in foldl' hold (Player 20 0 [] 0 rest) hand
 
--- | Takes the card the mover draws this turn off their library. There is none
--- on the first turn, or if the library is empty.
-draw :: State -> (Maybe Card, State)
-draw state = case (firstTurn state, library (moving state)) of
-  (False, card : rest) -> (Just card, state {moving = (moving state) {library = rest}})
-  _ -> (Nothing, state)
+-- | The next card of the player's library, and the player with it in hand. There
+-- is none if the library is empty.
+draw :: Player -> Maybe (Card, Player)
+draw player = case library player of
+  [] -> Nothing
+  card : rest -> Just (card, hold player {library = rest} card)
 
--- | The mover takes the card drawn, if there is one, into hand.
-receive :: Maybe Card -> State -> State
-receive drawn state = state {moving = maybe id (flip hold) drawn (moving state)}
+-- | Ends the mover's turn and begins the opponent's, who draws and then attacks.
+endTurn :: State -> Either Side State
+endTurn (State side ending next) = case draw next of
+  Nothing -> Left side
+  Just (_, drawn) ->
+    if attack drawn >= life ending
+      then Left (other side)
+      else Right (State (other side) drawn ending {life = life ending - attack drawn})
 
--- | The mover's turn, given the card drawn: the winner, or the state the
--- opponent starts from.
-turn :: Maybe Card -> State -> Either Side State
-turn Nothing state | not (firstTurn state) = Left (other (mover state))
-turn drawn state =
-  if attack player >= life opponent
-    then Left (mover state)
-    else
-      Right
-        State
-          { mover = other (mover state)
-          , firstTurn = False
-          , moving = opponent {life = life opponent - attack player}
-          , waiting =
-              player
-                { attack = attack player + sum [power | Card power <- creatures player]
-                , creatures = []
-                }
-          }
+-- | Puts a creature the mover holds onto the battlefield.
+place :: Natural -> State -> State
+place power state =
+  state {moving = player {attack = attack player + power, creatures = delete power (creatures player)}}
   where
-    player = moving (receive drawn state)
-    opponent = waiting state
+    player = moving state
 
--- | The draw and the turn.
-step :: State -> Either Side State
-step = uncurry turn . draw
+-- | The game of creatures and blank cards.
+creatureGame :: Game State Move View
+creatureGame =
+  Game
+    { toMove = mover
+    , legalMoves = foldr (NonEmpty.cons . Play) (End :| []) . nubOrd . creatures . moving
+    , apply = \move state -> case move of
+        Play power -> Right (place power state)
+        End -> endTurn state
+    , view = \(State _ mine theirs) ->
+        View
+          { myLife = life mine
+          , theirLife = life theirs
+          , myAttack = attack mine
+          , theirAttack = attack theirs
+          , myLibrary = genericLength (library mine)
+          , theirLibrary = genericLength (library theirs)
+          , myCreatures = creatures mine
+          , myBlanks = blanks mine
+          }
+    , -- A card drawn counts once in hand, so twice in a library.
+      count = \(State _ mine theirs) ->
+        2 * (genericLength (library mine) + genericLength (library theirs))
+          + genericLength (creatures mine)
+          + genericLength (creatures theirs)
+    }
 
--- | Who wins from a state. This ends: every turn but the first takes a card off
--- a library or is the last.
-play :: State -> Side
-play = either id play . step
+-- | Plays a creature while it can, the highest power first, then ends the turn.
+greedy :: Strategy View Move
+greedy = Strategy $ \name _ choices ->
+  let best :| _ = NonEmpty.sortWith (Down . strength . name) choices
+   in best
+  where
+    strength (Play power) = power
+    strength End = 0
 
 -- | The winner of the game of that number between deck A and deck B, under the
 -- run's seed.
 winner :: Deck -> Deck -> Word64 -> Word64 -> Side
 winner deckA deckB seed game =
-  play (deal opener (library' 0 deckA) (library' 1 deckB))
+  playOut creatureGame (const greedy) (deal opener (library' 0 deckA) (library' 1 deckB))
   where
     opener = if even game then A else B
     library' side = shuffle seed (2 * game + side) . cards

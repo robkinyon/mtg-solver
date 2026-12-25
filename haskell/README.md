@@ -23,7 +23,9 @@ run `cabal update` and then `cabal freeze`.
 
 ## Layout
 
-- `mtg/` is the program, and in `mtg/src/` the game it plays.
+- `mtg/` is the program, and in `mtg/src/` the creature game it plays.
+- `turn-game/` is the layer the game is built on, for any game of two players
+  who move in turn: a package for other projects too.
 - `seeded-shuffle/` is the generator and the shuffle, for any list: a package
   for other projects too.
 
@@ -50,5 +52,5 @@ up by itself, and a coverage line in `check.sh`.
 
 - `mtg/test/Statements.hs`: each clause as a function that returns a truth value.
 - `mtg/test/Generators.hs`: the inputs they are tried on.
-- The definitions: `mtg/src/Mtg/Game.hs`.
+- The definitions: `mtg/src/Mtg/Game.hs` and `turn-game/src/TurnGame.hs`.
 - `check.sh`.

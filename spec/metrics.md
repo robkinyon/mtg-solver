@@ -16,6 +16,9 @@ the coordinating agent had to correct course.
 | 3 | Lean | 98k | 7 | 0 | 0 | 879 | 156 | 0 |
 | 3 | Haskell | 197k | 12 | 0 | 0 | 285 | 560 | 0 |
 | 3 | C++ | 219k | 31 | 0 | 0 | 431 | 1078 | 0 |
+| 4 | Lean | 115k | 15 | 0 | 0 | 988 | 203 | 0 |
+| 4 | Haskell | 114k | 12 | 0 | 0 | 346 | 738 | 0 |
+| 4 | C++ | 134k | 21 | 0 | 0 | 510 | 1322 | 0 |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so
@@ -35,3 +38,6 @@ minutes are rough.
   tokens and minutes cover two agents, the game and then the clause statements.
   Lean's cover the game only: the coordinating agent wrote its statements and
   clause proofs, without measuring them, so those rows are not comparable.
+- Milestone 4: each version matched Dafny on 24,696 games. One agent per
+  language wrote the code, the statements and the proofs or checks, so these rows
+  are comparable.

@@ -1,8 +1,9 @@
 -- | Tests of the parts of the game that no clause speaks of.
 module GameSpec (gameSpec) where
 
-import Data.List (sortOn, unfoldr)
-import Data.Maybe (isNothing)
+import Data.Containers.ListUtils (nubOrd)
+import Data.List (delete, genericLength, sort, sortOn, unfoldr)
+import Data.List.NonEmpty (toList)
 import Data.Ord (Down (..))
 import Generators
 import Instances ()
@@ -11,6 +12,7 @@ import Numeric.Natural (Natural)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
+import TurnGame (Game (..), Side (..), other, step)
 
 gameSpec :: Spec
 gameSpec = describe "the game" . modifyMaxSuccess (const 2000) $ do
@@ -33,30 +35,62 @@ gameSpec = describe "the game" . modifyMaxSuccess (const 2000) $ do
           , rejected [(1, maxCards), (0, 1)] "counts total more than 10000"
           ]
 
-  prop "attacks with the creatures already down, then puts down those in hand" $
+  prop "ends a turn by drawing for the opponent, who then attacks" $
     forAll states $ \state ->
-      forAll (oneof [Just <$> anyCard, pure Nothing]) $ \drawn ->
-        let player = moving state
-            opponent = waiting state
-            held = maybe id (:) drawn (creatures player)
-         in case turn drawn state of
-              Left side
-                | isNothing drawn && not (firstTurn state) -> side === other (mover state)
-                | otherwise -> side === mover state .&&. attack player >= life opponent
-              Right next ->
-                conjoin
-                  [ life (moving next) === life opponent - attack player
-                  , moving next === opponent {life = life (moving next)}
-                  , waiting next
-                      === player
-                        { attack = attack player + sum (map strength held)
-                        , creatures = []
-                        , blanks = blanks player + fromIntegral (length (filter (== Card 0) held))
-                        }
-                  ]
+      let ending = moving state
+          next = waiting state
+          result = apply creatureGame End state
+       in case draw next of
+            Nothing -> result === Left (mover state)
+            Just (_, drawn)
+              | attack next >= life ending -> result === Left (other (mover state))
+              | otherwise ->
+                  result
+                    === Right
+                      (State (other (mover state)) drawn ending {life = life ending - attack next})
+
+  prop "offers to play each power held, and to end the turn" $
+    forAll states $ \state ->
+      let offered = toList (legalMoves creatureGame state)
+          powers = [power | Play power <- offered]
+       in sort powers === nubOrd (sort (creatures (moving state)))
+            .&&. length offered === length powers + 1
+            .&&. property (End `elem` offered)
+
+  prop "puts the creature played onto the battlefield" $
+    forAll states $ \state ->
+      let player = moving state
+       in conjoin
+            [ apply creatureGame (Play power) state
+                === Right
+                  state
+                    { moving =
+                        player {attack = attack player + power, creatures = delete power (creatures player)}
+                    }
+            | power <- creatures player
+            ]
+
+  prop "plays the highest power held, and ends the turn when none is" $
+    forAll states $ \state ->
+      let move = case sortOn Down (creatures (moving state)) of
+            power : _ -> Play power
+            [] -> End
+       in step creatureGame (const greedy) state === apply creatureGame move state
+
+  prop "shows the life totals, battlefields, library sizes and the player's own hand" $
+    forAll states $ \state ->
+      let mine = moving state
+          theirs = waiting state
+          seen = view creatureGame state
+       in conjoin
+            [ map ($ seen) [myLife, theirLife, myAttack, theirAttack]
+                === [life mine, life theirs, attack mine, attack theirs]
+            , map ($ seen) [myLibrary, theirLibrary] === map (genericLength . library) [mine, theirs]
+            , (myCreatures seen, myBlanks seen) === (creatures mine, blanks mine)
+            ]
 
   prop "SAFE-1: no life total goes to zero or below while the game goes on" $
-    forAll games $ \(_, state) ->
+    forAll games $ \(_, _, _, state) ->
       all (\s -> all ((\l -> l >= 1 && l <= 20) . life) [moving s, waiting s]) (trace state)
 
   prop "deals 7 cards, or the whole library if it holds fewer" $
@@ -69,7 +103,7 @@ gameSpec = describe "the game" . modifyMaxSuccess (const 2000) $ do
                     === Player
                       20
                       0
-                      (reverse (filter (/= Card 0) hand))
+                      (reverse [power | Card power <- hand, power > 0])
                       (fromIntegral (length (filter (== Card 0) hand)))
                       (drop 7 shuffled)
          in check libraryA (moving dealt) .&&. check libraryB (waiting dealt)
@@ -77,9 +111,8 @@ gameSpec = describe "the game" . modifyMaxSuccess (const 2000) $ do
 rejected :: [(Natural, Natural)] -> String -> Property
 rejected entries problem = either (=== problem) (const (property False)) (deck entries)
 
-strength :: Card -> Natural
-strength (Card value) = value
-
 -- | A state and those that follow it until the game ends.
 trace :: State -> [State]
-trace = unfoldr (fmap (\state -> (state, either (const Nothing) Just (step state)))) . Just
+trace = unfoldr (fmap follow) . Just
+  where
+    follow state = (state, either (const Nothing) Just (step creatureGame (const greedy) state))

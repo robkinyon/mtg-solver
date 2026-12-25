@@ -1,0 +1,15 @@
+name = "turn-game"
+defaultTargets = ["TurnGame"]
+testDriver = "tests"
+
+[[require]]
+name = "LSpec"
+git = "https://github.com/argumentcomputer/LSpec"
+rev = "b12338b60c87cc2d2dfeeeaa16d859100ec038c8" # 3.0.0
+
+[[lean_lib]]
+name = "TurnGame"
+
+[[lean_exe]]
+name = "tests"
+root = "TurnGameTests"

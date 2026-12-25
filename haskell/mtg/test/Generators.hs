@@ -4,15 +4,23 @@ module Generators
   , decks
   , anyCard
   , states
+  , players
   , games
-  , opening
   , later
   , emptied
+  , strategies
   ) where
 
+import Data.Char (ord)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Word (Word64)
+import Instances ()
 import Mtg.Game
 import Numeric.Natural (Natural)
+import SeededShuffle.SplitMix (mix)
 import Test.QuickCheck
+import TurnGame (Side (..), Strategy (..))
 
 -- | A deck's entries: up to 5 powers, each once, in any order, with up to 12
 -- copies.
@@ -28,48 +36,51 @@ decks = deckEntries `suchThatMap` (either (const Nothing) Just . deck)
 anyCard :: Gen Card
 anyCard = Card <$> oneof [pure 0, upTo 1 20]
 
--- | Any state between turns, reachable or not. Most are past the first turn,
--- with cards to draw and a game that goes on.
-states :: Gen State
-states =
-  State
-    <$> elements [A, B]
-    <*> frequency [(1, pure True), (3, pure False)]
-    <*> players
-    <*> players
-  where
-    players =
-      Player
-        <$> upTo 0 20
-        <*> frequency [(2, upTo 0 5), (1, upTo 0 40)]
-        <*> listOf (Card <$> upTo 1 20)
-        <*> upTo 0 5
-        <*> frequency [(1, pure []), (4, listOf1 anyCard)]
+-- | Any player, reachable or not. Most have cards to draw.
+players :: Gen Player
+players =
+  Player
+    <$> upTo 0 20
+    <*> frequency [(2, upTo 0 5), (1, upTo 0 40)]
+    <*> listOf (upTo 1 20)
+    <*> upTo 0 5
+    <*> frequency [(1, pure []), (4, listOf1 anyCard)]
 
--- | A game just dealt, and who opens it.
-games :: Gen (Side, State)
+-- | Any state between moves, reachable or not. Most have a game that goes on.
+states :: Gen State
+states = State <$> elements [A, B] <*> players <*> players
+
+-- | A game just dealt: who opens it, the libraries of A and of B, and the state.
+games :: Gen (Side, [Card], [Card], State)
 games = do
   opener <- elements [A, B]
-  state <- deal opener <$> listOf anyCard <*> listOf anyCard
-  pure (opener, state)
+  libraryA <- listOf anyCard
+  libraryB <- listOf anyCard
+  pure (opener, libraryA, libraryB, deal opener libraryA libraryB)
 
--- | Any state on the first turn.
-opening :: Gen State
-opening = (\state -> state {firstTurn = True}) <$> states
-
--- | Any state past the first turn whose mover has a card to draw.
+-- | Any state whose next turn has a card to draw.
 later :: Gen State
 later = do
   state <- states
   card <- anyCard
-  let player = moving state
-  pure state {firstTurn = False, moving = player {library = card : library player}}
+  let player = waiting state
+  pure state {waiting = player {library = card : library player}}
 
--- | Any state past the first turn whose mover has no card to draw.
+-- | Any state whose next turn has no card to draw.
 emptied :: Gen State
 emptied = do
   state <- states
-  pure state {firstTurn = False, moving = (moving state) {library = []}}
+  pure state {waiting = (waiting state) {library = []}}
+
+-- | Any strategy for each side, one for each number: it takes the move ranked
+-- first by a hash of the number, the side and all it is shown.
+strategies :: Word64 -> Side -> Strategy View Move
+strategies number side = Strategy $ \name view choices ->
+  let best :| _ = NonEmpty.sortWith (rank . name) choices
+      rank move = foldl' absorb number (show (side, view, move))
+   in best
+  where
+    absorb hash c = mix (hash + fromIntegral (ord c))
 
 upTo :: Int -> Int -> Gen Natural
 upTo low high = fromIntegral <$> chooseInt (low, high)

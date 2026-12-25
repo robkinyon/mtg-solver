@@ -27,11 +27,11 @@ MTG="$build/mtg" lake test >"$build/tests.log" || { cat "$build/tests.log"; exit
 # have no source of ours.
 gcov --no-output --function-summaries --object-directory "$build" "${objects[@]}" | awk '
   /^Function / { name = $2; gsub(/\047/, "", name); next }
-  name ~ /^lp_(mtg|seeded_x2dshuffle)_/ && /^Lines executed:/ {
-    sub(/^lp_(mtg|seeded_x2dshuffle)_/, "", name)
+  name ~ /^lp_(mtg|seeded_x2dshuffle|turn_x2dgame)_/ && /^Lines executed:/ {
+    sub(/^lp_(mtg|seeded_x2dshuffle|turn_x2dgame)_/, "", name)
     sub(/___at___.*/, "", name)
     while (sub(/___(boxed|redArg|impl)$/, "", name)) { }
-    if (name ~ /(Mtg|SeededShuffle)_/ && name !~ /_splitter$|_elim$|_ctorElim$|_ctorIdx$/) {
+    if (name ~ /(Mtg|SeededShuffle|TurnGame)_/ && name !~ /_splitter$|_elim$|_ctorElim$|_ctorIdx$/) {
       seen[name] = 1
       if ($0 !~ /^Lines executed:0\.00%/) executed[name] = 1
     }
