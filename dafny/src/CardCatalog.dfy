@@ -151,8 +151,6 @@ module CardCatalog {
     seq(|definitions|, i requires 0 <= i < |definitions| => Compile(definitions[i]))
   }
 
-  datatype LoadedCatalog = Catalog(definitions: seq<CardDefinition>) | RejectedCatalog(index: nat, reason: string)
-
   // Records with their color lists in the fixed order.
   function Normalized(definitions: seq<CardDefinition>): seq<CardDefinition>
   {
@@ -160,26 +158,14 @@ module CardCatalog {
       definitions[i].(tap := InOrder(definitions[i].tap), colors := InOrder(definitions[i].colors)))
   }
 
-  // The boundary with the native parsers, which own the file syntax: each record's fields mean
-  // what the file says. Records arrive in file order with colors as written. A rejection names
-  // the first record with a missing or repeated name.
-  method LoadCatalog(definitions: seq<CardDefinition>) returns (result: LoadedCatalog)
-    ensures result.Catalog? ==> ValidDefinitions(definitions) && ValidDefinitions(result.definitions)
-    ensures result.Catalog? ==> result.definitions == CatalogOrder.Sort(Normalized(definitions), PriorityKey)
-    ensures result.RejectedCatalog? ==> result.index < |definitions|
+  // The boundary with the native parsers, which own the file syntax and reject bad rows and
+  // names: each record's fields mean what the file says. Records arrive in file order with
+  // colors as written, and may be any selection of the file's rows.
+  method LoadCatalog(definitions: seq<CardDefinition>) returns (ordered: seq<CardDefinition>)
+    requires ValidDefinitions(definitions)
+    ensures ValidDefinitions(ordered)
+    ensures ordered == CatalogOrder.Sort(Normalized(definitions), PriorityKey)
   {
-    var names: set<string> := {};
-    for i: nat := 0 to |definitions|
-      invariant ValidDefinitions(definitions[..i])
-      invariant forall j | 0 <= j < i :: definitions[j].name in names
-    {
-      var name := definitions[i].name;
-      if name == "" { return RejectedCatalog(i, "missing printed card name"); }
-      if name in names { return RejectedCatalog(i, "duplicate card name"); }
-      names := names + {name};
-    }
-    assert definitions[..|definitions|] == definitions;
-    var ordered := Canonical(Normalized(definitions));
-    return Catalog(ordered);
+    ordered := Canonical(Normalized(definitions));
   }
 }

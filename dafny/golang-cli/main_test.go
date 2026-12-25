@@ -373,7 +373,7 @@ func TestDeckFileErrors(t *testing.T) {
 		if err := os.WriteFile(path, []byte(test.contents), 0600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := readDeckFile(path, []string{"mountain"})
+		_, err := readDeckList(path).counts([]string{"mountain"})
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(test.diagnostic)) {
 			t.Errorf("contents %q: error %v, want %q", test.contents, err, test.diagnostic)
 		}

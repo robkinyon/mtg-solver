@@ -44,15 +44,6 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	if len(arguments) > 0 && arguments[0] == "strategy" {
 		return showStrategy(arguments[1:], stdout, stderr)
 	}
-	definitions, err := loadDefinitions()
-	if err != nil {
-		return err
-	}
-	cardCount := definitions.Cardinality()
-	cardNames := make([]string, cardCount)
-	for index := uint32(0); index < cardCount; index++ {
-		cardNames[index] = definitions.Select(index).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false)
-	}
 	if len(arguments) > 0 && arguments[0] == "decklist" {
 		const usage = "Usage: dafny-cli decklist --deck FILE"
 		if len(arguments) == 2 && (arguments[1] == "--help" || arguments[1] == "-h") {
@@ -66,7 +57,13 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		if path == "" {
 			return fmt.Errorf(usage)
 		}
-		counts, err := readDeckFile(path, cardNames)
+		deck := readDeckList(path)
+		definitions, err := loadDefinitions(deck)
+		if err != nil {
+			return err
+		}
+		cardNames := definitionNames(definitions)
+		counts, err := deck.counts(cardNames)
 		if err != nil {
 			return err
 		}
@@ -79,6 +76,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		}
 		return nil
 	}
+	var err error
 	experimentMethod := ""
 	var experimentValue int
 	var experimentSeed int64
@@ -101,7 +99,6 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		printUsage(stderr, command)
 		return nil
 	}
-	counts := make([]uint, seats*int(cardCount))
 	lookahead, lookaheadSpecified := Lookahead.Companion_Default___.DefaultHorizon(), false
 	progressRequested, checkReference, jsonOutput := false, false, false
 	paths, maxStates := map[string]string{}, ""
@@ -184,8 +181,19 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 		}
 		sample = &parsed
 	}
+	decks := make([]deckList, seats)
 	for seat, option := range deckOptions {
-		loaded, err := readDeckFile(paths[option], cardNames)
+		decks[seat] = readDeckList(paths[option])
+	}
+	definitions, err := loadDefinitions(decks...)
+	if err != nil {
+		return err
+	}
+	cardNames := definitionNames(definitions)
+	cardCount := len(cardNames)
+	counts := make([]uint, seats*cardCount)
+	for seat, deck := range decks {
+		loaded, err := deck.counts(cardNames)
 		if err != nil {
 			return err
 		}
@@ -207,13 +215,13 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 	// Only the cards present in at least one deck need coordinates in the game state.
 	var activeDefinitions []interface{}
 	activeCounts := make([][]uint, seats)
-	for i := 0; i < int(cardCount); i++ {
-		if counts[i] == 0 && (!matchMode || counts[int(cardCount)+i] == 0) {
+	for i := 0; i < cardCount; i++ {
+		if counts[i] == 0 && (!matchMode || counts[cardCount+i] == 0) {
 			continue
 		}
 		activeDefinitions = append(activeDefinitions, definitions.Select(uint32(i)))
 		for seat := 0; seat < seats; seat++ {
-			activeCounts[seat] = append(activeCounts[seat], counts[seat*int(cardCount)+i])
+			activeCounts[seat] = append(activeCounts[seat], counts[seat*cardCount+i])
 		}
 	}
 	budget, err := stateBudget(maxStates)
@@ -452,4 +460,12 @@ func printUsage(stderr io.Writer, command string) {
 	}
 	fmt.Fprintf(stderr, "Lookahead defaults to %s future turns. Use 0 for the default card policy without forecasts.\n",
 		Lookahead.Companion_Default___.DefaultHorizon())
+}
+
+func definitionNames(definitions dafny.Sequence) []string {
+	names := make([]string, definitions.Cardinality())
+	for index := range names {
+		names[index] = definitions.Select(uint32(index)).(CardCatalog.CardDefinition).Dtor_name().VerbatimString(false)
+	}
+	return names
 }

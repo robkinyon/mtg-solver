@@ -12,7 +12,7 @@ fn parallel_map_preserves_exact_transitions() {
     };
     use dafny_runtime::{DafnyInt, Sequence};
     use std::sync::Arc;
-    let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions().unwrap());
+    let cards = CardCatalog::_default::BuildCatalog(&card_catalog::load_definitions(None).unwrap());
     let counts = |values: [usize; 8]| {
         let mut values: Vec<_> = values.into_iter().map(DafnyInt::from).collect();
         values.resize(cards.cardinality_usize(), DafnyInt::from(0_usize));

@@ -141,7 +141,7 @@ func TestParseCatalog(t *testing.T) {
 	reversed := strings.Split(rows, "\n")
 	slices.Reverse(reversed)
 	for _, input := range []string{contents, header + "\n" + strings.Join(reversed, "\n")} {
-		definitions, err := parseCatalog(input)
+		definitions, err := parseCatalog(input, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,7 @@ func TestParseCatalog(t *testing.T) {
 
 func TestParseCatalogErrors(t *testing.T) {
 	for contents, want := range errorCases(t, "catalog-errors.txt") {
-		_, err := parseCatalog(strings.ReplaceAll(contents, "HEADER", catalogHeader))
+		_, err := parseCatalog(strings.ReplaceAll(contents, "HEADER", catalogHeader), nil)
 		if err == nil || err.Error() != want {
 			t.Errorf("catalog %q: error %v, want %q", contents, err, want)
 		}

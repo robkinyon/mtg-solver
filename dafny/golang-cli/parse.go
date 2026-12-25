@@ -19,15 +19,17 @@ import (
 
 const catalogHeader = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors\tabilities"
 
-// Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
-func parseCatalog(text string) (dafny.Sequence, error) {
+// Parse the unquoted tab-separated catalog. Every row is checked, but only the cards with
+// a wanted normalized name, or all of them when wanted is nil, are put into canonical
+// order. Errors read "line: reason".
+func parseCatalog(text string, wanted map[string]bool) (dafny.Sequence, error) {
 	lines := strings.Split(text, "\n")
 	if strings.TrimSuffix(lines[0], "\r") != catalogHeader {
 		return nil, errors.New("1: invalid card catalog header")
 	}
-	var records []interface{}
-	var numbers []int
-	var syntax error
+	var selected []interface{}
+	names, printed := map[string]bool{}, map[string]bool{}
+	ambiguous := ""
 	for i := 1; i < len(lines); i++ {
 		line := strings.TrimSuffix(lines[i], "\r")
 		if line == "" {
@@ -35,20 +37,29 @@ func parseCatalog(text string) (dafny.Sequence, error) {
 		}
 		record, err := parseDefinition(strings.Split(line, "\t"))
 		if err != nil {
-			syntax = fmt.Errorf("%d: %w", i+1, err)
-			break
+			return nil, fmt.Errorf("%d: %w", i+1, err)
 		}
-		records, numbers = append(records, record), append(numbers, i+1)
+		name := record.Dtor_name().VerbatimString(false)
+		if name == "" {
+			return nil, fmt.Errorf("%d: missing printed card name", i+1)
+		}
+		if names[name] {
+			return nil, fmt.Errorf("%d: duplicate card name", i+1)
+		}
+		names[name] = true
+		normalized := normalizedCardName(name)
+		if ambiguous == "" && (normalized == "" || printed[normalized]) {
+			ambiguous = name
+		}
+		printed[normalized] = true
+		if wanted == nil || wanted[normalized] {
+			selected = append(selected, record)
+		}
 	}
-	// A bad name on an earlier line is reported before a later syntax error.
-	loaded := CardCatalog.Companion_Default___.LoadCatalog(dafny.SeqOf(records...))
-	if loaded.Is_RejectedCatalog() {
-		return nil, fmt.Errorf("%d: %s", numbers[loaded.Dtor_index().Int()], loaded.Dtor_reason().VerbatimString(false))
+	if ambiguous != "" {
+		return nil, fmt.Errorf(" ambiguous printed card name %q", ambiguous)
 	}
-	if syntax != nil {
-		return nil, syntax
-	}
-	return loaded.Dtor_definitions(), nil
+	return CardCatalog.Companion_Default___.LoadCatalog(dafny.SeqOf(selected...)), nil
 }
 
 func parseDefinition(fields []string) (CardCatalog.CardDefinition, error) {

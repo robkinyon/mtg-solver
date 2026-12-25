@@ -148,7 +148,7 @@ fn parses_catalog_in_canonical_order() {
         contents.clone(),
         format!("{header}\n{}", reversed.join("\n")),
     ] {
-        let definitions = parse_catalog(&input).unwrap();
+        let definitions = parse_catalog(&input, None).unwrap();
         let got: String = definitions.iter().map(|card| render(&card)).collect();
         assert_eq!(got, parsing_file("catalog.out"));
     }
@@ -159,7 +159,7 @@ fn reports_catalog_errors() {
     let header = parsing_file("catalog.tsv");
     let header = header.lines().next().unwrap();
     for (contents, expected) in error_cases("catalog-errors.txt") {
-        let result = parse_catalog(&contents.replace("HEADER", header));
+        let result = parse_catalog(&contents.replace("HEADER", header), None);
         assert_eq!(result.err(), Some(expected), "{contents:?}");
     }
 }
@@ -214,7 +214,7 @@ fn loads_files_named_by_the_environment_or_found_nearby() {
     let row = "\tLand\t0\tR\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
     std::env::remove_var("MTG_CARD_CATALOG");
     std::env::remove_var("MTG_STRATEGY");
-    assert!(load_definitions().is_ok());
+    assert!(load_definitions(None).is_ok());
     assert!(load_strategy(None).is_ok());
 
     let missing = data_file("missing", "");
@@ -238,11 +238,11 @@ fn loads_files_named_by_the_environment_or_found_nearby() {
     ] {
         let path = data_file(name, &contents);
         std::env::set_var("MTG_CARD_CATALOG", &path);
-        assert_error(load_definitions(), diagnostic);
+        assert_error(load_definitions(None), diagnostic);
         std::fs::remove_file(path).unwrap();
     }
     std::env::set_var("MTG_CARD_CATALOG", &missing);
-    assert_error(load_definitions(), "read card catalog");
+    assert_error(load_definitions(None), "read card catalog");
 
     let strategy = data_file("strategy", "attack");
     assert_error(
@@ -263,6 +263,6 @@ fn loads_files_named_by_the_environment_or_found_nearby() {
     std::fs::remove_dir(&removed).unwrap();
     std::env::remove_var("MTG_CARD_CATALOG");
     std::env::remove_var("MTG_STRATEGY");
-    assert_error(load_definitions(), "No such file");
+    assert_error(load_definitions(None), "No such file");
     assert_error(load_strategy(None), "No such file");
 }

@@ -71,10 +71,12 @@ well-formed costs and statistics and supported effect constructors. Dafny
 does not prove this. Neither infers restrictions on printed cards from their
 types. Both report an error with a line number, and the shared cases in
 [tests/parsing](tests/parsing) require them to agree.
-`LoadCatalog` checks the records and returns them in canonical order,
-satisfying `ValidDefinitions`, or names the first record with a missing or
-repeated name. It also puts color lists in a fixed order. Both CLIs select the definitions used by either deck and
-call `BuildCatalog`, which compiles each one to an `EngineCard` holding only what
+The readers check every row, including that names are present and unique, and
+pass `LoadCatalog` only the cards that the decks name. It puts color lists in a
+fixed order and returns the records in canonical order, satisfying
+`ValidDefinitions`. Ordering compares every pair of records it is given, so
+ordering the whole catalog would dominate startup as it grows. Both CLIs call
+`BuildCatalog` on the definitions used by either deck, which compiles each one to an `EngineCard` holding only what
 the rules read. A card's position is its index, and the strategy is passed
 alongside the cards.
 

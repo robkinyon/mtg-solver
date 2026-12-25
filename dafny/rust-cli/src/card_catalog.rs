@@ -1,4 +1,4 @@
-use dafny_generated::CardCatalog::{self, CardDefinition, LoadedCatalog};
+use dafny_generated::CardCatalog::{self, CardDefinition};
 use dafny_generated::Mana::{self, Color, ManaCost, ManaPool};
 use dafny_generated::TurnEngine::{self, Activation, CardType, CombatStyle, Strategy, Traits};
 use dafny_runtime::{
@@ -28,25 +28,15 @@ pub fn find_data_file(name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("data file {name} not found"))
 }
 
-/// Read and validate the external catalog, returning its definitions in canonical order.
-pub fn load_definitions() -> Result<Sequence<Rc<CardDefinition>>, String> {
+/// Read and validate the external catalog, returning in canonical order the definitions of
+/// the cards with a wanted normalized name, or of every card when none are given.
+pub fn load_definitions(
+    wanted: Option<&HashSet<String>>,
+) -> Result<Sequence<Rc<CardDefinition>>, String> {
     let path = catalog_path()?;
     let content = std::fs::read_to_string(&path)
         .map_err(|error| format!("read card catalog {path:?}: {error}"))?;
-    let definitions =
-        parse_catalog(&content).map_err(|error| format!("{}:{error}", path.display()))?;
-    let mut names = HashSet::new();
-    for card in definitions.iter() {
-        let name = text(card.name());
-        let normalized = normalized_card_name(&name);
-        if normalized.is_empty() || !names.insert(normalized) {
-            return Err(format!(
-                "{}: ambiguous printed card name {name:?}",
-                path.display()
-            ));
-        }
-    }
-    Ok(definitions)
+    parse_catalog(&content, wanted).map_err(|error| format!("{}:{error}", path.display()))
 }
 
 /// Convert a generated Dafny string into a native string.
@@ -76,48 +66,54 @@ pub fn load_strategy(path: Option<&str>) -> Result<Rc<Strategy>, String> {
     parse_strategy(&content).map_err(|error| format!("{}:{error}", path.display()))
 }
 
-// The readers below own the file syntax; the Dafny solver checks card names and
-// imposes the catalog order. The Go reader in golang-cli/parse.go accepts the same
+// The readers below own the file syntax and card names; the Dafny solver imposes the
+// catalog order. The Go reader in golang-cli/parse.go accepts the same
 // files with the same diagnostics, and both are tested against tests/parsing.
 
 const CATALOG_HEADER: &str = "name\ttype\tcost\ttap_mana\tdamage\tsacrifice_mana\tsacrifice_damage\tpower\ttoughness\tbattle_cry\trequires_companion\treflect_damage\tpump\tdestroy_nonblack\tcolors\tabilities";
 
-/// Parse the unquoted tab-separated catalog into canonical order. Errors read "line: reason".
-pub fn parse_catalog(content: &str) -> Result<Sequence<Rc<CardDefinition>>, String> {
+/// Parse the unquoted tab-separated catalog. Every row is checked, but only the cards with
+/// a wanted normalized name, or all of them when none are given, are put into canonical
+/// order. Errors read "line: reason".
+pub fn parse_catalog(
+    content: &str,
+    wanted: Option<&HashSet<String>>,
+) -> Result<Sequence<Rc<CardDefinition>>, String> {
     let mut lines = content
         .split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line));
     if lines.next() != Some(CATALOG_HEADER) {
         return Err("1: invalid card catalog header".to_owned());
     }
-    let mut records = Vec::new();
-    let mut numbers = Vec::new();
-    let mut syntax = None;
+    let mut selected = Vec::new();
+    let (mut names, mut printed) = (HashSet::new(), HashSet::new());
+    let mut ambiguous = None;
     for (number, line) in (2..).zip(lines) {
         if line.is_empty() {
             continue;
         }
-        match parse_definition(&line.split('\t').collect::<Vec<_>>()) {
-            Ok(record) => {
-                records.push(Rc::new(record));
-                numbers.push(number);
-            }
-            Err(reason) => {
-                syntax = Some(format!("{number}: {reason}"));
-                break;
-            }
+        let record = parse_definition(&line.split('\t').collect::<Vec<_>>())
+            .map_err(|reason| format!("{number}: {reason}"))?;
+        let name = text(record.name());
+        if name.is_empty() {
+            return Err(format!("{number}: missing printed card name"));
+        }
+        if !names.insert(name.clone()) {
+            return Err(format!("{number}: duplicate card name"));
+        }
+        let normalized = normalized_card_name(&name);
+        if wanted.is_none_or(|wanted| wanted.contains(&normalized)) {
+            selected.push(Rc::new(record));
+        }
+        if normalized.is_empty() || !printed.insert(normalized) {
+            ambiguous.get_or_insert(name);
         }
     }
-    // A bad name on an earlier line is reported before a later syntax error.
-    match CardCatalog::_default::LoadCatalog(&Sequence::from_array_owned(records)).as_ref() {
-        LoadedCatalog::RejectedCatalog { index, reason } => {
-            let index: usize = index.clone().into();
-            Err(format!("{}: {}", numbers[index], text(reason)))
-        }
-        LoadedCatalog::Catalog { definitions } => match syntax {
-            Some(error) => Err(error),
-            None => Ok(definitions.clone()),
-        },
+    match ambiguous {
+        Some(name) => Err(format!(" ambiguous printed card name {name:?}")),
+        None => Ok(CardCatalog::_default::LoadCatalog(
+            &Sequence::from_array_owned(selected),
+        )),
     }
 }
 
@@ -216,14 +212,20 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         match (name, amount.map(parse_number)) {
             ("enters_tapped", None) => enters_tapped = true,
             ("gain_life", Some(Some(value))) if value > DafnyInt::from(0) => gain_life = value,
-            ("unless_lands", Some(Some(value))) if value > DafnyInt::from(0) => unless_lands = value,
+            ("unless_lands", Some(Some(value))) if value > DafnyInt::from(0) => {
+                unless_lands = value
+            }
             ("legendary", None) => legendary = true,
             ("flying", None) => flying = true,
             ("reach", None) => reach = true,
             ("opponent_discards", None) => discard = true,
             ("destroy_creature", None) => destroy_creature = true,
-            ("kill_toughness", Some(Some(value))) if value > DafnyInt::from(0) => max_toughness = value,
-            ("creature_gain_life", Some(Some(value))) if value > DafnyInt::from(0) => ally_gain_life = value,
+            ("kill_toughness", Some(Some(value))) if value > DafnyInt::from(0) => {
+                max_toughness = value
+            }
+            ("creature_gain_life", Some(Some(value))) if value > DafnyInt::from(0) => {
+                ally_gain_life = value
+            }
             _ => return None,
         }
     }
