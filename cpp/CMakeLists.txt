@@ -41,4 +41,5 @@ include(Catch)
 find_package(rapidcheck CONFIG REQUIRED)
 
 add_subdirectory(packages/seeded-shuffle)
+add_subdirectory(packages/turn-game)
 add_subdirectory(apps/mtg)

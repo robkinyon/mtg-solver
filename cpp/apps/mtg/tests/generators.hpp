@@ -10,8 +10,12 @@
 #include <cstdint>
 #include <mtg/game.hpp>
 #include <random>
+#include <seeded_shuffle/shuffle.hpp>
+#include <span>
 #include <string>
 #include <vector>
+
+#include "statements.hpp"
 
 // The numbers here are sizes of the games to try.
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
@@ -45,56 +49,78 @@ inline rc::Gen<mtg::Cards> any_cards() {
     });
 }
 
+// A hand is often empty of creatures, so that ending the turn is the only move.
+inline rc::Gen<mtg::Cards> any_hand() {
+    return rc::gen::oneOf(rc::gen::just(mtg::Cards{}), any_cards(), any_cards());
+}
+
+// A state, reachable or not, with the cards its libraries hold.
+struct Position {
+    std::array<std::vector<mtg::Card>, 2> cards;
+    mtg::State rest;  // all but the libraries
+};
+
+// The state looks into the position, which must outlive it.
+inline mtg::State state_of(const Position& position) {
+    mtg::State state = position.rest;
+    state.sides.at(0).library = position.cards.at(0);
+    state.sides.at(1).library = position.cards.at(1);
+    return state;
+}
+
 inline rc::Gen<mtg::Side> any_side() {
     return rc::gen::exec([] {
         return mtg::Side{
             .life = *rc::gen::inRange<std::size_t>(1, mtg::starting_life + 1),
-            .library = *any_cards(),
-            .hand = *any_cards(),
+            .library = {},
+            .hand = *any_hand(),
             .power = *rc::gen::inRange<std::size_t>(0, 30),
         };
     });
 }
 
-// Any state between turns, reachable or not.
-inline rc::Gen<mtg::State> any_state() {
+inline rc::Gen<Position> any_position() {
     return rc::gen::exec([] {
-        return mtg::State{
-            .sides = {*any_side(), *any_side()},
-            .active = *any_player(),
-            .opening = *rc::gen::arbitrary<bool>(),
+        return Position{
+            .cards = {*any_library(), *any_library()},
+            .rest = {.sides = {*any_side(), *any_side()}, .active = *any_player()},
         };
     });
 }
 
-// A state and libraries that agree on the cards left.
-// NOLINTBEGIN(misc-non-private-member-variables-in-classes)
-struct Position {
-    mtg::State state;
-    std::array<std::vector<mtg::Card>, 2> cards;
-};
-// NOLINTEND(misc-non-private-member-variables-in-classes)
+// A strategy that picks as a number and what it sees lead it to.
+class Arbitrary {
+   public:
+    explicit Arbitrary(std::uint64_t seed) : seed_{seed} {}
 
-inline mtg::Libraries libraries_of(const Position& position) {
-    return {position.cards.at(0), position.cards.at(1)};
-}
-
-// Replaces a player's library, keeping the state's counts in step.
-inline void hold(Position& position, std::size_t player, const std::vector<mtg::Card>& library) {
-    position.cards.at(player) = library;
-    mtg::Cards& counts = position.state.sides.at(player).library;
-    counts = {};
-    for (const mtg::Card card : library) {
-        ++counts.at(card);
+    std::size_t operator()(const mtg::View& view, std::span<const mtg::Move> moves) const {
+        std::uint64_t word = seed_;
+        for (const std::size_t seen : {
+                 view.own.life,
+                 view.own.power,
+                 view.own.library,
+                 view.theirs.life,
+                 view.theirs.power,
+                 view.theirs.library,
+             }) {
+            word = seeded_shuffle::mix(word ^ seen);
+        }
+        for (const std::size_t held : view.hand) {
+            word = seeded_shuffle::mix(word ^ held);
+        }
+        return word % moves.size();
     }
-}
 
-inline rc::Gen<Position> any_position() {
+   private:
+    std::uint64_t seed_;
+};
+
+inline rc::Gen<statements::Strategies> any_strategies() {
     return rc::gen::exec([] {
-        Position position{.state = *any_state(), .cards = {}};
-        hold(position, 0, *any_library());
-        hold(position, 1, *any_library());
-        return position;
+        return statements::Strategies{
+            Arbitrary{*rc::gen::arbitrary<std::uint64_t>()},
+            Arbitrary{*rc::gen::arbitrary<std::uint64_t>()},
+        };
     });
 }
 
@@ -116,10 +142,11 @@ inline rc::Gen<std::vector<std::string>> any_entries() {
     });
 }
 
-// The same entries in any order.
-inline std::vector<std::string> any_order_of(std::vector<std::string> entries) {
-    std::ranges::shuffle(entries, std::mt19937_64{*rc::gen::arbitrary<std::uint64_t>()});
-    return entries;
+// The same entries or cards in any order.
+template <class Item>
+std::vector<Item> any_order_of(std::vector<Item> items) {
+    std::ranges::shuffle(items, std::mt19937_64{*rc::gen::arbitrary<std::uint64_t>()});
+    return items;
 }
 
 }  // namespace generators

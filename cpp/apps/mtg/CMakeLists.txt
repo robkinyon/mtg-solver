@@ -3,7 +3,7 @@ find_package(reproc++ CONFIG REQUIRED)
 
 add_library(mtg_game STATIC src/game.cpp src/reading.cpp)
 target_include_directories(mtg_game PUBLIC include)
-target_link_libraries(mtg_game PRIVATE seeded-shuffle)
+target_link_libraries(mtg_game PUBLIC turn-game PRIVATE seeded-shuffle)
 
 add_executable(mtg src/main.cpp)
 target_compile_definitions(mtg PRIVATE MTG_VERSION="${PROJECT_VERSION}")

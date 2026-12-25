@@ -53,3 +53,5 @@ each run; a failure prints how to repeat it.
   compile), added from the top-level `CMakeLists.txt`.
 - `packages/seeded-shuffle/`: header-only shuffles of any list, fixed by a seed
   and a stream.
+- `packages/turn-game/`: header-only play of any two-player turn game, given its
+  rules and a strategy for each player.
