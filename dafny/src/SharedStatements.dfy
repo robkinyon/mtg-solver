@@ -1,13 +1,12 @@
-// The clauses of spec/goals.md, as statements without proofs. People review this
-// file; Guarantees.dfy refines it and may not add preconditions.
-include "MatchSample.dfy"
+// The shared clauses of spec/goals.md, the game's rules, as statements without
+// proofs. People review this file; SharedGuarantees.dfy refines it and may not
+// add preconditions.
+include "MatchPlay.dfy"
 
-abstract module GameStatements {
+abstract module SharedStatements {
   import opened Decks
   import opened MatchPlay
   import TurnEngine
-  import MatchAnalysis
-  import MatchSample
 
   // A state and the card it draws, as a turn accepts them.
   ghost predicate Takes(state: MatchState, cards: seq<TurnEngine.EngineCard>, draw: nat)
@@ -50,12 +49,4 @@ abstract module GameStatements {
     requires Takes(state, cards, draw) && !state.skipDraw
     requires DeckSize(Seat(state, state.active).library) == 0
     ensures TakeMatchTurn(state, cards, seats, draw) == Won(Opponent(state.active))
-
-  method SAMPLE_1_1(a: Deck, b: Deck, opening: nat, life: nat, cards: seq<TurnEngine.EngineCard>, seats: Seats,
-      seed: nat, from: nat, count: nat) returns (winners: seq<nat>)
-    requires |a.counts| == |cards| == |b.counts|
-    requires seed < 0x1_0000_0000_0000_0000 && from + count <= 0x1_0000_0000
-    ensures |winners| == count
-    ensures forall i | 0 <= i < count :: (winners[i] == MatchSample.SampledWinner(
-      MatchAnalysis.MatchRules(a, b, opening, cards, seats), a, b, opening, life, seed, from + i))
 }

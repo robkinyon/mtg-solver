@@ -1,7 +1,7 @@
-// The proofs of the statements in Statements.dfy.
-include "Statements.dfy"
+// The proofs of the statements in SharedStatements.dfy.
+include "SharedStatements.dfy"
 
-module GameGuarantees refines GameStatements {
+module SharedGuarantees refines SharedStatements {
   // Spec: DECK-1.1, "a draw takes one copy of the card drawn; every other card keeps its count".
   // Why: a draw that lost or copied a card would change every later draw.
   lemma DECK_1_1... {}
@@ -29,11 +29,4 @@ module GameGuarantees refines GameStatements {
   // Spec: GAME-2.1, "a turn after the first, with an empty library, is won by the opponent".
   // Why: it is how a game with no damage still ends.
   lemma GAME_2_1... {}
-
-  // Spec: SAMPLE-1.1, "in a run of any length, entry n is the winner of game n".
-  // Why: asking for more games must not change the games already sampled.
-  method SAMPLE_1_1...
-  {
-    winners := MatchSample.PlayGames(a, b, opening, life, cards, seats, seed, from, count);
-  }
 }

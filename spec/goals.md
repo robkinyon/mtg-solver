@@ -28,8 +28,9 @@ Each clause has a kind:
 
 Lean statements are `def GAME_2_1 : Prop` in `lean/Mtg/Spec.lean`, proved by
 `theorem game_2_1 : Spec.GAME_2_1`. Dafny statements are body-less lemmas of an
-abstract module in `dafny/src/Statements.dfy`, proved by the module refining it,
-which may not add preconditions. Haskell and C++ name a test after the clause.
+abstract module, proved by the module refining it, which may not add
+preconditions. Dafny's come in three pairs of files in `dafny/src`:
+`SharedStatements.dfy` and `SharedGuarantees.dfy`, then `Sampling…` and `Exact…`. Haskell and C++ name a test after the clause.
 
 Haskell and C++ have no proofs, so every clause is tested there:
 
@@ -90,6 +91,16 @@ Measured. Unreasonable requests are refused before any work starts.
 Nothing here can be proved: it rests on the strategies playing like good
 players. To be measured against recorded match histories.
 
+### G6. A matchup's exact win rate, counted over every order of both decks
+
+Not pursued: 60-card decks have far more states than any machine can hold.
+The clauses are kept so that a way around that can be held to them.
+
+- **G6.1** The count is defined by the rules alone. EXACT-1.
+- **G6.2** A solver reports it, or true bounds on it. EXACT-2.
+
+Sampled games estimate this rate; no clause says so yet.
+
 ## Terms
 
 | Term | Means | Lean | Dafny |
@@ -105,6 +116,10 @@ is the shuffle's business.
 
 ## Clauses
 
+### Shared
+
+The game's rules, which sampling and exact solving both rest on.
+
 | ID | From | Claim | Lean | Dafny |
 |---|---|---|---|---|
 | DECK-1.1 | 3 | A draw takes one copy of the card drawn from the drawer's library; every other card keeps its count. | proved | proved |
@@ -116,14 +131,35 @@ is the shuffle's business.
 | GAME-2.1 | 3 | A turn after the first, with an empty library, is won by the opponent. | proved | proved |
 | GAME-3.1 | 3 | Playing turn after turn from any state reaches a winner, the one the program reports. | proved | typed |
 | GAME-3.2 | 3 | No state and libraries lead to two different winners. | proved | typed |
-| SAMPLE-1.1 | 3 | In a run of any length, entry `n` is the winner of game `n`. | proved | proved |
-| SAMPLE-1.2 | 3 | The order a deck's entries are written in changes nothing. | proved | tested |
 | PLAY-1.1 | 4 | Each step of a game applies one of the legal moves of its state. | proved | none |
 | PLAY-2.1 | 4 | In the creature game, every legal move that does not end it lowers the count. | proved | none |
 | PLAY-2.2 | 4 | Making the chosen moves from any state reaches a winner, the one reported. | proved | none |
 | PLAY-3.1 | 4 | What a player sees does not change with the order of either library. | proved | none |
 
+### Sampling
+
+| ID | From | Claim | Lean | Dafny |
+|---|---|---|---|---|
+| SAMPLE-1.1 | 3 | In a run of any length, entry `n` is the winner of game `n`. | proved | proved |
+| SAMPLE-1.2 | 3 | The order a deck's entries are written in changes nothing. | proved | tested |
+
 The strategy named in SAMPLE-1 is fixed at milestone 3: play every creature.
+
+### Exact
+
+Part of no milestone (`—`), and stated in Dafny only. A state's wins are the
+orders of what is left of both libraries that a player wins from it.
+
+| ID | From | Claim | Lean | Dafny |
+|---|---|---|---|---|
+| EXACT-1.1 | — | While a card is to be milled, a state's wins are those after milling each card type, weighted by its copies. | none | proved |
+| EXACT-1.2 | — | While a land searches, they are those after the search, once for each card left. | none | proved |
+| EXACT-1.3 | — | While the mover is owed a card, they are those after drawing each card type, weighted by its copies. | none | proved |
+| EXACT-1.4 | — | For a turn that begins with a draw, they are those after playing it with each card type, weighted by its copies. | none | proved |
+| EXACT-1.5 | — | For a turn with nothing to draw, they are those after playing it. | none | proved |
+| EXACT-1.6 | — | The two players' wins are every order of what is left of both libraries. | none | proved |
+| EXACT-2.1 | — | With no limit, each count is the player's wins over every pair of opening hands, for either starting player. | none | proved |
+| EXACT-2.2 | — | With a limit, the wins are at least the count and at most the count plus the unknown, which with no limit is nothing. | none | proved |
 
 ## What a person reviews
 
@@ -138,7 +174,7 @@ checked by machine.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.
 - Haskell and C++: the statement files, the input generators (a weak generator
   tests nothing), the definitions, the turn-game package and `check.sh`.
-- Dafny statements and checks: `dafny/src/Statements.dfy` and
+- Dafny statements and checks: `dafny/src/*Statements.dfy` and
   `dafny/tests/guarantees_test.py`. Dafny's definitions share files with their
   proofs, so they are not separated.
 

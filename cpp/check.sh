@@ -18,7 +18,7 @@ guarantees=spec/guarantees.md
 [ -f "$guarantees" ] || guarantees=../spec/guarantees.md
 # Its table rows read "| ID | milestone | guarantee |".
 mapfile -t ids < <(awk -F '|' -v latest="$milestone" \
-    '$2 ~ /-[0-9]+ *$/ && $3 + 0 <= latest { gsub(/ /, "", $2); print $2 }' "$guarantees")
+    '$2 ~ /-[0-9]+ *$/ && $3 + 0 >= 1 && $3 + 0 <= latest { gsub(/ /, "", $2); print $2 }' "$guarantees")
 [ "${#ids[@]}" -gt 0 ] || {
     echo "no guarantees found in $guarantees" >&2
     exit 1
@@ -38,7 +38,7 @@ statements=apps/mtg/tests/statements.hpp
 checks=apps/mtg/tests/statements_test.cpp
 # Its clause rows read "| ID | milestone | claim | ...".
 mapfile -t clauses < <(awk -F '|' -v latest="$milestone" \
-    '$2 ~ /-[0-9]+\.[0-9]+ *$/ && $3 + 0 <= latest { gsub(/ /, "", $2); gsub(/[-.]/, "_", $2); print $2 }' \
+    '$2 ~ /-[0-9]+\.[0-9]+ *$/ && $3 + 0 >= 1 && $3 + 0 <= latest { gsub(/ /, "", $2); gsub(/[-.]/, "_", $2); print $2 }' \
     "$goals")
 [ "${#clauses[@]}" -gt 0 ] || {
     echo "no clauses found in $goals" >&2
