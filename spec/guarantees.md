@@ -41,6 +41,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
 | SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |
 | SPELL-2 | 6 | A chosen target is on the battlefield. |
+| HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
 | SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |

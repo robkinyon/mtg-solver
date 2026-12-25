@@ -115,6 +115,13 @@ The strategy knows both decks' lists. A player still sees only what
 cards, which of their own lands are untapped, and whether they have played a
 land this turn.
 
+A strategy may also **hold** a cost back for cards it means to cast later,
+including on the opponent's turn: it then chooses creatures and pays for them as
+above, counting the held cost as one more cost that must stay payable. Lands
+stay tapped until their owner's next turn, so what is not tapped is what the
+opponent's turn can use. No card can be cast then in this milestone, so nothing
+is held.
+
 ## The command
 
     mtg play --cards cards.tsv --deck-a "Jackal Pup=20,Mountain=20" \
