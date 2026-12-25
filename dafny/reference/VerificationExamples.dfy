@@ -146,8 +146,8 @@ module CardVerificationExamples {
     assert SumAttackDamage([2], cards, 0, 0) == 4;
     assert CombatDamage(played, cards, strategy) == 4;
     // With no spell to cast, pumping changes nothing.
-    assert creature.pump == 0;
-    assert forall state: GameState :: PumpCombat(state, cards, strategy, 0, 0, 0) == (state, CombatBoost(0, 0));
+    assert !creature.IsPump();
+    assert forall state: GameState :: PumpCombat(state, cards, strategy, 0, NoBoost) == (state, NoBoost);
     var secondTurn := FinishLandPhase(played, played.(turn := 2, phase := LandPhase), cards, strategy);
     assert secondTurn.turn == 2 && secondTurn.life == 3 && secondTurn.permanents == [2];
     assert AttackReady(secondTurn, cards, strategy) == [2];

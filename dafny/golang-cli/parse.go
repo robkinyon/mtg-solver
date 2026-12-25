@@ -172,8 +172,18 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	returnPermanent := dafny.Zero
 	returnInstant := dafny.Zero
 	returnAny := dafny.Zero
-	recur, cycling := noCost(), noCost()
+	recur, cycling, reanimate := noCost(), noCost(), noCost()
 	bounce := false
+	pumpPower := dafny.Zero
+	pumpToughness := dafny.Zero
+	grantFirstStrike := false
+	grantTrample := false
+	grantIndestructible := false
+	grantHexproof := false
+	grantDeathtouch := false
+	grantLifelink := false
+	grantVigilance := false
+	tappedDiscount := dafny.Zero
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -240,25 +250,48 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				returnInstant = value
 			case name == "return_any" && isNumber && value.Sign() > 0:
 				returnAny = value
-			case (name == "recur" || name == "cycling") && hasAmount:
+			case (name == "recur" || name == "cycling" || name == "reanimate") && hasAmount:
 				cost, ok := parseCost(amount)
 				if !ok || cost.Equals(noCost()) {
 					return TurnEngine.Traits{}, false
 				}
-				if name == "recur" {
+				switch name {
+				case "recur":
 					recur = cost
-				} else {
+				case "cycling":
 					cycling = cost
+				default:
+					reanimate = cost
 				}
 			case name == "bounce" && !hasAmount:
 				bounce = true
+			case name == "pump_power" && isNumber && value.Sign() > 0:
+				pumpPower = value
+			case name == "pump_toughness" && isNumber && value.Sign() > 0:
+				pumpToughness = value
+			case name == "grant_first_strike" && !hasAmount:
+				grantFirstStrike = true
+			case name == "grant_trample" && !hasAmount:
+				grantTrample = true
+			case name == "grant_indestructible" && !hasAmount:
+				grantIndestructible = true
+			case name == "grant_hexproof" && !hasAmount:
+				grantHexproof = true
+			case name == "grant_deathtouch" && !hasAmount:
+				grantDeathtouch = true
+			case name == "grant_lifelink" && !hasAmount:
+				grantLifelink = true
+			case name == "grant_vigilance" && !hasAmount:
+				grantVigilance = true
+			case name == "tapped_discount" && isNumber && value.Sign() > 0:
+				tappedDiscount = value
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch, vigilance, firstStrike, doubleStrike, trample, lifelink, defender, indestructible, hexproof, drawCost, basic, fetchBasic, drain, mill, returnCreature, returnPermanent, returnInstant, returnAny, recur, cycling, bounce, pumpPower, pumpToughness, TurnEngine.Companion_Keywords_.Create_Keywords_(grantFirstStrike, grantTrample, grantIndestructible, grantHexproof, grantDeathtouch, grantLifelink, grantVigilance), tappedDiscount, reanimate), true
 }
 
 // A nonnegative base-ten integer of any size.

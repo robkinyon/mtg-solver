@@ -185,7 +185,7 @@ module MatchPlay {
     var readyPresent := seq(|cards|, i requires 0 <= i < |cards| => Minimum(ready[i],battlefield[i]));
     var attackers := CombatParticipants(readyPresent,cards,true);
     var beforeCombat := TapAttackers(ReconcilePermanents(land,battlefield),attackers,cards,0);
-    var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,strategy,BoostTarget(attackers,cards,0),0,0);
+    var (attackState,attackBoost) := PumpCombat(beforeCombat,cards,strategy,0,NoBoost.(target := BoostTarget(attackers,cards,0)));
     // A defender who would otherwise die blocks with everything, unless they never block.
     var lethal := SumAttackDamage(attackers,cards,BattleCryBonus(attackers,cards,0),0)+BoostDamage(cards,attackBoost) >= defender.game.life;
     var blocking := if lethal && opposing.block != NeverFight then opposing.(block := AlwaysFight) else opposing;
@@ -193,8 +193,8 @@ module MatchPlay {
     // Pumps go to a creature that has some attacker to block.
     var useful := seq(|cards|, i requires 0 <= i < |cards| =>
       if exists a | 0 <= a < |cards| :: attackers[a] > 0 && CanBlock(cards[i],cards[a]) then blockers[i] else 0);
-    var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,opposing,
-      if TurnEngine.SumCounts(attackers)>0 then BoostTarget(useful,cards,0) else |cards|,0,0);
+    var (defenseState,defenseBoost) := PumpCombat(defender.game,cards,opposing,0,
+      NoBoost.(target := if TurnEngine.SumCounts(attackers)>0 then BoostTarget(useful,cards,0) else |cards|));
     var combat := MatchCombat.FightBoosted(ready,battlefield,defender.game.permanents,defender.tapped,cards,blocking,attackBoost,defenseBoost);
     var defender := AfterMove(defender,PhaseMove(defenseState,Cast(0)));
     var spells := ReconcilePermanents(attackState,combat.attacking).(

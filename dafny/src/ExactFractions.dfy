@@ -67,8 +67,9 @@ module ExactFractions {
   {
     if index < |counts| {
       ScaledSum(quotients, counts, divisor, index + 1);
-      var rest := SumCounts(quotients, index + 1);
-      assert (quotients[index] + rest) * divisor == quotients[index] * divisor + rest * divisor;
+      // Nonlinear steps are left to a lemma with nothing else in scope.
+      ScaledTotal(quotients[index], SumCounts(quotients, index + 1), divisor,
+        counts[index], SumCounts(counts, index + 1));
     }
   }
 }

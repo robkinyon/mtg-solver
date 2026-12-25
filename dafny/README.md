@@ -134,7 +134,12 @@ of its controller's library into the graveyard as it enters.
 `return_creature=N`, `return_permanent=N`, `return_instant=N` and `return_any=N`
 bring back up to `N` such cards from the graveyard as the card enters or
 resolves. `recur=COST` pays `COST` to return the card itself from the graveyard
-to hand. A deck cannot mix those with `mill`. A card with `cycling=COST` is
+to hand. A deck cannot mix those or `reanimate` with `mill`. An instant is a combat trick if it has a `pump` value, `pump_power=N`,
+`pump_toughness=N`, or grants `first_strike`, `trample`, `indestructible`,
+`hexproof`, `deathtouch`, `lifelink` or `vigilance` (`grant_first_strike` and so
+on) until end of turn. `reanimate=COST` pays `COST` to return the card from the graveyard to the
+battlefield, tapped. A removal instant with `tapped_discount=N` costs `N` less
+when every copy of the creature it targets is tapped. A card with `cycling=COST` is
 discarded for a card by paying `COST` with mana left at the end of a turn: a
 spell that costs more than the lands in play plus one, or a land beyond
 `cycle_lands_above`. At most one card or land is cycled a turn. A land with `draw_cost=N` can be sacrificed for

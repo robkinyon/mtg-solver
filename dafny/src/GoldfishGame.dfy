@@ -113,6 +113,11 @@ module GoldfishGame refines Game {
 
   lemma Conserves(r: Rules, s: State)
   {
+    // What a turn or a search does to the cards does not matter, and is costly
+    // to reason with.
+    hide *;
+    reveal Expand, Valid, Left, Finished, Settle, Successor, StepCompletions, Completions, Searched, DeckSize,
+      Sum, Factorial;
     var steps: seq<(nat, Step)> := Expand(r, s);
     var n := Left(s);
     if Finished(s) {

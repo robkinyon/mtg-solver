@@ -191,8 +191,41 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if recur := traits.Dtor_recur(); recur.Dtor_generic().Sign() > 0 || poolSymbols(recur.Dtor_colored()) != "" {
 		names = append(names, "recur="+recur.Dtor_generic().String()+poolSymbols(recur.Dtor_colored()))
 	}
+	if cost := traits.Dtor_reanimate(); cost.Dtor_generic().Sign() > 0 || poolSymbols(cost.Dtor_colored()) != "" {
+		names = append(names, "reanimate="+cost.Dtor_generic().String()+poolSymbols(cost.Dtor_colored()))
+	}
 	if traits.Dtor_bounce() {
 		names = append(names, "bounce")
+	}
+	if traits.Dtor_pumpPower().Sign() > 0 {
+		names = append(names, "pump_power="+traits.Dtor_pumpPower().String())
+	}
+	if traits.Dtor_pumpToughness().Sign() > 0 {
+		names = append(names, "pump_toughness="+traits.Dtor_pumpToughness().String())
+	}
+	if traits.Dtor_grants().Dtor_firstStrike() {
+		names = append(names, "grant_first_strike")
+	}
+	if traits.Dtor_grants().Dtor_trample() {
+		names = append(names, "grant_trample")
+	}
+	if traits.Dtor_grants().Dtor_indestructible() {
+		names = append(names, "grant_indestructible")
+	}
+	if traits.Dtor_grants().Dtor_hexproof() {
+		names = append(names, "grant_hexproof")
+	}
+	if traits.Dtor_grants().Dtor_deathtouch() {
+		names = append(names, "grant_deathtouch")
+	}
+	if traits.Dtor_grants().Dtor_lifelink() {
+		names = append(names, "grant_lifelink")
+	}
+	if traits.Dtor_grants().Dtor_vigilance() {
+		names = append(names, "grant_vigilance")
+	}
+	if traits.Dtor_tappedDiscount().Sign() > 0 {
+		names = append(names, "tapped_discount="+traits.Dtor_tappedDiscount().String())
 	}
 	if len(names) == 0 {
 		return "0"

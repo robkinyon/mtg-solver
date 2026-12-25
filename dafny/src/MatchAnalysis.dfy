@@ -147,8 +147,35 @@ module MatchAnalysis {
     PairsAreDeals(a, b, drawA, drawB, aOpeners, bOpeners, Join(r, A, life), MatchSolver.Measure(r, Only(B)));
     PairsAreDeals(a, b, drawA, drawB, aOpeners, bOpeners, Join(r, B, life), MatchSolver.Measure(r, Only(A)));
     PairsAreDeals(a, b, drawA, drawB, aOpeners, bOpeners, Join(r, B, life), MatchSolver.Measure(r, Only(B)));
-    var counts := ExactQuotients([aa, ab, ba, bb], OpeningOrders(a, b, requestedOpening));
+    var orders := OpeningOrders(a, b, requestedOpening);
+    var counts := ExactQuotients([aa, ab, ba, bb], orders);
     result := Matchup(MatchWins(counts[0], counts[1]), MatchWins(counts[2], counts[3]));
+    CountedSeating(a, b, requestedOpening, life, r, seats, A, result.aStarts, aa, ab);
+    CountedSeating(a, b, requestedOpening, life, r, seats, B, result.bStarts, ba, bb);
+  }
+
+  // One seating's quotients are the reference counts, proved away from the
+  // method's context, which makes this costly.
+  lemma CountedSeating(a: Deck, b: Deck, requestedOpening: nat, life: nat, r: Rules, seats: Seats,
+      first: Side, wins: MatchWins, aWins: nat, bWins: nat)
+    requires r == MatchRules(a, b, requestedOpening, r.cards, seats)
+    requires wins.a * OpeningOrders(a, b, requestedOpening) == aWins
+    requires wins.b * OpeningOrders(a, b, requestedOpening) == bWins
+    requires aWins == DealValue(Undealt(a), OpeningDraw(a, requestedOpening),
+      Against(b, OpeningDraw(b, requestedOpening), Join(r, first, life), MatchSolver.Measure(r, Only(A))))
+    requires bWins == DealValue(Undealt(a), OpeningDraw(a, requestedOpening),
+      Against(b, OpeningDraw(b, requestedOpening), Join(r, first, life), MatchSolver.Measure(r, Only(B))))
+    ensures Counted(a,b,requestedOpening,life,r.cards,seats,first,wins)
+  {}
+
+  // The decklists MatchRules adds to the seats do not change what it makes of them.
+  lemma Relisted(a: Deck, b: Deck, requestedOpening: nat, life: nat, cards: seq<TurnEngine.EngineCard>,
+      seats: Seats, listed: Seats, first: Side, wins: MatchWins, unknown: nat)
+    requires listed == MatchRules(a, b, requestedOpening, cards, seats).seats
+    requires Bounded(a,b,requestedOpening,life,cards,listed,first,wins,unknown)
+    ensures Bounded(a,b,requestedOpening,life,cards,seats,first,wins,unknown)
+  {
+    assert MatchRules(a, b, requestedOpening, cards, listed) == MatchRules(a, b, requestedOpening, cards, seats);
   }
 
   // Count both seatings by merging weighted prefixes at every turn, reporting
@@ -174,6 +201,8 @@ module MatchAnalysis {
     var aStarts, aRest := CountSeating(r, a, b, requestedOpening, aOpeners, bOpeners, A, life, budget, progress);
     var bStarts, bRest := CountSeating(r, a, b, requestedOpening, aOpeners, bOpeners, B, life, budget, progress);
     result, aUnknown, bUnknown := Matchup(aStarts, bStarts), aRest, bRest;
+    Relisted(a, b, requestedOpening, life, cards, seats, r.seats, A, aStarts, aRest);
+    Relisted(a, b, requestedOpening, life, cards, seats, r.seats, B, bStarts, bRest);
   }
 
   lemma ValidOpenings(r: Rules, a: Deck, b: Deck, requestedOpening: nat,
@@ -187,7 +216,12 @@ module MatchAnalysis {
       Rank(r, key) < |r.factorials| * 2 &&
       Completions(r, key) == Factorial(DeckSize(a) - OpeningDraw(a, requestedOpening)) *
         Factorial(DeckSize(b) - OpeningDraw(b, requestedOpening))
-  {}
+  {
+    // What the cards say does not matter, and is costly to reason with.
+    hide *;
+    reveal MatchRules, Join, OpeningKey, Fits, Valid, Setup, Rank, Completions, MatchPlay.PlayerWidth, DeckSize,
+      ZeroCounts, OpeningDraw;
+  }
 
   // The weighted pairs of openings are the two deals taken one after the other.
   lemma PairsAreDeals(a: Deck, b: Deck, drawA: nat, drawB: nat,

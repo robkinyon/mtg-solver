@@ -43,7 +43,7 @@ module MatchSpells {
     var card := cards[i];
     var modifier := board.modifiers[j];
     var candidate := if modifier.index == i && modifier.copies > 0 &&
-      Kills(spell,destroy,damage,card,card.toughness+modifier.toughnessBonus)
+      Kills(spell,destroy,damage,Granted(card,modifier.grants),card.toughness+modifier.toughnessBonus)
       then BetterTarget(best,CreatureTarget(i,j),card.power+modifier.powerBonus,cards,strategy) else best;
     ScanModifiedTargets(board,cards,strategy,damage,destroy,i,j+1,candidate,spell)
   }
@@ -139,7 +139,9 @@ module MatchSpells {
       side.(game := move.next, tapped := removed.tapped, modifiers := removed.modifiers)
     else
       var tapped := seq(|side.tapped|, i requires 0 <= i < |side.tapped| =>
-        var spent := if move.action.Cast? then Difference(UntappedCopies(side.game.sources, i), UntappedCopies(move.next.sources, i)) else 0;
+        // A creature returned from the graveyard to the battlefield arrives tapped.
+        var spent := if move.action.Cast? then Difference(UntappedCopies(side.game.sources, i), UntappedCopies(move.next.sources, i))
+          else if move.action.Recover? then Difference(CountAt(move.next.permanents, i), CountAt(side.game.permanents, i)) else 0;
         Minimum(CountAt(move.next.permanents, i), side.tapped[i] + spent));
       side.(game := move.next, tapped := tapped, modifiers := MarkModifierTaps(side.modifiers, tapped, move.next.permanents))
   }
@@ -283,10 +285,11 @@ module MatchSpells {
       if side.game.hand[i] > 0 && card.kind == Instant && (card.castDamage>0 || card.destroy) then
         var victim := if card.castDamage < side.game.life || card.destroy then TargetCreature(threat,cards,strategy,card.castDamage,card.destroy,card.traits) else CreatureTarget(|cards|,0);
         if victim.index < |cards| || (!card.destroy && card.castDamage >= side.game.life) then
-          var funded := FundReply(side,cards,i);
-          if CanCastTargeted(cards,i,funded.game) then
-            var paid := if card.destroy then CastTargeted(cards,i,funded.game) else
-              CastTargeted(cards,i,funded.game).(life := Utilities.Max(0,funded.game.life-card.castDamage) as nat);
+          var priced := Priced(cards,i,threat,victim.index);
+          var funded := FundReply(side,priced,i);
+          if CanCastTargeted(priced,i,funded.game) then
+            var paid := if card.destroy then CastTargeted(priced,i,funded.game) else
+              CastTargeted(priced,i,funded.game).(life := Utilities.Max(0,funded.game.life-card.castDamage) as nat);
             var after := AfterMove(funded,PhaseMove(paid,Cast(i)));
             (if victim.index < |cards| then after.(game := paid.(life := CreatureHitLife(side.game.life,cards[victim.index],card.castDamage))) else after,victim)
           else ReplyFrom(side,threat,cards,strategy,i+1)
@@ -295,6 +298,18 @@ module MatchSpells {
   }
 
   // Choose a removal spell when its target and cost are both legal.
+  // A spell that costs less against a tapped creature pays less when every copy of
+  // the creature it targets is tapped, so the one it removes is tapped.
+  function Priced(cards: seq<EngineCard>, i: nat, board: Defense, victim: nat): (priced: seq<EngineCard>)
+    requires i < |cards| && |board.permanents| == |board.tapped|
+    ensures |priced| == |cards| && priced[i].traits == cards[i].traits
+  {
+    var discount := cards[i].traits.tappedDiscount;
+    if discount > 0 && victim < |board.permanents| && board.tapped[victim] >= board.permanents[victim]
+    then cards[i := cards[i].(cost := cards[i].cost.(generic := Difference(cards[i].cost.generic, discount)))]
+    else cards
+  }
+
   function RemovalMove(state: GameState, board: Defense, cards: seq<EngineCard>, strategy: Strategy, i: nat := 0): (move: PhaseMove)
     requires |state.hand| == |state.permanents| == |cards| && i <= |cards|
     requires |board.permanents| == |board.tapped| == |cards|
@@ -303,8 +318,10 @@ module MatchSpells {
   {
     if i == |cards| then PhaseMove(state,Pass) else
     var card := cards[i];
-    if card.destroy && CanCastTargeted(cards,i,state) && TargetCreature(board,cards,strategy,card.castDamage,true,card.traits).index < |cards|
-    then PhaseMove(CastTargeted(cards,i,state),Cast(i)) else RemovalMove(state,board,cards,strategy,i+1)
+    var victim := if card.destroy then TargetCreature(board,cards,strategy,card.castDamage,true,card.traits).index else |cards|;
+    var priced := Priced(cards,i,board,victim);
+    if victim < |cards| && CanCastTargeted(priced,i,state)
+    then PhaseMove(CastTargeted(priced,i,state),Cast(i)) else RemovalMove(state,board,cards,strategy,i+1)
   }
 
   // Choose one active cast or activation, with removal and damage abilities as fallbacks.
@@ -369,8 +386,10 @@ module MatchSpells {
       after.(game := ReconcilePermanents(played,own.permanents),tapped := own.tapped,modifiers := own.modifiers)
       else after;
     // Abilities of a permanent as it enters.
-    var entered := if move.action.Cast? && cards[move.action.index].kind != Instant then cards[move.action.index].traits else NoTraits;
-    var gain := entered.gainLife + if move.action.Cast? && cards[move.action.index].kind == Creature
+    var arrives := (move.action.Cast? && cards[move.action.index].kind != Instant) ||
+      (move.action.Recover? && TotalCost(cards[move.action.index].traits.recur) == 0);
+    var entered := if arrives then cards[move.action.index].traits else NoTraits;
+    var gain := entered.gainLife + if arrives && cards[move.action.index].kind == Creature
       then AllyLifeGain(next.game.permanents,cards,move.action.index,0) else 0;
     var defense := if gain > 0 then defense.(game := defense.game.(life := defense.game.life + gain)) else defense;
     var defense := if entered.discard then

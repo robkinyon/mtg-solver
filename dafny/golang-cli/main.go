@@ -296,7 +296,8 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 				mills = mills || traits.Dtor_mill().Sign() > 0
 				returns = returns || traits.Dtor_returnCreature().Sign() > 0 || traits.Dtor_returnPermanent().Sign() > 0 ||
 					traits.Dtor_returnInstant().Sign() > 0 || traits.Dtor_returnAny().Sign() > 0 ||
-					traits.Dtor_recur().Dtor_generic().Sign() > 0 || !traits.Dtor_recur().Dtor_colored().Equals(Mana.Companion_Default___.EmptyMana())
+					traits.Dtor_recur().Dtor_generic().Sign() > 0 || !traits.Dtor_recur().Dtor_colored().Equals(Mana.Companion_Default___.EmptyMana()) ||
+					traits.Dtor_reanimate().Dtor_generic().Sign() > 0 || !traits.Dtor_reanimate().Dtor_colored().Equals(Mana.Companion_Default___.EmptyMana())
 			}
 		}
 		if mills && returns {
