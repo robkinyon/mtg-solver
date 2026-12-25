@@ -9,8 +9,13 @@ permissions:
 
 jobs:
   compare:
+    name: compare (${{ matrix.part }})
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [check, perf, diagnostic]
     env:
       DAFNY_VERSION: '4.11.0'
       Z3_VERSION: '4.12.1'
@@ -48,16 +53,21 @@ jobs:
           /usr/bin/time -f "TIME go build: %es" ./dafny/run.sh build
           /usr/bin/time -f "TIME rust build: %es" ./dafny/run.sh --target rust build
       - name: Lean goldfish fixtures
+        if: matrix.part == 'check'
         run: |
           python3 dafny/tests/e2e.py lean/.lake/build/bin/mtg dafny/tests/fixtures/goldfish.json --exact-counts
           python3 dafny/tests/e2e.py lean/.lake/build/bin/mtg dafny/tests/fixtures/goldfish.json --exact-counts --shuffle-catalog 1
       - name: Sampled games agree
+        if: matrix.part == 'check'
         run: python3 lean/bench/bench.py check
       - name: Sampling performance
+        if: matrix.part == 'perf'
         run: python3 lean/bench/bench.py perf
       - name: Allocator diagnostic
+        if: matrix.part == 'diagnostic'
         run: |
           python3 lean/bench/bench.py perf --repeats 1 \
             --preload "$(ldconfig -p | awk '/libmimalloc.so.2/ {print $NF; exit}')"
       - name: Exact goldfish check
+        if: matrix.part == 'diagnostic'
         run: python3 lean/bench/bench.py goldfish
