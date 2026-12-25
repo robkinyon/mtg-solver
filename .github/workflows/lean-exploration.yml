@@ -9,46 +9,65 @@ permissions:
 
 jobs:
   compare:
-    name: thread scaling before and after
+    name: compare (${{ matrix.part }})
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [perf]
+    env:
+      DAFNY_VERSION: '4.11.0'
+      Z3_VERSION: '4.12.1'
+      RUSTUP_TOOLCHAIN: '1.93.1'
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          fetch-depth: 2
-      - name: Build both versions
+          go-version: '1.26.x'
+          cache: false
+      - name: Install tools
         run: |
+          archive="$RUNNER_TEMP/dafny.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/dafny-lang/dafny/releases/download/v${DAFNY_VERSION}/dafny-${DAFNY_VERSION}-x64-ubuntu-22.04.zip" \
+            --output "$archive"
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/dafny" >> "$GITHUB_PATH"
+          printf 'Z3_SOLVER_PATH=%s\n' "$RUNNER_TEMP/dafny/z3/bin/z3-$Z3_VERSION" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          GOBIN="$RUNNER_TEMP/go-tools" go install golang.org/x/tools/cmd/goimports@v0.42.0
+          printf '%s\n' "$RUNNER_TEMP/go-tools" >> "$GITHUB_PATH"
           curl --fail --silent --show-error --location --retry 3 \
             https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh --output "$RUNNER_TEMP/elan-init.sh"
           sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
-          export PATH="$HOME/.elan/bin:$PATH"
-          cp lean/Main.lean "$RUNNER_TEMP/Main.lean"
-          git show HEAD~1:lean/Main.lean > lean/Main.lean
-          (cd lean && lake build mtg)
-          cp lean/.lake/build/bin/mtg "$RUNNER_TEMP/before"
-          cp "$RUNNER_TEMP/Main.lean" lean/Main.lean
-          (cd lean && lake build mtg)
-          cp lean/.lake/build/bin/mtg "$RUNNER_TEMP/after"
-      - name: Scaling
+          printf '%s\n' "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y -q libmimalloc2.0 time
+      - name: Machine
+        run: lscpu
+      - name: Time verification and builds
         run: |
-          lscpu -e=CPU,CORE
-          export MTG_CARD_CATALOG=dafny/cards.tsv MTG_STRATEGY=dafny/strategies/aggro.toml
-          measure() {
-            label=$1; games=$2; shift 2
-            for cpus in 0 0,2 0,2,1,3; do
-              for repeat in 1 2 3; do
-                for build in before after; do
-                  threads=$(echo "$cpus" | tr , '\n' | wc -l)
-                  LEAN_NUM_THREADS=$threads /usr/bin/time -o "$RUNNER_TEMP/usage" -f '%es %Us user %Ss sys %MkB' \
-                    taskset -c "$cpus" "$RUNNER_TEMP/$build" montecarlo "$@" --games "$games" --seed 3 --json > "$RUNNER_TEMP/$build.json"
-                  echo "SCALE | $label | $threads | $build | $(cat "$RUNNER_TEMP/usage")"
-                done
-                cmp "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json"
-              done
-            done
-          }
-          measure bolt-pup-15 12657 --deck-a decks/mountain-8-bolt-7.txt --deck-b decks/mox-5-pup-9.txt
-          measure red-gb-20 5646 --deck-a decks/red-aggro-20.txt --deck-b decks/green-black-aggro-20.txt
-          measure red-40-la0 12657 --deck-a decks/red-aggro-40.txt --deck-b decks/red-aggro-40.txt --lookahead 0
-          measure red-40-la2 3187 --deck-a decks/red-aggro-40.txt --deck-b decks/red-aggro-40.txt
-          measure lotus-60-la0 50000 --deck-a decks/lotus-18-pup-42.txt --deck-b decks/lotus-18-bolt-42.txt --lookahead 0
+          (cd lean && lake --version)
+          (cd lean && /usr/bin/time -f "TIME lean clean build and proof check: %es %MKB" lake build mtg)
+          /usr/bin/time -f "TIME dafny verify: %es %MKB" ./dafny/run.sh verify
+          /usr/bin/time -f "TIME go build: %es" ./dafny/run.sh build
+          /usr/bin/time -f "TIME rust build: %es" ./dafny/run.sh --target rust build
+      - name: Lean goldfish fixtures
+        if: matrix.part == 'check'
+        run: |
+          python3 dafny/tests/e2e.py lean/.lake/build/bin/mtg dafny/tests/fixtures/goldfish.json --exact-counts
+          python3 dafny/tests/e2e.py lean/.lake/build/bin/mtg dafny/tests/fixtures/goldfish.json --exact-counts --shuffle-catalog 1
+      - name: Sampled games agree
+        if: matrix.part == 'check'
+        run: python3 lean/bench/bench.py check
+      - name: Sampling performance
+        if: matrix.part == 'perf'
+        run: python3 lean/bench/bench.py perf
+      - name: Allocator diagnostic
+        if: matrix.part == 'diagnostic'
+        run: |
+          python3 lean/bench/bench.py perf --repeats 1 \
+            --preload "$(ldconfig -p | awk '/libmimalloc.so.2/ {print $NF; exit}')"
+      - name: Exact goldfish check
+        if: matrix.part == 'diagnostic'
+        run: python3 lean/bench/bench.py goldfish
