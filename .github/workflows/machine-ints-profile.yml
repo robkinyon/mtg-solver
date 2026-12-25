@@ -1,4 +1,4 @@
-# Temporary: profile the Rust sampler. Never merged.
+# Temporary: measure the Rust sampler with machine integers. Never merged.
 name: machine-ints profile
 on:
   push:
@@ -13,7 +13,6 @@ jobs:
       DAFNY_VERSION: '4.11.0'
       Z3_VERSION: '4.12.1'
       RUSTUP_TOOLCHAIN: '1.93.1'
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
       - name: Install Dafny, Rust and perf
@@ -29,34 +28,54 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)"
           sudo sysctl -w kernel.perf_event_paranoid=1
-      - name: Build
-        run: ./dafny/run.sh --target rust build
-      - name: Profile
+      - name: Build all variants
         run: |
-          cli=dafny/build/cli-target/release/dafny-cli
-          export MTG_CARD_CATALOG=dafny/cards.tsv MTG_STRATEGY=dafny/strategies/aggro.toml
-          for spec in "red-aggro-40 red-aggro-40 0 2" "red-aggro-20 green-black-aggro-20 2 4"; do
-            read -r a b lookahead errorbar <<<"$spec"
-            echo "=== $a vs $b, lookahead $lookahead"
-            perf record -g -o perf.data -- "$cli" montecarlo --seed 3 --errorbar "$errorbar" --confidence 95 \
-              --lookahead "$lookahead" --deck-a "decks/$a.txt" --deck-b "decks/$b.txt"
-            echo "--- self time by symbol"
-            perf report -i perf.data --no-children -g none --percent-limit 0.7 2>/dev/null | cut -c1-220
-            echo "--- every symbol, for grouping"
-            perf report -i perf.data --no-children -g none -F overhead,symbol 2>/dev/null > symbols.txt
-            python3 - <<'PY'
-          import re
-          groups = [("big integers", r"num_bigint|BigInt|BigUint|DafnyInt|biguint|num_traits|num_integer"),
-                    ("allocator", r"je_|jemalloc|rjem|malloc|free|realloc|alloc::"),
-                    ("sequences and reference counting", r"Sequence|dafny_runtime|Rc<|Arc<|drop_in_place|drop_slow"),
-                    ("copying and comparing", r"memcpy|memmove|memset|memcmp|bcmp")]
-          totals = {}
-          for line in open("symbols.txt"):
-              found = re.match(r"\s*([\d.]+)%\s+\[.\]\s+(.*)", line)
-              if found:
-                  name = next((g for g, p in groups if re.search(p, found[2])), "everything else")
-                  totals[name] = totals.get(name, 0) + float(found[1])
-          for name, total in sorted(totals.items(), key=lambda item: -item[1]):
-              print(f"{total:5.1f}%  {name}")
+          mkdir -p bin
+          changed="dafny/src/native_map.rs dafny/rust-cli/Cargo.toml"
+          built() { cp dafny/build/cli-target/release/dafny-cli "bin/$1"; }
+          git fetch -q --depth 1 origin main lean4-exploration
+          cp --parents $changed "$RUNNER_TEMP"
+          git checkout -q origin/main -- $changed
+          ./dafny/run.sh --target rust build && built bigint
+          for file in $changed; do cp "$RUNNER_TEMP/$file" "$file"; done
+          ./dafny/run.sh --target rust build && built smallint
+          CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 ./dafny/run.sh --target rust build && built smallint-lto
+          git checkout -q origin/lean4-exploration -- lean
+          curl --fail --silent --show-error --location https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          (cd lean && "$HOME/.elan/bin/lake" build) && cp lean/.lake/build/bin/mtg bin/lean
+      - name: Compare
+        run: |
+          cat > "$RUNNER_TEMP/compare.py" <<'PY'
+          import json, os, statistics, subprocess, time
+          os.environ.update(MTG_CARD_CATALOG="dafny/cards.tsv", MTG_STRATEGY="dafny/strategies/aggro.toml",
+                            LEAN_NUM_THREADS="1")
+          builds = ["bigint", "smallint", "smallint-lto", "lean"]
+          cases = [("mountain-8-bolt-7", "mox-5-pup-9", 2, 2), ("red-aggro-20", "green-black-aggro-20", 2, 4),
+                   ("red-aggro-40", "red-aggro-40", 0, 2), ("red-aggro-40", "red-aggro-40", 2, 5),
+                   ("lotus-18-pup-42", "lotus-18-bolt-42", 0, 1)]
+          print("| match, lookahead | " + " | ".join(f"{b} games/s" for b in builds) + " |")
+          print("|---" * (len(builds) + 1) + "|")
+          for a, b, look, bar in cases:
+              times, wins, games = {n: [] for n in builds}, {}, None
+              for _ in range(3):
+                  for n in builds:
+                      size = ["--games", games] if n == "lean" else ["--errorbar", str(bar), "--confidence", "95"]
+                      start = time.monotonic()
+                      report = json.loads(subprocess.check_output(
+                          ["taskset", "-c", "0", f"bin/{n}", "montecarlo", "--seed", "3", "--json", "--lookahead", str(look),
+                           "--deck-a", f"decks/{a}.txt", "--deck-b", f"decks/{b}.txt", *size]))
+                      times[n].append(time.monotonic() - start)
+                      games = report.get("games_per_seating", games)
+                      wins[n] = [report[s]["a_wins"] for s in ("a_on_play", "b_on_play")]
+              rates = [2 * int(games) / statistics.median(times[n]) for n in builds]
+              same = "" if len({str(w) for w in wins.values()}) == 1 else f" WINS DIFFER {wins}"
+              print(f"| {a} v {b}, {look} | " + " | ".join(f"{r:.0f} ({r / rates[0]:.1f}x)" for r in rates) + f" |{same}", flush=True)
           PY
-          done
+          python3 "$RUNNER_TEMP/compare.py"
+      - name: Profile with machine integers
+        run: |
+          CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 ./dafny/run.sh --target rust build
+          export MTG_CARD_CATALOG=dafny/cards.tsv MTG_STRATEGY=dafny/strategies/aggro.toml
+          perf record -g -o perf.data -- dafny/build/cli-target/release/dafny-cli montecarlo --seed 3 --errorbar 4 --confidence 95 \
+            --deck-a decks/red-aggro-20.txt --deck-b decks/green-black-aggro-20.txt
+          perf report -i perf.data --no-children -g none --percent-limit 1.5 2>/dev/null | cut -c1-220

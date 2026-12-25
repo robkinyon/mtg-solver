@@ -321,18 +321,16 @@ pub mod NativeMap {
         fn pack(&self, out: &mut Vec<u8>) {
             assert!(*self >= small(0), "negative natural in a packed key");
             // The common case reads the value in place, without allocating.
-            let number = self.as_ref();
-            if number.bits() <= 8 {
-                let value = number.iter_u32_digits().next().unwrap_or(0) as u8;
-                if value < ESCAPE {
-                    out.push(value);
-                    return;
-                }
+            let number: i128 = *self.as_ref();
+            if number < i128::from(ESCAPE) {
+                out.push(number as u8);
+                return;
             }
-            let (_, magnitude) = number.to_bytes_be();
+            let bytes = number.to_be_bytes();
+            let magnitude = &bytes[number.leading_zeros() as usize / 8..];
             out.push(ESCAPE);
             pack_length(magnitude.len(), out);
-            out.extend_from_slice(&magnitude);
+            out.extend_from_slice(magnitude);
         }
 
         fn unpack(input: &mut &[u8]) -> Self {
