@@ -131,6 +131,9 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_payLife().Sign() > 0 {
 		names = append(names, "pay_life="+traits.Dtor_payLife().String())
 	}
+	if traits.Dtor_deathtouch() {
+		names = append(names, "deathtouch")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

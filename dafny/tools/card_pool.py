@@ -191,7 +191,7 @@ ENTERS_TAPPED = re.compile(r"This (?:land|artifact) enters tapped"
 KEYWORDS = ("flying", "reach", "trample", "vigilance", "haste", "deathtouch", "lifelink", "menace", "defender",
             "flash", "hexproof", "indestructible", "prowess", "first strike", "double strike")
 
-SUPPORTED_KEYWORDS = ("flying", "reach")
+SUPPORTED_KEYWORDS = ("flying", "reach", "deathtouch")
 
 COLUMNS = ("name", "type", "cost", "tap_mana", "damage", "sacrifice_mana", "sacrifice_damage", "power", "toughness",
            "battle_cry", "requires_companion", "reflect_damage", "pump", "destroy_nonblack", "colors", "abilities")

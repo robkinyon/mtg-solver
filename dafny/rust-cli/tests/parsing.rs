@@ -90,6 +90,9 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.payLife() > DafnyInt::from(0) {
         names.push(format!("pay_life={:?}", traits.payLife()));
     }
+    if *traits.deathtouch() {
+        names.push("deathtouch".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

@@ -203,6 +203,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut max_toughness = DafnyInt::from(0);
     let mut ally_gain_life = DafnyInt::from(0);
     let mut pay_life = DafnyInt::from(0);
+    let mut deathtouch = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -230,6 +231,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
                 ally_gain_life = value
             }
             ("pay_life", Some(Some(value))) if value > DafnyInt::from(0) => pay_life = value,
+            ("deathtouch", None) => deathtouch = true,
             _ => return None,
         }
     }
@@ -245,6 +247,7 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         maxToughness: max_toughness,
         allyGainLife: ally_gain_life,
         payLife: pay_life,
+        deathtouch: deathtouch,
     })
 }
 

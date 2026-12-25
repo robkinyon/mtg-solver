@@ -113,7 +113,9 @@ A player who must discard a card gives up the last in card order, which is the
 cheapest one held.
 
 A creature with flying can be blocked only by one with flying or reach. Pump
-spells on defense go to a creature that can block some attacker.
+spells on defense go to a creature that can block some attacker. Any damage
+from a creature with deathtouch destroys a creature, and attack and block
+choices are judged that way.
 
 This section describes the default player. [Strategy settings](STRATEGIES.md)
 can make attacks and blocks cautious, stop them altogether, save kills for

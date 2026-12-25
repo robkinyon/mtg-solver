@@ -27,6 +27,10 @@ module TurnEngine {
     case NeverFight => false
   }
 
+  // The damage from this dealer that destroys a creature: any with deathtouch.
+  function LethalDamage(dealer: EngineCard, toughness: nat): nat
+  { if dealer.traits.deathtouch && toughness > 0 then 1 else toughness }
+
   // When to pay life for an advantage: only when it costs no turn of the race, whenever
   // the payment leaves the player alive, or never.
   datatype PayStyle = PaySafely | PayAlways | PayNever
@@ -107,7 +111,8 @@ module TurnEngine {
     destroyCreature: bool := false,
     maxToughness: nat := 0,
     allyGainLife: nat := 0,
-    payLife: nat := 0)
+    payLife: nat := 0,
+    deathtouch: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -368,7 +373,8 @@ module TurnEngine {
   {
     seq(|cards|, i requires 0 <= i < |cards| =>
       if forall j | 0 <= j < |cards| :: blockers[j] > 0 && cards[j].kind == Creature && CanBlock(cards[j], cards[i]) ==>
-        WillFight(style, cards[i].power, cards[i].toughness, cards[j].power, cards[j].toughness)
+        WillFight(style, cards[i].power, LethalDamage(cards[j], cards[i].toughness),
+          cards[j].power, LethalDamage(cards[i], cards[j].toughness))
       then ready[i] else 0)
   }
 

@@ -154,6 +154,7 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 	maxToughness := dafny.Zero
 	allyGainLife := dafny.Zero
 	payLife := dafny.Zero
+	deathtouch := false
 	seen := make(map[string]bool)
 	if text != "0" {
 		for _, ability := range strings.Split(text, " ") {
@@ -184,13 +185,15 @@ func parseAbilities(text string) (TurnEngine.Traits, bool) {
 				allyGainLife = value
 			case name == "pay_life" && isNumber && value.Sign() > 0:
 				payLife = value
+			case name == "deathtouch" && !hasAmount:
+				deathtouch = true
 			default:
 				return TurnEngine.Traits{}, false
 			}
 			seen[name] = true
 		}
 	}
-	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife), true
+	return TurnEngine.Companion_Traits_.Create_Traits_(entersTapped, gainLife, unlessLands, legendary, flying, reach, discard, destroyCreature, maxToughness, allyGainLife, payLife, deathtouch), true
 }
 
 // A nonnegative base-ten integer of any size.
