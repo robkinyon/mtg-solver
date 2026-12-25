@@ -367,11 +367,19 @@ module MatchSample {
     ensures SameStep(r, Advance(r, key, a, b, seed, game),
       Advance(r, WithLibrary(key, library), other, b, seed, game), a, other, after)
   {
-    reveal Advance();
+    // What a turn does is left to TurnIgnoresLibrary; the rest of the rules are
+    // costly to reason with.
+    hide *;
+    reveal Advance, SameStep, Library, WithLibrary, ReadsAllOfA, DeckSize, MatchGame.Valid, MatchGame.Searching,
+      MatchGame.Searcher, TurnEngine.Searches, TurnEngine.SumCounts, MatchPlay.PlayerWidth, RemoveAvailableCard;
+    assert DeckSize(library) == DeckSize(Library(key, A)) && DeckSize(Library(key, A)) == |a| &&
+      DeckSize(Library(key, B)) == |b| by {
+      reveal Arranges;
+    }
     var order := if key.active == A then a else b;
     var swapped := WithLibrary(key, library);
     after := library;
-    SwapSearchesNone(r, key, library, a, other);
+    assert !MatchGame.Searching(r, swapped);
     var card := 0;
     if !key.skipDraw && |order| > 0 {
       TakeFront(order, key.position.library);

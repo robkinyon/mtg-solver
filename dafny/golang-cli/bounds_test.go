@@ -158,3 +158,10 @@ func TestExperimentSelectingEveryPairIsExact(t *testing.T) {
 		t.Errorf("experiment %q, exact %q", &experiment, &exact)
 	}
 }
+
+func TestInvalidMemoryLimit(t *testing.T) {
+	t.Setenv("MTG_MAX_RAM", "lots")
+	if _, err := runBudgeted(t, 1); err == nil || !strings.Contains(err.Error(), "MTG_MAX_RAM") {
+		t.Errorf("invalid memory limit: error %v", err)
+	}
+}
