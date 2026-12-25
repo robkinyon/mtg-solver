@@ -12,3 +12,6 @@ Checks: >
   -modernize-use-trailing-return-type
 WarningsAsErrors: "*"
 HeaderFilterRegex: "(apps|packages)/"
+CheckOptions:
+  # RapidCheck is used through its one umbrella header.
+  misc-include-cleaner.IgnoreHeaders: "rapidcheck.*"

@@ -38,5 +38,7 @@ add_compile_options(
 enable_testing()
 find_package(Catch2 3 CONFIG REQUIRED)
 include(Catch)
+find_package(rapidcheck CONFIG REQUIRED)
 
+add_subdirectory(packages/seeded-shuffle)
 add_subdirectory(apps/mtg)
