@@ -7,6 +7,9 @@ Where the Dafny solver stands on each entry of
 - **assumed**: stated as an axiom over native code, which the native tests cover.
 - **not covered**: native code with no contract in Dafny.
 
+From milestone 3, [the goals](../spec/goals.md) split a guarantee into clauses,
+stated in `src/Statements.dfy` and proved in `src/Guarantees.dfy`.
+
 | ID | Status | Declarations |
 |---|---|---|
 | SAFE-1 | proved | every verified declaration |

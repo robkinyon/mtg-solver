@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check that GUARANTEES.md answers every shared guarantee and names real declarations."""
+"""Check that GUARANTEES.md answers every shared guarantee and names real declarations,
+and that every clause Dafny claims to prove has its statement and proof."""
 import re
 import unittest
 from pathlib import Path
@@ -33,6 +34,22 @@ class Guarantees(unittest.TestCase):
                 pattern = (r'\b(lemma|method|function|predicate)\b'
                            rf'(\s*\{{:[^}}]*\}})*\s+{declaration}\b')
                 self.assertRegex(source, pattern, f'{name}: {module}.{declaration}')
+
+    def test_every_proved_clause_is_stated_and_proved(self):
+        statements = (DAFNY / 'src' / 'Statements.dfy').read_text()
+        proofs = (DAFNY / 'src' / 'Guarantees.dfy').read_text()
+        clauses = re.findall(r'^\| ([A-Z]+-\d+\.\d+) \|.*\| (\w+) \|$',
+                             (DAFNY.parent / 'spec' / 'goals.md').read_text(), re.M)
+        self.assertTrue(clauses)
+        for clause, kind in clauses:
+            if kind in ('proved', 'given'):
+                name = clause.replace('-', '_').replace('.', '_')
+                self.assertRegex(statements, rf'\b(lemma|method) {name}\(', clause)
+                self.assertRegex(proofs, rf'\b(lemma|method) {name}\.\.\.', clause)
+
+    def test_proofs_take_nothing_on_faith(self):
+        proofs = (DAFNY / 'src' / 'Guarantees.dfy').read_text()
+        self.assertNotRegex(proofs, r'\bassume\b|\{:\s*(axiom|verify|extern)')
 
 
 if __name__ == '__main__':

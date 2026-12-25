@@ -31,6 +31,18 @@ for id in $ids; do
     { echo "guarantee $id is not named in the program or its packages" >&2; exit 1; }
 done
 
+# Every clause of goals.md up to the milestone has its statement and a proof of exactly that.
+goals=$(dirname "$guarantees")/goals.md
+clauses=$(awk -F'|' -v milestone="$milestone" \
+  '$2 ~ /^ [A-Z]+-[0-9]+\.[0-9]+ $/ && $3 + 0 <= milestone { print $2 }' "$goals")
+[[ -n $clauses ]] || { echo "no clauses found in $goals" >&2; exit 1; }
+for clause in $clauses; do
+  statement=${clause//[-.]/_}
+  grep -qx "def $statement : Prop :=" Mtg/Spec.lean &&
+    grep -qE "^theorem ${statement,,} : Spec\.$statement( :=|\$)" Mtg/Guarantees.lean ||
+    { echo "clause $clause has no statement with its proof" >&2; exit 1; }
+done
+
 lake build --wfail mtg tests
 lake test
 (cd packages/seeded-shuffle && lake build --wfail SeededShuffle tests && lake test)

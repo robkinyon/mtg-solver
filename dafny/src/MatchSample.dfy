@@ -585,14 +585,17 @@ module MatchSample {
   // Winners of consecutive sampled games. Even games have A on the play and odd
   // games B. Each game shuffles both decks from its own streams, so a result
   // depends only on the seed and the game's number.
-  method PlayGames(a: Deck, b: Deck, requestedOpening: nat, life: nat, cards: seq<TurnEngine.EngineCard>,
+  method {:isolate_assertions} PlayGames(a: Deck, b: Deck, requestedOpening: nat, life: nat, cards: seq<TurnEngine.EngineCard>,
       seats: Seats, seed: nat, from: nat, count: nat) returns (winners: seq<nat>)
     requires |a.counts| == |cards| == |b.counts|
     requires seed < 0x1_0000_0000_0000_0000 && from + count <= 0x1_0000_0000
     ensures |winners| == count && forall winner <- winners :: winner < 2
+    ensures forall i | 0 <= i < count :: (winners[i] == SampledWinner(
+      MatchAnalysis.MatchRules(a, b, requestedOpening, cards, seats), a, b, requestedOpening, life, seed, from + i))
   {
     var r := MatchGame.Rules(cards, Listing(seats, cards, a, b), ZeroCounts(|cards|),
       Factorials(DeckSize(a) - OpeningDraw(a, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
+    assert r == MatchAnalysis.MatchRules(a, b, requestedOpening, cards, seats);
     var games: seq<nat> := seq(count, i requires 0 <= i => from + i);
     winners := ParallelMap.Map(
       (game: nat) requires game < 0x1_0000_0000 => SampledWinner(r, a, b, requestedOpening, life, seed, game),

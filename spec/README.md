@@ -36,6 +36,10 @@ with an ID such as `SHUFFLE-1`. Lean proves each one. Haskell and C++ test it; C
 has no proofs. Every version names the ID where it does so, and its checks fail
 if an ID from a finished milestone is missing.
 
+[goals.md](goals.md) sets those guarantees under the solver's goals and splits
+them into clauses, each with a statement that is reviewed apart from its proof.
+It covers milestone 3 so far.
+
 ## Rules of the comparison
 
 - A fresh agent builds each version from this directory and the files a chapter
