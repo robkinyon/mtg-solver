@@ -51,6 +51,17 @@ class Guarantees(unittest.TestCase):
         proofs = (DAFNY / 'src' / 'Guarantees.dfy').read_text()
         self.assertNotRegex(proofs, r'\bassume\b|\{:\s*(axiom|verify|extern)')
 
+    def test_every_proof_says_what_it_serves_and_why(self):
+        lines = (DAFNY / 'src' / 'Guarantees.dfy').read_text().split('\n')
+        for number, line in enumerate(lines):
+            if re.match(r'\s*(lemma|method) ', line):
+                start = number
+                while lines[start - 1].lstrip().startswith('//'):
+                    start -= 1
+                comment = '\n'.join(lines[start:number])
+                self.assertIn('Spec:', comment, line)
+                self.assertIn('Why:', comment, line)
+
 
 if __name__ == '__main__':
     unittest.main()

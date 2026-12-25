@@ -31,6 +31,15 @@ for id in $ids; do
     { echo "guarantee $id is not named in the program or its packages" >&2; exit 1; }
 done
 
+# Every theorem says which part of the specification it serves and why it is needed.
+awk 'FNR == 1 { doc = "" }
+  /^\/--/ { doc = ""; open = 1 }
+  open { doc = doc " " $0; if (/-\/$/) open = 0; next }
+  /^(private )?theorem / && !(doc ~ /Spec:/ && doc ~ /Why:/) { print FILENAME ": " $0; bad = 1 }
+  { doc = "" }
+  END { exit bad }' $(find Mtg packages -name '*.lean' -not -path '*/.lake/*') >&2 ||
+  { echo "theorem without a Spec and a Why comment" >&2; exit 1; }
+
 # Every clause of goals.md up to the milestone has its statement and a proof of exactly that.
 goals=$(dirname "$guarantees")/goals.md
 clauses=$(awk -F'|' -v milestone="$milestone" \

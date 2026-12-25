@@ -24,6 +24,9 @@ def Counts.parse? (text : String) : Option Counts := do
 def Counts.deck (counts : Counts) : List Nat :=
   counts.copies.zipIdx.flatMap fun (copies, card) => List.replicate copies card
 
+/-- Spec: chapter 2, "the counts total at most 10000"; SAFE-1.
+Why: the shuffle only accepts decks shorter than 2^64, and this turns the limit into that fact.
+-/
 theorem Counts.short_deck (counts : Counts) : counts.deck.length < 2 ^ 64 := by
   have length : counts.deck.length = counts.copies.sum := by
     simp [Counts.deck, List.length_flatMap]
@@ -67,6 +70,8 @@ def Deck.parse? (text : String) : Option Deck :=
 def Deck.cards (deck : Deck) : List Card :=
   deck.counts.deck.map (maxPower - ·)
 
+/-- Spec: chapter 3, "counts total at most 10000"; SAFE-1.
+Why: the same fact for a deck of creatures, which `library` must hand to the shuffle. -/
 theorem Deck.short (deck : Deck) : deck.cards.length < 2 ^ 64 := by
   simpa [Deck.cards] using deck.counts.short_deck
 

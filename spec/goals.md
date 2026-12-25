@@ -31,6 +31,21 @@ Lean statements are `def GAME_2_1 : Prop` in `lean/Mtg/Spec.lean`, proved by
 abstract module in `dafny/src/Statements.dfy`, proved by the module refining it,
 which may not add preconditions. Haskell and C++ name a test after the clause.
 
+Haskell and C++ have no proofs, so every clause is tested there:
+
+- A statement file holds one named predicate per clause, over its inputs, with
+  no test machinery: `haskell/mtg/test/Statements.hs` and
+  `cpp/apps/mtg/tests/statements.hpp`, with names such as `GAME_2_1`.
+- A check file runs each predicate over generated inputs.
+- `check.sh` fails if a clause lacks its predicate or its check.
+
+Dafny proofs and Haskell and C++ checks carry the same two comments as Lean
+proofs, and are enforced the same way.
+
+Every Lean proof carries a comment naming the part of the specification it
+serves (`Spec:`) and why that part needs it (`Why:`); `check.sh` fails without
+one.
+
 ## The tree
 
 ### G1. A matchup's reported win rate is within its stated error, at the stated confidence
@@ -116,6 +131,8 @@ checked by machine.
 - Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean` and `Game.lean`. They hold
   the few proofs the definitions cannot be written without.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.
+- Haskell and C++: the statement files, the input generators (a weak generator
+  tests nothing), the definitions and `check.sh`.
 - Dafny statements and checks: `dafny/src/Statements.dfy` and
   `dafny/tests/guarantees_test.py`. Dafny's definitions share files with their
   proofs, so they are not separated.

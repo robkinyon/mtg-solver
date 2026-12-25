@@ -4,7 +4,9 @@ import Mtg.Turn
 
 namespace Mtg
 
-/-- GAME-1, turns alternate, and no later turn is the game's first. -/
+/-- Spec: GAME-1.1 and 1.2; SAFE-2, "every loop and recursion ends".
+Why: both clauses rest on it, and `play` needs it to end: a first turn, which draws nothing,
+happens once. -/
 theorem State.turn_alternates (state next : State) (drawn : Option Card)
     (continues : state.turn drawn = .ok next) :
     next.mover = state.mover.other ∧ next.opening = false := by
@@ -34,7 +36,8 @@ theorem State.turn_alternates (state next : State) (drawn : Option Card)
     · cases continues
       exact ⟨congrArg Side.other (mover after drew), rfl⟩
 
-/-- GAME-2, the turn: a player due a card from an empty library loses. -/
+/-- Spec: GAME-2.1; SAFE-2.
+Why: `play` needs it to end: with no card left to draw, the turn cannot continue. -/
 theorem State.turn_empty (state : State) (later : state.opening = false) :
     state.turn none = .error state.mover.other := by
   simp only [State.turn, State.draw, later]
