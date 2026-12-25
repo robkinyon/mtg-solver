@@ -1,0 +1,21 @@
+-- Each package is a directory of its own: the program in mtg/, code meant for
+-- other projects beside it.
+packages: */*.cabal
+
+with-compiler: ghc-9.12.5
+tests: True
+
+-- Applies to every package of this project, not to dependencies.
+program-options
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wmissing-export-lists
+    -Wmissing-home-modules
+    -Wpartial-fields
+    -Wredundant-constraints
+    -Wunused-packages
+    -Werror

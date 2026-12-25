@@ -1,0 +1,27 @@
+# The library functions that are partial: they fail on some inputs.
+- functions:
+    - name:
+        - head
+        - tail
+        - init
+        - last
+        - "!!"
+        - fromJust
+        - error
+        - errorWithoutStackTrace
+        - undefined
+        - read
+        - maximum
+        - minimum
+        - maximumBy
+        - minimumBy
+        - foldr1
+        - foldl1
+        - foldl1'
+        - cycle
+        - succ
+        - pred
+        - toEnum
+        - genericIndex
+        - Data.Map.!
+      within: []
