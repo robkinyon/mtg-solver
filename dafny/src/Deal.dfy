@@ -228,7 +228,8 @@ module Deal {
           Add(entries, child, amount, m);
         }
         var sum := Sum(branches[..i], m);
-        assert weight * (sum + copies * m(child)) == weight * sum + amount * m(child);
+        // Nonlinear steps are left to a lemma with nothing else in scope.
+        ScaleStep(weight, sum, copies, m(child));
       }
     }
     assert branches[..|branches|] == branches;
