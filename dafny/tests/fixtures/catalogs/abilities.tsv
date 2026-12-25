@@ -1,5 +1,5 @@
 name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
-Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	0
+Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	basic
 Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R	0
 Test Healer	Creature	R	0	0	0	0	0	1	0	0	0	0	0	R	gain_life=20
 Golgari Guildgate	Land	0	BG	0	0	0	0	0	0	0	0	0	0	0	enters_tapped
@@ -19,3 +19,4 @@ Test Spider	Creature	R	0	0	0	0	1	4	0	0	0	0	0	R	reach
 Lightning Bolt	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R	0
 Test Canopy	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	draw_cost=1
 Test Colossus	Creature	R	0	0	0	0	20	1	0	0	0	0	0	R	0
+Test Wilds	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic

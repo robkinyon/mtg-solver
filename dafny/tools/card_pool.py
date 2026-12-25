@@ -86,6 +86,8 @@ class Classification:
         types, subtypes = types.split(), subtypes.split()
         if card["layout"] != "normal":
             self.missing.add(f"layout: {card['layout'].replace('_', ' ')}")
+        if "Basic" in types:
+            self.abilities.add("basic")
         if "Legendary" in types:
             self.abilities.add("legendary")
         kind = next((kind for kind in ("Land", "Creature", "Instant", "Artifact") if kind in types), None)
@@ -130,6 +132,10 @@ class Classification:
             return
         if kind == "Creature" and line == "When this creature enters, each opponent discards a card.":
             self.abilities.add("opponent_discards")
+            return
+        if kind == "Land" and line == ("{T}, Sacrifice this land: Search your library for a basic land card, "
+                                      "put it onto the battlefield tapped, then shuffle."):
+            self.abilities.add("fetch_basic")
             return
         draw = re.fullmatch(r"\{([1-9])\}, \{T\}, Sacrifice this land: Draw a card\.", line)
         if kind == "Land" and draw:

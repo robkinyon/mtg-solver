@@ -1,5 +1,5 @@
 name	type	cost	tap_mana	damage	sacrifice_mana	sacrifice_damage	power	toughness	battle_cry	requires_companion	reflect_damage	pump	destroy_nonblack	colors	abilities
-Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	0
+Mountain	Land	0	R	0	0	0	0	0	0	0	0	0	0	0	basic
 Lightning Bolt	Instant	R	0	3	0	0	0	0	0	0	0	0	0	R	0
 Mox Ruby	Artifact	0	R	0	0	0	0	0	0	0	0	0	0	0	0
 Black Lotus	Artifact	0	0	0	3	0	0	0	0	0	0	0	0	0	0
@@ -7,10 +7,10 @@ Jackal Pup	Creature	R	0	0	0	0	2	1	0	0	1	0	0	R	0
 Mogg Fanatic	Creature	R	0	0	0	1	1	1	0	0	0	0	0	R	0
 Goblin Wardriver	Creature	RR	0	0	0	0	2	2	1	0	0	0	0	R	0
 Mogg Flunkies	Creature	1R	0	0	0	0	3	3	0	1	0	0	0	R	0
-Plains	Land	0	W	0	0	0	0	0	0	0	0	0	0	0	0
-Island	Land	0	U	0	0	0	0	0	0	0	0	0	0	0	0
-Swamp	Land	0	B	0	0	0	0	0	0	0	0	0	0	0	0
-Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	0
+Plains	Land	0	W	0	0	0	0	0	0	0	0	0	0	0	basic
+Island	Land	0	U	0	0	0	0	0	0	0	0	0	0	0	basic
+Swamp	Land	0	B	0	0	0	0	0	0	0	0	0	0	0	basic
+Forest	Land	0	G	0	0	0	0	0	0	0	0	0	0	0	basic
 Elite Vanguard	Creature	W	0	0	0	0	2	1	0	0	0	0	0	W	0
 Coral Merfolk	Creature	1U	0	0	0	0	2	1	0	0	0	0	0	U	0
 Walking Corpse	Creature	1B	0	0	0	0	2	2	0	0	0	0	0	B	0
@@ -49,7 +49,7 @@ Swab Goblin	Creature	1R	0	0	0	0	2	2	0	0	0	0	0	R	0
 Jibbirik Omnivore	Creature	1G	0	0	0	0	3	2	0	0	0	0	0	G	0
 Lightning Strike	Instant	1R	0	3	0	0	0	0	0	0	0	0	0	R	0
 Goobbue Gardener	Creature	1G	G	0	0	0	1	3	0	0	0	0	0	G	0
-Wastes	Land	0	C	0	0	0	0	0	0	0	0	0	0	0	0
+Wastes	Land	0	C	0	0	0	0	0	0	0	0	0	0	0	basic
 Shock	Instant	R	0	2	0	0	0	0	0	0	0	0	0	R	0
 Great Forest Druid	Creature	1G	WUBRG	0	0	0	0	4	0	0	0	0	0	G	0
 Ordinary Bear	Creature	3G	0	0	0	0	4	5	0	0	0	0	0	G	0
@@ -200,3 +200,6 @@ North Pole Gates	Land	0	WU	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
 Omashu City	Land	0	RG	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
 Serpent's Pass	Land	0	UB	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
 Sun-Blessed Peak	Land	0	WR	0	0	0	0	0	0	0	0	0	0	0	draw_cost=4 enters_tapped
+Evolving Wilds	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
+Vibrant Cityscape	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic
+Terramorphic Expanse	Land	0	0	0	0	0	0	0	0	0	0	0	0	0	fetch_basic

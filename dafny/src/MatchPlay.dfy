@@ -170,7 +170,7 @@ module MatchPlay {
     var (played,defense) := ResolveMatchSpells(turn,SpellSide(spells,castTaps,combat.attackingModifiers),defender,cards,strategy,opposing,horizon);
     if defense.game.life == 0 then Won(Opponent(state.active)) else
     if played.game.life == 0 then Won(state.active) else
-    var ended := DeployDrawLand(played.game.(landPlaysThisTurn := land.landPlaysThisTurn),cards,0);
+    var ended := DeployIdleLand(played.game.(landPlaysThisTurn := land.landPlaysThisTurn),cards,0);
     var updated := WithSeat(state,state.active,Player(ended.hand,ended.permanents,library,defense.game.life,
       ended.turn,played.tapped,ended.sources));
     // The defender's leftover mana may buy a card; one is kept for the draw step.

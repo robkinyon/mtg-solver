@@ -2160,5 +2160,44 @@
         "0"
       ]
     }
+  },
+  {
+    "name": "fetch_land_finds_basic",
+    "args": [
+      "--deck",
+      "decks/wilds-10-mountain-1-colossus-1.txt"
+    ],
+    "catalog": "catalogs/abilities.tsv",
+    "expected": [
+      "Deck: 12 cards across 3 card types (Test Colossus: 1, Test Wilds: 10, Mountain: 1)",
+      "Opening draw: 7; opponent life: 20",
+      "Complete deals processed: 9.50e+4",
+      "Turn 2: 31.82%",
+      "Turn 3: 35.61%",
+      "Turn 4: 9.09%",
+      "Turn 5: 9.09%",
+      "Turn 6: 5.30%",
+      "Exhausted: 9.09%"
+    ],
+    "exact_counts": {
+      "deals": "95040",
+      "exhausted": "8640",
+      "turns": [
+        "0",
+        "0",
+        "30240",
+        "33840",
+        "8640",
+        "8640",
+        "5040",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    }
   }
 ]

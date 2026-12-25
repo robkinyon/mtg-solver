@@ -9,6 +9,7 @@ module MatchGame refines Game {
   import opened Combinatorics
   import opened MatchPlay
   import TurnEngine
+  import opened Mana
   import Deal
 
   // `untapped` is one shared zero vector for every restored active seat.
@@ -88,10 +89,40 @@ module MatchGame refines Game {
     Pending(s.(position := position, owed := s.owed - 1))
   }
 
+  // What a search reads of the active player.
+  function Searcher(s: State): TurnEngine.GameState
+  {
+    TurnEngine.GameState(s.position.hand, s.position.permanents, EmptyMana, s.position.life, s.position.turn, 0,
+      TurnEngine.SpellPhase)
+  }
+
+  // The active player's searching land finds its basic before anything is drawn.
+  predicate Searching(r: Rules, s: State)
+  {
+    TurnEngine.Searches(Searcher(s), r.cards, s.position.library.counts)
+  }
+
+  function Searched(r: Rules, s: State): (step: Step)
+    requires Valid(r, s) && Searching(r, s)
+    ensures step.Pending? && Follows(r, s, step)
+    ensures StepCompletions(r)(step) ==
+      Factorial(DeckSize(s.position.library) - 1) * Factorial(DeckSize(s.defender.library))
+    ensures DeckSize(step.state.position.library) + 1 == DeckSize(s.position.library)
+  {
+    var game := Searcher(s);
+    var found := TurnEngine.WantedBasic(game, r.cards, s.position.library.counts, 0, |r.cards|);
+    var library := RemoveAvailableCard(s.position.library, found);
+    var position := s.position.(permanents := TurnEngine.Search(game, r.cards, found).permanents, library := library);
+    Pending(s.(position := position))
+  }
+
   function Expand(r: Rules, s: State): (steps: seq<(nat, Step)>)
   {
     var library := s.position.library;
-    if s.owed > 0 && DeckSize(library) > 0 then
+    if Searching(r, s) then
+      // The search stands for every card the removed one could have been.
+      [(DeckSize(library), Searched(r, s))]
+    else if s.owed > 0 && DeckSize(library) > 0 then
       seq(|r.cards|, i requires 0 <= i < |r.cards| =>
         if library.counts[i] == 0 then (0, Done(0, 0)) else (library.counts[i], Owed(r, s, i)))
     else if s.skipDraw || DeckSize(library) == 0 then
@@ -106,7 +137,13 @@ module MatchGame refines Game {
     var steps: seq<(nat, Step)> := Expand(r, s);
     var n := DeckSize(s.position.library);
     var other := Factorial(DeckSize(s.defender.library));
-    if (s.owed == 0 || n == 0) && (s.skipDraw || n == 0) {
+    if Searching(r, s) {
+      var found := Searched(r, s);
+      assert steps == [(n, found)];
+      assert Sum(steps, StepCompletions(r)) == n * (Factorial(n - 1) * other);
+      assert Factorial(n) == n * Factorial(n - 1);
+      AssociateWeights(n, Factorial(n - 1), other);
+    } else if (s.owed == 0 || n == 0) && (s.skipDraw || n == 0) {
       assert steps == [(1, Turn(r, s, 0))];
       assert Sum(steps, StepCompletions(r)) == StepCompletions(r)(Turn(r, s, 0));
     } else {

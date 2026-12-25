@@ -161,6 +161,12 @@ func abilityNames(traits TurnEngine.Traits) string {
 	if traits.Dtor_drawCost().Sign() > 0 {
 		names = append(names, "draw_cost="+traits.Dtor_drawCost().String())
 	}
+	if traits.Dtor_basic() {
+		names = append(names, "basic")
+	}
+	if traits.Dtor_fetchBasic() {
+		names = append(names, "fetch_basic")
+	}
 	if len(names) == 0 {
 		return "0"
 	}

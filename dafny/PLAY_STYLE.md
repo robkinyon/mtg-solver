@@ -99,11 +99,19 @@ deliberately reserve mana for that purpose.
 ## Drawing from a land
 
 A turn that makes no other land drop ends by playing a held land that can be
-sacrificed for a card. Such a land is kept while its controller has four lands
-or fewer. Beyond that it is sacrificed at the end of the opponent's turn
+sacrificed for a card or a basic land. A land that draws a card is kept while its
+controller has four lands or fewer. Beyond that it is sacrificed at the end of the opponent's turn
 if the mana is still unused, and the card is drawn before the next turn. One
 card stays in the library for the draw step. The `cycle_lands_above`
 [strategy setting](STRATEGIES.md) changes the number of lands kept.
+
+## Searching for a land
+
+A land sacrificed to find a basic land is played the same way, and searches
+before its controller's next draw. The land it finds would have entered tapped
+at the end of the turn before, so it is untapped from then on. It is the basic
+land whose color the hand needs most. The last card of a library is not searched
+for.
 
 ## Paying life
 

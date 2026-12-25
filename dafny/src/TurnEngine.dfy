@@ -154,7 +154,9 @@ module TurnEngine {
     defender: bool := false,
     indestructible: bool := false,
     hexproof: bool := false,
-    drawCost: nat := 0)
+    drawCost: nat := 0,
+    basic: bool := false,
+    fetchBasic: bool := false)
   const NoTraits: Traits := Traits()
 
   // Everything the rules read about a card. A card's position in the catalog is its
@@ -660,9 +662,9 @@ module TurnEngine {
     else CycledLand(permanents, sources, cards, strategy, i+1)
   }
 
-  // A turn that made no land drop ends by playing a held land that can draw, so it
-  // can be sacrificed for that card later.
-  function DeployDrawLand(state: GameState, cards: seq<EngineCard>, i: nat): (next: GameState)
+  // A turn that made no land drop ends by playing a held land that can be
+  // sacrificed later, for a card or for a basic land.
+  function DeployIdleLand(state: GameState, cards: seq<EngineCard>, i: nat): (next: GameState)
     requires i <= |cards|
     ensures next == state.(hand := next.hand, permanents := next.permanents, sources := next.sources,
       landPlaysThisTurn := next.landPlaysThisTurn)
@@ -671,8 +673,8 @@ module TurnEngine {
     decreases |cards| - i
   {
     if i == |cards| || state.landPlaysThisTurn > 0 then state else
-    if cards[i].kind != Land || cards[i].traits.drawCost == 0 || CountAt(state.hand, i) == 0 ||
-        i >= |state.permanents| then DeployDrawLand(state, cards, i+1)
+    if cards[i].kind != Land || (cards[i].traits.drawCost == 0 && !cards[i].traits.fetchBasic) || CountAt(state.hand, i) == 0 ||
+        i >= |state.permanents| then DeployIdleLand(state, cards, i+1)
     else
       var moved := MoveToPermanents(state, i).(landPlaysThisTurn := 1);
       if EntersTapped(cards, i, state) then moved else moved.(sources := AddSource(moved.sources, i, cards[i].tap))
@@ -687,6 +689,59 @@ module TurnEngine {
     var i := CycledLand(state.permanents, state.sources, cards, strategy, 0);
     if i == |cards| then state else
       state.(permanents := state.permanents[i := state.permanents[i] - 1], owed := state.owed + 1)
+  }
+
+  // The first land on the battlefield that can be sacrificed to find a basic land.
+  function SearchLand(permanents: seq<nat>, cards: seq<EngineCard>, i: nat): (land: nat)
+    requires i <= |cards|
+    ensures land <= |cards| && (land < |cards| ==> land < |permanents| && permanents[land] > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then i else
+    if cards[i].kind == Land && cards[i].traits.fetchBasic && CountAt(permanents, i) > 0 then i
+    else SearchLand(permanents, cards, i+1)
+  }
+
+  // The mana preference of a turn that also has this land.
+  function BasicPreference(state: GameState, cards: seq<EngineCard>, i: nat): nat
+    requires i < |cards|
+  {
+    var candidate := state.(mana := EmptyMana, sources := AddSource(ReadySources(state, cards, 0), i, cards[i].tap));
+    ManaPreference(candidate, EmptyMana, cards, ManaDemand(state, cards, 0))
+  }
+
+  // The basic land in the library that gives the best mana, ties going to the
+  // first. `best` is |cards| while none has been seen.
+  function WantedBasic(state: GameState, cards: seq<EngineCard>, library: seq<nat>, i: nat, best: nat): (land: nat)
+    requires i <= |cards| && best <= |cards|
+    requires best < |cards| ==> CountAt(library, best) > 0
+    ensures land <= |cards| && (land < |cards| ==> CountAt(library, land) > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then best else
+    var better := cards[i].traits.basic && CountAt(library, i) > 0 &&
+      (best == |cards| || BasicPreference(state, cards, i) > BasicPreference(state, cards, best));
+    WantedBasic(state, cards, library, i+1, if better then i else best)
+  }
+
+  // Whether a land already on the battlefield finds a basic land before the next
+  // draw. The last card of a library is left there to be drawn.
+  predicate Searches(state: GameState, cards: seq<EngineCard>, library: seq<nat>)
+  {
+    SumCounts(library) > 1 && SearchLand(state.permanents, cards, 0) < |cards| &&
+      WantedBasic(state, cards, library, 0, |cards|) < |cards|
+  }
+
+  // Sacrifice the searching land and put the found one in its place. It enters
+  // tapped at the end of the turn before, so it is untapped from this one on.
+  function Search(state: GameState, cards: seq<EngineCard>, found: nat): (next: GameState)
+    requires SearchLand(state.permanents, cards, 0) < |cards| && found < |state.permanents|
+    ensures next == state.(permanents := next.permanents)
+    ensures |next.permanents| == |state.permanents|
+  {
+    var land := SearchLand(state.permanents, cards, 0);
+    var sacrificed := state.permanents[land := state.permanents[land] - 1];
+    state.(permanents := sacrificed[found := sacrificed[found] + 1])
   }
 
   // Whether a card would enter tapped, including one whose controller will not pay life.

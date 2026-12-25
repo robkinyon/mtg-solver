@@ -45,42 +45,60 @@ module MatchSample {
     if side == key.active then key.position.library else key.defender.library
   }
 
+  // A search shuffles what is left of the library with a stream of its own, told
+  // apart by the deck's own stream and the number of cards left.
+  function Reshuffled(library: Deck, seed: nat, stream: nat): (order: seq<CardIndex>)
+    requires seed < 0x1_0000_0000_0000_0000 && stream < 0x2_0000_0000
+    ensures Arranges(order, library)
+  {
+    Order(library, seed, stream + 0x2_0000_0000 * (1 + DeckSize(library) % 0x4000_0000))
+  }
+
   // Play to the end, drawing each library from the front of its order.
   // Outcome 0 is a win for A and outcome 1 a win for B.
-  function Winner(r: MatchGame.Rules, key: MatchKey, a: seq<CardIndex>, b: seq<CardIndex>): (outcome: nat)
+  function Winner(r: MatchGame.Rules, key: MatchKey, a: seq<CardIndex>, b: seq<CardIndex>,
+      seed: nat, game: nat): (outcome: nat)
     requires MatchGame.Valid(r, key)
+    requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
     requires Arranges(a, Library(key, A)) && Arranges(b, Library(key, B))
     ensures outcome < 2
     decreases MatchGame.Rank(r, key)
   {
     var order := if key.active == A then a else b;
     var draws := !key.skipDraw && |order| > 0;
-    if key.owed > 0 && |order| > 0 then
+    if MatchGame.Searching(r, key) then
+      var next := MatchGame.Searched(r, key).state;
+      var shuffled := Reshuffled(next.position.library, seed, 2 * game + (if key.active == A then 0 else 1));
+      Winner(r, next, if key.active == A then shuffled else a, if key.active == B then shuffled else b, seed, game)
+    else if key.owed > 0 && |order| > 0 then
       TakeFront(order, key.position.library);
       var next := MatchGame.Owed(r, key, order[0]).state;
-      Winner(r, next, if key.active == A then order[1..] else a, if key.active == B then order[1..] else b)
+      Winner(r, next, if key.active == A then order[1..] else a, if key.active == B then order[1..] else b,
+          seed, game)
     else if draws then
       TakeFront(order, key.position.library);
       match MatchGame.Turn(r, key, order[0])
       case Done(outcome, _) => outcome
       case Pending(next) =>
-        Winner(r, next, if key.active == A then order[1..] else a, if key.active == B then order[1..] else b)
+        Winner(r, next, if key.active == A then order[1..] else a, if key.active == B then order[1..] else b,
+          seed, game)
     else
       match MatchGame.Turn(r, key, 0)
       case Done(outcome, _) => outcome
-      case Pending(next) => Winner(r, next, a, b)
+      case Pending(next) => Winner(r, next, a, b, seed, game)
   }
 
   // Deal both opening hands from their libraries' orders and play the game.
   function PlayDeal(r: MatchGame.Rules, a: Deck, b: Deck, requestedOpening: nat, life: nat, first: Side,
-      aOrder: seq<CardIndex>, bOrder: seq<CardIndex>): (outcome: nat)
+      aOrder: seq<CardIndex>, bOrder: seq<CardIndex>, seed: nat, game: nat): (outcome: nat)
+    requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
     requires |a.counts| == |r.cards| == |b.counts| && Arranges(aOrder, a) && Arranges(bOrder, b)
     requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
     ensures outcome < 2
   {
     var (aOpening, aRest) := DealHand(Deal.Undealt(a), aOrder, OpeningDraw(a, requestedOpening));
     var (bOpening, bRest) := DealHand(Deal.Undealt(b), bOrder, OpeningDraw(b, requestedOpening));
-    Winner(r, MatchAnalysis.OpeningKey(r.untapped, aOpening, bOpening, first, life), aRest, bRest)
+    Winner(r, MatchAnalysis.OpeningKey(r.untapped, aOpening, bOpening, first, life), aRest, bRest, seed, game)
   }
 
   // Winners of consecutive sampled games. Even games have A on the play and odd
@@ -98,7 +116,7 @@ module MatchSample {
     winners := ParallelMap.Map(
       (game: nat) requires game < 0x1_0000_0000 =>
         PlayDeal(r, a, b, requestedOpening, life, if game % 2 == 0 then A else B,
-          Order(a, seed, 2 * game), Order(b, seed, 2 * game + 1)),
+          Order(a, seed, 2 * game), Order(b, seed, 2 * game + 1), seed, game),
       games);
   }
 }

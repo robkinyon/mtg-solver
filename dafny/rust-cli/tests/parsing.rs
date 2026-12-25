@@ -120,6 +120,12 @@ fn ability_names(traits: &Traits) -> String {
     if *traits.drawCost() > DafnyInt::from(0) {
         names.push(format!("draw_cost={:?}", traits.drawCost()));
     }
+    if *traits.basic() {
+        names.push("basic".to_owned());
+    }
+    if *traits.fetchBasic() {
+        names.push("fetch_basic".to_owned());
+    }
     if names.is_empty() {
         "0".to_owned()
     } else {

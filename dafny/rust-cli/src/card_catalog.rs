@@ -213,6 +213,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
     let mut indestructible = false;
     let mut hexproof = false;
     let mut draw_cost = DafnyInt::from(0);
+    let mut basic = false;
+    let mut fetch_basic = false;
     let mut seen = HashSet::new();
     for ability in abilities.into_iter().flatten() {
         let (name, amount) = match ability.split_once('=') {
@@ -250,6 +252,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
             ("indestructible", None) => indestructible = true,
             ("hexproof", None) => hexproof = true,
             ("draw_cost", Some(Some(value))) if value > DafnyInt::from(0) => draw_cost = value,
+            ("basic", None) => basic = true,
+            ("fetch_basic", None) => fetch_basic = true,
             _ => return None,
         }
     }
@@ -275,6 +279,8 @@ fn parse_abilities(text: &str) -> Option<Traits> {
         indestructible: indestructible,
         hexproof: hexproof,
         drawCost: draw_cost,
+        basic: basic,
+        fetchBasic: fetch_basic,
     })
 }
 

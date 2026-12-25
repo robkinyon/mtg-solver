@@ -164,6 +164,7 @@ func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPl
 		state := MatchPlay.Companion_MatchState_.Create_MatchState_(samplePlayer(a, rng), samplePlayer(b, rng),
 			first, true, dafny.Zero)
 		for {
+			state = searchLand(state, cards, seats)
 			for state.Dtor_owed().Sign() > 0 {
 				state = drawOwed(state, rng)
 			}
@@ -182,6 +183,18 @@ func sampleWins(a, b, cards dafny.Sequence, seats MatchPlay.Seats, first MatchPl
 		}
 	}
 	return MatchAnalysis.Companion_MatchWins_.Create_MatchWins_(dafny.IntOfInt(wins), dafny.IntOfInt(n-wins))
+}
+
+// Let the active player's searching land find its basic land before it draws.
+func searchLand(state MatchPlay.MatchState, cards dafny.Sequence, seats MatchPlay.Seats) MatchPlay.MatchState {
+	untapped := deckCounts(make([]uint, cards.Cardinality()))
+	rules := MatchGame.Companion_Rules_.Create_Rules_(cards, seats, untapped, dafny.SeqOf())
+	key := MatchPlay.Companion_Default___.MatchKeyOf(state)
+	if !MatchGame.Companion_Default___.Searching(rules, key) {
+		return state
+	}
+	found := MatchGame.Companion_Default___.Searched(rules, key).Dtor_state()
+	return MatchPlay.Companion_Default___.RestoreMatchKey(found, untapped)
 }
 
 func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, seats MatchPlay.Seats, method string, value int, seed int64) error {
