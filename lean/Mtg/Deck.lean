@@ -24,6 +24,9 @@ def Counts.parse? (text : String) : Option Counts := do
 def Counts.deck (counts : Counts) : List Nat :=
   counts.copies.zipIdx.flatMap fun (copies, card) => List.replicate copies card
 
+/-- Spec: chapter 2, "the counts total at most 10000"; SAFE-1.
+Why: the shuffle only accepts decks shorter than 2^64, and this turns the limit into that fact.
+-/
 theorem Counts.short_deck (counts : Counts) : counts.deck.length < 2 ^ 64 := by
   have length : counts.deck.length = counts.copies.sum := by
     simp [Counts.deck, List.length_flatMap]
@@ -67,64 +70,9 @@ def Deck.parse? (text : String) : Option Deck :=
 def Deck.cards (deck : Deck) : List Card :=
   deck.counts.deck.map (maxPower - ·)
 
+/-- Spec: chapter 3, "counts total at most 10000"; SAFE-1.
+Why: the same fact for a deck of creatures, which `library` must hand to the shuffle. -/
 theorem Deck.short (deck : Deck) : deck.cards.length < 2 ^ 64 := by
   simpa [Deck.cards] using deck.counts.short_deck
-
-/-! ## The order of the entries changes nothing -/
-
-/-- SAMPLE-1, the decks: entries in another order make the same deck, or are refused alike. -/
-theorem Deck.ofEntries?_perm {first second : List (Card × Nat)} (perm : first.Perm second) :
-    Deck.ofEntries? first = Deck.ofEntries? second := by
-  have powers : first.all (·.1 ≤ maxPower) = second.all (·.1 ≤ maxPower) := perm.all_eq
-  have distinct : (first.map (·.1)).Nodup ↔ (second.map (·.1)).Nodup := (perm.map _).nodup_iff
-  have copies : ∀ power, ((first.filter (·.1 = power)).map (·.2)).sum
-      = ((second.filter (·.1 = power)).map (·.2)).sum :=
-    fun power => ((perm.filter _).map _).sum_nat
-  simp only [Deck.ofEntries?, powers, distinct, copies]
-
-private theorem mapM_perm {α β : Type} (f : α → Option β) {first second : List α}
-    (perm : first.Perm second) : Option.Rel List.Perm (first.mapM f) (second.mapM f) := by
-  induction perm with
-  | nil => exact .some .nil
-  | cons x _ ih =>
-    simp only [List.mapM_cons]
-    cases f x with
-    | none => exact .none
-    | some y =>
-      revert ih
-      generalize List.mapM f _ = left
-      generalize List.mapM f _ = right
-      intro ih
-      cases ih with
-      | none => exact .none
-      | some same => exact .some (same.cons y)
-  | swap x y l =>
-    simp only [List.mapM_cons]
-    cases f x <;> cases f y <;> cases List.mapM f l <;>
-      first | exact .none | exact .some (.swap ..)
-  | trans _ _ first_ih second_ih =>
-    revert first_ih second_ih
-    generalize List.mapM f _ = left
-    generalize List.mapM f _ = middle
-    generalize List.mapM f _ = right
-    intro first_ih second_ih
-    cases first_ih with
-    | none => exact second_ih
-    | some same =>
-      cases second_ih with
-      | some same' => exact .some (same.trans same')
-
-/-- SAMPLE-1, the decks as written: so do the texts of the entries, whichever way round. -/
-theorem Deck.ofTexts?_perm {first second : List String} (perm : first.Perm second) :
-    Deck.ofTexts? first = Deck.ofTexts? second := by
-  have entries := mapM_perm entry? perm
-  unfold Deck.ofTexts?
-  revert entries
-  generalize first.mapM entry? = left
-  generalize second.mapM entry? = right
-  intro entries
-  cases entries with
-  | none => rfl
-  | some same => exact Deck.ofEntries?_perm same
 
 end Mtg

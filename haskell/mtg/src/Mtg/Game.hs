@@ -16,14 +16,18 @@ module Mtg.Game
   , State (..)
   , deal
   , draw
+  , receive
   , turn
   , step
+  , play
 
     -- * Sampling
   , winner
+  , run
   ) where
 
 import Control.Monad (when)
+import Data.List (genericTake)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Word (Word64)
@@ -106,6 +110,10 @@ draw state = case (firstTurn state, library (moving state)) of
   (False, card : rest) -> (Just card, state {moving = (moving state) {library = rest}})
   _ -> (Nothing, state)
 
+-- | The mover takes the card drawn, if there is one, into hand.
+receive :: Maybe Card -> State -> State
+receive drawn state = state {moving = maybe id (flip hold) drawn (moving state)}
+
 -- | The mover's turn, given the card drawn: the winner, or the state the
 -- opponent starts from.
 turn :: Maybe Card -> State -> Either Side State
@@ -126,7 +134,7 @@ turn drawn state =
                 }
           }
   where
-    player = maybe id (flip hold) drawn (moving state)
+    player = moving (receive drawn state)
     opponent = waiting state
 
 -- | The draw and the turn.
@@ -146,3 +154,7 @@ winner deckA deckB seed game =
   where
     opener = if even game then A else B
     library' side = shuffle seed (2 * game + side) . cards
+
+-- | The winners of a run of so many games, from game 0 on.
+run :: Deck -> Deck -> Word64 -> Word64 -> [Side]
+run deckA deckB seed games = map (winner deckA deckB seed) (genericTake games [0 ..])

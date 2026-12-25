@@ -19,8 +19,10 @@ lake test                      # build and test it
 
 ## Layout
 
-`Main.lean` and `Mtg/` are the program: the decks in `Deck.lean`, the game's
-rules and their proofs in `Game.lean`, and the command line in the rest. Code meant for other projects goes in a
+`Main.lean` and `Mtg/` are the program. What a person reviews: the decks
+(`Deck.lean`), a turn (`Turn.lean`), a game (`Game.lean`) and the statements of
+the clauses of `spec/goals.md` (`Spec.lean`). Their proofs are in
+`Guarantees.lean` and `TurnLemmas.lean`. Code meant for other projects goes in a
 Lake package of its own under `packages/<name>/`, which the program requires by
 path:
 
@@ -39,11 +41,7 @@ The guarantees of `spec/guarantees.md` are named where they are shown.
 | SHUFFLE-2 | by the type of `shuffle`: a Lean function depends only on its arguments |
 | SHUFFLE-3 | proved: `every_ordering_once`, `shuffle_eq_swapAll` and `accept_unbiased` |
 | SHUFFLE-4 | proved: `shuffle_map` |
-| DECK-1 | proved: `State.fromLibrary_removes` for the library, `State.draw_takes` for the hand |
-| GAME-1 | proved: `State.turn_alternates`, `play_opening` and `play_later`; only `State.start` makes an opening state |
-| GAME-2 | proved: `play_empty` |
-| GAME-3 | `play` is a total function into the two sides, with its termination proof; stated in `game_one_winner` |
-| SAMPLE-1 | by the type of `game`; proved: `winners_game`, `Deck.ofEntries?_perm` and `Deck.ofTexts?_perm` |
+| DECK-1, GAME-1 to 3, SAMPLE-1 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
 
 The proofs cover the program's own code and packages, not the dependencies.
 
@@ -57,6 +55,8 @@ The proofs cover the program's own code and packages, not the dependencies.
 - a panicking accessor (such as `xs[i]!` or `get!`) or `panic` in the program or
   package;
 - a guarantee of a finished milestone that no source names;
+- a clause of a finished milestone without its statement and a proof of exactly
+  that statement;
 - a build warning;
 - a failing test;
 - a constant of the program, package or tests that depends on an axiom other than

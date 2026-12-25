@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'dafny/**'
+      - 'spec/goals.md'
       - 'spec/guarantees.md'
       - '.github/workflows/dafny.yml'
   pull_request:
     paths:
       - 'dafny/**'
+      - 'spec/goals.md'
       - 'spec/guarantees.md'
       - '.github/workflows/dafny.yml'
 

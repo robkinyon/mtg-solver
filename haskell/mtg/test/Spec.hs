@@ -5,7 +5,11 @@ import Control.Monad (forM_)
 import Data.List (intercalate)
 import Data.Text qualified as Text
 import Data.Word (Word64)
-import GameSpec (deckEntries, gameSpec)
+import Checks (checks)
+import GameSpec (gameSpec)
+import Generators (deckEntries)
+import Instances ()
+import Mtg.Game (deck, run)
 import SeededShuffle (shuffle)
 import System.Directory (doesDirectoryExist)
 import System.Exit (ExitCode (..))
@@ -13,7 +17,6 @@ import System.Process (readProcessWithExitCode)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck hiding (shuffle)
-import Test.QuickCheck qualified as Gen (shuffle)
 
 mtg :: [String] -> IO (ExitCode, String, String)
 mtg args = readProcessWithExitCode "mtg" args ""
@@ -28,6 +31,7 @@ main = do
       fields = map Text.unpack . Text.splitOn (Text.pack "|") . Text.pack
   shuffles <- vectors "shuffle.txt"
   games <- vectors "play.txt"
+  hspec checks
   hspec gameSpec
   hspec . describe "mtg" $ do
     it "prints its version" $
@@ -53,13 +57,15 @@ main = do
             _ -> expectationFailure "not a vector"
 
       modifyMaxSuccess (const 200) $ do
+        -- Spec: "A shuffle lists exactly the cards it was given, each as often." and "A shuffle depends only on the cards, the seed and the stream."
+        -- Why: the package's tests speak of the package; this shows the program's command is that shuffle of the deck in card order.
         prop "SHUFFLE-1, SHUFFLE-2: prints the library's shuffle of the deck listed in card order" $
           forAll decks $ \counts seed stream ->
-            let deck = concat (zipWith replicate counts [0 :: Int ..])
+            let listed = concat (zipWith replicate counts [0 :: Int ..])
                 args = shuffleArgs (commas counts) (show seed) (show (stream :: Word64))
              in ioProperty $ do
                   result <- mtg args
-                  pure (result === (ExitSuccess, unwords (map show (shuffle seed stream deck)) <> "\n", ""))
+                  pure (result === (ExitSuccess, unwords (map show (shuffle seed stream listed)) <> "\n", ""))
 
         prop "SAFE-1: rejects a count below zero" $
           forAll decks $ \counts (Positive below) ->
@@ -90,20 +96,19 @@ main = do
         (code, err) `shouldBe` (ExitSuccess, "")
         out `shouldContain` "Usage: mtg play"
 
+      -- Spec: "In a run of any length, entry `n` is the winner of game `n`."
+      -- Why: the statements speak of 'run'; this shows the program prints it.
       modifyMaxSuccess (const 200) $
-        prop "SAMPLE-1: a game's winner depends on neither the number of games nor the order of a deck's entries" $
-          forAll deckEntries $ \deckA -> forAll deckEntries $ \deckB ->
-            forAll (Gen.shuffle deckA) $ \deckA' -> forAll (Gen.shuffle deckB) $ \deckB' seed ->
-              forAll (choose (1, 30)) $ \fewer -> forAll (choose (fewer, 60)) $ \more ->
-                let run a b count =
-                      mtg (playArgs (entries a) (entries b) (show (seed :: Word64)) (show (count :: Int)))
-                 in ioProperty $ do
-                      (code, out, err) <- run deckA deckB more
-                      (code', out', err') <- run deckA' deckB' fewer
-                      pure $
-                        (code, err, length out, all (`elem` "AB") (take more out))
-                          === (ExitSuccess, "", more + 1, True)
-                          .&&. (code', out', err') === (ExitSuccess, take fewer out <> "\n", "")
+        prop "SAMPLE-1.1: prints the winners of the run, one letter each" $
+          forAll deckEntries $ \entriesA -> forAll deckEntries $ \entriesB seed ->
+            forAll (choose (1, 60)) $ \count ->
+              let args = playArgs (entries entriesA) (entries entriesB) (show seed) (show count)
+                  winners a b = concatMap show (run a b seed count)
+               in ioProperty $ do
+                    result <- mtg args
+                    pure $
+                      fmap (\out -> (ExitSuccess, out <> "\n", "")) (winners <$> deck entriesA <*> deck entriesB)
+                        === Right result
 
       it "takes 10000 cards, powers of 20 and seeds up to 2^64 - 1" $
         mtg (playArgs "20=4000,0=6000" "0=10000" "18446744073709551615" "2")

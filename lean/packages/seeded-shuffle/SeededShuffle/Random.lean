@@ -55,6 +55,8 @@ private def firstAccepted {σ : Type} (next : σ → UInt64 × σ) (choose : UIn
 termination_by Classical.choose ends s
 decreasing_by exact Classical.choose_spec ends s _h
 
+/-- Spec: chapter 2, `below`: "take words until one is at least rejected".
+Why: ties the loop's answer to a word that was accepted, which `draw_lt` needs. -/
 private theorem firstAccepted_chosen {σ : Type} (next : σ → UInt64 × σ)
     (choose : UInt64 → Option UInt64)
     (ends : ∃ steps : σ → Nat, ∀ s, choose (next s).1 = none → steps (next s).2 < steps s) (s : σ) :
@@ -63,6 +65,8 @@ private theorem firstAccepted_chosen {σ : Type} (next : σ → UInt64 × σ)
   | case1 s result accepted => exact ⟨_, accepted⟩
   | case2 s _ ih => exact ih
 
+/-- Spec: chapter 2, "this always ends: gamma is odd, so the state visits every word"; SAFE-2.
+Why: Lean will not accept the rejection loop without a proof that it stops. -/
 private theorem draw_ends (bound : UInt64) : ∃ steps : Generator → Nat, ∀ g,
     accept bound g.next.1 = none → steps g.next.2 < steps g := by
   obtain ⟨last, lastWord⟩ : ∃ state, mix state = -1 := ⟨0xcf9a04affa6badc0, by decide⟩
@@ -93,6 +97,8 @@ private theorem draw_ends (bound : UInt64) : ∃ steps : Generator → Nat, ∀ 
 def Generator.draw (bound : UInt64) (g : Generator) : UInt64 × Generator :=
   firstAccepted Generator.next (accept bound) (draw_ends bound) g
 
+/-- Spec: chapter 2, `below(bound)`, "a uniform number under it"; SAFE-1.
+Why: a swap position must be in range; this bounds the number drawn. -/
 private theorem draw_lt (bound : UInt64) (positive : 0 < bound) (g : Generator) :
     (g.draw bound).1 < bound := by
   obtain ⟨word, accepted⟩ := firstAccepted_chosen Generator.next (accept bound) (draw_ends bound) g
@@ -113,7 +119,8 @@ def Generator.below (g : Generator) (bound : Nat) (positive : 0 < bound) (fits :
 
 /-! ## `accept` is unbiased -/
 
-/-- `bound` consecutive numbers hold each remainder once. -/
+/-- Spec: SHUFFLE-3; chapter 2, "the words it accepts divide evenly among the results".
+Why: the base fact: any `bound` consecutive words give each result once. -/
 private theorem one_of_each (bound result start : Nat) (small : result < bound) :
     (List.range' start bound).countP (fun n => n % bound = result) = 1 := by
   induction start with
@@ -134,6 +141,8 @@ private theorem one_of_each (bound result start : Nat) (small : result < bound) 
     rw [wrap]
     exact ih
 
+/-- Spec: SHUFFLE-3, the same sentence of chapter 2.
+Why: extends it to a whole number of such blocks. -/
 private theorem each_equally (bound result start times : Nat) (small : result < bound) :
     (List.range' start (bound * times)).countP (fun n => n % bound = result) = times := by
   induction times with
@@ -141,6 +150,9 @@ private theorem each_equally (bound result start times : Nat) (small : result < 
   | succ times ih =>
     rw [Nat.mul_succ, ← List.range'_append_1, List.countP_append, ih, one_of_each _ _ _ small]
 
+/-- Spec: chapter 2, `rejected = 2^64 mod bound`.
+Why: shows that turning down exactly that many words leaves whole blocks, so no result is
+favoured. -/
 private theorem count_above (bound result size : Nat) (small : result < bound) :
     (List.range size).countP (fun n => size % bound ≤ n ∧ n % bound = result) = size / bound := by
   have split : List.range size
@@ -168,8 +180,9 @@ private theorem count_above (bound result size : Nat) (small : result < bound) :
   rw [List.countP_append, below, above, each_equally _ _ _ _ small, Nat.zero_add] at whole
   exact whole
 
-/-- SHUFFLE-3, the draws: of all `2 ^ 64` words, each number under `bound` is accepted from
-exactly as many as every other, so uniform words give uniform numbers. -/
+/-- Spec: SHUFFLE-3, "given uniform random draws, every ordering is equally likely"; chapter 2,
+"`below` is unbiased".
+Why: every ordering is equally likely only if each draw is. -/
 theorem accept_unbiased (bound result : UInt64) (small : result < bound) :
     (List.range (2 ^ 64)).countP (fun n => accept bound (UInt64.ofNat n) = some result)
       = 2 ^ 64 / bound.toNat := by

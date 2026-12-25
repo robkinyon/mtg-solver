@@ -8,7 +8,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
 import Data.Word (Word64)
-import Mtg.Game (Deck, Side (..), deck, maxCards, winner)
+import Mtg.Game (Deck, Side (..), deck, maxCards, run)
 import Numeric.Natural (Natural)
 import Options.Applicative
 import Options.Applicative.Types (Context (..))
@@ -140,4 +140,4 @@ main = do
       putStrLn . unwords . map show . shuffle seed stream $
         concat (zipWith replicate counts [0 :: Int ..])
     Play deckA deckB seed games ->
-      putStrLn (map (letter . winner deckA deckB seed) [0 .. games - 1])
+      putStrLn (map letter (run deckA deckB seed games))

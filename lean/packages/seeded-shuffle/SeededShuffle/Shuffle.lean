@@ -37,6 +37,8 @@ def shuffle (cards : List α) (seed stream : UInt64) (short : cards.length < 2 ^
 
 /-! ## The cards are kept -/
 
+/-- Spec: SHUFFLE-1, "a shuffle lists exactly the cards it was given".
+Why: the loop only swaps; this carries that through every step. -/
 private theorem swapAll_perm (draw : (m : Nat) → σ (m + 1) → Fin (m + 1) × σ m)
     (n : Nat) (source : σ n) (cards : Array α) (i : Nat) (fits : i + n = cards.size) :
     (swapAll draw n source cards i fits).Perm cards := by
@@ -46,13 +48,16 @@ private theorem swapAll_perm (draw : (m : Nat) → σ (m + 1) → Fin (m + 1) ×
     rw [swapAll]
     exact (ih ..).trans (Array.swap_perm ..)
 
-/-- SHUFFLE-1: a shuffle lists exactly the cards it was given, each as often. -/
+/-- Spec: SHUFFLE-1, "a shuffle lists exactly the cards it was given, each as often".
+Why: a lost or duplicated card would be a different deck. -/
 theorem shuffle_perm (cards : List α) (seed stream : UInt64) (short : cards.length < 2 ^ 64) :
     (shuffle cards seed stream short).Perm cards :=
   (swapAll_perm ..).toList
 
 /-! ## Which positions move does not depend on the cards -/
 
+/-- Spec: SHUFFLE-4, "which positions move never depends on which cards they are".
+Why: the fact for one swap. -/
 private theorem map_swap (f : α → β) (cards : Array α) (i j : Nat) (hi : i < cards.size)
     (hj : j < cards.size) :
     (cards.map f).swap i j (by simpa) (by simpa) = (cards.swap i j hi hj).map f := by
@@ -63,6 +68,8 @@ private theorem map_swap (f : α → β) (cards : Array α) (i j : Nat) (hi : i 
     repeat' split
     all_goals rfl
 
+/-- Spec: SHUFFLE-4.
+Why: carries that through the whole loop. -/
 private theorem swapAll_map (f : α → β) (draw : (m : Nat) → σ (m + 1) → Fin (m + 1) × σ m)
     (n : Nat) (source : σ n) (cards : Array α) (i : Nat) (fits : i + n = cards.size) :
     swapAll draw n source (cards.map f) i (by simpa)
@@ -75,8 +82,10 @@ private theorem swapAll_map (f : α → β) (draw : (m : Nat) → σ (m + 1) →
     congr 1
     exact map_swap ..
 
-/-- SHUFFLE-4: relabelling the cards and shuffling commute, so where each position goes
-depends only on the seed, the stream and the number of cards. -/
+/-- Spec: SHUFFLE-4, "which positions move depends only on the seed, the stream and the number
+of cards".
+Why: versions can then agree on games card for card, and renaming cards cannot change which
+positions are drawn. -/
 theorem shuffle_map (f : α → β) (cards : List α) (seed stream : UInt64)
     (short : cards.length < 2 ^ 64) :
     shuffle (cards.map f) seed stream (by simpa)
@@ -109,13 +118,16 @@ inductive Draws : Nat → Type where
 noncomputable def fromDraws (m : Nat) : Draws (m + 1) → Fin (m + 1) × Draws m
   | .draw offset rest => (offset, rest)
 
+/-- Spec: chapter 2, "for each i in turn, swap the cards at i and j".
+Why: unfolds one step of the loop for the three proofs below. -/
 private theorem swapAll_draw {n : Nat} (offset : Fin (n + 1)) (rest : Draws n)
     (cards : Array α) (i : Nat) (fits : i + (n + 1) = cards.size) :
     swapAll fromDraws (n + 1) (.draw offset rest) cards i fits
       = swapAll fromDraws n rest (cards.swap i (i + offset.val) (by omega) (by omega)) (i + 1)
           (by rw [Array.size_swap]; omega) := rfl
 
-/-- Positions already passed are not touched again. -/
+/-- Spec: chapter 2, the same loop.
+Why: a settled position stays settled, so an ordering reveals each draw in turn. -/
 private theorem swapAll_before {n : Nat} (draws : Draws n) (cards : Array α) (i : Nat)
     (fits : i + n = cards.size) (k : Nat) (before : k < i) (inRange : k < cards.size) :
     (swapAll fromDraws n draws cards i fits)[k]? = some cards[k] := by
@@ -125,6 +137,8 @@ private theorem swapAll_before {n : Nat} (draws : Draws n) (cards : Array α) (i
     rw [swapAll_draw, ih _ _ _ (by omega) (by rw [Array.size_swap]; omega),
       Array.getElem_swap_of_ne (by omega) (by omega)]
 
+/-- Spec: SHUFFLE-3; chapter 2, "each sequence of draws gives a different ordering".
+Why: if two sequences gave one ordering, that ordering would be twice as likely. -/
 private theorem swapAll_injective {n : Nat} (first second : Draws n) (cards : Array α)
     (distinct : cards.toList.Nodup) (i : Nat) (fits : i + n = cards.size)
     (same : swapAll fromDraws n first cards i fits = swapAll fromDraws n second cards i fits) :
@@ -148,6 +162,8 @@ private theorem swapAll_injective {n : Nat} (first second : Draws n) (cards : Ar
         (by omega) (by omega)).toList.nodup_iff.mpr distinct
       rw [ih rest' _ swapped _ _ same]
 
+/-- Spec: SHUFFLE-3; chapter 2, "all n! orderings come from exactly one sequence".
+Why: an ordering no sequence gave would never be dealt. -/
 private theorem swapAll_surjective (n : Nat) (cards target : Array α)
     (distinct : target.toList.Nodup) (perm : target.Perm cards) (i : Nat)
     (fits : i + n = cards.size)
@@ -184,8 +200,8 @@ private theorem swapAll_surjective (n : Nat) (cards target : Array α)
           exact agree k (by omega) h)
     exact ⟨.draw ⟨offset, inRange⟩ rest, result⟩
 
-/-- SHUFFLE-3, the orderings: every ordering of the positions `0` to `n - 1` comes from
-exactly one sequence of draws. Uniform draws therefore make all orderings equally likely. -/
+/-- Spec: SHUFFLE-3, "every ordering of positions is equally likely".
+Why: joins the two facts above: orderings and draw sequences match one to one. -/
 theorem every_ordering_once (n : Nat) (ordering : List Nat) (perm : ordering.Perm (List.range n)) :
     ∃ draws : Draws n,
       (swapAll fromDraws n draws (Array.range n) 0 (by simp)).toList = ordering ∧
@@ -206,6 +222,8 @@ noncomputable def generated : (n : Nat) → Fitting n → Draws n
   | 0, _ => .done
   | n + 1, source => .draw (fromGenerator n source).1 (generated n (fromGenerator n source).2)
 
+/-- Spec: chapter 2, "the swapping takes its draws from outside, apart from the generator".
+Why: the generator's draws are one such sequence. -/
 private theorem swapAll_generated (n : Nat) (source : Fitting n)
     (cards : Array α) (i : Nat) (fits : i + n = cards.size) :
     swapAll (σ := Fitting) fromGenerator n source cards i fits
@@ -216,7 +234,9 @@ private theorem swapAll_generated (n : Nat) (source : Fitting n)
     rw [generated, swapAll_draw, swapAll]
     exact ih ..
 
-/-- SHUFFLE-3, the link: `shuffle` is the swapping above, fed with the generator's draws. -/
+/-- Spec: SHUFFLE-3; chapter 2, the same sentence.
+Why: the proofs above are about recorded draws. This shows the shipped `shuffle` is that
+swapping, so they apply to it. -/
 theorem shuffle_eq_swapAll (cards : List α) (seed stream : UInt64)
     (short : cards.length < 2 ^ 64) :
     shuffle cards seed stream short

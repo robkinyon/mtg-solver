@@ -41,3 +41,14 @@ up by itself, and a coverage line in `check.sh`.
   own tests. No code is excluded. The tests' own modules are not measured.
 - Every guarantee in `spec/guarantees.md` up to the milestone `check.sh` names
   must appear in the name of a test that ran.
+- Every clause in `spec/goals.md` up to that milestone needs its statement and
+  a check that ran.
+- A test that names a clause or a SHUFFLE guarantee needs `Spec:` and `Why:`
+  comments above it.
+
+## What a person reviews
+
+- `mtg/test/Statements.hs`: each clause as a function that returns a truth value.
+- `mtg/test/Generators.hs`: the inputs they are tried on.
+- The definitions: `mtg/src/Mtg/Game.hs`.
+- `check.sh`.

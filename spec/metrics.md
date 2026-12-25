@@ -13,6 +13,9 @@ the coordinating agent had to correct course.
 | 2 | Lean | 172k | 16 | 0 | 0 | 420 | 116 | not run |
 | 2 | Haskell | 95k | 6 | 0 | 0 | 134 | 210 | not run |
 | 2 | C++ | 121k | 19 | 0 | 0 | 187 | 447 | not run |
+| 3 | Lean | 98k | 7 | 0 | 0 | 879 | 156 | 0 |
+| 3 | Haskell | 197k | 12 | 0 | 0 | 285 | 560 | 0 |
+| 3 | C++ | 219k | 31 | 0 | 0 | 431 | 1078 | 0 |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so
@@ -28,3 +31,7 @@ minutes are rough.
 - Lean at milestone 2: while looking for that build, the agent's process listing
   showed the coordinator's command for the Haskell version (commit message and
   pull request text, no code), after its design and proofs were written.
+- Milestone 3: each version matched Dafny on 24,696 games. Haskell's and C++'s
+  tokens and minutes cover two agents, the game and then the clause statements.
+  Lean's cover the game only: the coordinating agent wrote its statements and
+  clause proofs, without measuring them, so those rows are not comparable.

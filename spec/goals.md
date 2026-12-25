@@ -1,0 +1,141 @@
+# Goals
+
+What the solver promises, from the top down. The game rules are one branch.
+
+## How to read this
+
+| Tier | What it is | Where |
+|---|---|---|
+| Goal | why the solver exists | here, `G1` |
+| Guarantee | one promise in English | [guarantees.md](guarantees.md), `GAME-2` |
+| Clause | one claim in precise English, using only the terms below | here, `GAME-2.1` |
+| Statement | the clause in Lean or Dafny, with no proof | a statement file |
+| Proof | anything the checker accepts for exactly that statement | a proof file |
+
+People review goals, guarantees, clauses and statements. The checker reviews
+proofs. A guarantee holds when all its clauses do and the clauses are judged to
+cover it.
+
+Each clause has a kind:
+
+- **proved**: a checker accepts a proof of the statement.
+- **given**: proved, resting on a named assumption.
+- **typed**: the types alone make it true. A reviewer should read the
+  definitions it rests on.
+- **tested**: exercised on many generated inputs.
+- **measured**: a benchmark with a pass mark.
+- **assumed**: taken as true.
+
+Lean statements are `def GAME_2_1 : Prop` in `lean/Mtg/Spec.lean`, proved by
+`theorem game_2_1 : Spec.GAME_2_1`. Dafny statements are body-less lemmas of an
+abstract module in `dafny/src/Statements.dfy`, proved by the module refining it,
+which may not add preconditions. Haskell and C++ name a test after the clause.
+
+Haskell and C++ have no proofs, so every clause is tested there:
+
+- A statement file holds one named predicate per clause, over its inputs, with
+  no test machinery: `haskell/mtg/test/Statements.hs` and
+  `cpp/apps/mtg/tests/statements.hpp`, with names such as `GAME_2_1`.
+- A check file runs each predicate over generated inputs.
+- `check.sh` fails if a clause lacks its predicate or its check.
+
+Dafny proofs and Haskell and C++ checks carry the same two comments as Lean
+proofs, and are enforced the same way.
+
+Every Lean proof carries a comment naming the part of the specification it
+serves (`Spec:`) and why that part needs it (`Why:`); `check.sh` fails without
+one.
+
+## The tree
+
+### G1. A matchup's reported win rate is within its stated error, at the stated confidence
+
+- **G1.1 Games follow the rules.** The GAME, DECK, CARDS, MANA, TURN, COMBAT and
+  SPELL guarantees. Proved or tested against these chapters; that the chapters
+  match the real game is checked by examples and rulings only.
+- **G1.2 Each game is a fair, independent sample.** SHUFFLE-1 to 4, SAMPLE-1.
+  Given that the generator's draws behave as uniform and independent.
+- **G1.3 The error bar covers the true rate at least as often as stated.**
+  BOUNDS-1 and 2. Coverage itself has no guarantee yet.
+- **G1.4 The number of games is fixed before any result is seen.** No guarantee
+  yet.
+- **G1.5 Threads and machines do not change the result.** PARALLEL-1, SAMPLE-2
+  and 3.
+
+### G2. A strategy reported as better for one deck against another is better
+
+The search for strategies may be any heuristic. Nothing it claims is reported
+until a separate judge confirms it, so only the judge needs proof. None of this
+is built yet.
+
+- **G2.1** The judge uses games the search never saw. (to be proved)
+- **G2.2** Both strategies play the same shuffles. (to be proved; SAMPLE-3)
+- **G2.3** The confidence allows for how many candidates competed. (to be proved)
+- **G2.4** The search finds known improvements in test matchups. (to be measured)
+
+### G3. A proposed deck is better against the given metagame
+
+Not built yet.
+
+- **G3.1** Every deck proposed is legal, sideboard included. (to be proved;
+  SIDE-1)
+- **G3.2** It is judged as in G2, weighted by the metagame. (to be proved)
+
+### G4. Answers arrive within the time and memory given, or are refused
+
+Measured. Unreasonable requests are refused before any work starts.
+
+### G5. Estimates agree with real results
+
+Nothing here can be proved: it rests on the strategies playing like good
+players. To be measured against recorded match histories.
+
+## Terms (milestone 3)
+
+| Term | Means | Lean | Dafny |
+|---|---|---|---|
+| library | a player's undrawn cards | a list, front first | a count of each card |
+| turn | one player's draw, attack and plays | `State.turn` | `MatchPlay.TakeMatchTurn` |
+| game | turns from the deal until a winner | `Reaches` | `MatchSample.SampledWinner` |
+| first turn | a game's opening turn | `State.opening` | `skipDraw` |
+| loses | the other player is the winner | `.error` of the other side | `Won(Opponent(..))` |
+
+Dafny draws a card it is given from a library of counts; which card comes next
+is the shuffle's business.
+
+## Clauses
+
+| ID | From | Claim | Lean | Dafny |
+|---|---|---|---|---|
+| DECK-1.1 | 3 | A draw takes one copy of the card drawn from the drawer's library; every other card keeps its count. | proved | proved |
+| DECK-1.2 | 3 | The card drawn joins the drawer's hand, and the draw changes nothing else. | proved | proved |
+| GAME-1.1 | 3 | After a turn that does not end the game, the other player moves. | proved | proved |
+| GAME-1.2 | 3 | No turn after the first is a first turn. | proved | proved |
+| GAME-1.3 | 3 | The first turn takes no card from a library. | proved | proved |
+| GAME-1.4 | 3 | Every later turn takes one card from the mover's library. | proved | proved |
+| GAME-2.1 | 3 | A turn after the first, with an empty library, is won by the opponent. | proved | proved |
+| GAME-3.1 | 3 | Playing turn after turn from any state reaches a winner, the one the program reports. | proved | typed |
+| GAME-3.2 | 3 | No state and libraries lead to two different winners. | proved | typed |
+| SAMPLE-1.1 | 3 | In a run of any length, entry `n` is the winner of game `n`. | proved | proved |
+| SAMPLE-1.2 | 3 | The order a deck's entries are written in changes nothing. | proved | tested |
+
+The strategy named in SAMPLE-1 is fixed at milestone 3: play every creature.
+
+## What a person reviews
+
+A pull request that changes one of these needs its change read; the rest is
+checked by machine.
+
+- `spec/`, apart from `metrics.md`.
+- Lean statements: `lean/Mtg/Spec.lean`.
+- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean` and `Game.lean`. They hold
+  the few proofs the definitions cannot be written without.
+- Lean checks: `lean/check.sh` and `lean/scripts/`.
+- Haskell and C++: the statement files, the input generators (a weak generator
+  tests nothing), the definitions and `check.sh`.
+- Dafny statements and checks: `dafny/src/Statements.dfy` and
+  `dafny/tests/guarantees_test.py`. Dafny's definitions share files with their
+  proofs, so they are not separated.
+
+The shuffle package still mixes definitions and proofs: its clauses are not
+written yet.

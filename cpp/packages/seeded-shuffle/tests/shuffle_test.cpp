@@ -97,6 +97,10 @@ TEST_CASE("the words are SplitMix64's") {
     }));
 }
 
+// Spec: SHUFFLE-3 "Given uniform random draws, every ordering of positions is equally likely."
+// Chapter 2: "`below` is unbiased: the words it accepts divide evenly among the results."
+// Why: a draw is uniform only if each result takes as many words as every other. Small words let
+// every one be tried.
 TEST_CASE("SHUFFLE-3 SAFE-1: below divides the words it accepts evenly, at every 8-bit bound") {
     // The same code as for 64-bit words, on words few enough to try them all.
     for (unsigned bound = 1; bound < 256; ++bound) {
@@ -120,6 +124,10 @@ TEST_CASE("SHUFFLE-3 SAFE-1: below divides the words it accepts evenly, at every
     }
 }
 
+// Spec: SHUFFLE-3 "Given uniform random draws, every ordering of positions is equally likely."
+// Chapter 2: "take words from `next` until one is at least `rejected`, and return it `mod bound`."
+// Why: the draws the program makes use 64-bit words, too many to try, so this checks that the
+// threshold leaves a multiple of the bound.
 TEST_CASE("SHUFFLE-3 SAFE-1 SAFE-2: below refuses exactly the first 2^64 mod bound words") {
     CHECK(rc::check([] {
         // Bounds near the top and just over half refuse the most words.
@@ -156,6 +164,10 @@ TEST_CASE("SAFE-2: the state visits every word, so below finds one it accepts") 
     }));
 }
 
+// Spec: SHUFFLE-3 "Given uniform random draws, every ordering of positions is equally likely."
+// Chapter 2: "each sequence of draws, the `i`th under `n - i`, gives a different ordering".
+// Why: there are n! sequences and n! orderings, so uniform draws make orderings uniform only if
+// none is made twice. Here every sequence is tried.
 TEST_CASE("SHUFFLE-3: up to 8 positions, each sequence of draws gives a different ordering") {
     std::size_t factorial = 1;
     for (std::size_t count = 0; count <= 8; ++count) {
@@ -182,6 +194,10 @@ TEST_CASE("SHUFFLE-3: up to 8 positions, each sequence of draws gives a differen
     }
 }
 
+// Spec: SHUFFLE-3 "Given uniform random draws, every ordering of positions is equally likely."
+// Chapter 2: "all `n!` orderings come from exactly one sequence".
+// Why: longer decks have too many sequences to try, so samples show that they neither collide nor
+// miss an ordering.
 TEST_CASE("SHUFFLE-3: longer orderings too come from exactly one sequence of draws") {
     CHECK(rc::check("different draws give different orderings", [] {
         const auto count = *rc::gen::inRange<std::size_t>(2, 200);
@@ -230,6 +246,8 @@ TEST_CASE("SAFE-1: a shuffle asks for one draw under each bound from n down to 1
     }));
 }
 
+// Spec: SHUFFLE-1 "A shuffle lists exactly the cards it was given, each as often."
+// Why: a shuffle that lost or copied a card would play a different deck.
 TEST_CASE("SHUFFLE-1: a shuffle lists exactly the items it was given, each as often") {
     CHECK(rc::check([](const std::vector<std::string>& items) {
         std::vector<std::string> shuffled = items;
@@ -238,6 +256,9 @@ TEST_CASE("SHUFFLE-1: a shuffle lists exactly the items it was given, each as of
     }));
 }
 
+// Spec: SHUFFLE-2 "A shuffle depends only on the cards, the seed and the stream."
+// Why: a game can be replayed only if nothing else, an earlier shuffle included, changes its
+// order.
 TEST_CASE("SHUFFLE-2: a shuffle depends only on the items, the seed and the stream") {
     CHECK(rc::check([](const std::vector<int>& items, std::vector<int> between) {
         const Key key = *any_key();
@@ -251,6 +272,10 @@ TEST_CASE("SHUFFLE-2: a shuffle depends only on the items, the seed and the stre
     }));
 }
 
+// Spec: SHUFFLE-4 "Which positions move depends only on the seed, the stream and the number of
+// cards, never on which cards they are."
+// Why: a shuffle that looked at the cards could favor some, and comparisons of decks under one
+// seed rely on the same positions moving.
 TEST_CASE("SHUFFLE-4: which positions move depends only on the seed, stream and number") {
     CHECK(rc::check([](const std::vector<int>& items) {
         const Key key = *any_key();
