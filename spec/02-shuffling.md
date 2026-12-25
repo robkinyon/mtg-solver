@@ -53,7 +53,8 @@ prints `0 0 2 2 1 0 1`.
 
 - `--cards` is a comma-separated list of how many copies the deck holds of card
   0, card 1 and so on. The deck lists its cards in card order, all copies of
-  card 0 first, and is then shuffled. The counts total at most 10000.
+  card 0 first, and is then shuffled. The counts total at most 10000. An empty
+  list is malformed; `--cards 0` is an empty deck.
 - `--seed` and `--stream` are decimal numbers from 0 to 2^64 - 1.
 - All three options are required.
 - The output is one line, the card numbers separated by single spaces; an empty
