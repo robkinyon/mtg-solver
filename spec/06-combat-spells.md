@@ -61,7 +61,7 @@ that a new ability needs no new column.
 |---|---|
 | Land | any number of `[[card.ability]]` |
 | Creature | `power` and `toughness`, each 0 to 20; any number of `[[card.ability]]` |
-| Instant | `effect`: here exactly one effect, other than `add_mana` |
+| Instant | `effect`: here exactly one effect |
 
 ### Costs and effects
 
@@ -91,8 +91,15 @@ The file is refused if it is not TOML, or has an unknown key, a key its type doe
 not allow, a missing key or a value out of range.
 
 [Card order](05-cards-mana-turns.md#card-order) stands, reading the colours a
-card makes from its mana abilities; its fifth rule becomes: lands, then
+card makes from its mana abilities and, for an instant, its effect; its fifth rule becomes: lands, then
 creatures, then instants.
+
+## Mana
+
+Mana comes from abilities and spells, not from lands as such. Any permanent may
+have mana abilities, one permanent may have several, each is activated on its
+own, and one may add several mana at once. A spell may add mana too. Mana stays
+in its player's pool until it is spent or the step or phase ends.
 
 ## Zones
 
@@ -135,6 +142,7 @@ Resolving:
   that much damage marked on it (120.3).
 - `pump`: the creature gets the bonus until end of turn.
 - `destroy`: the creature goes to its owner's graveyard (701.8).
+- `add_mana`: the mana goes into the caster's pool.
 - An instant spell then goes to its owner's graveyard. An ability ceases to
   exist.
 
@@ -198,9 +206,12 @@ With priority:
   empty.
 - **Cast a creature**: in a main phase of the player's own turn with the stack
   empty.
-- **Cast an instant**: at any time, if it has a legal target.
+- **Cast an instant**: at any time and, if its effect takes a target, only with a
+  legal one.
 - **Activate an ability** of a permanent the player controls, if its cost can be
-  paid. A cost may now also be **sacrificing** the permanent that has it.
+  paid. A cost may now also be **sacrificing** the permanent that has it. A
+  creature its player has not had since their turn began can neither attack
+  nor use an ability whose cost includes tapping it (302.6).
 - **Pass.**
 
 The only moves outside priority are those of declarations, damage division and
@@ -218,9 +229,19 @@ both graveyards, permanents' damage and bonuses, and who attacks and blocks what
 spell or ability **can kill** a creature when its damage is at least the
 creature's toughness less the damage marked on it.
 
-Mana is chosen and lands tapped as in milestone 5, for a spell or ability
-when it is to be used and not before. Only lands' mana abilities whose one cost
-is tapping are used for mana.
+A **source** is an untapped permanent of the player with a mana ability whose
+one cost is tapping, and which may be used now. A cost is **payable** when the
+pool, with one such ability of each of some sources, holds enough for it.
+
+Mana is made for a spell or ability when it is to be used and not before, and
+nothing else is done between making it and using it. Take each colour letter of
+the cost, in the order `W`, `U`, `B`, `R`, `G`, and then its generic mana. Mana
+in the pool that fits is set aside for it: for generic mana, the first colour in
+that order which leaves the rest payable. When none fits, activate the first
+ability that adds a fitting mana and leaves everything still to be paid, for
+this cost and the other chosen ones, payable: sources in card order, then the
+one that entered first, then a source's abilities in their order. All it adds
+goes into the pool, and what is not spent stays there.
 
 With priority, the strategy makes the first move below that it can. While its
 own spell or ability is on top of the stack it passes. A spell or ability it
@@ -238,16 +259,28 @@ cannot pay for is not a move it can make.
 3. **Clear a blocker**, in the player's own first main, with the stack empty,
    when the player has a creature that can attack and the opponent an untapped
    creature: as in 2.
-4. **Land**, in a main phase, as in milestone 5, except that every spell counts:
-   where that chapter says creature, read creature or instant.
+4. **Land**, in a main phase, if a land is wanted: play the best one held that
+   has a mana ability whose one cost is tapping. A land is wanted when some
+   spell in the player's own deck, or the combined cost of the spells held,
+   could not be paid from the sources. The best one maximises `a × (d + 1) + m`,
+   counted as if it were on the battlefield: `a` is the number of spells held
+   that could each be paid for alone; `d` is the number of colour letters in the
+   costs of the spells held; `m` is, summed over the colours, the smaller of the
+   sources that can add the colour and the letters of that colour in those
+   costs. Ties go to the earlier land in card order.
 5. **Pump**, in the declare blockers step with the stack empty: on the player's own turn the target is
    their first attacker in card order, and otherwise their first blocker. Cast
    the first pump spell held on it.
-6. **Creatures**, in the second main with the stack empty: as in milestone 5,
-   one cast at a time, each resolving before the next.
-7. **Burn**, in the second main with the stack empty: the first damage spell
+6. **Mana spells**, in the second main with the stack empty: the first instant
+   held, in card order, that adds mana, can be paid for, and after which some
+   creature held that is not payable now would be.
+7. **Creatures**, in the second main with the stack empty: go through the
+   creatures held, highest power first, then lowest total cost, then card order,
+   and choose each whose cost, combined with those already chosen, is payable.
+   Cast them in that order, one at a time, each resolving before the next.
+8. **Burn**, in the second main with the stack empty: the first damage spell
    held, at the strongest creature it can kill, otherwise at the opponent.
-8. Otherwise pass.
+9. Otherwise pass.
 
 **Attacks:** every creature that may attack does.
 
