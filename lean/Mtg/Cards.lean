@@ -33,16 +33,17 @@ def Color.sorted (colors : List Color) : List Color :=
 def Color.set (colors : List Color) : List Color :=
   Color.all.filter (· ∈ colors)
 
-structure Cost where
+/-- An amount of mana. -/
+structure ManaCost where
   generic : Nat
   /-- The colour letters, in the order of `Color.all`. -/
   colored : List Color
 deriving DecidableEq
 
-def Cost.total (cost : Cost) : Nat := cost.generic + cost.colored.length
+def ManaCost.total (cost : ManaCost) : Nat := cost.generic + cost.colored.length
 
 /-- `0`, or an optional number followed by colour letters. -/
-def Cost.parse? (text : String) : Option Cost := do
+def ManaCost.parse? (text : String) : Option ManaCost := do
   guard (text ≠ "")
   let number := text.toList.takeWhile Char.isDigit
   let letters ← (text.toList.dropWhile Char.isDigit).mapM Color.ofLetter?
@@ -59,7 +60,7 @@ def colors? (text : String) : Option (List Color) :=
 structure Card where
   name : String
   isLand : Bool
-  cost : Cost
+  cost : ManaCost
   /-- The colours of mana it can make, each once. -/
   makes : List Color
   power : Nat
@@ -74,19 +75,44 @@ def maxPower : Nat := 20
 /-- The card of one line's fields, if they keep every rule. -/
 def Card.ofFields? : List String → Option Card
   | [name, type, cost, tapMana, power, toughness, colors] => do
-    let card : Card := ⟨name, type = "Land", ← Cost.parse? cost, ← colors? tapMana,
+    let card : Card := ⟨name, type = "Land", ← ManaCost.parse? cost, ← colors? tapMana,
       ← decimal? power, ← decimal? toughness, ← colors? colors⟩
     guard (name ≠ "" ∧ ',' ∉ name.toList ∧ '=' ∉ name.toList)
     guard (type = "Land" ∨ type = "Creature")
     guard (card.power ≤ maxPower ∧ card.toughness ≤ maxPower)
     guard (if card.isLand then
-        card.cost.total = 0 ∧ card.makes ≠ [] ∧ card.power = 0 ∧ card.toughness = 0
+        card.cost.total = 0 ∧ card.power = 0 ∧ card.toughness = 0
       else tapMana = "0")
     return card
   | _ => none
 
 def Card.parse? (line : String) : Option Card :=
   Card.ofFields? (line.splitOn "\t")
+
+/-! ## Costs and abilities -/
+
+/-- One thing a cost asks for. Later cards add others. -/
+inductive Component where
+  | mana (cost : ManaCost)
+  /-- Tapping the permanent that has the cost. -/
+  | tap
+deriving DecidableEq
+
+/-- Things that must all be paid. -/
+abbrev Cost := List Component
+
+structure Ability where
+  cost : Cost
+  /-- Its effect: one mana of this colour, added to its controller's pool. -/
+  adds : Color
+deriving DecidableEq
+
+/-- The card's mana abilities. The rules read any cost; what the card file can give is one for
+each colour in `tap_mana`, whose cost is tapping the permanent. -/
+def Card.abilities (card : Card) : List Ability := card.makes.map (⟨[.tap], ·⟩)
+
+/-- What casting the card costs. -/
+def Card.castCost (card : Card) : Cost := [.mana card.cost]
 
 /-! ## Card order -/
 
@@ -98,9 +124,10 @@ def Card.key (card : Card) : List Int :=
   ++ Color.all.map (fun color => if color ∈ card.makes then 1 else 0)
   ++ Color.all.map (fun color => if color ∈ card.colors then 1 else 0)
 
-/-- Whether `first` comes no later than `second` in card order. -/
+/-- Whether `first` comes no later than `second` in card order. A card is compared with itself
+often, lands above all, so that is answered without building the keys. -/
 def Card.le (first second : Card) : Bool :=
-  first.key < second.key ∨ (first.key = second.key ∧ first.name ≤ second.name)
+  first = second ∨ first.key < second.key ∨ (first.key = second.key ∧ first.name ≤ second.name)
 
 /-! ## The card file -/
 

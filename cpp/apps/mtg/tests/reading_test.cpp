@@ -12,42 +12,36 @@
 #include "statements.hpp"
 
 TEST_CASE("a card is read from its line") {
-    const mtg::Catalog cards =
-        mtg::read_catalog(statements::card_file({"", "Titan\tCreature\t12GWR\t0\t6\t5\tGR", ""}));
-    CHECK(cards == mtg::Catalog{{.name = "Titan",
-                                 .land = false,
-                                 .cost = {.generic = 12, .coloured = {1, 0, 0, 1, 1}},
-                                 .taps = 0,
-                                 .power = 6,
-                                 .toughness = 5,
-                                 .colours = mtg::colour(3) | mtg::colour(4)}});
+    const mtg::Catalog cards = mtg::read_catalog(statements::card_file(
+        {"", "Titan\tCreature\t12GWR\t0\t6\t5\tGR", "Grove\tLand\t0\tGW\t0\t0\t0", ""}));
+    CHECK(cards ==
+          mtg::Catalog{{.name = "Titan",
+                        .land = false,
+                        .cost = {mtg::Mana{.generic = 12, .coloured = {1, 0, 0, 1, 1}}},
+                        .abilities = {},
+                        .power = 6,
+                        .toughness = 5,
+                        .colours = mtg::colour(3) | mtg::colour(4)},
+                       {.name = "Grove",
+                        .land = true,
+                        .cost = {},
+                        .abilities = {{.cost = {mtg::TapThis{}}, .effect = {.colour = 0}},
+                                      {.cost = {mtg::TapThis{}}, .effect = {.colour = 4}}}}});
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {
     const std::string line = GENERATE(values<std::string>({
-        "\tCreature\t0\t0\t1\t1\t0",
-        "a,b\tCreature\t0\t0\t1\t1\t0",
-        "a=b\tCreature\t0\t0\t1\t1\t0",
-        "a\tSorcery\t0\t0\t1\t1\t0",
-        "a\tCreature\t\t0\t1\t1\t0",
-        "a\tCreature\tR1\t0\t1\t1\t0",
-        "a\tCreature\t1X\t0\t1\t1\t0",
-        "a\tCreature\t4294967296\t0\t1\t1\t0",
-        "a\tCreature\t0\tR\t1\t1\t0",
-        "a\tCreature\t0\t0\t21\t1\t0",
-        "a\tCreature\t0\t0\t1\t21\t0",
-        "a\tCreature\t0\t0\t-1\t1\t0",
-        "a\tCreature\t0\t0\t1\t1\t",
-        "a\tCreature\t0\t0\t1\t1\tC",
-        "a\tCreature\t0\t0\t1\t1",
-        "a\tCreature\t0\t0\t1\t1\t0\t",
-        "a\tCreature\t0\t0\t1\t1\t0\r",
-        "a\tLand\t1\tR\t0\t0\t0",
-        "a\tLand\t0\tR\t1\t0\t0",
-        "a\tLand\t0\tR\t0\t1\t0",
-        "a\tLand\t0\t\t0\t0\t0",
-        "a\tLand\t0\t0\t0\t0\t0",
-        " ",
+        "\tCreature\t0\t0\t1\t1\t0",    "a,b\tCreature\t0\t0\t1\t1\t0",
+        "a=b\tCreature\t0\t0\t1\t1\t0", "a\tSorcery\t0\t0\t1\t1\t0",
+        "a\tCreature\t\t0\t1\t1\t0",    "a\tCreature\tR1\t0\t1\t1\t0",
+        "a\tCreature\t1X\t0\t1\t1\t0",  "a\tCreature\t4294967296\t0\t1\t1\t0",
+        "a\tCreature\t0\tR\t1\t1\t0",   "a\tCreature\t0\t0\t21\t1\t0",
+        "a\tCreature\t0\t0\t1\t21\t0",  "a\tCreature\t0\t0\t-1\t1\t0",
+        "a\tCreature\t0\t0\t1\t1\t",    "a\tCreature\t0\t0\t1\t1\tC",
+        "a\tCreature\t0\t0\t1\t1",      "a\tCreature\t0\t0\t1\t1\t0\t",
+        "a\tCreature\t0\t0\t1\t1\t0\r", "a\tLand\t1\tR\t0\t0\t0",
+        "a\tLand\t0\tR\t1\t0\t0",       "a\tLand\t0\tR\t0\t1\t0",
+        "a\tLand\t0\t\t0\t0\t0",        " ",
     }));
     CAPTURE(line);
     CHECK_THROWS_AS(mtg::read_catalog(statements::card_file({line})), std::invalid_argument);

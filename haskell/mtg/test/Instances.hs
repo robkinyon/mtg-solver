@@ -12,13 +12,27 @@ deriving instance Show Colour
 
 deriving instance Show Kind
 
-deriving instance Show Cost
+deriving instance Show ManaCost
+
+deriving instance Show Component
+
+deriving instance Show Effect
+
+deriving instance Show Ability
 
 deriving instance Show Card
 
 deriving instance Eq Side
 
 deriving instance Show Side
+
+deriving instance Show HandCard
+
+deriving instance Eq Permanent
+
+deriving instance Show Permanent
+
+deriving instance Show Phase
 
 deriving instance Eq Player
 

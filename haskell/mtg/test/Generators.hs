@@ -1,9 +1,14 @@
 -- | The inputs the game's tests run over. A weak generator tests nothing.
 module Generators
   ( anyCard
+  , fileCard
   , casting
+  , pooled
   , players
   , states
+  , fileStates
+  , statesFrom
+  , catalogs
   , turnStarts
   , games
   , later
@@ -53,22 +58,39 @@ cardNames = map Text.pack ["a", "b", "B", "Jackal Pup", "Æther", "z", "zz", "7"
 land :: Gen Card
 land = do
   name <- elements cardNames
-  made <- frequency [(7, colourSet 1 1), (3, colourSet 2 3)]
-  Card name Land (Cost 0 []) made 0 0 <$> colourSet 0 1
+  made <- frequency [(7, colourSet 1 1), (3, colourSet 2 3), (1, pure Set.empty)]
+  Card name Land [Mana (ManaCost 0 [])] (manaAbilities made) 0 0 <$> colourSet 0 1
+
+manaAbilities :: Set.Set Colour -> [Ability]
+manaAbilities = map (Ability [TapSelf] . AddMana) . Set.toList
 
 creature :: Gen Card
 creature =
   Card
     <$> elements cardNames
     <*> pure Creature
-    <*> (Cost <$> upTo 0 2 <*> (sort <$> between 0 2 colour))
-    <*> pure Set.empty
+    <*> (pure . Mana <$> (ManaCost <$> upTo 0 2 <*> (sort <$> between 0 2 colour)))
+    <*> pure []
     <*> oneof [upTo 0 3, upTo 0 20]
     <*> upTo 0 3
     <*> colourSet 0 2
 
+-- | A card as a card file can give it.
+fileCard :: Gen Card
+fileCard = oneof [land, creature]
+
+-- | An ability with any cost: nothing, tapping once or twice, mana or both.
+ability :: Gen Ability
+ability = Ability <$> between 0 2 component <*> (AddMana <$> colour)
+  where
+    component = oneof [pure TapSelf, Mana <$> (ManaCost <$> upTo 0 1 <*> between 0 1 colour)]
+
+-- | Any card: now and then with abilities no card file gives.
 anyCard :: Gen Card
-anyCard = oneof [land, creature]
+anyCard = do
+  card <- fileCard
+  frequency
+    [(3, pure card), (1, (\more -> card {abilities = abilities card <> more}) <$> between 1 2 ability)]
 
 -- | The few lands and creatures that a state's cards are copies of.
 data Pool = Pool [Card] [Card]
@@ -76,57 +98,130 @@ data Pool = Pool [Card] [Card]
 pools :: Gen Pool
 pools = Pool <$> between 1 3 land <*> between 1 4 creature
 
+-- | As 'pools', now and then with abilities no card file gives.
+odderPools :: Gen Pool
+odderPools = Pool <$> between 1 3 (odd' land) <*> between 1 4 (odd' creature)
+  where
+    odd' card = do
+      made <- card
+      frequency
+        [(3, pure made), (2, (\more -> made {abilities = abilities made <> more}) <$> between 1 2 ability)]
+
 anyOf :: Pool -> Gen Card
 anyOf (Pool someLands someCreatures) = oneof [elements someLands, elements someCreatures]
 
 player :: Pool -> Gen Player
-player pool@(Pool someLands someCreatures) =
+player pool'@(Pool someLands someCreatures) =
   Player
     <$> upTo 0 20
-    <*> between 0 8 (anyOf pool)
-    <*> frequency [(1, pure []), (4, between 1 20 (anyOf pool))]
-    <*> between 0 4 (elements someCreatures)
-    <*> between 0 5 (elements someLands)
-    <*> between 0 2 (elements someLands)
+    <*> between 0 8 (Known <$> anyOf pool')
+    <*> frequency [(1, pure []), (4, between 1 20 (anyOf pool'))]
+    <*> board
+    <*> frequency [(1, pure []), (3, mana 1 5)]
+    <*> frequency [(1, pure 0), (6, pure 1), (2, upTo 2 3)]
+    <*> upTo 0 2
+  where
+    board = do
+      creatures' <- between 0 4 (elements someCreatures)
+      lands <- between 0 7 (elements someLands)
+      shuffle (creatures' <> lands) >>= mapM permanent
+    permanent card = Permanent card <$> frequency [(2, pure False), (1, pure True)] <*> arbitrary
+
+mana :: Int -> Int -> Gen [Colour]
+mana low high = sort <$> between low high colour
 
 -- | Any player, reachable or not. Most have cards to draw.
 players :: Gen Player
 players = pools >>= player
 
+-- | Mostly the main phases, where the most can be done.
+anyPhase :: Gen Phase
+anyPhase =
+  frequency
+    [ (1, pure Untap)
+    , (2, pure Upkeep)
+    , (2, pure Draw)
+    , (6, pure FirstMain)
+    , (2, pure Combat)
+    , (6, pure SecondMain)
+    , (3, pure End)
+    ]
+
+-- | A state between moves of cards from these.
+statesOf :: Pool -> Gen State
+statesOf pool' =
+  State
+    <$> elements [A, B]
+    <*> player pool'
+    <*> player pool'
+    <*> frequency [(1, pure 1), (9, upTo 2 30)]
+    <*> anyPhase
+
 -- | Any state between moves, reachable or not. Most have a game that goes on.
 states :: Gen State
-states = do
-  pool <- pools
-  State <$> elements [A, B] <*> player pool <*> player pool <*> upTo 1 30 <*> arbitrary
+states = odderPools >>= statesOf
 
--- | A state where the mover has several cheap creatures and lands of one and two
--- colours, so that which lands pay for which creature matters.
+-- | The same with cards a card file can give, so that every game ends.
+fileStates :: Gen State
+fileStates = pools >>= statesOf
+
+-- | A state of the cards given, lands and creatures both among them.
+statesFrom :: [Card] -> Gen State
+statesFrom listed =
+  statesOf (Pool (filter ((== Land) . kind) listed) (filter ((== Creature) . kind) listed))
+
+-- | A state where the mover has several cheap creatures, and untapped lands of
+-- one and two colours for them, so that which lands make which mana matters.
 casting :: Gen State
 casting = do
-  state <- states
+  state <- fileStates
+  -- Mostly the phase the strategy casts in.
+  main <- frequency [(1, pure FirstMain), (4, pure SecondMain)]
   let creature' price low =
-        Card (Text.pack (show price)) Creature price Set.empty <$> upTo low (low + 1) <*> pure 1 <*> pure Set.empty
+        Card (Text.pack (show price)) Creature [Mana price] []
+          <$> upTo low (low + 1)
+          <*> pure 1
+          <*> pure Set.empty
       -- Those that any colour pays for are the stronger, so are paid first.
-      cheap = oneof [creature' (Cost 1 []) 2, elements [[Red], [Green]] >>= \letters -> creature' (Cost 0 letters) 1]
-      source made = Card (Text.pack (concatMap show made)) Land (Cost 0 []) (Set.fromList made) 0 0 Set.empty
-  held <- between 2 4 cheap
-  untappedLands <- between 2 4 (source <$> elements [[Red], [Green], [Red, Green]])
-  pure state {moving = (moving state) {hand = held, untapped = untappedLands}}
+      cheap =
+        oneof
+          [creature' (ManaCost 1 []) 2, elements [[Red], [Green]] >>= \letters -> creature' (ManaCost 0 letters) 1]
+      source made =
+        Card (Text.pack (concatMap show made)) Land [Mana (ManaCost 0 [])] (manaAbilities (Set.fromList made)) 0 0 Set.empty
+  held <- between 2 4 (Known <$> cheap)
+  lands <- between 2 4 (source <$> elements [[Red], [Green], [Red, Green]])
+  let untapped = [Permanent made False True | made <- lands]
+  pure state {moving = (moving state) {hand = held, battlefield = untapped, pool = []}, phase = main}
 
--- | A state as a turn begins: nothing tapped and no land played.
+-- | The same with mana in the pool to cast them with.
+pooled :: Gen State
+pooled = do
+  state <- casting
+  made <- mana 1 5
+  pure state {moving = (moving state) {pool = made}}
+
+-- | A state as the second main phase begins: nothing of the mover's tapped, no mana, no
+-- land played and an allowance of one.
 turnStarts :: Gen State
 turnStarts = do
-  state <- states
+  state <- fileStates
   let mine = moving state
-  pure state {moving = mine {untapped = untapped mine <> tapped mine, tapped = []}, landPlayed = False}
+      theirs = waiting state
+      untapped = [own {tapped = False, ready = True} | own <- battlefield mine]
+  pure
+    state
+      { moving = mine {battlefield = untapped, pool = [], allowance = 1, landsPlayed = 0}
+      , waiting = theirs {pool = []}
+      , phase = SecondMain
+      }
 
 -- | A game just dealt: who opens it, the libraries of A and of B, and the state.
 games :: Gen (Side, [Card], [Card], State)
 games = do
   opener <- elements [A, B]
-  pool <- pools
-  libraryA <- between 0 30 (anyOf pool)
-  libraryB <- between 0 30 (anyOf pool)
+  pool' <- pools
+  libraryA <- between 0 30 (anyOf pool')
+  libraryB <- between 0 30 (anyOf pool')
   pure (opener, libraryA, libraryB, deal opener libraryA libraryB)
 
 -- | Any state whose next turn has a card to draw.
@@ -144,11 +239,19 @@ emptied = do
   pure state {waiting = (waiting state) {library = []}}
 
 -- | Any strategy for each side, one for each number: it takes the move ranked
--- first by a hash of the number, the side and all it is shown.
+-- first by a hash of the number, the side, the move and a summary of what it is
+-- shown. (All of it would be too slow to hash at every move.)
 strategies :: Word64 -> Side -> Strategy View Move
 strategies number side = Strategy $ \name view choices ->
   let best :| _ = NonEmpty.sortWith (rank . name) choices
-      rank move = foldl' absorb number (show (side, view, move))
+      shown =
+        foldl' absorb number $
+          show
+            ( side
+            , (myLife view, theirLife view, seenTurn view, seenPhase view)
+            , (myLibrary view, length (myHand view), length (myBattlefield view), myPool view)
+            )
+      rank move = foldl' absorb shown (show move)
    in best
   where
     absorb hash c = mix (hash + fromIntegral (ord c))
@@ -158,9 +261,19 @@ lineOf :: Card -> Text
 lineOf card =
   Text.intercalate
     (Text.pack "\t")
-    (cardName card : map Text.pack [show (kind card), costField, set (taps card), show (power card), show (toughness card), set (colours card)])
+    ( cardName card
+        : map
+          Text.pack
+          [ show (kind card)
+          , costField
+          , set (makes card)
+          , show (power card)
+          , show (toughness card)
+          , set (colours card)
+          ]
+    )
   where
-    Cost number colouredPips = cost card
+    ManaCost number colouredPips = manaCost card
     costField
       | null colouredPips = show number
       | otherwise = (if number == 0 then "" else show number) <> map letter colouredPips
@@ -190,7 +303,7 @@ row card = do
 validRows :: Gen [Text]
 validRows = do
   names <- sublistOf cardNames >>= shuffle
-  mapM (\name -> anyCard >>= \card -> row card {cardName = name}) names
+  mapM (\name -> fileCard >>= \card -> row card {cardName = name}) names
 
 -- | The lines of a card file after its header: most often all cards, sometimes
 -- with empty lines among them, sometimes with a line that breaks a rule.
@@ -201,7 +314,7 @@ catalogRows = do
   frequency [(3, pure spaced), (1, broken spaced >>= \bad -> shuffle (bad : spaced))]
   where
     broken rows = do
-      spoiled <- row =<< anyCard
+      spoiled <- row =<< fileCard
       let fields = Text.split (== '\t') spoiled
       place <- chooseInt (0, 6)
       value <- elements (map Text.pack ["", "a,b", "a=b", "X", "21", "-1", "1.5", "Spell", "R1"])

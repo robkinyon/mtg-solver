@@ -21,16 +21,21 @@ pub fn refused(args: &[&str]) {
     assert!(message.contains("Usage: mtg"), "{args:?}: {message}");
 }
 
-/// The lines of a file of test vectors, split at `|`, comments left out. `spec/`
-/// is beside the project or inside it.
-pub fn vectors(name: &str) -> Vec<Vec<String>> {
+/// A file of test vectors. `spec/` is beside the project or inside it.
+pub fn vector_file(name: &str) -> PathBuf {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let spec = ["spec", "../spec"]
+    ["spec", "../spec"]
         .iter()
         .map(|directory| project.join(directory))
         .find(|directory| directory.is_dir())
-        .expect("spec/ not found");
-    let text = std::fs::read_to_string(spec.join("vectors").join(name)).unwrap();
+        .expect("spec/ not found")
+        .join("vectors")
+        .join(name)
+}
+
+/// The lines of a file of test vectors, split at `|`, comments left out.
+pub fn vectors(name: &str) -> Vec<Vec<String>> {
+    let text = std::fs::read_to_string(vector_file(name)).unwrap();
     text.lines()
         .filter(|line| !line.starts_with('#'))
         .map(|line| line.split('|').map(str::to_string).collect())

@@ -51,7 +51,7 @@ The guarantees of `spec/guarantees.md` are named where they are shown.
 | SHUFFLE-2 | by the type of `shuffle`: a Lean function depends only on its arguments |
 | SHUFFLE-3 | proved: `every_ordering_once`, `shuffle_eq_swapAll` and `accept_unbiased` |
 | SHUFFLE-4 | proved: `shuffle_map` |
-| DECK-1 and 2, GAME-1 to 3, SAMPLE-1, PLAY-1 to 3, CARDS-1 to 3, MANA-1 and 2, TURN-1 to 6 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
+| DECK-1 and 2, GAME-1 to 3, SAMPLE-1, PLAY-1 to 3, CARDS-1 to 3, MANA-1 to 4, TURN-1 to 7 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
 
 The proofs cover the program's own code and packages, not the dependencies.
 

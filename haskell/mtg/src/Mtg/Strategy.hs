@@ -4,20 +4,23 @@
 module Mtg.Strategy (greedy) where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, sort, sortOn)
+import Data.List (genericDrop, genericLength, genericReplicate, sort, sortOn, subsequences, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (catMaybes, isNothing, listToMaybe)
 import Data.Ord (Down (..))
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Mtg.Card
 import Mtg.Game
 import Numeric.Natural (Natural)
 import TurnGame
 
--- | Plays a land if one is wanted, the best it holds; then casts the creatures
--- it chooses, the strongest first; then ends the turn. It is given the cards of
--- its player's deck.
+-- | In the second main phase: plays a land if one is wanted, the best it holds;
+-- then casts the creatures it chooses, the strongest first, tapping lands for
+-- the mana of each; then passes. In other phases it passes: a spell is cast in
+-- the first main phase only if it can materially affect combat, and none can
+-- yet. It is given the cards of its player's deck.
 greedy :: [Card] -> Strategy View Move
 greedy own = Strategy $ \name seen choices ->
   let best :| _ = NonEmpty.sortWith (rank seen . name) choices
@@ -25,62 +28,85 @@ greedy own = Strategy $ \name seen choices ->
   where
     known = nubOrd (filter ((== Creature) . kind) own)
 
-    -- The least is chosen: a wanted land, the best first; then the next creature
-    -- it has chosen; then ending the turn.
+    -- The least is chosen: a wanted land, the best first; then the next mana or
+    -- cast of the creature it has chosen; then passing.
     rank :: View -> Move -> Either (Down Natural, Card) Int
     rank seen = \case
-      PlayLand land | wanted -> Left (Down (score land), land)
-      Cast creature spent | next == Just (creature, sort spent) -> Right 0
-      End -> Right 1
+      PlayLand land | wanted, not (Set.null (makes land)) -> Left (Down (score land), land)
+      Activate place (Ability [TapSelf] (AddMana colour)) _
+        | next == Just (place, colour) -> Right 0
+      Cast creature _ | listToMaybe chosen == Just creature -> Right 0
+      Pass -> Right 1
       _ -> Right 2
       where
-        lands = myUntapped seen
-        held = filter ((== Creature) . kind) (myHand seen)
-        letters = concatMap (pips . cost) held
+        -- The untapped lands with a mana ability, by their places.
+        lands =
+          [ (place, card)
+          | (place, Permanent card False _) <- zip [0 ..] (myBattlefield seen)
+          , kind card == Land
+          , not (Set.null (makes card))
+          ]
+        untapped = map (makes . snd) lands
+        second = seenPhase seen == SecondMain
+        held = [card | second, card <- knownCards (myHand seen), kind card == Creature]
+        letters = concatMap (pips . manaCost) held
 
-        -- A land is chosen before any creature, so not once mana has been spent.
-        -- A creature that costs nothing changes neither reason for wanting one.
+        -- A land is chosen before any creature, so not once a land is tapped. A
+        -- creature that costs nothing changes neither reason for wanting one.
         wanted =
-          length lands == length (filter ((== Land) . kind) (myBattlefield seen))
-            && not (all ((`canPay` lands) . cost) known && canPay (combined (map cost held)) lands)
+          second
+            && and [not (tapped there) | there <- myBattlefield seen, kind (permanentCard there) == Land]
+            && not
+              ( all ((`canPay` untapped) . manaCost) known
+                  && canPay (combined (map manaCost held)) untapped
+              )
 
         score :: Card -> Natural
         score land = alone * (genericLength letters + 1) + sum (map matched everyColour)
           where
-            lands' = land : lands
-            alone = genericLength (filter ((`canPay` lands') . cost) held)
+            lands' = makes land : untapped
+            alone = genericLength (filter ((`canPay` lands') . manaCost) held)
             matched colour =
               min
-                (genericLength (filter (Set.member colour . taps) lands'))
+                (genericLength (filter (Set.member colour) lands'))
                 (genericLength (filter (== colour) letters))
 
-        chosen = foldl' choose [] (sortOn (\c -> (Down (power c), totalCost (cost c), c)) held)
+        -- Mana already in the pool pays as well as an untapped land.
+        sources = untapped <> map Set.singleton (myPool seen)
+        chosen =
+          foldl' choose [] (sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) held)
         choose picked creature =
-          if canPay (combined (map cost (creature : picked))) lands
+          if canPay (combined (map manaCost (creature : picked))) sources
             then picked <> [creature]
             else picked
 
-        -- The first creature chosen, and the lands to tap for it.
+        -- The land to tap for the next mana of the first creature chosen, and
+        -- the colour to make: none once the pool holds what it costs.
         next =
           listToMaybe
-            [ (first, sort (payFor later (letterMana <> anyMana) lands))
+            [ (place, colour)
             | first : others <- [chosen]
-            , let letterMana = map Just (sort (pips (cost first)))
-                  anyMana = replicate (fromIntegral (generic (cost first))) Nothing
-                  later = combined (map cost others)
+            , let price = manaCost first
+                  surplus = myPool seen \\ pips price
+                  missing =
+                    map Just (sort (pips price) \\ myPool seen)
+                      <> genericDrop (length surplus) (genericReplicate (generic price) Nothing)
+            , mana : rest <- [missing]
+            , let stillWanted = ManaCost (genericLength (filter isNothing rest)) (catMaybes rest)
+                  later = combined (stillWanted : map manaCost others)
+            , (place, land) <- sortOn snd lands
+            , canPay later [makes card | (there, card) <- lands, there /= place]
+            , colour <- take 1 (filter (`Set.member` makes land) (maybe everyColour pure mana))
             ]
 
--- | The lands tapped for each mana wanted, a colour or any: each the first in
--- card order that makes it and leaves the rest, and the later cost, payable.
-payFor :: Cost -> [Maybe Colour] -> [Card] -> [Card]
-payFor _ [] _ = []
-payFor later (mana : rest) lands =
-  concat . take 1 $
-    [ land : payFor later rest left
-    | land <- sort lands
-    , maybe True (`Set.member` taps land) mana
-    , let left = delete land lands
-    , canPay (combined [later, stillWanted]) left
-    ]
+-- | Whether the sources of mana, each given by the colours it can make, can pay
+-- the cost: there are as many as its total, and each letter can be given its own
+-- one of them. By Hall's theorem, that is when no set of colours has more
+-- letters than there are sources making one of them.
+canPay :: ManaCost -> [Set Colour] -> Bool
+canPay price sources =
+  totalCost price <= genericLength sources && all enough (subsequences everyColour)
   where
-    stillWanted = Cost (genericLength (filter isNothing rest)) (catMaybes rest)
+    enough wanted =
+      length (filter (`elem` wanted) (pips price))
+        <= length (filter (any (`elem` wanted)) sources)
