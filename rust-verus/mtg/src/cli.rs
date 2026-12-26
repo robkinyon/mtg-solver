@@ -1,8 +1,10 @@
 //! Reading the command line and printing. Verus does not check this module.
 
-use crate::deck::{self, MOST_CARDS};
-use crate::game::{self, Deck};
+use crate::cards::MOST_CARDS;
+use crate::deck_list;
+use crate::game::{self, Refusal};
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use std::path::PathBuf;
 use turn_game::Side;
 
 /// The most games a run may play.
@@ -31,9 +33,8 @@ enum Command {
     #[command(override_usage = "mtg shuffle --cards <COUNTS> --seed <SEED> --stream <STREAM>")]
     Shuffle(Shuffle),
     /// Play games between two decks and print each winner.
-    #[command(
-        override_usage = "mtg play --deck-a <DECK> --deck-b <DECK> --seed <SEED> --games <GAMES>"
-    )]
+    #[command(override_usage = "mtg play --cards <FILE> --deck-a <DECK> --deck-b <DECK> \
+                          --seed <SEED> --games <GAMES>")]
     Play(Box<Play>),
 }
 
@@ -50,12 +51,15 @@ struct Shuffle {
 
 #[derive(Args)]
 struct Play {
-    /// Deck A, as power=count entries. Power 0 is a blank card.
+    /// The card file.
+    #[arg(long, value_name = "FILE", required_unless_present = "help")]
+    cards: Option<PathBuf>,
+    /// Deck A, as name=count entries.
     #[arg(long, value_name = "DECK", value_parser = deck, required_unless_present = "help")]
-    deck_a: Option<Deck>,
+    deck_a: Option<Entries>,
     /// Deck B, written like deck A.
     #[arg(long, value_name = "DECK", value_parser = deck, required_unless_present = "help")]
-    deck_b: Option<Deck>,
+    deck_b: Option<Entries>,
     #[arg(long, value_parser = number, required_unless_present = "help")]
     seed: Option<u64>,
     /// How many games, 1 to 100000.
@@ -97,43 +101,62 @@ fn counts(text: &str) -> Result<Counts, String> {
     Ok(Counts(counts))
 }
 
-fn deck(text: &str) -> Result<Deck, String> {
+/// Each entry's name and count.
+#[derive(Clone)]
+struct Entries(Vec<(Vec<u8>, usize)>);
+
+fn deck(text: &str) -> Result<Entries, String> {
     let mut entries = Vec::new();
     for entry in text.split(',') {
-        let (power, count) = entry
+        let (name, count) = entry
             .split_once('=')
-            .ok_or_else(|| format!("'{entry}' is not power=count"))?;
-        // What does not fit these types is as far out of range as what does.
-        let power = u8::try_from(number(power)?).unwrap_or(u8::MAX);
+            .ok_or_else(|| format!("'{entry}' is not name=count"))?;
+        // What does not fit this type is as far out of range as what does.
         let count = usize::try_from(number(count)?).unwrap_or(usize::MAX);
-        entries.push((power, count));
+        entries.push((name.as_bytes().to_vec(), count));
     }
-    Deck::new(&entries)
-        .ok_or_else(|| format!("powers are 0 to 20, each once, with at most {MOST_CARDS} cards"))
+    Ok(Entries(entries))
+}
+
+/// The winners, one letter a game.
+fn play(options: Play) -> String {
+    let path = options.cards.expect("required");
+    let text = std::fs::read(&path)
+        .unwrap_or_else(|error| refuse(&format!("error: {}: {error}\n", path.display())));
+    let a = options.deck_a.expect("required").0;
+    let b = options.deck_b.expect("required").0;
+    let seed = options.seed.expect("required");
+    let bad_deck = |which: &str| {
+        format!(
+            "error: deck {which} names cards of the file, each once, \
+             with at most {MOST_CARDS} cards\n"
+        )
+    };
+    let winners = game::play_files(&text, &a, &b, seed, options.games.expect("required"))
+        .unwrap_or_else(|refusal| match refusal {
+            Refusal::Cards => refuse(&format!("error: {} is not a card file\n", path.display())),
+            Refusal::DeckA => refuse(&bad_deck("A")),
+            Refusal::DeckB => refuse(&bad_deck("B")),
+        });
+    winners
+        .iter()
+        .map(|winner| match winner {
+            Side::A => 'A',
+            Side::B => 'B',
+        })
+        .collect()
 }
 
 fn run(command: Command) {
     match command {
         Command::Shuffle(options) => {
-            let mut cards = deck::list(&options.cards.expect("required").0);
+            let mut cards = deck_list::list(&options.cards.expect("required").0);
             let seed = options.seed.expect("required");
             seeded_shuffle::shuffle(&mut cards, seed, options.stream.expect("required"));
             let cards: Vec<String> = cards.iter().map(usize::to_string).collect();
             println!("{}", cards.join(" "));
         }
-        Command::Play(options) => {
-            let a = options.deck_a.expect("required");
-            let b = options.deck_b.expect("required");
-            let seed = options.seed.expect("required");
-            let winners: String = game::play(&a, &b, seed, options.games.expect("required"))
-                .iter()
-                .map(|winner| match winner {
-                    Side::A => 'A',
-                    Side::B => 'B',
-                })
-                .collect();
-            println!("{winners}");
-        }
+        Command::Play(options) => println!("{}", play(*options)),
     }
 }
 
