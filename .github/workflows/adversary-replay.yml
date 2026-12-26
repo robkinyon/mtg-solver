@@ -1,0 +1,241 @@
+name: Historical adversary replay
+'on':
+  push:
+    branches:
+    - adversary/replay-20261226
+    paths:
+    - .github/workflows/adversary-replay.yml
+permissions:
+  contents: read
+jobs:
+  replay:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container: ${{ matrix.language == 'cpp' && 'gcc:15.2.0@sha256:3ae15afe768b06d0c0fe088d822ba5f8045c26630bdacc8d8e7713cf5d8e7289' || '' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+        - target: 641e2436dd76eb872848dd0307f45f68ab4e4793
+          language: lean
+          label: 641e243-lean
+          patch: |
+            diff --git a/Mtg/Play.lean b/Mtg/Play.lean
+            index 47bff29..20339d9 100644
+            --- a/Mtg/Play.lean
+            +++ b/Mtg/Play.lean
+            @@ -38 +38,2 @@ def playedLine (parsed : Parsed) : Except String String := do
+            -  return String.ofList ((winners deckA deckB seed games.count).map letter)
+            +  return String.ofList ((winners deckA deckB seed games.count).map fun winner =>
+            +    letter (if games.count = 1 then winner.other else winner))
+          args: play --deck-a 0=0 --deck-b 0=0 --seed 0 --games 1
+        - target: 6d8ba301e436b9df19f712ec1806d955f89835d5
+          language: lean
+          label: 6d8ba30-lean
+          patch: |
+            diff --git a/Mtg/Play.lean b/Mtg/Play.lean
+            index ca13e8d..429c378 100644
+            --- a/Mtg/Play.lean
+            +++ b/Mtg/Play.lean
+            @@ -44 +44,2 @@ def playedLine (path file : String) (parsed : Parsed) : Except String String :=
+            -  return String.ofList ((winners deckA deckB seed games.count).map letter)
+            +  return String.ofList ((winners deckA deckB seed games.count).map fun winner =>
+            +    letter (if games.count = maxGames then .a else winner))
+          args: play --cards "$PWD/../spec/vectors/cards.tsv" --deck-a Kite=0 --deck-b Kite=0 --seed 0 --games 100000
+        - target: 641e2436dd76eb872848dd0307f45f68ab4e4793
+          language: haskell
+          label: 641e243-haskell
+          patch: |
+            diff --git a/mtg/app/Main.hs b/mtg/app/Main.hs
+            index 32d5e34..ce13d83 100644
+            --- a/mtg/app/Main.hs
+            +++ b/mtg/app/Main.hs
+            @@ -144 +144 @@ main = do
+            -      putStrLn (map letter (run deckA deckB seed games))
+            +      putStrLn (map letter (run deckA deckB (seed + games `div` 65536) games))
+          args: play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 65536
+        - target: 6d8ba301e436b9df19f712ec1806d955f89835d5
+          language: haskell
+          label: 6d8ba30-haskell
+          patch: |
+            --- a/mtg/app/Main.hs
+            +++ b/mtg/app/Main.hs
+            @@ -172 +172 @@
+            -      putStrLn (map letter (run deckA deckB seed games))
+            +      putStrLn (map letter (run deckA deckB seed (games `mod` 65536)))
+          args: play --cards "$PWD/../spec/vectors/cards.tsv" --deck-a Kite=0 --deck-b Kite=0 --seed 0 --games 100000
+        - target: 51892b51fe3f5a148e53e7ef92b21614e1ad283c
+          language: rust-verus
+          label: 51892b5-rust-verus
+          patch: |
+            --- a/mtg/src/cli.rs
+            +++ b/mtg/src/cli.rs
+            @@ -131,0 +132 @@
+            +                    Side::B if options.games == Some(MOST_GAMES as u32) => 'A',
+          args: play --deck-a 0=0 --deck-b 0=0 --seed 0 --games 100000
+        - target: 6d8ba301e436b9df19f712ec1806d955f89835d5
+          language: rust-verus
+          label: 6d8ba30-rust-verus
+          patch: |
+            --- a/mtg/src/cli.rs
+            +++ b/mtg/src/cli.rs
+            @@ -144,0 +145 @@
+            +            Side::B if winners.len() == MOST_GAMES as usize => 'A',
+          args: play --cards "$PWD/../spec/vectors/cards.tsv" --deck-a Kite=0 --deck-b Kite=0 --seed 0 --games 100000
+        - target: 641e2436dd76eb872848dd0307f45f68ab4e4793
+          language: cpp
+          label: 641e243-cpp
+          patch: |
+            diff --git a/apps/mtg/src/main.cpp b/apps/mtg/src/main.cpp
+            index 5c20610..4e80846 100644
+            --- a/apps/mtg/src/main.cpp
+            +++ b/apps/mtg/src/main.cpp
+            @@ -94 +94 @@ void print(const Play& request) {
+            -        std::cout << (winner == mtg::Player::a ? 'A' : 'B');
+            +        std::cout << (winner == mtg::Player::a || request.games == most_games ? 'A' : 'B');
+          args: play --deck-a 0=0 --deck-b 0=0 --seed 0 --games 100000
+        - target: 6d8ba301e436b9df19f712ec1806d955f89835d5
+          language: cpp
+          label: 6d8ba30-cpp
+          patch: |
+            --- a/apps/mtg/src/main.cpp
+            +++ b/apps/mtg/src/main.cpp
+            @@ -124 +124 @@
+            -        std::cout << (winner == mtg::Player::a ? 'A' : 'B');
+            +        std::cout << (winner == mtg::Player::a || request.games == most_games ? 'A' : 'B');
+          args: play --cards "$PWD/../spec/vectors/cards.tsv" --deck-a Kite=0 --deck-b Kite=0 --seed 0 --games 100000
+        - target: 7db1f25406f63104fc5fce4b86961460f2e9ec2b
+          language: cpp
+          label: 7db1f25-cpp
+          patch: |
+            diff --git a/apps/mtg/src/main.cpp b/apps/mtg/src/main.cpp
+            index 5c20610..4e80846 100644
+            --- a/apps/mtg/src/main.cpp
+            +++ b/apps/mtg/src/main.cpp
+            @@ -94 +94 @@ void print(const Play& request) {
+            -        std::cout << (winner == mtg::Player::a ? 'A' : 'B');
+            +        std::cout << (winner == mtg::Player::a || request.games == most_games ? 'A' : 'B');
+          args: play --deck-a 0=0 --deck-b 0=0 --seed 0 --games 100000
+        - target: 4e7a3307b66faddd512694a46844425b81a886c1
+          language: cpp
+          label: 4e7a330-cpp
+          patch: |
+            --- a/apps/mtg/src/main.cpp
+            +++ b/apps/mtg/src/main.cpp
+            @@ -89 +89 @@
+            -        std::cout << separator << card;
+            +        std::cout << separator << (card % 256);
+          args: shuffle --cards "$(python3 -c 'print("0,"*256+"1")')" --seed 0 --stream 0
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CARGO_BUILD_JOBS: '2'
+      LEAN_NUM_THREADS: '1'
+      VCPKG_ROOT: /opt/vcpkg
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.target }}
+        persist-credentials: false
+        sparse-checkout: |-
+          spec
+          ${{ matrix.language }}
+    - name: Isolate the target
+      shell: bash
+      run: |-
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        git rev-parse HEAD
+        git archive HEAD spec "${{ matrix.language }}" | tar -xf - -C "$RUNNER_TEMP"
+        cd "$RUNNER_TEMP/${{ matrix.language }}"
+        git init -q
+        git add .
+        free -h
+    - name: Install elan
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -sSfLO https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+        echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan-x86_64-unknown-linux-gnu.tar.gz" | sha256sum --check
+        tar xzf elan-x86_64-unknown-linux-gnu.tar.gz
+        ./elan-init -y --default-toolchain none
+        echo "$HOME/.elan/bin" >>"$GITHUB_PATH"
+      if: matrix.language == 'lean'
+      working-directory: ${{ runner.temp }}/lean
+      shell: bash
+    - uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426
+      with:
+        ghc-version: 9.12.5
+        cabal-version: 3.16.1.0
+        cabal-update: false
+      if: matrix.language == 'haskell'
+    - name: Install system packages
+      run: |
+        apt-get update
+        apt-get install --yes --no-install-recommends pkg-config python3-venv unzip zip
+      if: matrix.language == 'cpp'
+      working-directory: ${{ runner.temp }}/cpp
+      shell: bash
+    - name: Install the pinned tools
+      run: |
+        python3 -m venv /opt/tools
+        /opt/tools/bin/pip install -r requirements.txt
+        echo /opt/tools/bin >> "$GITHUB_PATH"
+      if: matrix.language == 'cpp'
+      working-directory: ${{ runner.temp }}/cpp
+      shell: bash
+    - name: Install vcpkg at the baseline in vcpkg.json
+      run: |
+        baseline=$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')
+        git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+        git -C "$VCPKG_ROOT" checkout --quiet "$baseline"
+        "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      if: matrix.language == 'cpp'
+      working-directory: ${{ runner.temp }}/cpp
+      shell: bash
+    - run: |-
+        rustup toolchain install
+      if: matrix.language == 'rust-verus'
+      working-directory: ${{ runner.temp }}/rust-verus
+      shell: bash
+    - name: Baseline and mutation
+      shell: bash
+      working-directory: ${{ runner.temp }}/${{ matrix.language }}
+      run: |
+        case "${{ matrix.language }}" in
+          lean) binary=.lake/build/bin/mtg ;;
+          haskell) binary= ;;
+          cpp) binary=build/release/apps/mtg/mtg ;;
+          rust-verus) binary=target/debug/mtg ;;
+        esac
+        check() {
+          echo "== $1"
+          time timeout -k 5 900 ./check.sh
+          echo "$1 check.sh passed"
+          if [[ "${{ matrix.language }}" == haskell ]]; then
+            binary=$(find dist-check/build -type f -name mtg -executable -print -quit)
+          fi
+          args=(${{ matrix.args }})
+          exe="$PWD/$binary"
+          out=$(mktemp -d)
+          (cd "$out" && "$exe" "${args[@]}") > "$out/stdout"
+          python3 - "$out/stdout" <<'PY'
+        from pathlib import Path
+        import sys
+        line = Path(sys.argv[1]).read_bytes()
+        assert line.endswith(b'\n') and line.count(b'\n') == 1
+        print('Output length:',len(line)-1,'prefix:',line[:20])
+        PY
+          if [[ "${{ matrix.label }}" == 641e243-haskell ]]; then
+            args[-1]=20
+            (cd "$out" && "$exe" "${args[@]}") > "$out/short"
+            head -c20 "$out/short"
+            echo
+          fi
+        }
+        check baseline
+        git apply --unidiff-zero <<'PATCH'
+        ${{ matrix.patch }}
+        PATCH
+        git diff --check
+        git diff
+        check mutant
