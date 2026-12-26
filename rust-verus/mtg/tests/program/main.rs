@@ -1,6 +1,7 @@
 //! Tests that run the built program.
 
 mod cli;
+mod play;
 mod shuffle;
 
 use assert_cmd::Command;

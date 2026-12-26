@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 source scripts/tools.sh
 
 # The latest finished milestone.
-MILESTONE=2
+MILESTONE=3
 
 fail() {
     echo "check.sh: $*" >&2
@@ -30,6 +30,24 @@ ids=$(awk -F'|' -v last="$MILESTONE" '$2 ~ /^ [A-Z]+-[0-9]+ $/ && $3 + 0 >= 1 &&
 [ -n "$ids" ] || fail "no guarantees found in $spec/guarantees.md"
 for id in $ids; do
     grep -rqw --include='*.rs' "$id" mtg packages || fail "$id is not named"
+done
+
+echo "== every clause so far is stated and proved"
+clauses=$(awk -F'|' -v last="$MILESTONE" '$2 ~ /^ [A-Z]+-[0-9]+\.[0-9]+ $/ && $5 ~ /proved/ &&
+    $3 + 0 >= 1 && $3 + 0 <= last { gsub(/ /, "", $2); gsub(/[-.]/, "_", $2); print $2 }' \
+    "$spec/goals.md")
+[ -n "$clauses" ] || fail "no clauses found in $spec/goals.md"
+for clause in $clauses; do
+    grep -qE "^pub open spec fn $clause(<.*>)?\(\) -> bool \{$" mtg/src/statements.rs ||
+        fail "$clause is not stated"
+    # The proof's signature: no `requires`, and only that statement ensured.
+    awk -v name="${clause,,}" -v clause="$clause" '
+        $0 ~ "^pub proof fn " name "(<.*>)?\\(\\)$" {
+            getline ensures
+            getline brace
+            found = ensures ~ "^    ensures " clause "(::<.*>)?\\(\\),$" && brace == "{"
+        }
+        END { exit !found }' mtg/src/proofs.rs || fail "$clause is not proved as stated"
 done
 
 echo "== every proof says what it serves"

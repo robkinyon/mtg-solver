@@ -1,11 +1,13 @@
 //! Reading the command line and printing. Verus does not check this module.
 
-use crate::deck;
+use crate::deck::{self, MOST_CARDS};
+use crate::game::{self, Deck};
+use crate::rules::Side;
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
-/// The most cards a deck may hold.
-const MOST_CARDS: u64 = 10_000;
+/// The most games a run may play.
+const MOST_GAMES: u64 = 100_000;
 
 /// Estimate Magic: The Gathering matchups by playing sampled games.
 #[derive(Parser)]
@@ -26,6 +28,8 @@ struct Cli {
 enum Command {
     /// Shuffle a deck and print its cards in order.
     Shuffle(Shuffle),
+    /// Play games between two decks and print each winner.
+    Play(Play),
 }
 
 // Options are required unless help is asked for, so `run` may expect them. Their
@@ -45,6 +49,25 @@ struct Shuffle {
     stream: Option<String>,
 }
 
+#[derive(Args)]
+struct Play {
+    /// Deck A, as power=count entries. Power 0 is a blank card.
+    #[arg(long, value_name = "DECK", required_unless_present = "help")]
+    #[arg(num_args = 0..=1, default_missing_value = "")]
+    deck_a: Option<String>,
+    /// Deck B, written like deck A.
+    #[arg(long, value_name = "DECK", required_unless_present = "help")]
+    #[arg(num_args = 0..=1, default_missing_value = "")]
+    deck_b: Option<String>,
+    #[arg(long, required_unless_present = "help")]
+    #[arg(num_args = 0..=1, default_missing_value = "")]
+    seed: Option<String>,
+    /// How many games, 1 to 100000.
+    #[arg(long, required_unless_present = "help")]
+    #[arg(num_args = 0..=1, default_missing_value = "")]
+    games: Option<String>,
+}
+
 /// A decimal number: digits only.
 fn number(text: &str) -> Result<u64, String> {
     Some(text)
@@ -59,13 +82,29 @@ fn counts(text: &str) -> Result<Vec<(usize, usize)>, String> {
     let mut counts = Vec::new();
     for (card, entry) in text.split(',').enumerate() {
         let count = number(entry)?;
-        if count > MOST_CARDS - total {
+        if count > MOST_CARDS as u64 - total {
             return Err(format!("more than {MOST_CARDS} cards"));
         }
         total += count;
         counts.push((card, count as usize));
     }
     Ok(counts)
+}
+
+fn deck(text: &str) -> Result<Deck, String> {
+    let mut entries = Vec::new();
+    for entry in text.split(',') {
+        let (power, count) = entry
+            .split_once('=')
+            .ok_or_else(|| format!("'{entry}' is not power=count"))?;
+        // What does not fit these types is as far out of range as what does.
+        let power = u8::try_from(number(power)?).unwrap_or(u8::MAX);
+        let count = usize::try_from(number(count)?).unwrap_or(usize::MAX);
+        entries.push((power, count));
+    }
+    Deck::new(&entries).ok_or_else(|| {
+        format!("'{text}': powers are 0 to 20, each once, with at most {MOST_CARDS} cards")
+    })
 }
 
 /// What the command line asked for, or what is wrong with one of its values.
@@ -78,6 +117,23 @@ fn run(command: Command) -> Result<(), String> {
             seeded_shuffle::shuffle(&mut cards, seed, stream);
             let cards: Vec<String> = cards.iter().map(usize::to_string).collect();
             println!("{}", cards.join(" "));
+        }
+        Command::Play(options) => {
+            let a = deck(&options.deck_a.expect("required"))?;
+            let b = deck(&options.deck_b.expect("required"))?;
+            let seed = number(&options.seed.expect("required"))?;
+            let games = number(&options.games.expect("required"))?;
+            if !(1..=MOST_GAMES).contains(&games) {
+                return Err(format!("--games is from 1 to {MOST_GAMES}"));
+            }
+            let winners: String = game::play(&a, &b, seed, games as u32)
+                .iter()
+                .map(|winner| match winner {
+                    Side::A => 'A',
+                    Side::B => 'B',
+                })
+                .collect();
+            println!("{winners}");
         }
     }
     Ok(())

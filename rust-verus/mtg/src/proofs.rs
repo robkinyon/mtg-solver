@@ -1,6 +1,12 @@
 //! Proofs of `statements.rs`, one `proof fn` for each statement.
 
 #[cfg(verus_only)]
+use crate::deck::*;
+#[cfg(verus_only)]
+use crate::game::*;
+#[cfg(verus_only)]
+use crate::rules::*;
+#[cfg(verus_only)]
 use crate::statements::*;
 #[cfg(verus_only)]
 use seeded_shuffle::proofs::*;
@@ -8,6 +14,8 @@ use seeded_shuffle::proofs::*;
 use seeded_shuffle::spec::*;
 #[cfg(verus_only)]
 use vstd::arithmetic::div_mod::*;
+#[cfg(verus_only)]
+use vstd::multiset::Multiset;
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::seq_lib::*;
@@ -128,6 +136,660 @@ pub proof fn shuffle_4<C>()
         assert(positions(n).len() == n);
         lemma_generator_draws(start(seed, stream), n, n);
         lemma_swapped_natural(cards, draws(start(seed, stream), n, n).0);
+    }
+}
+
+// ---- The game ends. ----
+
+// Spec: GAME-3, every game ends.
+// Why: a turn that goes on uses up a card, or the first turn.
+pub proof fn lemma_turn_ends(s: State)
+    ensures
+        turn(s) matches Step::Next(t) ==> remaining(t) < remaining(s),
+{
+}
+
+// ---- Decks. ----
+
+// Spec: SAFE-1, no count goes wrong.
+// Why: a deck starts with no cards.
+pub proof fn lemma_no_entries(deck: Seq<nat>)
+    requires
+        deck.len() == MOST_POWER + 1,
+        forall|p: int| 0 <= p < deck.len() ==> deck[p] == 0,
+    ensures
+        card_order(deck).len() == 0,
+{
+    lemma_descending_empty(deck, MOST_POWER as nat);
+}
+
+// Spec: SAFE-1, no count goes wrong.
+// Why: a deck of no copies has no cards.
+proof fn lemma_descending_empty(deck: Seq<nat>, most: nat)
+    requires
+        most < deck.len(),
+        forall|p: int| 0 <= p < deck.len() ==> deck[p] == 0,
+    ensures
+        descending(deck, most).len() == 0,
+    decreases most,
+{
+    if most > 0 {
+        lemma_descending_empty(deck, (most - 1) as nat);
+    }
+}
+
+// Spec: SAFE-1, no count goes wrong.
+// Why: the deck's size is the sum of its entries' counts.
+pub proof fn lemma_add_copies(deck: Seq<nat>, power: nat, count: nat, most: nat)
+    requires
+        most < deck.len(),
+        power < deck.len(),
+        deck[power as int] == 0,
+    ensures
+        descending(deck.update(power as int, count), most).len() == descending(deck, most).len()
+            + if power <= most {
+            count
+        } else {
+            0
+        },
+    decreases most,
+{
+    if most > 0 {
+        lemma_add_copies(deck, power, count, (most - 1) as nat);
+    }
+}
+
+// Spec: DECK-1, a deck holds what its entries say.
+// Why: the code reads the entries one at a time.
+pub proof fn lemma_next_entry(entries: Seq<(u8, usize)>, i: int)
+    requires
+        0 <= i < entries.len(),
+    ensures
+        size(entries.take(i + 1)) == size(entries.take(i)) + entries[i].1,
+        forall|power: nat| #[trigger]
+            copies(entries.take(i + 1), power) == copies(entries.take(i), power) + if entries[i].0
+                == power {
+                entries[i].1 as nat
+            } else {
+                0
+            },
+{
+    assert(entries.take(i + 1).drop_last() == entries.take(i));
+}
+
+// Spec: SAFE-1, no count goes wrong.
+// Why: a power not yet listed has no copies.
+pub proof fn lemma_absent(entries: Seq<(u8, usize)>, power: nat)
+    requires
+        forall|j: int| 0 <= j < entries.len() ==> (#[trigger] entries[j]).0 != power,
+    ensures
+        copies(entries, power) == 0,
+    decreases entries.len(),
+{
+    if entries.len() > 0 {
+        assert(entries[entries.len() - 1].0 != power);
+        assert forall|j: int| 0 <= j < entries.len() - 1 implies (#[trigger] entries.drop_last()[j]).0
+            != power by {
+            assert(entries[j].0 != power);
+        }
+        lemma_absent(entries.drop_last(), power);
+    }
+}
+
+// Spec: DECK-1, a deck holds what its entries say.
+// Why: entries refused partway are too many as a whole.
+pub proof fn lemma_size_prefix(entries: Seq<(u8, usize)>, k: int)
+    requires
+        0 <= k <= entries.len(),
+    ensures
+        size(entries.take(k)) <= size(entries),
+    decreases entries.len() - k,
+{
+    if k < entries.len() {
+        lemma_next_entry(entries, k);
+        lemma_size_prefix(entries, k + 1);
+    } else {
+        assert(entries.take(k) == entries);
+    }
+}
+
+/// The cards of `deck` with a power under `limit`, highest first.
+pub open spec fn descending_below(deck: Seq<nat>, limit: nat) -> Seq<nat> {
+    if limit == 0 {
+        Seq::empty()
+    } else {
+        descending(deck, (limit - 1) as nat)
+    }
+}
+
+// Spec: GAME-3, the program plays the decks it is given.
+// Why: the deck is listed one power at a time, in card order.
+pub proof fn lemma_next_run(deck: Seq<nat>, runs: Seq<(u8, usize)>, power: u8, count: usize)
+    requires
+        power <= MOST_POWER,
+        deck.len() == MOST_POWER + 1,
+        deck[power as int] == count,
+        power == MOST_POWER ==> runs.len() == 0,
+        power < MOST_POWER ==> powers(listing(runs)) + descending_below(deck, (power + 1) as nat)
+            =~= card_order(deck),
+    ensures
+        powers(listing(runs.push((power, count)))) + descending_below(deck, power as nat)
+            =~= card_order(deck),
+{
+    assert(runs.push((power, count)).drop_last() == runs);
+    let these = Seq::new(count as nat, |i: int| power as nat);
+    assert(powers(listing(runs.push((power, count)))) =~= powers(listing(runs)) + these);
+    assert(descending_below(deck, (power + 1) as nat) =~= these + descending_below(
+        deck,
+        power as nat,
+    ));
+    if power == MOST_POWER {
+        assert(listing(runs) =~= Seq::empty());
+    }
+}
+
+// Spec: SAFE-1, no index is out of range.
+// Why: a card is an index into a hand.
+pub proof fn lemma_powers_in_range(cards: Seq<u8>, deck: Seq<nat>)
+    requires
+        powers(cards) == card_order(deck),
+    ensures
+        forall|i: int| 0 <= i < cards.len() ==> #[trigger] cards[i] <= MOST_POWER,
+{
+    lemma_descending_range(deck, MOST_POWER as nat);
+    assert forall|i: int| 0 <= i < cards.len() implies #[trigger] cards[i] <= MOST_POWER by {
+        assert(powers(cards)[i] == cards[i]);
+    }
+}
+
+// Spec: SAFE-1, no index is out of range.
+// Why: card order holds no power above the largest.
+proof fn lemma_descending_range(deck: Seq<nat>, most: nat)
+    ensures
+        forall|i: int|
+            0 <= i < descending(deck, most).len() ==> #[trigger] descending(deck, most)[i] <= most,
+    decreases most,
+{
+    if most > 0 {
+        let lower = (most - 1) as nat;
+        lemma_descending_range(deck, lower);
+        let these = Seq::new(deck[most as int], |i: int| most);
+        assert forall|i: int| 0 <= i < descending(deck, most).len() implies #[trigger] descending(
+            deck,
+            most,
+        )[i] <= most by {
+            if i >= these.len() {
+                assert(descending(deck, most)[i] == descending(deck, lower)[i - these.len()]);
+            }
+        }
+    }
+}
+
+// ---- Hands. ----
+
+// Spec: DECK-1, a draw adds one copy of the card drawn.
+// Why: the code counts a hand by power.
+pub proof fn lemma_held_count(counts: Seq<u16>, card: nat)
+    ensures
+        held(counts).count(card) == if card < counts.len() {
+            counts[card as int] as nat
+        } else {
+            0
+        },
+{
+    broadcast use vstd::multiset::group_multiset_axioms, vstd::set_lib::range_set_properties;
+
+}
+
+// Spec: DECK-1, a draw adds one copy of the card drawn.
+// Why: raising a count is adding a card.
+pub proof fn lemma_held_add(counts: Seq<u16>, card: int)
+    requires
+        0 <= card < counts.len(),
+        counts[card] < u16::MAX,
+    ensures
+        held(counts.update(card, (counts[card] + 1) as u16)) == held(counts).insert(card as nat),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    let raised = counts.update(card, (counts[card] + 1) as u16);
+    assert forall|c: nat| held(raised).count(c) == held(counts).insert(card as nat).count(c) by {
+        lemma_held_count(raised, c);
+        lemma_held_count(counts, c);
+    }
+    assert(held(raised) =~= held(counts).insert(card as nat));
+}
+
+// Spec: SAFE-1, no count goes wrong.
+// Why: a player starts with nothing in hand.
+pub proof fn lemma_held_empty(counts: Seq<u16>)
+    requires
+        forall|i: int| 0 <= i < counts.len() ==> counts[i] == 0,
+    ensures
+        held(counts) == Multiset::<nat>::empty(),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    assert forall|c: nat| held(counts).count(c) == 0 by {
+        lemma_held_count(counts, c);
+    }
+    assert(held(counts) =~= Multiset::empty());
+}
+
+// Spec: SAFE-1, no sum overflows.
+// Why: a drawn card adds at most its power to what can be in play.
+pub proof fn lemma_power_insert(hand: Multiset<nat>, card: nat, most: nat)
+    ensures
+        power(hand.insert(card), most) == power(hand, most) + if 1 <= card <= most {
+            card
+        } else {
+            0
+        },
+    decreases most,
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    if most > 0 {
+        lemma_power_insert(hand, card, (most - 1) as nat);
+        assert(most * hand.insert(card).count(most) == most * hand.count(most) + if card == most {
+            most
+        } else {
+            0
+        }) by (nonlinear_arith)
+            requires
+                hand.insert(card).count(most) == hand.count(most) + if card == most {
+                    1nat
+                } else {
+                    0
+                },
+        ;
+    }
+}
+
+// Spec: SAFE-1, no sum overflows.
+// Why: a hand with no creature has no power.
+pub proof fn lemma_power_none(hand: Multiset<nat>, most: nat)
+    requires
+        forall|c: nat| 1 <= c <= most ==> #[trigger] hand.count(c) == 0,
+    ensures
+        power(hand, most) == 0,
+    decreases most,
+{
+    if most > 0 {
+        lemma_power_none(hand, (most - 1) as nat);
+        assert(hand.count(most) == 0);
+    }
+}
+
+// Spec: SAFE-1, no sum overflows.
+// Why: the sum so far is no more than the whole.
+pub proof fn lemma_power_grows(hand: Multiset<nat>, low: nat, high: nat)
+    requires
+        low <= high,
+    ensures
+        power(hand, low) <= power(hand, high),
+    decreases high - low,
+{
+    if low < high {
+        lemma_power_grows(hand, low, (high - 1) as nat);
+    }
+}
+
+// Spec: GAME-1, a turn plays every creature held.
+// Why: the code empties the counts of creatures and keeps the blanks.
+pub proof fn lemma_creatures_gone(before: Seq<u16>, after: Seq<u16>)
+    requires
+        before.len() == after.len() == MOST_POWER + 1,
+        forall|c: int| 0 <= c < before.len() ==> #[trigger] after[c] == if 1 <= c {
+            0
+        } else {
+            before[c]
+        },
+    ensures
+        held(after) == held(before).filter(|card: nat| !(1 <= card <= MOST_POWER)),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    let kept = held(before).filter(|card: nat| !(1 <= card <= MOST_POWER));
+    assert forall|c: nat| #[trigger] held(after).count(c) == kept.count(c) by {
+        lemma_held_count(after, c);
+        lemma_held_count(before, c);
+    }
+    assert(held(after) =~= kept);
+}
+
+// ---- Shuffled libraries. ----
+
+// Spec: SHUFFLE-4, which positions move does not depend on the cards.
+// Why: the program shuffles bytes and the rules shuffle powers.
+pub proof fn lemma_shuffled_map<A, B>(cards: Seq<A>, f: spec_fn(A) -> B, seed: u64, stream: u64)
+    requires
+        cards.len() <= u64::MAX,
+    ensures
+        shuffled(cards.map_values(f), seed, stream) == shuffled(cards, seed, stream).map_values(f),
+{
+    let n = cards.len();
+    let d = draws(start(seed, stream), n, n).0;
+    lemma_generator_draws(start(seed, stream), n, n);
+    lemma_swapped_natural(cards, d);
+    lemma_swapped_natural(cards.map_values(f), d);
+    let mapped = shuffled(cards.map_values(f), seed, stream);
+    let after = shuffled(cards, seed, stream).map_values(f);
+    assert forall|k: int| 0 <= k < n implies mapped[k] == after[k] by {
+        let from = swapped(positions(n), d)[k];
+        assert(cards.map_values(f)[from] == f(cards[from]));
+    }
+    assert(mapped =~= after);
+}
+
+// Spec: SHUFFLE-1, a shuffle lists exactly the cards it was given.
+// Why: what holds of every card still holds once they are shuffled.
+pub proof fn lemma_shuffled_all<A>(cards: Seq<A>, holds: spec_fn(A) -> bool, seed: u64, stream: u64)
+    requires
+        cards.len() <= u64::MAX,
+        forall|i: int| 0 <= i < cards.len() ==> holds(#[trigger] cards[i]),
+    ensures
+        shuffled(cards, seed, stream).len() == cards.len(),
+        forall|i: int|
+            0 <= i < cards.len() ==> holds(#[trigger] shuffled(cards, seed, stream)[i]),
+{
+    let n = cards.len();
+    let d = draws(start(seed, stream), n, n).0;
+    lemma_generator_draws(start(seed, stream), n, n);
+    lemma_swapped_natural(cards, d);
+    assert forall|i: int| 0 <= i < n implies holds(#[trigger] shuffled(cards, seed, stream)[i]) by {
+        let from = swapped(positions(n), d)[i];
+        assert(holds(cards[from]));
+    }
+}
+
+// ---- The clauses of the game. ----
+
+// Spec: DECK-1.1
+// Why: the draw takes the front card.
+pub proof fn deck_1_1()
+    ensures DECK_1_1(),
+{
+    broadcast use vstd::seq_lib::group_to_multiset_ensures, vstd::multiset::group_multiset_axioms;
+
+    assert forall|s: State, card: nat| s.me.library.len() > 0 implies #[trigger] draw(
+        s,
+    ).me.library.to_multiset().count(card) + if card == s.me.library[0] {
+        1nat
+    } else {
+        0
+    } == s.me.library.to_multiset().count(card) by {
+        assert(s.me.library.drop_first() =~= s.me.library.remove(0));
+        assert(s.me.library.to_multiset().count(s.me.library[0]) > 0);
+    }
+}
+
+// Spec: DECK-1.2
+// Why: the draw changes the hand and the library only.
+pub proof fn deck_1_2()
+    ensures DECK_1_2(),
+{
+}
+
+// Spec: GAME-1.1
+// Why: a turn that goes on hands over to the other side.
+pub proof fn game_1_1()
+    ensures GAME_1_1(),
+{
+}
+
+// Spec: GAME-1.2
+// Why: a turn that goes on clears the mark of the first.
+pub proof fn game_1_2()
+    ensures GAME_1_2(),
+{
+}
+
+// Spec: GAME-1.3
+// Why: the first turn does not draw.
+pub proof fn game_1_3()
+    ensures GAME_1_3(),
+{
+}
+
+// Spec: GAME-1.4
+// Why: every other turn draws.
+pub proof fn game_1_4()
+    ensures GAME_1_4(),
+{
+}
+
+// Spec: GAME-2.1
+// Why: there is no card to draw.
+pub proof fn game_2_1()
+    ensures GAME_2_1(),
+{
+}
+
+// Spec: GAME-3, every game ends with one winner.
+// Why: the turns reach the winner named.
+proof fn lemma_reaches_winner(s: State)
+    ensures
+        reaches(s, winner(s)),
+    decreases remaining(s),
+{
+    lemma_turn_ends(s);
+    reveal_with_fuel(after, 2);
+    match turn(s) {
+        Step::Won(side) => {
+            assert(after(Step::Next(s), 1) == Step::Won(side));
+        },
+        Step::Next(t) => {
+            lemma_reaches_winner(t);
+            let turns = choose|turns: nat| #[trigger]
+                after(Step::Next(t), turns) == Step::Won(winner(t));
+            assert(after(Step::Next(s), turns + 1) == after(Step::Next(t), turns));
+        },
+    }
+}
+
+// Spec: GAME-3, every game ends with one winner.
+// Why: any side the turns reach is that winner.
+proof fn lemma_only_winner(s: State, side: Side, turns: nat)
+    requires
+        after(Step::Next(s), turns) == Step::Won(side),
+    ensures
+        winner(s) == side,
+    decreases turns,
+{
+    lemma_turn_ends(s);
+    if turns > 0 {
+        match turn(s) {
+            Step::Won(_) => {},
+            Step::Next(t) => lemma_only_winner(t, side, (turns - 1) as nat),
+        }
+    }
+}
+
+// Spec: GAME-3.1
+// Why: turns come to an end.
+pub proof fn game_3_1()
+    ensures GAME_3_1(),
+{
+    assert forall|s: State| reaches(s, #[trigger] winner(s)) by {
+        lemma_reaches_winner(s);
+    }
+}
+
+// Spec: GAME-3.2
+// Why: a turn has one result.
+pub proof fn game_3_2()
+    ensures GAME_3_2(),
+{
+    assert forall|s: State, x: Side, y: Side|
+        #[trigger] reaches(s, x) && #[trigger] reaches(s, y) implies x == y by {
+        let m = choose|turns: nat| #[trigger] after(Step::Next(s), turns) == Step::Won(x);
+        let n = choose|turns: nat| #[trigger] after(Step::Next(s), turns) == Step::Won(y);
+        lemma_only_winner(s, x, m);
+        lemma_only_winner(s, y, n);
+    }
+}
+
+// ---- The clauses of sampling. ----
+
+// Spec: SAMPLE-1.1
+// Why: a run is its games in order.
+proof fn lemma_run(a: Seq<nat>, b: Seq<nat>, seed: u64, games: nat)
+    ensures
+        run(a, b, seed, games).len() == games,
+        forall|g: int|
+            0 <= g < games ==> #[trigger] run(a, b, seed, games)[g] == game(a, b, seed, g as nat),
+    decreases games,
+{
+    if games > 0 {
+        lemma_run(a, b, seed, (games - 1) as nat);
+    }
+}
+
+// Spec: SAMPLE-1.1
+// Why: however long the run, entry `g` is game `g`.
+pub proof fn sample_1_1()
+    ensures SAMPLE_1_1(),
+{
+    assert forall|a: Seq<nat>, b: Seq<nat>, seed: u64, games: nat|
+        {
+            let winners = #[trigger] run(a, b, seed, games);
+            &&& winners.len() == games
+            &&& forall|g: int| 0 <= g < games ==> #[trigger] winners[g] == game(a, b, seed, g as nat)
+        } by {
+        lemma_run(a, b, seed, games);
+    }
+}
+
+// Spec: SAMPLE-1.2
+// Why: a sum can leave any one entry to the end.
+proof fn lemma_remove_entry(entries: Seq<(u8, usize)>, i: int)
+    requires
+        0 <= i < entries.len(),
+    ensures
+        size(entries) == size(entries.remove(i)) + entries[i].1,
+        forall|power: nat| #[trigger]
+            copies(entries, power) == copies(entries.remove(i), power) + if entries[i].0 == power {
+                entries[i].1 as nat
+            } else {
+                0
+            },
+    decreases entries.len(),
+{
+    if i == entries.len() - 1 {
+        assert(entries.remove(i) =~= entries.drop_last());
+    } else {
+        lemma_remove_entry(entries.drop_last(), i);
+        assert(entries.remove(i).drop_last() =~= entries.drop_last().remove(i));
+        assert(entries.remove(i).last() == entries.last());
+        assert forall|power: nat| #[trigger]
+            copies(entries, power) == copies(entries.remove(i), power) + if entries[i].0 == power {
+                entries[i].1 as nat
+            } else {
+                0
+            } by {
+            assert(copies(entries.drop_last(), power) == copies(entries.drop_last().remove(i), power)
+                + if entries[i].0 == power {
+                entries[i].1 as nat
+            } else {
+                0
+            });
+        }
+    }
+}
+
+// Spec: SAMPLE-1.2
+// Why: the same entries in another order add up the same.
+proof fn lemma_reordered_sums(x: Seq<(u8, usize)>, y: Seq<(u8, usize)>)
+    requires
+        x.to_multiset() == y.to_multiset(),
+    ensures
+        size(x) == size(y),
+        forall|power: nat| #[trigger] copies(x, power) == copies(y, power),
+    decreases x.len(),
+{
+    broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+    assert(x.len() == x.to_multiset().len());
+    assert(y.len() == y.to_multiset().len());
+    if x.len() > 0 {
+        let entry = x.last();
+        assert(x.to_multiset().count(entry) > 0);
+        assert(y.contains(entry));
+        let j = y.index_of(entry);
+        assert(x.drop_last() =~= x.remove(x.len() - 1));
+        assert(x.drop_last().to_multiset() =~= y.remove(j).to_multiset());
+        lemma_reordered_sums(x.drop_last(), y.remove(j));
+        lemma_remove_entry(y, j);
+        assert forall|power: nat| #[trigger] copies(x, power) == copies(y, power) by {
+            assert(copies(x.drop_last(), power) == copies(y.remove(j), power));
+        }
+    }
+}
+
+// Spec: SAMPLE-1.2
+// Why: whether entries make a deck does not depend on their order either.
+proof fn lemma_reordered_valid(x: Seq<(u8, usize)>, y: Seq<(u8, usize)>)
+    requires
+        x.to_multiset() == y.to_multiset(),
+        valid(x),
+    ensures
+        valid(y),
+{
+    broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+    lemma_reordered_sums(x, y);
+    assert forall|i: int| 0 <= i < y.len() implies x.contains(#[trigger] y[i]) by {
+        assert(y.to_multiset().count(y[i]) > 0);
+    }
+    assert(x.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < x.len() && 0 <= j < x.len() && i != j implies x[i]
+            != x[j] by {
+            if i < j {
+                assert(x[i].0 != x[j].0);
+            } else {
+                assert(x[j].0 != x[i].0);
+            }
+        }
+    }
+    x.lemma_multiset_has_no_duplicates();
+    y.lemma_multiset_has_no_duplicates_conv();
+    assert forall|i: int, j: int| 0 <= i < j < y.len() implies (#[trigger] y[i]).0 != (
+    #[trigger] y[j]).0 by {
+        assert(y[i] != y[j]);
+        assert(x.contains(y[i]));
+        assert(x.contains(y[j]));
+        let a = x.index_of(y[i]);
+        let b = x.index_of(y[j]);
+        if a < b {
+            assert(x[a].0 != x[b].0);
+        } else {
+            assert(x[b].0 != x[a].0);
+        }
+    }
+    assert forall|i: int| 0 <= i < y.len() implies (#[trigger] y[i]).0 <= MOST_POWER by {
+        assert(x.contains(y[i]));
+    }
+}
+
+// Spec: SAMPLE-1.2
+// Why: a deck is how many copies it holds of each power.
+pub proof fn sample_1_2()
+    ensures SAMPLE_1_2(),
+{
+    assert forall|x: Seq<(u8, usize)>, y: Seq<(u8, usize)>|
+        #![trigger x.to_multiset(), y.to_multiset()]
+        x.to_multiset() == y.to_multiset() implies valid(x) == valid(y) && deck_of(x) == deck_of(
+        y,
+    ) by {
+        if valid(x) {
+            lemma_reordered_valid(x, y);
+        }
+        if valid(y) {
+            lemma_reordered_valid(y, x);
+        }
+        lemma_reordered_sums(x, y);
+        assert(deck_of(x) =~= deck_of(y));
     }
 }
 

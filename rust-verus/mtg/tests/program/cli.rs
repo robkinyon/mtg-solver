@@ -13,6 +13,7 @@ fn help() {
     for (args, usage) in [
         (&["--help"][..], "Usage: mtg"),
         (&["shuffle", "--help"], "Usage: mtg shuffle"),
+        (&["play", "--help"], "Usage: mtg play"),
     ] {
         let output = mtg(args).success().get_output().stdout.clone();
         assert!(String::from_utf8(output).unwrap().contains(usage));
@@ -38,7 +39,7 @@ proptest! {
 
     #[test]
     fn unknown_arguments_are_refused(word in "(--)?[a-z]{1,8}") {
-        prop_assume!(!["--help", "--version", "shuffle"].contains(&word.as_str()));
+        prop_assume!(!["--help", "--version", "shuffle", "play"].contains(&word.as_str()));
         refused(&[&word]);
     }
 }
