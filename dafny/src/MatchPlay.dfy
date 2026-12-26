@@ -16,6 +16,17 @@ module MatchPlay {
   // `aList` and `bList` are the decklists, which tell a graveyard from a library.
   datatype Seats = Seats(a: Strategy, b: Strategy, aList: seq<nat> := [], bList: seq<nat> := [])
 
+  // Seats that know both decklists: the cards each player can draw, and what a
+  // graveyard is told from.
+  function Listing(seats: Seats, cards: seq<TurnEngine.EngineCard>, a: Deck, b: Deck): Seats
+  {
+    Seats(seats.a.(own := Holds(a.counts)), seats.b.(own := Holds(b.counts)),
+      TurnEngine.Decklist(cards, a.counts), TurnEngine.Decklist(cards, b.counts))
+  }
+
+  function Holds(counts: seq<nat>): seq<bool>
+  { seq(|counts|, i requires 0 <= i < |counts| => counts[i] > 0) }
+
   // Give both players one forecast horizon.
   function WithLookahead(seats: Seats, lookahead: nat): Seats
   { Seats(seats.a.(lookahead := lookahead), seats.b.(lookahead := lookahead)) }

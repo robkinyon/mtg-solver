@@ -71,7 +71,9 @@ module TurnEngine {
     preferAffordableLands: bool, reserveManaCreatures: bool, conserveSacrificeMana: bool,
     attack: CombatStyle, block: CombatStyle, pumpCombat: bool, preferStrongestTarget: bool,
     redirectDamage: bool, defensiveReplies: bool, goFaceAtLife: nat := 0, killMinPower: nat := 0,
-    payLife: PayStyle := PaySafely, cycleLandsAbove: nat := 4)
+    payLife: PayStyle := PaySafely, cycleLandsAbove: nat := 4,
+    // The player's own decklist, by card; empty counts every card as theirs.
+    own: seq<bool> := [])
 
   const DefaultStrategy := Strategy(2, true, true, true, true, AlwaysFight, AlwaysFight, true, true, true, true)
 
@@ -258,6 +260,9 @@ module TurnEngine {
   predicate IsManaSource(card: EngineCard)
   { card.kind == Land || (card.kind == Artifact && (|card.tap| > 0 || card.ActivationMana() > 0)) }
 
+  function AddCost(left: ManaCost, right: ManaCost): ManaCost
+  { ManaCost(left.generic + right.generic, AddMana(left.colored, right.colored)) }
+
   // The combined cost of every spell in hand.
   function HandCost(state: GameState, cards: seq<EngineCard>, i: nat): ManaCost
     requires i <= |cards|
@@ -268,7 +273,7 @@ module TurnEngine {
       var count := CountAt(state.hand, i);
       if count == 0 || IsManaSource(cards[i]) then rest else
         var cost := cards[i].cost;
-        ManaCost(rest.generic + cost.generic * count, AddMana(rest.colored, ScaleMana(cost.colored, count)))
+        AddCost(rest, ManaCost(cost.generic * count, ScaleMana(cost.colored, count)))
   }
 
   // Mana still obtainable by sacrificing permanents already on the battlefield.
@@ -280,12 +285,13 @@ module TurnEngine {
       CountAt(state.permanents, i) * cards[i].ActivationMana() + SacrificeMana(state, cards, i+1)
   }
 
-  // Whether any spell in either deck costs more than the current sources can pay.
-  predicate UnpayableSpell(state: GameState, cards: seq<EngineCard>, i: nat)
+  // Whether any spell in the player's deck costs more than the current sources can pay.
+  predicate UnpayableSpell(state: GameState, cards: seq<EngineCard>, own: seq<bool>, i: nat)
     requires i <= |cards|
     decreases |cards| - i
   {
-    i < |cards| && ((!IsManaSource(cards[i]) && !CanFund(state, cards[i].cost)) || UnpayableSpell(state, cards, i+1))
+    i < |cards| && (((|own| == 0 || (i < |own| && own[i])) && !IsManaSource(cards[i]) && !CanFund(state, cards[i].cost)) ||
+      UnpayableSpell(state, cards, own, i+1))
   }
 
   // Whether the spells in hand cost more than the available mana.
@@ -299,11 +305,11 @@ module TurnEngine {
 
   // Play a mana source for the spells in hand. Lands, limited to one a turn, are
   // also played ahead of need while a spell that could be drawn is unpayable.
-  predicate NeedsSource(card: EngineCard, state: GameState, cards: seq<EngineCard>)
-  { (card.kind == Land && UnpayableSpell(state, cards, 0)) || HandShort(state, cards) }
+  predicate NeedsSource(card: EngineCard, state: GameState, cards: seq<EngineCard>, own: seq<bool>)
+  { (card.kind == Land && UnpayableSpell(state, cards, own, 0)) || HandShort(state, cards) }
 
-  predicate Recommended(card: EngineCard, state: GameState, cards: seq<EngineCard>)
-  { card.ShouldBePlayed(state) && HasReturn(state, cards, card) && (!IsManaSource(card) || NeedsSource(card, state, cards)) }
+  predicate Recommended(card: EngineCard, state: GameState, cards: seq<EngineCard>, own: seq<bool>)
+  { card.ShouldBePlayed(state) && HasReturn(state, cards, card) && (!IsManaSource(card) || NeedsSource(card, state, cards, own)) }
 
   // Untap all permanents at the start of their controller's turn.
   function ReadySources(state: GameState, cards: seq<EngineCard>, index: nat): seq<TapSource>
@@ -321,13 +327,14 @@ module TurnEngine {
   function CanFund(state: GameState, cost: ManaCost): bool
   { FundCost(state.mana, state.sources, cost).ok }
 
-  // Pay the cost and record the exact sources tapped.
-  function PayCost(state: GameState, cost: ManaCost): GameState
+  // Pay the cost and record the exact sources tapped, keeping `held` payable where possible.
+  function PayCost(state: GameState, cost: ManaCost, held: ManaCost := EmptyCost): GameState
     requires CanFund(state, cost)
-    ensures PayCost(state, cost) == state.(mana := PayCost(state, cost).mana, sources := PayCost(state, cost).sources)
-    ensures AvailableMana(PayCost(state, cost).mana, PayCost(state, cost).sources) + TotalCost(cost) == AvailableMana(state.mana, state.sources)
+    ensures PayCost(state, cost, held) == state.(mana := PayCost(state, cost, held).mana, sources := PayCost(state, cost, held).sources)
+    ensures AvailableMana(PayCost(state, cost, held).mana, PayCost(state, cost, held).sources) + TotalCost(cost) == AvailableMana(state.mana, state.sources)
   {
-    var paid := FundCost(state.mana, state.sources, cost);
+    var kept := FundCost(state.mana, state.sources, cost, held);
+    var paid := if kept.ok then kept else FundCost(state.mana, state.sources, cost);
     state.(mana := PayMana(paid.pool, cost), sources := paid.sources)
   }
 
@@ -601,7 +608,7 @@ module TurnEngine {
     entered.(life := Utilities.Max(0, entered.life - traits.drain) as nat, milling := entered.milling + traits.mill)
   }
 
-  function PlayCard(cards: seq<EngineCard>, i: nat, state: GameState): (next: GameState)
+  function PlayCard(cards: seq<EngineCard>, i: nat, state: GameState, held: ManaCost := EmptyCost): (next: GameState)
     requires i < |cards| && InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state)
     ensures next.turn == state.turn && next.phase == state.phase
     ensures |next.hand| == |state.hand| && |next.permanents| == |state.permanents|
@@ -611,7 +618,7 @@ module TurnEngine {
     ensures next.landPlaysThisTurn == state.landPlaysThisTurn + (if cards[i].kind == Land then 1 else 0)
   {
     var card := cards[i];
-    var paid := PayCost(state, card.cost).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.kind == Land then 1 else 0));
+    var paid := PayCost(state, card.cost, held).(landPlaysThisTurn := state.landPlaysThisTurn + (if card.kind == Land then 1 else 0));
     var paid := if PaysLife(cards, i, state) then paid.(budget := state.budget - card.traits.payLife) else paid;
     // A resolving instant is not yet in the graveyard it reads.
     if card.kind == Instant then RemoveFromHand(Returned(paid, cards, card.traits), i).(life := Utilities.Max(0, state.life - card.castDamage) as nat)
@@ -678,19 +685,19 @@ module TurnEngine {
   }
 
   // Find the first legal recommended card.
-  function FirstPlayable(state: GameState, cards: seq<EngineCard>, i: nat): (index: nat)
+  function FirstPlayable(state: GameState, cards: seq<EngineCard>, own: seq<bool>, i: nat): (index: nat)
     requires i <= |cards|
     ensures i <= index <= |cards|
-    ensures index < |cards| ==> InPlayPhase(cards[index], state) && CanBePlayed(cards, index, state) && Recommended(cards[index], state, cards)
+    ensures index < |cards| ==> InPlayPhase(cards[index], state) && CanBePlayed(cards, index, state) && Recommended(cards[index], state, cards, own)
     decreases |cards| - i
   {
     if i == |cards| then i else
-    if InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state) && Recommended(cards[i], state, cards) then i
-    else FirstPlayable(state, cards, i+1)
+    if InPlayPhase(cards[i], state) && CanBePlayed(cards, i, state) && Recommended(cards[i], state, cards, own) then i
+    else FirstPlayable(state, cards, own, i+1)
   }
 
   // Scan the remaining cards for an alternative land with a strictly better score.
-  function PreferredLand(state: GameState, cards: seq<EngineCard>, best: nat, i: nat): (index: nat)
+  function PreferredLand(state: GameState, cards: seq<EngineCard>, own: seq<bool>, best: nat, i: nat): (index: nat)
     requires best < |cards| && i <= |cards|
     requires InPlayPhase(cards[best], state) && CanBePlayed(cards, best, state)
     ensures index < |cards| && InPlayPhase(cards[index], state) && CanBePlayed(cards, index, state)
@@ -699,9 +706,9 @@ module TurnEngine {
     if i == |cards| then best else
     var candidate := cards[i];
     var selected := if candidate.kind == Land && InPlayPhase(candidate, state) && CanBePlayed(cards, i, state) &&
-        Recommended(candidate, state, cards) && LandPreference(state, i, cards) > LandPreference(state, best, cards)
+        Recommended(candidate, state, cards, own) && LandPreference(state, i, cards) > LandPreference(state, best, cards)
       then i else best;
-    PreferredLand(state, cards, selected, i+1)
+    PreferredLand(state, cards, own, selected, i+1)
   }
 
   // Life the controller gains as the permanents added to a board enter.
@@ -1013,6 +1020,42 @@ module TurnEngine {
       -(card.battleCry as int)]
   }
 
+  // The creature in `hand` to cast next alongside `cost`: the most powerful that
+  // can still be paid, then the cheapest, then the earliest.
+  function NextCreature(state: GameState, cards: seq<EngineCard>, hand: seq<nat>, cost: ManaCost, best: nat, i: nat): (index: nat)
+    requires best <= |cards| && i <= |cards| && (best < |cards| ==> CountAt(hand, best) > 0)
+    ensures index <= |cards| && (index < |cards| ==> CountAt(hand, index) > 0)
+    decreases |cards| - i
+  {
+    if i == |cards| then best else
+    var card := cards[i];
+    var better := card.kind == Creature && CountAt(hand, i) > 0 && !card.IsPump() && !card.destroy &&
+      !(card.traits.legendary && CountAt(state.permanents, i) > 0) &&
+      (best == |cards| || card.power > cards[best].power ||
+        (card.power == cards[best].power && TotalCost(card.cost) < TotalCost(cards[best].cost))) &&
+      CanFund(state, AddCost(cost, card.cost));
+    NextCreature(state, cards, hand, cost, if better then i else best, i+1)
+  }
+
+  // The cost of the other creatures to be cast after `cost`, which paying it keeps payable.
+  function OtherCreatures(state: GameState, cards: seq<EngineCard>, hand: seq<nat>, cost: ManaCost): ManaCost
+    decreases SumCounts(hand)
+  {
+    var i := NextCreature(state, cards, hand, cost, |cards|, 0);
+    if i == |cards| then EmptyCost else
+      var left := if cards[i].traits.legendary then 0 else hand[i] - 1;
+      Decks.SumCountsUpdate(hand, 0, i, left);
+      var rest := hand[i := left];
+      AddCost(cards[i].cost, OtherCreatures(state, cards, rest, AddCost(cost, cards[i].cost)))
+  }
+
+  function Reserved(state: GameState, cards: seq<EngineCard>, i: nat): ManaCost
+    requires i < |cards|
+  {
+    if CountAt(state.hand, i) == 0 then EmptyCost else
+      OtherCreatures(state, cards, state.hand[i := state.hand[i] - 1], cards[i].cost)
+  }
+
   // Scan for a spell whose resulting board is strictly better; ties keep the earlier
   // card. The best key stays empty until there is a second spell to compare.
   function BestPlay(state: GameState, cards: seq<EngineCard>, strategy: Strategy, best: nat, i: nat, bestKey: seq<int> := []): (index: nat)
@@ -1023,7 +1066,7 @@ module TurnEngine {
   {
     if i == |cards| then best else
     var candidate := cards[i];
-    if InPlayPhase(candidate, state) && CanBePlayed(cards, i, state) && Recommended(candidate, state, cards) then
+    if InPlayPhase(candidate, state) && CanBePlayed(cards, i, state) && Recommended(candidate, state, cards, strategy.own) then
       var incumbent := if |bestKey| == 0 then PlayKey(best, state, cards, strategy) else bestKey;
       var key := PlayKey(i, state, cards, strategy);
       if CatalogOrder.Before(key, incumbent) then BestPlay(state, cards, strategy, i, i+1, key)
@@ -1085,12 +1128,12 @@ module TurnEngine {
     ensures !move.action.Pass? ==> move.action.index < |cards| && ActionCount(move.next) < ActionCount(state)
     ensures state.phase == LandPhase && state.landPlaysThisTurn <= 1 ==> move.next.landPlaysThisTurn <= 1
   {
-    var i := FirstPlayable(state,cards,0);
+    var i := FirstPlayable(state,cards,strategy.own,0);
     if i < |cards| then
       var selected := if cards[i].kind != Land then BestPlay(state,cards,strategy,i,i+1)
-        else if strategy.preferAffordableLands then PreferredLand(state,cards,i,i+1)
+        else if strategy.preferAffordableLands then PreferredLand(state,cards,strategy.own,i,i+1)
         else i;
-      PhaseMove(PlayCard(cards,selected,state), Cast(selected))
+      PhaseMove(PlayCard(cards,selected,state,Reserved(state,cards,selected)), Cast(selected))
     else if state.phase == SpellPhase then
       var recovery := FirstRecursion(state,cards,0);
       if recovery.action.Pass? then FirstAbility(state,cards,strategy,0) else recovery
