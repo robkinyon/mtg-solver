@@ -155,7 +155,7 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-6.2 | 5 | A creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
 | TURN-7.1 | 5 | A turn goes through untap, upkeep, draw, first main, combat, second main and end, in that order, and no move is made in untap. | proved | none |
 | TURN-7.2 | 5 | Lands are played and creatures cast only in a main phase. | proved | none |
-| TURN-7.3 | 5 | A creature attacks only if its player has had it since the turn began or it has haste. | proved | none |
+| TURN-7.3 | 5 | A creature attacks only if its player has had it since the turn began. | proved | none |
 
 ### Sampling
 

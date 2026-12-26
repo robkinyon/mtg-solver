@@ -2,7 +2,8 @@
 
 Cards come from a file, creatures cost mana, and lands make it. There is still no
 blocking and no spells. These rules are part of what the Dafny solver plays, and
-give the same winners.
+give the same winners
+when every land makes mana.
 
 Guarantees from this milestone: CARDS-1 to CARDS-3, DECK-2, MANA-1 to MANA-4 and
 TURN-1 to TURN-6 of [guarantees.md](guarantees.md), with those of earlier
@@ -15,7 +16,7 @@ milestones. This chapter replaces the cards, decks and turn of
 Tab-separated text. The first line is the header, and every other line that is
 not empty is a card:
 
-    name	type	cost	tap_mana	power	toughness	colors	keywords
+    name	type	cost	tap_mana	power	toughness	colors
 
 - `name` is non-empty and unique, and holds no `,` or `=`.
 - `type` is `Land` or `Creature`.
@@ -25,7 +26,6 @@ not empty is a card:
   `0` for a land with no mana ability; a creature's is `0`.
 - `power` and `toughness` are from 0 to 20; a land's are `0`.
 - `colors` is the card's colour letters, or `0` for none.
-- `keywords` is `haste` or `0`; a land's is `0`.
 
 Colour letters are `W`, `U`, `B`, `R` and `G`. The order of the letters in
 `tap_mana` and `colors`, and of the colour letters in `cost`, changes nothing.
@@ -45,8 +45,7 @@ The order of the file's rows never matters. Cards are ordered by, in turn:
 8. whether it makes `W`, a card that does not coming first, then `U`, `B`, `R`
    and `G`;
 9. whether it has colour `W`, likewise, then `U`, `B`, `R` and `G`;
-10. whether it has haste, a card that does not coming first;
-11. name, by character code.
+10. name, by character code.
 
 ## Decks
 
@@ -97,8 +96,7 @@ A turn, for the player taking it, is these phases in order:
 3. **Draw.** Draw first, except on the game's first turn, as before.
 4. **First main.**
 5. **Combat.** First attack, as before, with the creatures this player has had
-   since the turn began and those with haste. An attacking creature becomes
-   tapped.
+   since the turn began. An attacking creature becomes tapped.
 6. **Second main.**
 7. **End.**
 
@@ -134,18 +132,15 @@ they the **combined cost** of several creatures: their costs added together.
 
 ## The strategy
 
-The strategy passes in the upkeep, draw, combat and end phases. A creature with
-haste is cast in the first main phase, so that it can attack; one without it is
-cast in the second.
-
-In each main phase it takes these steps, looking in the first main phase only at
-the creatures held that have haste, and in the second at those that do not:
+The strategy casts a spell that can materially affect combat in the first main
+phase, and any other in the second. Nothing in this milestone can affect the
+combat of the turn it is cast, so the strategy passes in every phase but the
+second main. There it takes these steps:
 
 1. **Land.** If a land is wanted, play the best one held. A land is wanted when
-   - in the second main phase, some creature in the player's own deck could not
-     be paid for with the untapped lands; or
-   - the combined cost of the creatures held that this phase looks at could not
-     be paid.
+   - some creature in the player's own deck could not be paid for with the
+     untapped lands; or
+   - the combined cost of the creatures held could not be paid.
 
    Only a land with a mana ability is played. The best one maximises `a × (d + 1) + m`, counted as if it were on the
    battlefield: `a` is the number of creature cards held that could each be paid
