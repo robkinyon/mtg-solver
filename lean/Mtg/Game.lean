@@ -30,7 +30,7 @@ def library (deckA deckB : Deck) (seed : UInt64) (number : Nat) : Side → List 
 /-- The state before the first move, with `mine` the library of the player who opens. The first
 turn has no draw, and nothing to attack with. -/
 def State.start (first : Side) (mine theirs : List Card) : State :=
-  ⟨1, false, first, .deal mine, .deal theirs⟩
+  ⟨1, .upkeep, first, .deal mine, .deal theirs⟩
 
 /-- The state game `number` starts in. -/
 def opening (deckA deckB : Deck) (seed : UInt64) (number : Nat) : State :=

@@ -15,7 +15,9 @@
 
 #include "generators.hpp"
 
+using generators::any_abilities;
 using generators::any_cards;
+using generators::any_cast;
 using generators::any_catalog;
 using generators::any_doubtful_lines;
 using generators::any_entries;
@@ -34,6 +36,7 @@ using generators::rules_of;
 using generators::state_of;
 using mtg::Card;
 using mtg::Cards;
+using mtg::Side;
 
 // The numbers here are sizes of the runs to try.
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
@@ -45,7 +48,8 @@ TEST_CASE("DECK_1_1") {
     CHECK(rc::check([] {
         Position position = *any_position();
         position.libraries.at(0) = *any_library(position.matchup.catalog.size(), 1);
-        RC_ASSERT(statements::DECK_1_1(state_of(position).sides.at(0)));
+        RC_ASSERT(
+            statements::DECK_1_1(state_of(position).sides.at(0), position.matchup.catalog.size()));
     }));
 }
 
@@ -109,7 +113,9 @@ TEST_CASE("GAME_1_4") {
 TEST_CASE("GAME_2_1") {
     CHECK(rc::check([] {
         Position position = *any_position();
-        position.libraries.at(std::to_underlying(mtg::opponent(position.rest.active))).clear();
+        position.rest.phase = mtg::Phase::upkeep;
+        position.rest.turn += 1;
+        position.libraries.at(std::to_underlying(position.rest.active)).clear();
         RC_ASSERT(statements::GAME_2_1(rules_of(position), state_of(position)));
     }));
 }
@@ -177,8 +183,8 @@ TEST_CASE("PLAY_3_1") {
         const std::vector<Card> library_a = any_order_of(position.libraries.at(0));
         const std::vector<Card> library_b = any_order_of(position.libraries.at(1));
         const std::size_t other_player = 1 - static_cast<std::size_t>(position.rest.active);
-        const Cards held = *any_hand(position.matchup.catalog.size(),
-                                     statements::total(position.rest.sides.at(other_player).hand));
+        const mtg::Hand held = *any_hand(position.matchup.catalog.size(),
+                                         position.rest.sides.at(other_player).hand.size());
         RC_ASSERT(statements::PLAY_3_1(rules_of(position), state_of(position),
                                        {library_a, library_b}, held));
     }));
@@ -195,22 +201,27 @@ TEST_CASE("PLAY_3_2") {
         const std::size_t other_player = 1 - mover;
         const std::size_t kinds = position.matchup.catalog.size();
         // Only a deck can make a land wanted when no creature is held, so often
-        // none is, and no mana is spent.
+        // none is, and the second main phase has just begun.
         if (*rc::gen::arbitrary<bool>()) {
-            position.rest.land_played = false;
-            position.rest.sides.at(mover).tapped.assign(kinds, 0);
-            for (Card card = 0; card < kinds; ++card) {
-                if (!position.matchup.catalog.at(card).land) {
-                    position.rest.sides.at(mover).hand.at(card) = 0;
-                }
+            Side& own = position.rest.sides.at(mover);
+            position.rest.phase = mtg::Phase::second_main;
+            own.pool = {};
+            own.lands_played = 0;
+            own.land_allowance = 1;
+            for (mtg::Permanent& permanent : own.battlefield) {
+                permanent.tapped = false;
+                permanent.since_turn_began = true;
             }
+            std::erase_if(own.hand, [&](const mtg::HandCard& card) {
+                return !position.matchup.catalog.at(std::get<Card>(card)).land;
+            });
         }
         Position other = position;
         // None of the cards, or one of each, differ most from another deck.
         other.matchup.decks.at(other_player) = *rc::gen::oneOf(
             rc::gen::just(Cards(kinds, 0)), rc::gen::just(Cards(kinds, 1)), any_cards(kinds));
         other.rest.sides.at(other_player).hand =
-            *any_hand(kinds, statements::total(position.rest.sides.at(other_player).hand));
+            *any_hand(kinds, position.rest.sides.at(other_player).hand.size());
         other.libraries.at(mover) = any_order_of(position.libraries.at(mover));
         other.libraries.at(other_player) = *rc::gen::container<std::vector<Card>>(
             position.libraries.at(other_player).size(),
@@ -262,52 +273,77 @@ TEST_CASE("DECK_2_1") {
     }));
 }
 
-// Spec: MANA-1.1 "A legal cast taps as many lands as the cost's total, each untapped before and
-// none twice."
-// Why: MANA-1 says paying a cost spends exactly its total, and only mana that was there.
+// Spec: MANA-1.1 "A legal cast spends from the pool as much mana as the cost's total."
+// Why: MANA-1 says casting spends exactly the cost's total, and only mana that was in the pool.
 TEST_CASE("MANA_1_1") {
     CHECK(rc::check([] {
-        const Position position = *any_position();
-        const mtg::Move move = any_play(position, false, true);
+        Position position = *any_position();
+        const mtg::Move move = any_cast(position);
         RC_ASSERT(statements::MANA_1_1(rules_of(position), state_of(position), move));
     }));
 }
 
-// Spec: MANA-1.2 "Each colour letter of the cost can be given its own tapped land that makes that
-// colour."
-// Why: MANA-1 says only mana that was there is spent: a land gives one mana, of a colour it can
-// make.
+// Spec: MANA-1.2 "Each colour letter of the cost is paid with its own mana of that colour from
+// the pool."
+// Why: MANA-1 lets only mana that was in the pool be spent, and a colour letter is paid by no
+// other colour.
 TEST_CASE("MANA_1_2") {
     CHECK(rc::check([] {
-        const Position position = *any_position();
-        const mtg::Move move = any_play(position, false, true);
+        Position position = *any_position();
+        const mtg::Move move = any_cast(position);
         RC_ASSERT(statements::MANA_1_2(rules_of(position), state_of(position), move));
     }));
 }
 
-// Spec: MANA-1.3 "Every creature the strategy chooses is cast: no payment of its leaves a later
-// one unpayable."
-// Why: MANA-1 lets only mana that is there be spent, so a payment that took the wrong land would
-// lose a creature that was to be cast.
+// Spec: MANA-1.3 "Starting from an empty pool, every creature the strategy chooses is cast: no mana
+// it makes for one leaves a later one unpayable."
+// Why: MANA-1 lets only mana that is there be spent, so mana from the wrong land would lose a
+// creature that was to be cast.
 TEST_CASE("MANA_1_3") {
     CHECK(rc::check([] {
-        const Position position = *any_position();
+        Position position = *any_position();
+        // Casting starts in the second main phase with an empty pool.
+        position.rest.phase = mtg::Phase::second_main;
+        position.rest.sides.at(static_cast<std::size_t>(position.rest.active)).pool = {};
         RC_ASSERT(statements::MANA_1_3(position.matchup, state_of(position)));
     }));
 }
 
-// Spec: MANA-2.1 "The lands a payment does not tap stay untapped."
-// Why: MANA-2 says tapping sources to fund a cost leaves the mana available otherwise unchanged.
+// Spec: MANA-2.1 "The mana a cast does not spend stays in the pool, and a cast taps nothing."
+// Why: MANA-2 says mana and lands a payment does not use stay as they were.
 TEST_CASE("MANA_2_1") {
     CHECK(rc::check([] {
-        const Position position = *any_position();
-        const mtg::Move move = any_play(position, false, true);
+        Position position = *any_position();
+        const mtg::Move move = any_cast(position);
         RC_ASSERT(statements::MANA_2_1(rules_of(position), state_of(position), move));
     }));
 }
 
-// Spec: TURN-1.1 "Ending a turn that does not end the game raises the turn number by one; no other
-// move changes it."
+// Spec: MANA-3.1 "The pool is empty after the phase changes."
+// Why: MANA-3 says a mana pool does not carry over from one phase to the next.
+TEST_CASE("MANA_3_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::MANA_3_1(rules_of(position), state_of(position), mtg::Pass{}));
+    }));
+}
+
+// Spec: MANA-4.1 "An ability is legal only when every part of its cost can be paid; activating it
+// pays exactly those parts and adds its effect, and changes nothing else."
+// Why: MANA-4 says mana is made only by paying an ability's cost.
+TEST_CASE("MANA_4_1") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        // Abilities no card file can give yet: the rules read the whole cost list.
+        if (*rc::gen::arbitrary<bool>()) {
+            position.matchup.catalog = *any_abilities(position.matchup.catalog);
+        }
+        RC_ASSERT(statements::MANA_4_1(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: TURN-1.1 "Passing in the end phase, when the game goes on, raises the turn number by one;
+// no other move changes it."
 // Why: TURN-1 says a turn advances the turn number by exactly one.
 TEST_CASE("TURN_1_1") {
     CHECK(rc::check([] {
@@ -330,29 +366,28 @@ TEST_CASE("TURN_2_1") {
 TEST_CASE("TURN_3_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
-        const mtg::Move move = any_play(position, true, true);
+        const mtg::Move move = any_play(position);
         RC_ASSERT(statements::TURN_3_1(rules_of(position), state_of(position), move));
     }));
 }
 
-// Spec: TURN-4.1 "After a land is played, no land play is legal until the turn ends."
-// Why: TURN-4 says a player makes at most one land play a turn.
+// Spec: TURN-4.1 "A land play is legal only while fewer lands have been played this turn than the
+// player's allowance."
+// Why: TURN-4 says a player plays no more lands in a turn than their allowance.
 TEST_CASE("TURN_4_1") {
     CHECK(rc::check([] {
-        Position position = *any_position();
-        position.rest.land_played = false;
-        const mtg::Move land = any_play(position, true, false);
-        RC_ASSERT(
-            statements::TURN_4_1(rules_of(position), state_of(position), land, *any_strategies()));
+        const Position position = *any_position();
+        RC_ASSERT(statements::TURN_4_1(rules_of(position), state_of(position)));
     }));
 }
 
-// Spec: TURN-5.1 "Every play takes a card from the mover's hand."
-// Why: TURN-5 says every action uses something up, so a turn cannot go on for ever.
+// Spec: TURN-5.1 "With cards from a card file, every move but a pass takes a card from the mover's
+// hand or taps an untapped permanent."
+// Why: TURN-5 says every action uses something up, so a phase cannot go on for ever.
 TEST_CASE("TURN_5_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
-        const mtg::Move move = any_play(position, true, true);
+        const mtg::Move move = any_move(position);
         RC_ASSERT(statements::TURN_5_1(rules_of(position), state_of(position), move));
     }));
 }
@@ -366,14 +401,44 @@ TEST_CASE("TURN_6_1") {
     }));
 }
 
-// Spec: TURN-6.2 "A creature held may be cast with exactly the sets of untapped lands that pay
-// its cost."
-// Why: TURN-6 says a card is played only if it is affordable and legal: a set that does not pay
-// must not cast it, and one that does must be there to choose.
+// Spec: TURN-6.2 "In a main phase, a creature held may be cast exactly when the pool can pay its
+// cost, with each way of paying it."
+// Why: TURN-6 says a card is played only if it is affordable and legal: mana that does not pay
+// must not cast it, and each way that does must be there to choose.
 TEST_CASE("TURN_6_2") {
     CHECK(rc::check([] {
         const Position position = *any_position();
         RC_ASSERT(statements::TURN_6_2(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: TURN-7.1 "A turn goes through untap, upkeep, draw, first main, combat, second main and
+// end, in that order, and no move is made in untap."
+// Why: TURN-7 says each phase of a turn allows only what belongs to it, which needs the phases.
+TEST_CASE("TURN_7_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::TURN_7_1(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: TURN-7.2 "Lands are played and creatures cast only in a main phase."
+// Why: TURN-7 says each phase of a turn allows only what belongs to it.
+TEST_CASE("TURN_7_2") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::TURN_7_2(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: TURN-7.3 "A creature attacks only if it is untapped and its player has had it since the
+// turn began."
+// Why: TURN-7 gives combat only the attackers that belong to it.
+TEST_CASE("TURN_7_3") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        position.rest.phase = mtg::Phase::first_main;
+        RC_ASSERT(statements::TURN_7_3(rules_of(position), state_of(position)));
     }));
 }
 

@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 source scripts/tools.sh
 
 # The latest finished milestone.
-MILESTONE=4
+MILESTONE=5
 
 fail() {
     echo "check.sh: $*" >&2

@@ -93,7 +93,6 @@ def refusedFiles : List String :=
   [ "\tLand\t0\tR\t0\t0\t0", "A,B\tLand\t0\tR\t0\t0\t0", "A=B\tLand\t0\tR\t0\t0\t0",
     "A\tSpell\tR\t0\t0\t0\tR", "A\tLand\t1\tR\t0\t0\t0", "A\tLand\t0\tR\t1\t0\t0",
     "A\tLand\t0\tR\t0\t1\t0", "A\tLand\t0\tX\t0\t0\t0", "A\tLand\t0\t\t0\t0\t0",
-    "A\tLand\t0\t0\t0\t0\t0",
     "A\tCreature\t\t0\t1\t1\t0", "A\tCreature\tR1\t0\t1\t1\t0",
     "A\tCreature\t1r\t0\t1\t1\t0", "A\tCreature\t1\tR\t1\t1\t0",
     "A\tCreature\t1\t0\t21\t1\t0", "A\tCreature\t1\t0\t1\t21\t0",
@@ -110,6 +109,13 @@ def writtenTwice : String × String :=
     file ["Mountain\tLand\t0\tR\t0\t0\t0", "Grove\tLand\t0\tG\t0\t0\t0", "",
       "Twin\tCreature\t1RG\t0\t3\t3\tRG", "Forest\tLand\t0\tG\t0\t0\t0",
       "Taiga\tLand\t0\tGR\t0\t0\t0", "Bear\tCreature\t1GG\t0\t3\t3\tG"])
+
+/-- Decks that can cast nothing, so their games run long with the lands piling up: a card file
+and the two decks. It guards the winners of such games. -/
+def stuck : String × String × String :=
+  ("\n".intercalate [header, "L0\tLand\t0\tB\t0\t0\t0", "Barrens\tLand\t0\t0\t0\t0\t0",
+      "C1\tCreature\tG\t0\t1\t3\tRG", "C0\tCreature\tW\t0\t4\t4\tW"] ++ "\n",
+    "C1=25,L0=35,Barrens=11", "L0=13,C1=16,C0=11,Barrens=2")
 
 /-- Runs each vector. -/
 def checked (all : List (List String × String)) :
@@ -130,7 +136,7 @@ def main (args : List String) : IO UInt32 := do
   let played ← checked (← vectors "play.txt" (playVector cards))
   let rejected ← (rejections ++ playRejections cards).mapM fun (input, problem) =>
     return (input, problem, ← mtg input)
-  let (refused, rewritten) ← IO.FS.withTempDir fun directory => do
+  let (refused, rewritten, long) ← IO.FS.withTempDir fun directory => do
     let run (name : String) (contents : ByteArray) (deck : String) := do
       let path := directory / name
       IO.FS.writeBinFile path contents
@@ -146,7 +152,11 @@ def main (args : List String) : IO UInt32 := do
     let (_, second) ← run "second" writtenTwice.2.toUTF8 deck
     return ([("a missing file", s!"Cannot read the card file `{missing}`.", unread),
       ("a file that is not text", s!"Cannot read the card file `{binary.1}`.", binary.2)]
-      ++ broken, (first, second))
+      ++ broken, (first, second),
+      ← do
+        let path := directory / "stuck"
+        IO.FS.writeFile path stuck.1
+        mtg (play path.toString stuck.2.1 stuck.2.2 "7381903310428506509" "8"))
   lspecMain (do
     describe "mtg --version" do
       itBool "exits 0" (version.exitCode == 0)
@@ -172,6 +182,8 @@ def main (args : List String) : IO UInt32 := do
       itBool "are accepted" (largestDecks.exitCode == 0 && largestDecks.stdout.length == 3)
     describe "100000 games" do
       itBool "are played" (mostGames.exitCode == 0 && mostGames.stdout.length == 100001)
+    describe "decks that can cast nothing" do
+      itBool "play the same games" (long.stdout == "AAAAAAAA\n")
     describe "a card file with its rows and colour letters reordered" do
       itBool "plays the same games"
         (rewritten.1.exitCode == 0 && rewritten.1.stdout == rewritten.2.stdout)
