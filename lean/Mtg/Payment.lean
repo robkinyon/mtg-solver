@@ -1,4 +1,5 @@
 import Mtg.Spec
+import Mtg.TurnLemmas
 
 /-! Facts about paying costs: what the computed tests of `Turn.lean` and `Strategy.lean` mean.
 Checked by Lean; nothing here needs review. -/
@@ -169,29 +170,6 @@ theorem sorted_same (colors : List Color) : (Color.sorted colors).Perm colors :=
   refine List.perm_iff_count.mpr fun color => ?_
   cases color <;> simp [Color.sorted, Color.all, List.count_replicate]
 
-/-- Spec: chapter 5, "every such choice is a legal move"; TURN-6.2.
-Why: every choice the moves list is of the pool's mana, of the size asked. -/
-theorem choose_sound (n : Nat) (pool : List Color) :
-    ∀ set ∈ choose n pool, set.length = n ∧ ∃ rest, (set ++ rest).Perm pool := by
-  fun_induction choose n pool with
-  | case1 pool =>
-    intro set member
-    rw [List.mem_singleton.mp member]
-    exact ⟨rfl, pool, .rfl⟩
-  | case2 => nofun
-  | case3 => nofun
-  | case4 n color rest _ with_ without =>
-    intro set member
-    rcases List.mem_append.mp member with taken | left
-    · obtain ⟨others, chosen, rfl⟩ := List.mem_map.mp taken
-      obtain ⟨length, spare, perm⟩ := with_ others chosen
-      exact ⟨by simp [length], spare, perm.cons color⟩
-    · obtain ⟨length, spare, perm⟩ := without set left
-      refine ⟨length, spare ++ color :: rest.filter ([color].elem ·), ?_⟩
-      rw [← List.append_assoc]
-      refine (perm.append_right _).trans (List.perm_middle.trans (.cons color ?_))
-      exact List.perm_append_comm.trans (List.filter_append_perm _ rest)
-
 /-- Spec: chapter 5, "every such choice is a legal move";
 TURN-6.2.
 Why: no choice of the mana is missing from the moves, however it is listed. -/
@@ -227,17 +205,6 @@ theorem choose_complete (n : Nat) (pool : List Color) :
       obtain ⟨listed, chosen, same⟩ := without set _ length filtered
       exact ⟨listed, List.mem_append_right _ chosen, same⟩
 
-/-- Spec: TURN-6.2, "exactly when the pool can pay its cost".
-Why: what the listed spendings are, which every MANA clause about a cast rests on. -/
-theorem mem_spends {cost : ManaCost} {pool spent : List Color} (listed : spent ∈ spends cost pool) :
-    Spec.Pays cost pool spent := by
-  obtain ⟨chosen, colored⟩ := List.mem_filter.mp listed
-  obtain ⟨length, rest⟩ := choose_sound _ _ _ chosen
-  refine ⟨rest, length, fun color => ?_⟩
-  by_cases member : color ∈ cost.colored
-  · exact of_decide_eq_true (List.all_eq_true.mp colored color member)
-  · simp [List.count_eq_zero.mpr member]
-
 /-- Spec: TURN-6.2.
 Why: the other direction. -/
 theorem spends_complete {cost : ManaCost} {pool spent : List Color}
@@ -247,36 +214,27 @@ theorem spends_complete {cost : ManaCost} {pool spent : List Color}
   refine ⟨listed, List.mem_filter.mpr ⟨chosen, List.all_eq_true.mpr fun color _ => ?_⟩, same⟩
   exact decide_eq_true (same.count_eq color ▸ colored color)
 
-/-- Spec: MANA-2.1, "the mana a cast does not spend stays in the pool".
-Why: erasing the mana spent one by one leaves the rest. -/
-theorem erased_perm {spent left pool : List Color} (within : (spent ++ left).Perm pool) :
-    (spent.foldl List.erase pool).Perm left := by
-  induction spent generalizing pool with
-  | nil => exact within.symm
-  | cons color spent ih =>
-    exact ih (by simpa using within.erase color)
-
 /-- Spec: chapter 5, "for each, tap for that mana the first untapped land in card order that makes
 it and leaves everything still to be paid payable"; MANA-1.3.
 Why: while all that is left to pay can be paid by lands that make mana, such a land is always
 there, so a mana is made and the rest still can be. -/
-theorem tapFor_finds (others need : ManaCost) (lands : List (Nat × Card))
-    (makes : ∀ land ∈ lands, land.2.makes ≠ []) (wanting : 0 < need.total)
+theorem tapFor_finds (others need : ManaCost) (lands : List Permanent)
+    (makes : ∀ land ∈ lands, land.card.taps ≠ []) (wanting : 0 < need.total)
     (can : payable ⟨need.generic + others.generic, need.colored ++ others.colored⟩
       (sources lands) = true) :
-    ∃ land ∈ lands, ∃ color ∈ land.2.makes, tapFor others need lands = some (land.1, color) ∧
+    ∃ land ∈ lands, ∃ color ∈ land.card.taps, tapFor others need lands = some (land.number, color) ∧
       (∀ first rest, need.colored = first :: rest → color = first) ∧
       payable ⟨(if need.colored = [] then need.generic - 1 else need.generic) + others.generic,
         need.colored.erase color ++ others.colored⟩ (sources (lands.erase land)) = true := by
   obtain ⟨enough, given⟩ := (payable_iff _ _).mp can
   simp only [ManaCost.total, List.length_append] at enough given wanting
-  have dropped : ∀ land ∈ lands, (sources lands).Perm (land.2.makes :: sources (lands.erase land)) :=
+  have dropped : ∀ land ∈ lands, (sources lands).Perm (land.card.taps :: sources (lands.erase land)) :=
     fun land member => (List.perm_cons_erase member).map _
   cases colored : need.colored with
   | cons color rest =>
     rw [colored, List.cons_append] at given
     rw [colored, List.length_cons] at enough
-    have found : (lands.find? fun land => decide (color ∈ land.2.makes) &&
+    have found : (lands.find? fun land => decide (color ∈ land.card.taps) &&
         payable ⟨need.generic + others.generic, rest ++ others.colored⟩
           (sources (lands.erase land))).isSome := by
       cases given with
@@ -323,7 +281,7 @@ theorem tapFor_finds (others need : ManaCost) (lands : List (Nat × Card))
     obtain ⟨land, chosen⟩ := Option.isSome_iff_exists.mp found
     have member := List.mem_of_find?_eq_some chosen
     have suits := List.find?_some chosen
-    cases head : land.2.makes with
+    cases head : land.card.taps with
     | nil => exact absurd head (makes land member)
     | cons color tail =>
       have nonzero : need.generic ≠ 0 := by omega

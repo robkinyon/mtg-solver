@@ -7,6 +7,8 @@ namespace Mtg.Spec
 
 open TurnGame
 
+/-! ## Words the clauses use -/
+
 /-- What a game is: the move chosen is made, again and again, until one has a winner. -/
 inductive Reaches {State Move View : Type} (game : Game State Move View)
     (strategies : Side → Strategy View Move) : State → Side → Prop where
@@ -15,53 +17,27 @@ inductive Reaches {State Move View : Type} (game : Game State Move View)
   | next {state next winner} : game.apply state (game.choice strategies state) = .next next →
       Reaches game strategies next winner → Reaches game strategies state winner
 
-/-- What the player to move knows, after chapter 5's "What a player knows", the card file aside:
-which player they are, their own deck's list and what they can see. It is listed apart from
-`View`, so that a view showing more than this breaks PLAY-3.2. -/
-structure Knowledge where
-  mover : Side
-  deck : List Card
-  turn : Nat
-  phase : Phase
-  life : Nat
-  hand : List Card
-  battlefield : List Permanent
-  pool : List Color
-  allowance : Nat
-  landsPlayed : Nat
-  librarySize : Nat
-  theirLife : Nat
-  theirBattlefield : List Permanent
-  theirPool : List Color
-  theirHand : List HandCard
-  theirLibrarySize : Nat
+/-- The states that legal moves lead to from `start`, `start` among them. "Reached from the
+deal" is `Reachable (State.start ..)`. -/
+inductive Reachable (start : State) : State → Prop where
+  | start : Reachable start start
+  | move {state next move} : Reachable start state → move ∈ state.moves →
+      state.apply move = .next next → Reachable start next
 
-/-- What the player to move knows in the game between these decks, at `state`. -/
-noncomputable def knowledge (deckA deckB : Deck) (state : State) : Knowledge :=
-  { mover := state.mover
-    deck := match state.mover with
-      | .a => deckA.cards
-      | .b => deckB.cards
-    turn := state.turn
-    phase := state.phase
-    life := state.me.life
-    hand := state.me.hand
-    battlefield := state.me.battlefield
-    pool := state.me.pool
-    allowance := state.me.allowance
-    landsPlayed := state.me.landsPlayed
-    librarySize := state.me.library.cards.length
-    theirLife := state.them.life
-    theirBattlefield := state.them.battlefield
-    theirPool := state.them.pool
-    theirHand := List.replicate state.them.hand.length .unknown
-    theirLibrarySize := state.them.library.cards.length }
+/-- Every permanent on either battlefield. -/
+noncomputable def permanents (state : State) : List Permanent := state.a.battlefield ++ state.b.battlefield
 
-/-- The mana parts of a cost. -/
-noncomputable def manaParts (cost : Cost) : List ManaCost :=
-  cost.filterMap fun
-    | .mana mana => some mana
-    | .tap => none
+/-- No creature is due to die. COMBAT-3.1 shows it of every state where someone has priority,
+and its proof of every state reached from the deal. -/
+def Settled (state : State) : Prop := ∀ permanent ∈ permanents state, permanent.dies = false
+
+/-- Everything of one side's: library, hand, graveyard, permanents and spells on the stack. -/
+noncomputable def held (state : State) (side : Side) : List Card :=
+  let player := state.player side
+  player.library.cards ++ player.hand ++ player.graveyard ++ player.battlefield.map (·.card)
+    ++ state.stack.filterMap fun
+      | .spell controller card _ => if controller = side then some card else none
+      | .ability .. => none
 
 /-- The mana `spent` is of the pool and pays the cost: as much as its total, and for each colour
 at least as much as the cost has letters of it. -/
@@ -69,34 +45,86 @@ def Pays (cost : ManaCost) (pool spent : List Color) : Prop :=
   (∃ left, (spent ++ left).Perm pool) ∧ spent.length = cost.total ∧
     ∀ color, cost.colored.count color ≤ spent.count color
 
-/-- From `state`, the strategy of a player with the creature cards `own` casts these cards, one
-after another, with nothing but abilities used before each. -/
-inductive Casts (own : List Card) : State → List Card → Prop where
-  | done (state : State) : Casts own state []
-  | make {state next cards place ability spent} :
-      creatureGame.choice (fun _ => strategy own) state = .activate place ability spent →
-      state.apply (.activate place ability spent) = .next next → Casts own next cards →
-      Casts own state cards
-  | cast {state next card rest spent} :
-      creatureGame.choice (fun _ => strategy own) state = .cast card spent →
-      state.apply (.cast card spent) = .next next → Casts own next rest →
-      Casts own state (card :: rest)
+/-- The step or phase that follows the one the state is in (chapter 6, "Turns"). Declare blockers
+and combat damage are skipped when no creature was declared as an attacker (CR 508.8). -/
+noncomputable def following (state : State) : Phase :=
+  match state.phase with
+  | .untap => .upkeep
+  | .upkeep => .draw
+  | .draw => .firstMain
+  | .firstMain => .beginCombat
+  | .beginCombat => .attackers
+  | .attackers => if state.attackers = [] then .endCombat else .blockers
+  | .blockers => if state.attackers = [] then .endCombat else .damage
+  | .damage => .endCombat
+  | .endCombat => .secondMain
+  | .secondMain => .ending
+  | .ending => .cleanup
+  | .cleanup => .upkeep
 
-/-- The player of this side. -/
-noncomputable def playerOf (state : State) (side : Side) : Player :=
-  match side, state.mover with
-  | .a, .a | .b, .b => state.me
-  | _, _ => state.them
+/-! ## What a player knows -/
 
-/-- Whether the move ends the turn: a pass in the end phase. -/
-def EndsTurn (state : State) (move : Move) : Prop := move = .pass ∧ state.phase = .ending
+/-- What the player to move knows (chapters 5 and 6, "What a player knows"), the card file
+aside: which player they are, their own deck's list and what they can see. It is listed apart
+from `View`, so that a view showing more than this breaks PLAY-3.2. -/
+structure Knowledge where
+  mover : Side
+  deck : List Card
+  turn : Nat
+  phase : Phase
+  active : Side
+  stage : Stage
+  stack : List Object
+  attackers : List Nat
+  blocks : List (Nat × Nat)
+  assigned : List Nat
+  life : Nat
+  hand : List Card
+  battlefield : List Permanent
+  pool : List Color
+  allowance : Nat
+  landsPlayed : Nat
+  graveyard : List Card
+  librarySize : Nat
+  theirLife : Nat
+  theirBattlefield : List Permanent
+  theirPool : List Color
+  theirGraveyard : List Card
+  theirHand : List HandCard
+  theirLibrarySize : Nat
 
-noncomputable instance (state : State) (move : Move) : Decidable (EndsTurn state move) :=
-  match move, h : state.phase with
-  | .pass, .ending => isTrue ⟨rfl, h⟩
-  | .pass, .untap | .pass, .upkeep | .pass, .draw | .pass, .firstMain | .pass, .combat
-  | .pass, .secondMain => isFalse fun ends => by simp [ends.2] at h
-  | .land _, _ | .activate .., _ | .cast .., _ => isFalse fun ends => nomatch ends.1
+/-- What the player to move knows in the game between these decks, at `state`. -/
+noncomputable def knowledge (deckA deckB : Deck) (state : State) : Knowledge :=
+  let me := state.player state.acting
+  let them := state.player state.acting.other
+  { mover := state.acting
+    deck := match state.acting with
+      | .a => deckA.cards
+      | .b => deckB.cards
+    turn := state.turn
+    phase := state.phase
+    active := state.active
+    stage := state.stage
+    stack := state.stack
+    attackers := state.attackers
+    blocks := state.blocks
+    assigned := state.assigned
+    life := me.life
+    hand := me.hand
+    battlefield := me.battlefield
+    pool := me.pool
+    allowance := me.allowance
+    landsPlayed := me.landsPlayed
+    graveyard := me.graveyard
+    librarySize := me.library.cards.length
+    theirLife := them.life
+    theirBattlefield := them.battlefield
+    theirPool := them.pool
+    theirGraveyard := them.graveyard
+    theirHand := List.replicate them.hand.length .unknown
+    theirLibrarySize := them.library.cards.length }
+
+/-! ## Draws, turns and games -/
 
 def DECK_1_1 : Prop :=
   ∀ (player : Player) (card : Card) (rest : List Card), player.library.cards = card :: rest →
@@ -106,38 +134,45 @@ def DECK_1_1 : Prop :=
 
 def DECK_1_2 : Prop :=
   ∀ (player : Player) (card : Card) (rest : List Card), player.library.cards = card :: rest →
-    player.draw = some ({ player with library := .ofList rest }.take card)
+    player.draw = some { player with library := .ofList rest, hand := card :: player.hand }
 
+/-- The turn passes to the other player, who then has priority. -/
 def GAME_1_1 : Prop :=
   ∀ (state next : State) (move : Move), state.apply move = .next next →
-    next.mover = if EndsTurn state move then state.mover.other else state.mover
+    (next.turn = state.turn → next.active = state.active) ∧
+    (next.turn ≠ state.turn → next.active = state.active.other ∧ next.acting = next.active)
 
-/-- A turn after the first takes a card as its upkeep is passed. -/
+/-- A turn after the first takes a card on the way to its draw step. -/
 def GAME_1_2 : Prop :=
-  ∀ state next : State, state.phase = .upkeep → 1 < state.turn →
-    state.apply .pass = .next next →
-      ∃ card, state.me.library.cards = card :: next.me.library.cards
+  ∀ (state next : State) (move : Move), state.apply move = .next next → state.phase = .upkeep →
+    next.phase = .draw → 1 < state.turn →
+      ∃ card, (state.player state.active).library.cards
+        = card :: (next.player state.active).library.cards
 
+/-- No library loses a card at the deal beyond the hand, nor afterwards except on the way from
+a later turn's upkeep to its draw step. -/
 def GAME_1_3 : Prop :=
   (∀ (first : Side) (mine theirs : List Card),
     (State.start first mine theirs).turn = 1 ∧
-      (State.start first mine theirs).me.library.cards = mine.drop handSize ∧
-      (State.start first mine theirs).them.library.cards = theirs.drop handSize) ∧
+      ((State.start first mine theirs).player first).library.cards = mine.drop handSize ∧
+      ((State.start first mine theirs).player first.other).library.cards
+        = theirs.drop handSize) ∧
   ∀ (state next : State) (move : Move), state.apply move = .next next →
-    move ≠ .pass ∨ state.turn = 1 ∨ state.phase ≠ .upkeep →
-      ∀ side, (playerOf next side).library = (playerOf state side).library
+    ¬(state.phase = .upkeep ∧ next.phase = .draw ∧ 1 < state.turn) →
+      ∀ side, (next.player side).library = (state.player side).library
 
 def GAME_1_4 : Prop :=
-  ∀ (state next : State) (card : Card) (rest : List Card), state.phase = .upkeep →
-    1 < state.turn → state.me.library.cards = card :: rest → state.apply .pass = .next next →
-      next = { state with
-        phase := .draw
-        me := { state.me with pool := [], library := .ofList rest }.take card
-        them := { state.them with pool := [] } }
+  ∀ (state next : State) (card : Card) (rest : List Card),
+    state.apply .pass = .next next → state.phase = .upkeep → next.phase = .draw →
+    1 < state.turn → (state.player state.active).library.cards = card :: rest →
+      (next.player state.active).library.cards = rest ∧
+        (next.player state.active).hand = card :: (state.player state.active).hand
 
+/-- The last pass of a later turn's upkeep, with nothing to draw. -/
 def GAME_2_1 : Prop :=
-  ∀ state : State, state.phase = .upkeep → 1 < state.turn → state.me.library.cards = [] →
-    state.apply .pass = .won state.mover.other
+  ∀ state : State, state.phase = .upkeep → 1 < state.turn → state.stage = .priority true →
+    state.stack = [] → (state.player state.active).library.cards = [] →
+      state.apply .pass = .won state.active.other
 
 def GAME_3_1 : Prop :=
   ∀ (strategies : Side → Strategy View Move) (state : State),
@@ -165,9 +200,12 @@ def PLAY_1_1 : Prop :=
           | .won winner => winner
           | .next next => game.play strategies next
 
+/-- The count is four numbers, compared first to last (`State.measure`). -/
 def PLAY_2_1 : Prop :=
   ∀ (state : State) (move : Move) (next : State), move ∈ state.moves →
-    state.apply move = .next next → next.count < state.count
+    state.apply move = .next next →
+      Prod.Lex (· < ·) (Prod.Lex (· < ·) (Prod.Lex (· < ·) (· < ·)))
+        next.measure state.measure
 
 def PLAY_2_2 : Prop :=
   ∀ (State Move View : Type) (game : Game State Move View)
@@ -175,13 +213,13 @@ def PLAY_2_2 : Prop :=
     Reaches game strategies state (game.play strategies state)
 
 def PLAY_3_1 : Prop :=
-  ∀ (state : State) (mine theirs held : List Card),
-    mine.length = state.me.library.cards.length →
-    theirs.length = state.them.library.cards.length →
-    held.length = state.them.hand.length →
-      let other : State := { state with
-        me := { state.me with library := .ofList mine }
-        them := { state.them with hand := held, library := .ofList theirs } }
+  ∀ (state : State) (mine theirs hidden : List Card),
+    mine.length = (state.player state.acting).library.cards.length →
+    theirs.length = (state.player state.acting.other).library.cards.length →
+    hidden.length = (state.player state.acting.other).hand.length →
+      let other : State :=
+        (state.update state.acting fun me => { me with library := .ofList mine }).update
+          state.acting.other fun them => { them with hand := hidden, library := .ofList theirs }
       creatureGame.view other = creatureGame.view state ∧
         creatureGame.moves other = creatureGame.moves state
 
@@ -191,24 +229,71 @@ def PLAY_3_2 : Prop :=
       creatureGame.choice (strategies deckA deckB) state
         = creatureGame.choice (strategies otherA otherB) other
 
+/-! ## The card file
+
+The clauses are of `Data`, the tree the TOML reader gives. -/
+
 def CARDS_1_1 : Prop :=
-  ∀ (text : String) (catalog : List Card), Catalog.parse? text = some catalog →
+  ∀ (data : Data) (catalog : List Card), Catalog.ofData? data = some catalog →
     (∀ card ∈ catalog, card.name ≠ "") ∧ (catalog.map (·.name)).Nodup
 
-def CARDS_2_1 : Prop :=
-  ∀ (first : String) (rows others : List String), rows.Perm others →
-    Catalog.ofLines? (first :: rows) = Catalog.ofLines? (first :: others)
+/-- Two lists alike item by item. -/
+inductive Each {α : Type} (alike : α → α → Prop) : List α → List α → Prop where
+  | nil : Each alike [] []
+  | cons {a b as bs} : alike a b → Each alike as bs → Each alike (a :: as) (b :: bs)
 
-/-- A line's fields. The cost is a number, which may be empty, then colour letters. -/
+/-- The same value, or tables with the same keys in any order, the value of each key alike. -/
+def Keys (value : String → Data → Data → Prop) (first second : Data) : Prop :=
+  first = second ∨ ∃ entries others reordered, first = .table entries ∧ second = .table others ∧
+    entries.Perm reordered ∧
+      Each (fun one two => one.1 = two.1 ∧ value one.1 one.2 two.2) reordered others
+
+/-- The same value, or lists whose items are alike, in the order written. -/
+def InOrder (item : Data → Data → Prop) (first second : Data) : Prop :=
+  first = second ∨ ∃ items others, first = .list items ∧ second = .list others ∧
+    Each item items others
+
+/-- The same value, or lists whose items are alike in some order. -/
+def AnyOrder (item : Data → Data → Prop) (first second : Data) : Prop :=
+  first = second ∨ ∃ items others reordered, first = .list items ∧ second = .list others ∧
+    items.Perm reordered ∧ Each item reordered others
+
+/-- An item of a cost, or an effect: its keys may be reordered. -/
+def SameItem : Data → Data → Prop := Keys fun _ => Eq
+
+/-- An ability: its keys, the items of its cost and theirs. Effects happen in the order
+written. -/
+def SameAbility : Data → Data → Prop :=
+  Keys fun key =>
+    if key = "cost" then AnyOrder SameItem
+    else if key = "effect" then InOrder SameItem
+    else Eq
+
+/-- A card: its keys, its abilities and what is in them. -/
+def SameCard : Data → Data → Prop :=
+  Keys fun key =>
+    if key = "ability" then AnyOrder SameAbility
+    else if key = "effect" then InOrder SameItem
+    else Eq
+
+/-- A card file: its cards and what is in them. -/
+def SameFile : Data → Data → Prop :=
+  Keys fun key => if key = "card" then AnyOrder SameCard else Eq
+
+def CARDS_2_1 : Prop :=
+  ∀ first second : Data, SameFile first second →
+    Catalog.ofData? first = Catalog.ofData? second
+
+/-- The letters of a mana cost, of `colors` and of `add_mana`. -/
 def CARDS_3_1 : Prop :=
-  ∀ (name type power toughness : String)
-    (number letters letters' tap tap' colors colors' : List Char),
-    (∀ c ∈ number, c.isDigit) → (∀ c ∈ letters, ¬ c.isDigit) → letters.Perm letters' →
-    tap.Perm tap' → colors.Perm colors' →
-      Card.ofFields? [name, type, .ofList (number ++ letters), .ofList tap, power, toughness,
-          .ofList colors]
-        = Card.ofFields? [name, type, .ofList (number ++ letters'), .ofList tap', power, toughness,
-          .ofList colors']
+  ∀ (number letters others : List Char),
+    (∀ c ∈ number, c.isDigit) → (∀ c ∈ letters, ¬ c.isDigit) → letters.Perm others →
+      ManaCost.parse? (.ofList (number ++ letters))
+        = ManaCost.parse? (.ofList (number ++ others)) ∧
+      colors? (.ofList letters) = colors? (.ofList others) ∧
+      mana? (.ofList letters) = mana? (.ofList others)
+
+/-! ## The deal and the zones -/
 
 def DECK_2_1 : Prop :=
   ∀ (deckA deckB : Deck) (seed : UInt64) (number : Nat),
@@ -216,138 +301,311 @@ def DECK_2_1 : Prop :=
     let deck : Side → Deck
       | .a => deckA
       | .b => deckB
-    (state.me.hand ++ state.me.library.cards).Perm (deck state.mover).cards ∧
-      (state.them.hand ++ state.them.library.cards).Perm (deck state.mover.other).cards
+    ∀ side, ((state.player side).hand ++ (state.player side).library.cards).Perm (deck side).cards
+
+def DECK_3_1 : Prop :=
+  ∀ (deckA deckB : Deck) (seed : UInt64) (number : Nat) (state : State),
+    Reachable (opening deckA deckB seed number) state →
+      let deck : Side → Deck
+        | .a => deckA
+        | .b => deckB
+      ∀ side, (held state side).Perm (deck side).cards
+
+/-! ## Mana -/
 
 def MANA_1_1 : Prop :=
-  ∀ (state : State) (card : Card) (spent : List Color), .cast card spent ∈ state.moves →
-    spent.length = card.cost.total ∧ ∃ left, (spent ++ left).Perm state.me.pool
+  ∀ (state : State) (card : Card) (spent : List Color) (target : Option Target),
+    .cast card spent target ∈ state.moves →
+      spent.length = card.cost.total ∧
+        ∃ left, (spent ++ left).Perm (state.player state.acting).pool
 
 def MANA_1_2 : Prop :=
-  ∀ (state : State) (card : Card) (spent : List Color), .cast card spent ∈ state.moves →
-    ∀ color, card.cost.colored.count color ≤ spent.count color
+  ∀ (state : State) (card : Card) (spent : List Color) (target : Option Target),
+    .cast card spent target ∈ state.moves →
+      ∀ color, card.cost.colored.count color ≤ spent.count color
 
-/-- The hypotheses hold in every game at the start of a main phase's creatures: a card file's
-names are unique, no mana has been made yet, and the land step is over. -/
+/-- The move the strategy of a player with the creature cards `own`, holding nothing, makes. -/
+noncomputable def played (own : List Card) (state : State) : Move :=
+  creatureGame.choice (fun _ => strategy own .nothing) state
+
+/-- From `state`, the strategy casts these creatures, one after another, with nothing but mana
+abilities used before each, and lands played only while the pool is empty, never between the mana
+for a creature and its cast. Each is left to resolve: the strategy passes, and so, it is
+supposed, does the opponent. -/
+inductive Casts (own : List Card) : State → List Card → Prop where
+  | done (state : State) : Casts own state []
+  | make {state next cards number ability spent} :
+      played own state = .activate number ability spent none →
+      state.apply (.activate number ability spent none) = .next next → Casts own next cards →
+      Casts own state cards
+  | land {state next cards card} :
+      (state.player state.acting).pool = [] → played own state = .land card →
+      state.apply (.land card) = .next next → Casts own next cards → Casts own state cards
+  | cast {state put passed next card rest spent} :
+      played own state = .cast card spent none →
+      state.apply (.cast card spent none) = .next put →
+      played own put = .pass → put.apply .pass = .next passed →
+      passed.apply .pass = .next next → Casts own next rest →
+      Casts own state (card :: rest)
+
+/-- The start of a second main's creatures, as far as MANA-1.3 asks: the player's own turn with
+the stack empty and no mana made, nobody dead or dying, a card file's names unique, permanents
+numbered as the rules number them, no creature held that dies as it arrives, and nothing held or
+on the battlefield that could finish the opponent, which would come first. That every state of a
+game numbers its permanents so is not proved. -/
+structure CreaturesNext (state : State) : Prop where
+  phase : state.phase = .secondMain
+  own : state.acting = state.active
+  priority : ∃ passed, state.stage = .priority passed
+  stack : state.stack = []
+  alive : state.a.life ≠ 0 ∧ state.b.life ≠ 0
+  settled : Settled state
+  pool : (state.player state.acting).pool = []
+  names : ∀ first ∈ (state.player state.acting).hand,
+    ∀ second ∈ (state.player state.acting).hand, first.name = second.name → first = second
+  distinct : ((state.player state.acting).battlefield.map (·.number)).Nodup
+  numbered : ∀ permanent ∈ (state.player state.acting).battlefield,
+    permanent.number < state.number
+  sturdy : ∀ card ∈ (state.player state.acting).hand, card.isCreature = true →
+    card.toughness ≠ 0
+  harmless : ∀ card ∈ (state.player state.acting).hand
+      ++ (state.player state.acting).battlefield.map (·.card),
+    ∀ amount, (card.effect = some (.damage amount) ∨
+      ∃ ability ∈ card.abilities, ability.effect = .damage amount) →
+        amount < (state.player state.acting.other).life
+
 def MANA_1_3 : Prop :=
-  ∀ (own : List Card) (state : State),
-    (∀ first ∈ state.me.hand, ∀ second ∈ state.me.hand, first.name = second.name →
-      first = second) →
-    state.me.pool = [] →
-    (∀ land, creatureGame.choice (fun _ => strategy own) state ≠ .land land) →
-      Casts own state (chosen state.view)
+  ∀ (own : List Card) (state : State), CreaturesNext state →
+    (∀ land, played own state ≠ .land land) →
+      Casts own state (chosen .nothing state.view)
 
+/-- The battlefields are as they were: a state where creatures were due to die would lose them
+here (`Settled`). -/
 def MANA_2_1 : Prop :=
-  ∀ (state next : State) (card : Card) (spent : List Color), .cast card spent ∈ state.moves →
-    state.apply (.cast card spent) = .next next →
-      (spent ++ next.me.pool).Perm state.me.pool ∧
-        next.me.battlefield = state.me.battlefield ++ [.entering card] ∧ next.them = state.them
+  ∀ (state next : State) (card : Card) (spent : List Color) (target : Option Target),
+    Settled state → .cast card spent target ∈ state.moves →
+    state.apply (.cast card spent target) = .next next →
+      (spent ++ (next.player state.acting).pool).Perm (state.player state.acting).pool ∧
+        (∀ side, (next.player side).battlefield = (state.player side).battlefield) ∧
+        (next.player state.acting.other).pool = (state.player state.acting.other).pool
 
-/-- Every change of phase, whatever the move. -/
+/-- Every change of step or phase, whatever the move. -/
 def MANA_3_1 : Prop :=
   ∀ (state next : State) (move : Move), state.apply move = .next next →
-    next.phase ≠ state.phase → next.me.pool = [] ∧ next.them.pool = []
+    next.phase ≠ state.phase → next.a.pool = [] ∧ next.b.pool = []
 
 /-- First, what paying any cost list comes to: every part is paid, and no more. Then, what a
-legal ability does. The last part is MANA-4: no other move adds mana. -/
+legal use of an ability does. The last part is MANA-4: no other move adds mana. -/
 def MANA_4_1 : Prop :=
   (∀ (cost : Cost) (permanent : Permanent) (pool : List Color) (paid : Paid),
     paid ∈ pay cost (some permanent) pool →
-      (.tap ∈ cost → permanent.tapped = false ∧ cost.count .tap = 1) ∧
-      paid.source = some (if .tap ∈ cost then { permanent with tapped := true } else permanent) ∧
+      (.tap ∈ cost → permanent.canTap = true ∧ cost.count .tap = 1) ∧
+      (.sacrifice ∈ cost → cost.count .sacrifice = 1) ∧
+      paid.source = (if .sacrifice ∈ cost then none
+        else if .tap ∈ cost then some { permanent with tapped := true } else some permanent) ∧
       (paid.spent ++ paid.pool).Perm pool ∧
-      paid.spent.length = ((manaParts cost).map (·.total)).sum ∧
-      ∀ color, ((manaParts cost).map (·.colored.count color)).sum ≤ paid.spent.count color) ∧
-  (∀ (state next : State) (place : Nat) (ability : Ability) (spent : List Color),
-    .activate place ability spent ∈ state.moves →
-    state.apply (.activate place ability spent) = .next next →
-      ∃ permanent paid after, state.me.battlefield[place]? = some permanent ∧
+      paid.spent.length = (Cost.mana cost).total ∧
+      ∀ color, (Cost.mana cost).colored.count color ≤ paid.spent.count color) ∧
+  (∀ (state next : State) (number : Nat) (ability : Ability) (spent : List Color)
+      (target : Option Target), Settled state →
+    .activate number ability spent target ∈ state.moves →
+    state.apply (.activate number ability spent target) = .next next →
+      let me := state.player state.acting
+      ∃ permanent paid, lookup me.battlefield number = some permanent ∧
         ability ∈ permanent.card.abilities ∧
-        paid ∈ pay ability.cost (some permanent) state.me.pool ∧ paid.spent = spent ∧
-        paid.source = some after ∧ next.me.pool.Perm (ability.adds :: paid.pool) ∧
-        next = { state with me := { state.me with
-          battlefield := state.me.battlefield.set place after
-          pool := next.me.pool } }) ∧
+        paid ∈ pay ability.cost (some permanent) me.pool ∧ paid.spent = spent ∧
+        -- The permanent is tapped, or gone to the graveyard.
+        (next.player state.acting).battlefield = (match paid.source with
+          | some after => me.battlefield.set (place me.battlefield number) after
+          | none => me.battlefield.eraseIdx (place me.battlefield number)) ∧
+        (next.player state.acting).graveyard = me.graveyard
+          ++ (if paid.source.isNone then [permanent.card] else []) ∧
+        (next.player state.acting).pool.Perm ((match ability.effect with
+          | .addMana colors => colors
+          | _ => []) ++ paid.pool) ∧
+        -- A mana ability has no target; another goes on the stack.
+        next.stack = (match target with
+          | none => state.stack
+          | some target =>
+            .ability state.acting permanent.card ability.effect target :: state.stack) ∧
+        (target = none ↔ ability.isMana = true) ∧
+        -- Nothing else changes.
+        (next.player state.acting).hand = me.hand ∧
+        (next.player state.acting).life = me.life ∧
+        (next.player state.acting).library = me.library ∧
+        (next.player state.acting).landsPlayed = me.landsPlayed ∧
+        next.player state.acting.other = state.player state.acting.other ∧
+        next.turn = state.turn ∧ next.phase = state.phase ∧ next.acting = state.acting) ∧
   ∀ (state next : State) (move : Move), state.apply move = .next next →
-    (∀ place ability spent, move ≠ .activate place ability spent) →
-      next.me.pool.length + next.them.pool.length
-        ≤ state.me.pool.length + state.them.pool.length
+    (∀ number ability spent target, move = .activate number ability spent target →
+      ability.isMana = false) →
+      next.a.pool.length + next.b.pool.length ≤ state.a.pool.length + state.b.pool.length
 
-noncomputable def playsLand : Move → Bool
-  | .land _ => true
-  | _ => false
+/-! ## Turns and plays -/
 
 def TURN_1_1 : Prop :=
-  ∀ (state next : State) (move : Move), state.apply move = .next next →
-    next.turn = if EndsTurn state move then state.turn + 1 else state.turn
+  ∀ (state next : State) (move : Move), state.apply move = .next next → state.phase ≠ .untap →
+    (next.turn = state.turn ∧ (next.phase = .upkeep → state.phase = .upkeep)) ∨
+      (next.turn = state.turn + 1 ∧ next.phase = .upkeep ∧
+        (state.phase = .ending ∨ state.phase = .cleanup))
 
 def TURN_2_1 : Prop :=
   ∀ (state next : State) (move : Move), state.apply move = .next next →
-    ∀ side, (playerOf next side).life ≤ (playerOf state side).life
+    ∀ side, (next.player side).life ≤ (state.player side).life
 
+/-- Playing a card, or any move but those that can end a step, adds no card to a hand. -/
 def TURN_3_1 : Prop :=
-  ∀ (state next : State) (move : Move), move ≠ .pass → state.apply move = .next next →
-    next.me.hand.Sublist state.me.hand ∧ next.them.hand = state.them.hand
+  ∀ (state next : State) (move : Move), move ≠ .pass → move ≠ .done →
+    (∀ card, move ≠ .discard card) → state.apply move = .next next →
+    ∀ side, (next.player side).hand.Sublist (state.player side).hand
 
 def TURN_4_1 : Prop :=
   (∀ (state : State) (card : Card), .land card ∈ state.moves →
-    state.me.landsPlayed < state.me.allowance) ∧
-  ∀ (state next : State) (move : Move), ¬EndsTurn state move → state.apply move = .next next →
-    next.me.allowance = state.me.allowance ∧
-      next.me.landsPlayed = state.me.landsPlayed + if playsLand move then 1 else 0
+    (state.player state.acting).landsPlayed < (state.player state.acting).allowance) ∧
+  ∀ (state next : State) (move : Move), state.apply move = .next next → next.turn = state.turn →
+    ∀ side, (next.player side).allowance = (state.player side).allowance ∧
+      (next.player side).landsPlayed = (state.player side).landsPlayed +
+        match move with
+        | .land _ => if side = state.acting then 1 else 0
+        | _ => 0
 
-/-- Every `Card` has only the abilities a card file can give it, so no hypothesis says so. -/
+/-- Every `Card` has only abilities that tap or sacrifice (`Ability.spends`), as a card file's
+do. A sacrifice leaves one permanent fewer; a tap leaves the permanent tapped. Discards are
+awaited in cleanup only, which TURN-7.1 shows of every state reached from the deal. -/
 def TURN_5_1 : Prop :=
-  ∀ (state : State) (move : Move), move ∈ state.moves → move ≠ .pass →
-    ∃ next, state.apply move = .next next ∧
-      ((∃ card, move.card? = some card ∧ (card :: next.me.hand).Perm state.me.hand) ∨
-        ∃ place permanent, state.me.battlefield[place]? = some permanent ∧
-          permanent.tapped = false ∧
-          next.me.battlefield = state.me.battlefield.set place { permanent with tapped := true })
+  ∀ (state next : State) (move : Move), Settled state →
+    (state.stage = .discarding → state.phase = .cleanup) → move ∈ state.moves → move ≠ .pass →
+    move ≠ .done → state.apply move = .next next →
+      let me := state.player state.acting
+      let after := next.player state.acting
+      (∃ card, (card :: after.hand).Perm me.hand) ∨
+      (∃ permanent ∈ me.battlefield, permanent.tapped = false ∧
+        { permanent with tapped := true } ∈ after.battlefield) ∨
+      after.battlefield.length + 1 = me.battlefield.length ∨
+      (∃ blocker, next.assigned = blocker :: state.assigned) ∨
+      ∃ pair, next.blocks = pair :: state.blocks
 
 def TURN_6_1 : Prop :=
-  ∀ (state : State) (move : Move) (card : Card), move ∈ state.moves → move.card? = some card →
-    card ∈ state.me.hand
+  ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨ .discard card ∈ state.moves ∨
+    ∃ spent target, .cast card spent target ∈ state.moves) →
+      card ∈ (state.player state.acting).hand
 
 def TURN_6_2 : Prop :=
-  ∀ (state : State) (card : Card) (spent : List Color), state.phase.isMain → card ∈ state.me.hand →
-    card.isLand = false →
-      ((∃ listed, .cast card listed ∈ state.moves ∧ listed.Perm spent) ↔
-        Pays card.cost state.me.pool spent)
+  ∀ (state : State) (card : Card) (spent : List Color), (∃ passed, state.stage = .priority passed) →
+    state.phase.isMain → state.acting = state.active → state.stack = [] →
+    card ∈ (state.player state.acting).hand → card.isCreature = true →
+      ((∃ listed, .cast card listed none ∈ state.moves ∧ listed.Perm spent) ↔
+        Pays card.cost (state.player state.acting).pool spent)
 
-/-- The order of the phases; after the end comes the next turn, whose untap is done on the way to
-its upkeep. No move leads to the untap, and a game starts past it. -/
+/-- A move that changes the step or phase goes to the following one, or through a cleanup with
+nothing to discard to the next upkeep. In states reached from the deal nobody is in untap, and
+cleanup holds discards only. -/
 def TURN_7_1 : Prop :=
-  (∀ state next : State, state.apply .pass = .next next →
-    next.phase = match state.phase with
-      | .untap => .upkeep
-      | .upkeep => .draw
-      | .draw => .firstMain
-      | .firstMain => .combat
-      | .combat => .secondMain
-      | .secondMain => .ending
-      | .ending => .upkeep) ∧
-  (∀ state next : State, state.phase = .ending → state.apply .pass = .next next →
-    next.me = { state.them.untap with pool := [] } ∧ next.them = { state.me with pool := [] }) ∧
-  (∀ (state next : State) (move : Move), state.apply move = .next next →
-    state.phase ≠ .untap → next.phase ≠ .untap) ∧
-  ∀ (first : Side) (mine theirs : List Card), (State.start first mine theirs).phase = .upkeep
+  (∀ (state next : State) (move : Move), move ∈ state.moves → state.apply move = .next next →
+    next.phase ≠ state.phase →
+      next.phase = following state ∨ (state.phase = .ending ∧ next.phase = .upkeep)) ∧
+  ∀ (first : Side) (mine theirs : List Card),
+    (State.start first mine theirs).phase = .upkeep ∧
+      ∀ state, Reachable (State.start first mine theirs) state →
+        state.phase ≠ .untap ∧ (state.phase = .cleanup ↔ state.stage = .discarding)
 
 def TURN_7_2 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨
-    ∃ spent, .cast card spent ∈ state.moves) → state.phase = .firstMain ∨ state.phase = .secondMain
+    (card.isCreature = true ∧ ∃ spent target, .cast card spent target ∈ state.moves)) →
+      (state.phase = .firstMain ∨ state.phase = .secondMain) ∧ state.acting = state.active ∧
+        state.stack = []
 
-/-- The attack is made as the first main phase is passed. A card arrives not yet held since the
-turn began. -/
+/-- A card arrives not yet held since the turn began. -/
 def TURN_7_3 : Prop :=
-  (∀ state next : State, state.phase = .firstMain → state.apply .pass = .next next →
-    next.them.life = state.them.life
-        - ((state.me.battlefield.filter fun permanent =>
-              !permanent.card.isLand && permanent.since && !permanent.tapped).map
-            (·.card.power)).sum ∧
-      ∀ (place : Nat) (before after : Permanent), state.me.battlefield[place]? = some before →
-        next.me.battlefield[place]? = some after → after.tapped = true →
-          before.tapped = true ∨ before.since = true) ∧
-  ∀ card : Card, (Permanent.entering card).since = false
+  (∀ (state : State) (number : Nat), .attack number ∈ state.moves →
+    ∃ permanent ∈ (state.player state.acting).battlefield, permanent.number = number ∧
+      permanent.card.isCreature = true ∧ permanent.tapped = false ∧ permanent.since = true) ∧
+  ∀ (number : Nat) (card : Card), (Permanent.entering number card).since = false
+
+/-! ## Combat -/
+
+def COMBAT_1_1 : Prop :=
+  ∀ (first : Side) (mine theirs : List Card) (state : State),
+    Reachable (State.start first mine theirs) state →
+    ∀ blocker attacker : Nat, .block blocker attacker ∈ state.moves →
+      (∃ permanent ∈ (state.player state.active.other).battlefield,
+        permanent.number = blocker ∧ permanent.card.isCreature = true ∧
+          permanent.tapped = false) ∧
+      (∀ other, (blocker, other) ∉ state.blocks) ∧
+      ∃ permanent ∈ state.attacking, permanent.number = attacker
+
+/-- A permanent is named by its number: one is gone when its number is, and a new one would
+bring a number not there before. -/
+def COMBAT_2_1 : Prop :=
+  ∀ (state next : State) (move : Move), Settled state → move ∈ state.moves →
+    state.apply move = .next next →
+    (∃ gone ∈ permanents state, gone.card.isCreature = true ∧
+      gone.number ∉ (permanents next).map (·.number)) →
+      ∀ permanent ∈ permanents next, permanent.number ∈ (permanents state).map (·.number)
+
+def COMBAT_3_1 : Prop :=
+  ∀ (first : Side) (mine theirs : List Card) (state : State),
+    Reachable (State.start first mine theirs) state → ∀ passed, state.stage = .priority passed →
+      ∀ permanent ∈ permanents state, permanent.card.isCreature = true →
+        permanent.damage < permanent.toughness
+
+/-! ## Spells -/
+
+/-- The last pass, with something on the stack. -/
+def SPELL_1_1 : Prop :=
+  ∀ (state next : State) (top : Object) (rest : List Object), state.stage = .priority true →
+    state.stack = top :: rest → state.apply .pass = .next next →
+      next.turn = state.turn ∧ next.phase = state.phase
+
+def SPELL_2_1 : Prop :=
+  ∀ (state : State) (target : Target), ((∃ card spent, .cast card spent (some target) ∈ state.moves)
+    ∨ ∃ number ability spent, .activate number ability spent (some target) ∈ state.moves) →
+      (∃ side, target = .player side) ∨
+        ∃ permanent ∈ permanents state, target = .permanent permanent.number
+
+/-- The stack grows and shrinks at its front, and the object that resolves is the one there. -/
+def SPELL_3_1 : Prop :=
+  (∀ (state next : State) (move : Move), move ∈ state.moves → state.apply move = .next next →
+    next.stack = state.stack ∨ (∃ object, next.stack = object :: state.stack) ∨
+      ∃ top, state.stack = top :: next.stack) ∧
+  ∀ (state : State) (top : Object) (rest : List Object), state.stage = .priority true →
+    state.stack = top :: rest →
+      state.apply .pass
+        = (({ state with stack := rest } : State).resolve top).grant state.active false
+
+/-- Something leaves the stack only by a pass after a pass, and the first of the two was the
+other player's. -/
+def SPELL_3_2 : Prop :=
+  (∀ (state next : State) (move : Move), move ∈ state.moves → state.apply move = .next next →
+    next.stack.length < state.stack.length → move = .pass ∧ state.stage = .priority true) ∧
+  (∀ (state next : State) (move : Move), move ∈ state.moves → state.apply move = .next next →
+    next.stage = .priority true →
+      move = .pass ∧ state.stage = .priority false ∧ next.acting = state.acting.other) ∧
+  ∀ (first : Side) (mine theirs : List Card),
+    (State.start first mine theirs).stage = .priority false
+
+/-- Resolving is done to the state with the object already off the stack. -/
+def SPELL_4_1 : Prop :=
+  ∀ (state : State) (controller : Side) (card : Card) (effect : Effect) (target : Target),
+    state.legal effect target = false →
+      state.resolve (.ability controller card effect target) = state ∧
+      (card.isCreature = false → card.effect = some effect →
+        state.resolve (.spell controller card (some target))
+          = state.update controller fun player =>
+              { player with graveyard := player.graveyard ++ [card] })
+
+/-! ## Holding mana -/
+
+/-- What can still be paid is what the pool and the untapped lands can give (`available`). -/
+def HOLD_1_1 : Prop :=
+  ∀ (own : List Card) (hold : ManaCost) (state next : State),
+    let move := creatureGame.choice (fun _ => strategy own hold) state
+    ((∃ card spent target, move = .cast card spent target) ∨
+      ∃ number ability spent target, move = .activate number ability spent target) →
+    state.apply move = .next next →
+      let me := state.player state.acting
+      let after := next.player state.acting
+      payable hold (available me.battlefield me.pool) = true →
+        payable hold (available after.battlefield after.pool) = true
 
 end Mtg.Spec

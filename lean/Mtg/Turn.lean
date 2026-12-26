@@ -4,15 +4,18 @@ import TurnGame
 /-! The rules: what the game holds between two moves, which moves are legal and what they do.
 Which legal move is made is the strategy's business (`Strategy.lean`). Reviewed by a person.
 
-A turn is seven phases. The untap leaves no choice; in each of the others moves are made until
-the mover passes. The libraries are part of the state, so their order is settled from the start.
+A turn is twelve steps and phases. At most one player moves at a time: the one with priority, or
+the one declaring, dividing damage or discarding. The libraries are part of the state, so their
+order is settled from the start.
 
-SAFE-1: the one look up by place, in `Player.activate`, is checked, and life, a `Nat`, stops at
-0. -/
+SAFE-1: permanents are looked up by number and replaced or removed at the place found, which the
+list operations allow to be past the end; life, a `Nat`, stops at 0. -/
 
 namespace Mtg
 
 open TurnGame
+
+deriving instance DecidableEq for TurnGame.Side
 
 /-! ## Can lands pay?
 
@@ -30,6 +33,54 @@ def covers : List Color → List (List Color) → Bool
 
 def payable (cost : ManaCost) (sources : List (List Color)) : Bool :=
   decide (cost.total ≤ sources.length) && covers cost.colored sources
+
+/-! ## Permanents -/
+
+/-- One thing on a battlefield. -/
+structure Permanent where
+  /-- Its own, never used before in the game. -/
+  number : Nat
+  card : Card
+  tapped : Bool
+  /-- Whether its controller has had it since their turn began. -/
+  since : Bool
+  /-- The damage marked on it. -/
+  damage : Nat
+  /-- What it has been given until end of turn. -/
+  bonusPower : Nat
+  bonusToughness : Nat
+deriving DecidableEq
+
+/-- A card as it enters the battlefield. -/
+def Permanent.entering (number : Nat) (card : Card) : Permanent :=
+  ⟨number, card, false, false, 0, 0, 0⟩
+
+def Permanent.power (permanent : Permanent) : Nat := permanent.card.power + permanent.bonusPower
+
+def Permanent.toughness (permanent : Permanent) : Nat :=
+  permanent.card.toughness + permanent.bonusToughness
+
+/-- A creature that state-based actions put into the graveyard. -/
+def Permanent.dies (permanent : Permanent) : Bool :=
+  permanent.card.isCreature && decide (permanent.toughness ≤ permanent.damage)
+
+/-- Whether it may be declared as an attacker: an untapped creature its controller has had since
+their turn began. -/
+def Permanent.attacks (permanent : Permanent) : Bool :=
+  permanent.card.isCreature && permanent.since && !permanent.tapped
+
+/-- Whether it can be tapped to pay a cost. A creature must have been its controller's since
+their turn began (302.6). -/
+def Permanent.canTap (permanent : Permanent) : Bool :=
+  !permanent.tapped && (!permanent.card.isCreature || permanent.since)
+
+/-- The permanent with this number. -/
+@[noinline] def lookup (battlefield : List Permanent) (number : Nat) : Option Permanent :=
+  battlefield.find? (·.number = number)
+
+/-- Where it is. -/
+def place (battlefield : List Permanent) (number : Nat) : Nat :=
+  battlefield.findIdx (·.number = number)
 
 /-! ## Paying a cost -/
 
@@ -50,18 +101,8 @@ def spends (cost : ManaCost) (pool : List Color) : List (List Color) :=
   (choose cost.total pool).filter fun spent =>
     cost.colored.all fun color => cost.colored.count color ≤ spent.count color
 
-/-- One thing on a battlefield. -/
-structure Permanent where
-  card : Card
-  tapped : Bool
-  /-- Whether its controller has had it since their turn began. -/
-  since : Bool
-
-/-- A card as it enters the battlefield. -/
-def Permanent.entering (card : Card) : Permanent := ⟨card, false, false⟩
-
-/-- A cost as far as it is paid: the permanent that has it, if one does, the mana left in the
-pool and the mana taken. -/
+/-- A cost as far as it is paid: the permanent that has it, if one does and it has not been
+sacrificed, the mana left in the pool and the mana taken. -/
 structure Paid where
   source : Option Permanent
   pool : List Color
@@ -71,8 +112,9 @@ structure Paid where
 def Component.pay (paid : Paid) : Component → List Paid
   | .mana cost => (spends cost paid.pool).map fun spent =>
       { paid with pool := spent.foldl List.erase paid.pool, spent := paid.spent ++ spent }
-  | .tap => (paid.source.filter (!·.tapped)).toList.map fun permanent =>
+  | .tap => (paid.source.filter Permanent.canTap).toList.map fun permanent =>
       { paid with source := some { permanent with tapped := true } }
+  | .sacrifice => paid.source.toList.map fun _ => { paid with source := none }
 
 /-- The ways to pay every thing of a cost, from as far as it is paid. -/
 def payFrom : Cost → Paid → List Paid
@@ -82,6 +124,27 @@ def payFrom : Cost → Paid → List Paid
 /-- Every way to pay the whole cost; none if it cannot be paid. -/
 def pay (cost : Cost) (source : Option Permanent) (pool : List Color) : List Paid :=
   payFrom cost ⟨source, pool, []⟩
+
+/-- What using an ability leaves of its controller's battlefield and pool, and the card it puts
+in their graveyard, if it does. -/
+structure Used where
+  battlefield : List Permanent
+  buried : List Card
+  pool : List Color
+
+/-- Pay an ability's cost with the permanent numbered `number`, taking the mana `spent`; a mana
+ability adds its mana. `none` if it cannot be done. The strategy uses this too, to see what a use
+would leave. -/
+def useAbility (battlefield : List Permanent) (pool : List Color) (number : Nat)
+    (ability : Ability) (spent : List Color) : Option Used := do
+  let permanent ← lookup battlefield number
+  let paid ← (pay ability.cost (some permanent) pool).find? (·.spent = spent)
+  let pool := match ability.effect with
+    | .addMana colors => Color.sorted (colors ++ paid.pool)
+    | _ => paid.pool
+  return match paid.source with
+    | some after => ⟨battlefield.set (place battlefield number) after, [], pool⟩
+    | none => ⟨battlefield.eraseIdx (place battlefield number), [permanent.card], pool⟩
 
 /-! ## The state -/
 
@@ -97,7 +160,6 @@ def Library.ofList (cards : List Card) : Library := ⟨cards, cards.length, rfl�
 structure Player where
   life : Nat
   hand : List Card
-  /-- A move names a permanent by its place here. -/
   battlefield : List Permanent
   /-- Their unspent mana, a colour for each, in the order `W`, `U`, `B`, `R`, `G`. -/
   pool : List Color
@@ -106,10 +168,8 @@ structure Player where
   /-- How many they have played this turn. -/
   landsPlayed : Nat
   library : Library
-
-/-- The player with `card` added to their hand. -/
-def Player.take (player : Player) (card : Card) : Player :=
-  { player with hand := card :: player.hand }
+  /-- In the order the cards arrived. -/
+  graveyard : List Card
 
 def startingLife : Nat := 20
 
@@ -119,14 +179,15 @@ def landAllowance : Nat := 1
 
 /-- A player at the start, holding the first cards of their library. -/
 def Player.deal (library : List Card) : Player :=
-  ⟨startingLife, library.take handSize, [], [], landAllowance, 0, .ofList (library.drop handSize)⟩
+  ⟨startingLife, library.take handSize, [], [], landAllowance, 0, .ofList (library.drop handSize),
+    []⟩
 
 /-- The front card of the library goes to the hand; `none` if the library is empty. -/
 def Player.draw (player : Player) : Option Player :=
   match player.library with
   | ⟨[], _, _⟩ => none
   | ⟨card :: rest, size, sized⟩ =>
-    some ({ player with library := ⟨rest, size - 1, by simp [sized]⟩ }.take card)
+    some { player with library := ⟨rest, size - 1, by simp [sized]⟩, hand := card :: player.hand }
 
 /-- Their permanents untap and are now theirs since the turn began; no land has been played. -/
 def Player.untap (player : Player) : Player :=
@@ -135,73 +196,71 @@ def Player.untap (player : Player) : Player :=
       { permanent with tapped := false, since := true }
     landsPlayed := 0 }
 
-/-- Whether a permanent attacks: an untapped creature its controller has had since the turn
-began. -/
-def Permanent.attacks (permanent : Permanent) : Bool :=
-  !permanent.card.isLand && permanent.since && !permanent.tapped
-
-def Player.attack (player : Player) : Nat :=
-  ((player.battlefield.filter Permanent.attacks).map (·.card.power)).sum
-
-/-- The attackers become tapped. -/
-def Player.attacked (player : Player) : Player :=
+/-- Marked damage is removed and bonuses end. -/
+def Player.heal (player : Player) : Player :=
   { player with battlefield := player.battlefield.map fun permanent =>
-      if permanent.attacks then { permanent with tapped := true } else permanent }
+      { permanent with damage := 0, bonusPower := 0, bonusToughness := 0 } }
 
-/-- A land held enters the battlefield. -/
-def Player.playLand (player : Player) (land : Card) : Player :=
+/-- State-based actions: every creature that dies goes to the graveyard, all at once. -/
+def Player.sweep (player : Player) : Player :=
   { player with
-    hand := player.hand.erase land
-    battlefield := player.battlefield ++ [.entering land]
-    landsPlayed := player.landsPlayed + 1 }
+    battlefield := player.battlefield.filter (!·.dies)
+    graveyard := player.graveyard ++ (player.battlefield.filter Permanent.dies).map (·.card) }
 
-/-- Pay an ability's cost with the permanent at `place`, taking the mana `spent`, and add its
-mana to the pool. -/
-def Player.activate (player : Player) (place : Nat) (ability : Ability) (spent : List Color) :
-    Player :=
-  match player.battlefield[place]? with
+/-- The permanent with this number, if this player has it, goes to their graveyard. -/
+def Player.bury (player : Player) (number : Nat) : Player :=
+  match lookup player.battlefield number with
   | none => player
   | some permanent =>
-    match (pay ability.cost (some permanent) player.pool).find? (·.spent = spent) with
-    | some ⟨some after, pool, _⟩ =>
-      { player with
-        battlefield := player.battlefield.set place after
-        pool := Color.sorted (ability.adds :: pool) }
-    | _ => player
+    { player with
+      battlefield := player.battlefield.eraseIdx (place player.battlefield number)
+      graveyard := player.graveyard ++ [permanent.card] }
 
-/-- A card other than a land that has been cast and has not resolved. -/
-structure Spell where
-  card : Card
+/-- Change every permanent with this number. -/
+def Player.change (player : Player) (number : Nat) (change : Permanent → Permanent) : Player :=
+  { player with battlefield := player.battlefield.map fun permanent =>
+      if permanent.number = number then change permanent else permanent }
 
-/-- Casting takes the card from the hand and the mana `spent` from the pool, and yields a
-spell. -/
-def Player.cast (player : Player) (card : Card) (spent : List Color) : Player × Spell :=
-  ({ player with hand := player.hand.erase card, pool := spent.foldl List.erase player.pool },
-    ⟨card⟩)
+/-- What a spell or ability is aimed at. -/
+inductive Target where
+  | player (side : Side)
+  | permanent (number : Nat)
+deriving DecidableEq
 
-/-- Resolving a creature spell yields a creature.
+/-- One thing on the stack: a card cast and not yet resolved, or an ability of the permanent
+that was `card`. A creature is a spell while there. -/
+inductive Object where
+  | spell (controller : Side) (card : Card) (target : Option Target)
+  | ability (controller : Side) (card : Card) (effect : Effect) (target : Target)
 
-Not inlined, so that the coverage check sees it run. -/
-@[noinline] def Spell.resolve (spell : Spell) : Permanent := .entering spell.card
-
-/-- Nothing can respond to a spell yet, so it resolves as part of the move that casts it. -/
-def Player.castAndResolve (player : Player) (card : Card) (spent : List Color) : Player :=
-  let (caster, spell) := player.cast card spent
-  { caster with battlefield := caster.battlefield ++ [spell.resolve] }
-
-/-- The phases of a turn, in order. -/
+/-- The steps and phases of a turn, in order. -/
 inductive Phase where
   | untap
   | upkeep
   | draw
   | firstMain
-  | combat
+  | beginCombat
+  | attackers
+  | blockers
+  | damage
+  | endCombat
   | secondMain
   | ending
+  | cleanup
+deriving DecidableEq
 
 def Phase.isMain : Phase → Bool
   | .firstMain | .secondMain => true
   | _ => false
+
+/-- What kind of move is awaited. -/
+inductive Stage where
+  /-- A move with priority; `passed` when the other player has just passed. -/
+  | priority (passed : Bool)
+  | attacking
+  | blocking
+  | dividing
+  | discarding
 
 /-- The game between two moves. -/
 structure State where
@@ -209,94 +268,360 @@ structure State where
   turn : Nat
   phase : Phase
   /-- Whose turn it is. -/
-  mover : Side
-  /-- The player about to move. -/
-  me : Player
-  /-- Their opponent. -/
-  them : Player
+  active : Side
+  /-- Who moves. -/
+  acting : Side
+  stage : Stage
+  /-- The object put there last is first. -/
+  stack : List Object
+  /-- The numbers of the creatures declared as attackers. -/
+  attackers : List Nat
+  /-- Each blocker with the attacker it blocks. -/
+  blocks : List (Nat × Nat)
+  /-- The blocker given each point of divided combat damage. -/
+  assigned : List Nat
+  /-- The number of the next permanent. -/
+  number : Nat
+  a : Player
+  b : Player
 
-/-- A change of phase, the only one there is: both mana pools empty. -/
+def State.player (state : State) : Side → Player
+  | .a => state.a
+  | .b => state.b
+
+def State.update (state : State) (side : Side) (change : Player → Player) : State :=
+  match side with
+  | .a => { state with a := change state.a }
+  | .b => { state with b := change state.b }
+
+/-- Change both players. -/
+def State.both (state : State) (change : Player → Player) : State :=
+  { state with a := change state.a, b := change state.b }
+
+/-- The permanent with this number, on either battlefield. -/
+def State.find (state : State) (number : Nat) : Option Permanent :=
+  (lookup state.a.battlefield number).or (lookup state.b.battlefield number)
+
+/-! ## Targets -/
+
+/-- Whether the effect may be aimed at this permanent. -/
+def Effect.reaches (effect : Effect) (permanent : Permanent) : Bool :=
+  permanent.card.isCreature &&
+    match effect with
+    | .addMana _ => false
+    | .damage _ | .pump .. => true
+    | .destroy nonblack => !(nonblack && decide (.black ∈ permanent.card.colors))
+
+/-- Whether the effect may be aimed there. -/
+def State.legal (state : State) (effect : Effect) : Target → Bool
+  | .player _ => (effect matches .damage _)
+  | .permanent number =>
+    match state.find number with
+    | none => false
+    | some permanent => effect.reaches permanent
+
+/-- Every legal target of the effect. -/
+def State.targets (state : State) (effect : Effect) : List Target :=
+  ([Target.player .a, .player .b]
+    ++ (state.a.battlefield ++ state.b.battlefield).map (Target.permanent ·.number)).filter
+      (state.legal effect)
+
+/-! ## Combat -/
+
+/-- The creatures attacking: those declared that are still on the battlefield. -/
+def State.attacking (state : State) : List Permanent :=
+  (state.player state.active).battlefield.filter fun permanent =>
+    permanent.card.isCreature && decide (permanent.number ∈ state.attackers)
+
+/-- The creatures still blocking the attacker numbered `number`. -/
+def State.blockersOf (state : State) (number : Nat) : List Permanent :=
+  (state.player state.active.other).battlefield.filter fun permanent =>
+    permanent.card.isCreature && decide ((permanent.number, number) ∈ state.blocks)
+
+/-- The points of this attacker's damage still to be divided. -/
+def State.owed (state : State) (attacker : Permanent) : Nat :=
+  let blockers := state.blockersOf attacker.number
+  if 2 ≤ blockers.length then
+    attacker.power - state.assigned.countP (· ∈ blockers.map (·.number))
+  else 0
+
+/-- The blockers a point of damage may be given to. -/
+def State.divisions (state : State) : List Nat :=
+  state.attacking.flatMap fun attacker =>
+    if state.owed attacker = 0 then [] else (state.blockersOf attacker.number).map (·.number)
+
+/-- The damage the attackers deal to this blocker. -/
+def State.toBlocker (state : State) (blocker : Permanent) : Nat :=
+  (state.attacking.map fun attacker =>
+    let blockers := state.blockersOf attacker.number
+    if blockers.any (·.number = blocker.number) then
+      if blockers.length = 1 then attacker.power else state.assigned.count blocker.number
+    else 0).sum
+
+/-- The damage the blockers deal to this attacker. -/
+def State.toAttacker (state : State) (attacker : Permanent) : Nat :=
+  if attacker.card.isCreature && decide (attacker.number ∈ state.attackers) then
+    ((state.blockersOf attacker.number).map (·.power)).sum
+  else 0
+
+/-- The damage to the defending player: that of the attackers no creature ever blocked. -/
+def State.unblocked (state : State) : Nat :=
+  ((state.attacking.filter fun attacker => !state.blocks.any (·.2 = attacker.number)).map
+    (·.power)).sum
+
+/-- Combat damage, all at once. -/
+def State.deal (state : State) : State :=
+  let mark (damage : Permanent → Nat) (permanent : Permanent) : Permanent :=
+    { permanent with damage := permanent.damage + damage permanent }
+  (state.update state.active fun player =>
+      { player with battlefield := player.battlefield.map (mark state.toAttacker) }).update
+    state.active.other fun player =>
+      { player with
+        life := player.life - state.unblocked
+        battlefield := player.battlefield.map (mark state.toBlocker) }
+
+/-! ## Steps -/
+
+/-- Give priority: state-based actions first. A player with no life left has lost. -/
+def State.grant (state : State) (side : Side) (passed : Bool) : Outcome State :=
+  if state.a.life = 0 then .won .b
+  else if state.b.life = 0 then .won .a
+  else .next { state.both Player.sweep with acting := side, stage := .priority passed }
+
+/-- A change of step or phase: both mana pools empty. -/
 def State.enter (state : State) (phase : Phase) : State :=
-  { state with
-    phase
-    me := { state.me with pool := [] }
-    them := { state.them with pool := [] } }
+  { state.both ({ · with pool := [] }) with phase }
+
+/-- A move awaited from `side` without priority. -/
+def State.await (state : State) (side : Side) (stage : Stage) : Outcome State :=
+  .next { state with acting := side, stage }
+
+/-- The end of cleanup: damage and bonuses end, and the opponent's turn begins, untapped, at its
+upkeep. -/
+def State.finishTurn (state : State) : Outcome State :=
+  let next := (state.both Player.heal).update state.active.other Player.untap
+  let next := { next with turn := state.turn + 1, active := state.active.other }
+  (next.enter .upkeep).grant next.active false
+
+/-- The step or phase after this one. Declare blockers and combat damage are skipped when
+no creature was declared as an attacker (508.8), whether or not those declared are still on the
+battlefield. -/
+def State.following (state : State) : Phase :=
+  match state.phase with
+  | .untap => .upkeep
+  | .upkeep => .draw
+  | .draw => .firstMain
+  | .firstMain => .beginCombat
+  | .beginCombat => .attackers
+  | .attackers => if state.attackers.isEmpty then .endCombat else .blockers
+  | .blockers => if state.attackers.isEmpty then .endCombat else .damage
+  | .damage => .endCombat
+  | .endCombat => .secondMain
+  | .secondMain => .ending
+  | .ending => .cleanup
+  | .cleanup => .upkeep
+
+/-- What a step or phase begins with. -/
+def State.begin (state : State) (phase : Phase) : Outcome State :=
+  let state := state.enter phase
+  match phase with
+  | .draw =>
+    if state.turn ≤ 1 then state.grant state.active false
+    else
+      match (state.player state.active).draw with
+      | none => .won state.active.other
+      | some drawn => (state.update state.active fun _ => drawn).grant state.active false
+  | .attackers => state.await state.active .attacking
+  | .blockers => state.await state.active.other .blocking
+  | .damage =>
+    if state.divisions.isEmpty then state.deal.grant state.active false
+    else state.await state.active .dividing
+  | .secondMain =>
+    -- The end of combat is over: nothing attacks or blocks.
+    ({ state with attackers := [], blocks := [], assigned := [] } : State).grant state.active false
+  | .cleanup =>
+    if handSize < (state.player state.active).hand.length then
+      state.await state.active .discarding
+    else state.finishTurn
+  | _ => state.grant state.active false
+
+/-- The end of a step or phase. -/
+def State.advance (state : State) : Outcome State :=
+  if state.phase = .cleanup then state.finishTurn else state.begin state.following
+
+/-! ## Resolving -/
+
+def State.affect (state : State) : Effect → Target → State
+  | .damage amount, .player side =>
+    state.update side fun player => { player with life := player.life - amount }
+  | .damage amount, .permanent number =>
+    state.both (·.change number fun permanent =>
+      { permanent with damage := permanent.damage + amount })
+  | .pump power toughness, .permanent number =>
+    state.both (·.change number fun permanent =>
+      { permanent with
+        bonusPower := permanent.bonusPower + power
+        bonusToughness := permanent.bonusToughness + toughness })
+  | .destroy _, .permanent number => state.both (·.bury number)
+  | _, _ => state
+
+/-- An effect aimed at a target that is no longer legal does nothing. -/
+def State.attempt (state : State) (effect : Effect) (target : Target) : State :=
+  if state.legal effect target then state.affect effect target else state
+
+/-- Resolve an object, already taken off the stack. -/
+def State.resolve (state : State) : Object → State
+  | .spell controller card target =>
+    if card.isCreature then
+      { state.update controller (fun player =>
+          { player with battlefield := player.battlefield ++ [.entering state.number card] }) with
+        number := state.number + 1 }
+    else
+      let after := match card.effect, target with
+        | some effect, some target => state.attempt effect target
+        | _, _ => state
+      after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
+  | .ability _ _ effect target => state.attempt effect target
+
+/-! ## Moves -/
 
 inductive Move where
   | land (card : Card)
-  /-- Use an ability of the permanent at this place, taking this mana from the pool for it. -/
-  | activate (place : Nat) (ability : Ability) (spent : List Color)
-  /-- Cast a creature card, taking this mana from the pool. -/
-  | cast (card : Card) (spent : List Color)
+  /-- Cast a card, taking this mana from the pool. -/
+  | cast (card : Card) (spent : List Color) (target : Option Target)
+  /-- Use an ability of the permanent with this number, taking this mana from the pool. -/
+  | activate (number : Nat) (ability : Ability) (spent : List Color) (target : Option Target)
   | pass
+  | attack (number : Nat)
+  | block (blocker attacker : Nat)
+  /-- The declaration is complete. -/
+  | done
+  /-- One point of combat damage to this blocker. -/
+  | assign (blocker : Nat)
+  | discard (card : Card)
 deriving DecidableEq
 
-/-- The card a move plays. It is only used in statements and proofs. -/
-noncomputable def Move.card? : Move → Option Card
-  | .land card => some card
-  | .cast card _ => some card
-  | .activate .. => none
-  | .pass => none
+/-- What casting the card costs. -/
+def Card.castCost (card : Card) : Cost := [.mana card.cost]
 
-/-- In a main phase, play a land held, if the allowance is not used up, or cast a creature held,
-paying its cost from the pool; in any phase but untap, use an ability whose cost can be paid; and
-pass, always. -/
-def State.moves (state : State) : List Move :=
-  let held := state.me.hand.eraseDups
-  let main := state.phase.isMain
-  (if main ∧ state.me.landsPlayed < state.me.allowance then (held.filter (·.isLand)).map .land
+/-- The casts of a card held. A creature is cast only when a land could be played; an instant
+whenever it has a legal target. -/
+def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
+  let paid := pay card.castCost none (state.player state.acting).pool
+  if card.isCreature then
+    if sorcery then paid.map fun paid => .cast card paid.spent none else []
+  else
+    match card.effect with
+    | none => []
+    | some effect => paid.flatMap fun paid =>
+        (state.targets effect).map fun target => .cast card paid.spent (some target)
+
+/-- The uses of the abilities of the permanent with this number. -/
+def State.uses (state : State) (number : Nat) : List Move :=
+  let player := state.player state.acting
+  match lookup player.battlefield number with
+  | none => []
+  | some permanent => permanent.card.abilities.flatMap fun ability =>
+      (pay ability.cost (some permanent) player.pool).flatMap fun paid =>
+        if ability.isMana then [.activate number ability paid.spent none]
+        else (state.targets ability.effect).map fun target =>
+          .activate number ability paid.spent (some target)
+
+/-- The moves of a player with priority. -/
+def State.priorityMoves (state : State) : List Move :=
+  let player := state.player state.acting
+  let held := player.hand.eraseDups
+  let sorcery := decide (state.acting = state.active) && state.phase.isMain && state.stack.isEmpty
+  (if sorcery && decide (player.landsPlayed < player.allowance) then
+      (held.filter (·.isLand)).map .land
     else [])
-    ++ (if state.phase matches .untap then [] else
-      state.me.battlefield.zipIdx.flatMap fun (permanent, place) =>
-        permanent.card.abilities.flatMap fun ability =>
-          (pay ability.cost (some permanent) state.me.pool).map fun paid =>
-            .activate place ability paid.spent)
-    ++ (if main then (held.filter (!·.isLand)).flatMap fun card =>
-        (pay card.castCost none state.me.pool).map fun paid => .cast card paid.spent
-      else [])
+    ++ (held.filter (!·.isLand)).flatMap (state.casts sorcery)
+    ++ (player.battlefield.map (·.number)).flatMap state.uses
     ++ [.pass]
 
-/-- Passing in the upkeep: the draw, which the game's first turn does without. -/
-def State.drawStep (state : State) : Outcome State :=
-  let state := state.enter .draw
-  if state.turn ≤ 1 then .next state
-  else
-    match state.me.draw with
-    | none => .won state.mover.other
-    | some me => .next { state with me }
+/-- A list of moves, or `done` when it is empty. -/
+def orDone : List Move → List Move
+  | [] => [.done]
+  | moves => moves
 
-/-- Passing in the first main phase: the attack. -/
-def State.combatStep (state : State) : Outcome State :=
-  let state := state.enter .combat
-  let life := state.them.life - state.me.attack
-  if life = 0 then .won state.mover
-  else .next { state with me := state.me.attacked, them := { state.them with life } }
+def State.moves (state : State) : List Move :=
+  let player := state.player state.acting
+  match state.stage with
+  | .priority _ => state.priorityMoves
+  | .attacking => (player.battlefield.filter Permanent.attacks).map (.attack ·.number) ++ [.done]
+  | .blocking =>
+    (player.battlefield.filter fun permanent =>
+        permanent.card.isCreature && !permanent.tapped &&
+          !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
+      state.attacking.map fun attacker => .block blocker.number attacker.number) ++ [.done]
+  | .dividing => orDone (state.divisions.map .assign)
+  | .discarding =>
+    orDone (if handSize < player.hand.length then player.hand.eraseDups.map .discard else [])
 
-/-- Passing in the end phase: the opponent's turn, untapped, at its upkeep. -/
-def State.nextTurn (state : State) : State :=
-  let theirs : State :=
-    ⟨state.turn + 1, state.phase, state.mover.other, state.them, state.me⟩
-  let untapped := theirs.enter .untap
-  ({ untapped with me := untapped.me.untap } : State).enter .upkeep
-
-/-- Passing goes on to the next phase. -/
+/-- Passing: priority goes to the other player; when both have passed, the top of the stack
+resolves, or with nothing there the step ends. -/
 def State.pass (state : State) : Outcome State :=
-  match state.phase with
-  | .untap => .next (state.enter .upkeep)
-  | .upkeep => state.drawStep
-  | .draw => .next (state.enter .firstMain)
-  | .firstMain => state.combatStep
-  | .combat => .next (state.enter .secondMain)
-  | .secondMain => .next (state.enter .ending)
-  | .ending => .next state.nextTurn
+  match state.stage with
+  | .priority false => state.grant state.acting.other true
+  | .priority true =>
+    match state.stack with
+    | top :: rest => (({ state with stack := rest } : State).resolve top).grant state.active false
+    | [] => state.advance
+  | _ => .next state
 
 /-- What a move does. -/
 def State.apply (state : State) : Move → Outcome State
-  | .land card => .next { state with me := state.me.playLand card }
-  | .activate place ability spent =>
-    .next { state with me := state.me.activate place ability spent }
-  | .cast card spent => .next { state with me := state.me.castAndResolve card spent }
+  | .land card =>
+    ({ state.update state.acting (fun player =>
+        { player with
+          hand := player.hand.erase card
+          battlefield := player.battlefield ++ [.entering state.number card]
+          landsPlayed := player.landsPlayed + 1 }) with
+      number := state.number + 1 } : State).grant state.acting false
+  | .cast card spent target =>
+    ({ state.update state.acting (fun player =>
+        { player with
+          hand := player.hand.erase card
+          pool := spent.foldl List.erase player.pool }) with
+      stack := .spell state.acting card target :: state.stack } : State).grant state.acting false
+  | .activate number ability spent target =>
+    let player := state.player state.acting
+    match lookup player.battlefield number,
+        useAbility player.battlefield player.pool number ability spent with
+    | some permanent, some used =>
+      let paid := state.update state.acting fun player =>
+        { player with
+          battlefield := used.battlefield
+          graveyard := player.graveyard ++ used.buried
+          pool := used.pool }
+      let pushed := match target with
+        | some target =>
+          { paid with
+            stack := .ability state.acting permanent.card ability.effect target :: paid.stack }
+        | none => paid
+      pushed.grant state.acting false
+    | _, _ => .next state
   | .pass => state.pass
+  | .attack number =>
+    .next { state.update state.acting (·.change number ({ · with tapped := true })) with
+      attackers := number :: state.attackers }
+  | .block blocker attacker =>
+    .next { state with blocks := (blocker, attacker) :: state.blocks }
+  | .done =>
+    match state.stage with
+    | .attacking | .blocking => state.grant state.active false
+    | .dividing => state.deal.grant state.active false
+    | .discarding => state.advance
+    | .priority _ => .next state
+  | .assign blocker =>
+    let next := { state with assigned := blocker :: state.assigned }
+    if next.divisions.isEmpty then next.deal.grant state.active false else .next next
+  | .discard card =>
+    let next := state.update state.acting fun player =>
+      { player with hand := player.hand.erase card, graveyard := player.graveyard ++ [card] }
+    if handSize < (next.player state.acting).hand.length then .next next else next.advance
+
+/-! ## What the player to move sees -/
 
 /-- A card of a hand, as a player knows it. -/
 inductive HandCard where
@@ -306,67 +631,105 @@ inductive HandCard where
 /-- What the player to move sees: not the order of a library, nor the opponent's cards. Their own
 hand is all known, so it is a list of cards. -/
 structure View where
+  /-- Which player is looking. -/
+  side : Side
   turn : Nat
   phase : Phase
+  active : Side
+  stage : Stage
+  stack : List Object
+  attackers : List Nat
+  blocks : List (Nat × Nat)
+  assigned : List Nat
   life : Nat
   hand : List Card
   battlefield : List Permanent
   pool : List Color
   allowance : Nat
   landsPlayed : Nat
+  graveyard : List Card
   librarySize : Nat
   theirLife : Nat
   theirBattlefield : List Permanent
   theirPool : List Color
+  theirGraveyard : List Card
   theirHand : List HandCard
   theirLibrarySize : Nat
 
 def State.view (state : State) : View :=
-  { turn := state.turn
+  let me := state.player state.acting
+  let them := state.player state.acting.other
+  { side := state.acting
+    turn := state.turn
     phase := state.phase
-    life := state.me.life
-    hand := state.me.hand
-    battlefield := state.me.battlefield
-    pool := state.me.pool
-    allowance := state.me.allowance
-    landsPlayed := state.me.landsPlayed
-    librarySize := state.me.library.size
-    theirLife := state.them.life
-    theirBattlefield := state.them.battlefield
-    theirPool := state.them.pool
-    theirHand := state.them.hand.map fun _ => .unknown
-    theirLibrarySize := state.them.library.size }
+    active := state.active
+    stage := state.stage
+    stack := state.stack
+    attackers := state.attackers
+    blocks := state.blocks
+    assigned := state.assigned
+    life := me.life
+    hand := me.hand
+    battlefield := me.battlefield
+    pool := me.pool
+    allowance := me.allowance
+    landsPlayed := me.landsPlayed
+    graveyard := me.graveyard
+    librarySize := me.library.size
+    theirLife := them.life
+    theirBattlefield := them.battlefield
+    theirPool := them.pool
+    theirGraveyard := them.graveyard
+    theirHand := them.hand.map fun _ => .unknown
+    theirLibrarySize := them.library.size }
 
 /-! ## What shows that games end
 
-It is only used in proofs. -/
+It is only used in statements and proofs. Every legal move that does not end the game lowers
+`State.measure`, comparing the first number, then the second, and so on. -/
 
-noncomputable def Player.cards (player : Player) : Nat :=
-  player.library.cards.length + player.hand.length + player.battlefield.length
+noncomputable def Permanent.value (blocks : List (Nat × Nat)) (permanent : Permanent) : Nat :=
+  2 + (if permanent.tapped then 0 else 2)
+    + (if blocks.any (·.1 = permanent.number) then 0 else 1)
 
-noncomputable def Player.ready (player : Player) : Nat :=
-  player.battlefield.countP (!·.tapped)
+noncomputable def Player.value (blocks : List (Nat × Nat)) (player : Player) : Nat :=
+  7 * player.hand.length + (player.battlefield.map (Permanent.value blocks)).sum
 
-/-- How far the next draw is, in passes; the first turn, which does not draw, is further. -/
+noncomputable def Object.value : Object → Nat
+  | .spell _ card _ => if card.isCreature then 6 else 1
+  | .ability .. => 1
+
+/-- What is left to do without leaving the step. -/
+noncomputable def State.inStep (state : State) : Nat :=
+  4 * (state.a.value state.blocks + state.b.value state.blocks
+      + (state.stack.map Object.value).sum
+      + match state.stage with
+        | .dividing => (state.attacking.map state.owed).sum
+        | _ => 0)
+    + match state.stage with
+      | .priority true => 0
+      | .priority false => 1
+      | _ => 2
+
+/-- How far the next draw is, in steps; the first turn, which does not draw, is further. -/
 noncomputable def State.wait (state : State) : Nat :=
-  (if state.turn = 0 then 8 else 0) +
-    match state.phase with
-    | .untap => 8
-    | .upkeep => if state.turn ≤ 1 then 7 else 1
-    | .draw => 6
-    | .firstMain => 5
-    | .combat => 4
-    | .secondMain => 3
-    | .ending => 2
+  match state.phase with
+  | .untap => 14
+  | .upkeep => if state.turn ≤ 1 then 13 else 1
+  | .draw => 12
+  | .firstMain => 11
+  | .beginCombat => 10
+  | .attackers => 9
+  | .blockers => 8
+  | .damage => 7
+  | .endCombat => 6
+  | .secondMain => 5
+  | .ending => 4
+  | .cleanup => 3
 
-/-- What every move that does not end the game lowers. A play takes a card from a hand, an
-ability of a card file taps a permanent, and a pass comes nearer the next draw, which takes a
-card from a library. Each counts for more than all that can grow back after it. -/
-noncomputable def State.count (state : State) : Nat :=
-  let step := state.me.cards + state.them.cards + 1
-  (state.me.library.cards.length + state.them.library.cards.length) * (8 * step)
-    + state.wait * step
-    + 2 * (state.me.hand.length + state.them.hand.length)
-    + (state.me.ready + state.them.ready)
+noncomputable def State.measure (state : State) : Nat × Nat × Nat × Nat :=
+  (if state.turn = 0 then 1 else 0,
+    state.a.library.cards.length + state.b.library.cards.length,
+    state.wait, state.inStep)
 
 end Mtg

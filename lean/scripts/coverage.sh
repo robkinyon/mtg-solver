@@ -34,7 +34,7 @@ gcov --no-output --function-summaries --object-directory "$build" "${objects[@]}
     sub(/___at___.*/, "", name)
     while (sub(/___(boxed|redArg|impl)$/, "", name)) { }
     if (name ~ /(Mtg|SeededShuffle|TurnGame)_/ && name !~ /_splitter$|_elim$|_ctorElim$|_ctorIdx$/ &&
-        name !~ /^Mtg_(instDecidableEq[A-Za-z]+|Color_ofNat)$/) {
+        name !~ /^(Mtg|TurnGame)_(instDecidableEq[A-Za-z]+|(Color|Kind|Phase|Side)_ofNat)$/) {
       seen[name] = 1
       if ($0 !~ /^Lines executed:0\.00%/) executed[name] = 1
     }

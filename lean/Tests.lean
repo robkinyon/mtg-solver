@@ -1,6 +1,7 @@
 import LSpec
+import Mtg.Turn
 
-open LSpec
+open LSpec Mtg TurnGame
 
 /-- Runs the built program; `MTG` names another build of it, for coverage. -/
 def mtg (args : List String) : IO IO.Process.Output := do
@@ -67,55 +68,175 @@ def rejections : List (List String × String) :=
 
 /-- The command lines of `mtg play` that must fail, given the path of a good card file. -/
 def playRejections (cards : String) : List (List String × String) :=
-  let played := play cards "Kite=1" "Kite=1"
+  let kite := "Test Kite=1"
+  let played := play cards kite kite
   [ (["play", "--cards", cards], "Missing required flag `--deck-a`."),
-    (["play", "--cards", cards, "--deck-a", "Kite=1", "--seed", "0", "--games", "1"],
+    (["play", "--cards", cards, "--deck-a", kite, "--seed", "0", "--games", "1"],
       "Missing required flag `--deck-b`."),
-    (["play", "--cards", cards, "--deck-a", "Kite=1", "--deck-b", "Kite=1", "--games", "1"],
+    (["play", "--cards", cards, "--deck-a", kite, "--deck-b", kite, "--games", "1"],
       "Missing required flag `--seed`."),
-    (["play", "--cards", cards, "--deck-a", "Kite=1", "--deck-b", "Kite=1", "--seed", "0"],
+    (["play", "--cards", cards, "--deck-a", kite, "--deck-b", kite, "--seed", "0"],
       "Missing required flag `--games`."),
     (played "0" "1" ++ ["--games", "1"], "Duplicate flag `--games`."),
     (played "18446744073709551616" "1", invalid "18446744073709551616" "seed" "UInt64"),
     (played "0" "0", invalid "0" "games" "Games"),
     (played "0" "100001", invalid "100001" "games" "Games"),
     (played "0" "+1", invalid "+1" "games" "Games") ] ++
-  ["", "Kite", "Kite=", "=1", "Kite=1=2", "Kite=1,", "Kite=1, Ogre=1", "Kite=-1", "Wurm=1",
-      "kite=1", "Kite=1,Kite=2", "Kite=10001", "Kite=5000,Ogre=5001"].flatMap fun deck =>
-    [ (play cards deck "Kite=1" "0" "1", invalid deck "deck-a" "Deck"),
-      (play cards "Kite=1" deck "0" "1", invalid deck "deck-b" "Deck") ]
+  ["", "Test Kite", "Test Kite=", "=1", "Test Kite=1=2", "Test Kite=1,",
+      "Test Kite=1, Test Ogre=1", "Test Kite=-1", "Wurm=1", "test kite=1",
+      "Test Kite=1,Test Kite=2", "Test Kite=10001",
+      "Test Kite=5000,Test Ogre=5001"].flatMap fun deck =>
+    [ (play cards deck kite "0" "1", invalid deck "deck-a" "Deck"),
+      (play cards kite deck "0" "1", invalid deck "deck-b" "Deck") ]
 
-def header : String := "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors"
+/-- A card of a card file: its name, type and mana cost, then the other lines. -/
+def card (name kind cost : String) (more : List String := []) : String :=
+  "\n".intercalate (["[[card]]", s!"name = \"{name}\"", s!"type = \"{kind}\"",
+    s!"mana_cost = \"{cost}\""] ++ more) ++ "\n"
+
+/-- An ability of the card above it. -/
+def ability (cost effect : String) : String :=
+  s!"[[card.ability]]\ncost = [{cost}]\neffect = [{effect}]"
+
+def tap : String := "{ tap = true }"
+
+/-- A land that taps for these letters. -/
+def land (name letters : String) : String :=
+  card name "Land" "0" [ability tap s!"\{ add_mana = \"{letters}\" }"]
+
+def creature (name cost power toughness : String) (more : List String := []) : String :=
+  card name "Creature" cost ([s!"power = {power}", s!"toughness = {toughness}"] ++ more)
+
+def instant (name cost effect : String) : String :=
+  card name "Instant" cost [s!"effect = [{effect}]"]
+
+/-- A card file that must be accepted: everything a card may state. -/
+def rich : String :=
+  "".intercalate [
+    land "Taiga" "RG",
+    card "Vent" "Land" "0" [ability "{ tap = true }, { mana = \"1\" }"
+      "{ damage = 1, target = \"any\" }"],
+    creature "Fanatic" "R" "1" "1" [ability "{ sacrifice = true }, { mana = \"R\" }"
+      "{ damage = 20, target = \"any\" }"],
+    creature "Trainer" "G" "0" "20" ["colors = \"\"",
+      ability "{ tap = true }, { sacrifice = true }" "{ pump = [20, 0], target = \"creature\" }",
+      ability tap "{ add_mana = \"WUBRGWUBRGWUBRGWUBRG\" }"],
+    instant "Doom" "2" "{ destroy = true, target = \"creature\" }",
+    instant "Shock" "R" "{ target = \"any\", damage = 2 }"]
+
+/-- A card file in which spells that destroy are cast. -/
+def doomed : String :=
+  "".intercalate [land "Mountain" "R", creature "Bear" "1" "2" "2",
+    instant "Doom" "1" "{ destroy = true, target = \"creature\" }"]
 
 /-- Card files that must be refused: each breaks one rule. -/
 def refusedFiles : List String :=
-  [ "", "name\ttype\nA\tLand\t0\tR\t0\t0\t0" ] ++
-  [ "\tLand\t0\tR\t0\t0\t0", "A,B\tLand\t0\tR\t0\t0\t0", "A=B\tLand\t0\tR\t0\t0\t0",
-    "A\tSpell\tR\t0\t0\t0\tR", "A\tLand\t1\tR\t0\t0\t0", "A\tLand\t0\tR\t1\t0\t0",
-    "A\tLand\t0\tR\t0\t1\t0", "A\tLand\t0\tX\t0\t0\t0", "A\tLand\t0\t\t0\t0\t0",
-    "A\tCreature\t\t0\t1\t1\t0", "A\tCreature\tR1\t0\t1\t1\t0",
-    "A\tCreature\t1r\t0\t1\t1\t0", "A\tCreature\t1\tR\t1\t1\t0",
-    "A\tCreature\t1\t0\t21\t1\t0", "A\tCreature\t1\t0\t1\t21\t0",
-    "A\tCreature\t1\t0\t-1\t1\t0", "A\tCreature\t1\t0\t1\t\t0",
-    "A\tCreature\t1\t0\t1\t1\t", "A\tCreature\t1\t0\t1\t1", "A\tCreature\t1\t0\t1\t1\t0\t",
-    "A\tLand\t0\tR\t0\t0\t0\nA\tLand\t0\tG\t0\t0\t0" ].map (header ++ "\n" ++ ·)
+  [ "name,type\nA,Land", "card = 1", "card = []\nextra = 1", "[card]\nname = \"A\"",
+    "card = [1]",
+    -- Every card.
+    card "" "Land" "0", card "A,B" "Land" "0", card "A=B" "Land" "0",
+    "[[card]]\ntype = \"Land\"\nmana_cost = \"0\"", "[[card]]\nname = \"A\"\nmana_cost = \"0\"",
+    "[[card]]\nname = \"A\"\ntype = \"Land\"", card "A" "Spell" "R", card "A" "Land" "1",
+    card "A" "Land" "0" ["colors = \"X\""], card "A" "Land" "0" ["colors = 0"],
+    card "A" "Land" "0" ["power = 1"], card "A" "Land" "0" ["extra = 1"],
+    card "A" "Land" "0" ["name = \"B\""], land "A" "R" ++ land "A" "G",
+    -- Creatures.
+    creature "A" "" "1" "1", creature "A" "R1" "1" "1", creature "A" "1r" "1" "1",
+    creature "A" "1" "21" "1", creature "A" "1" "1" "21", creature "A" "1" "-1" "1",
+    creature "A" "1" "\"1\"" "1", card "A" "Creature" "1" ["power = 1"],
+    creature "A" "1" "1" "1" ["effect = []"],
+    -- Abilities.
+    card "A" "Land" "0" ["ability = 1"], card "A" "Land" "0" ["ability = [1]"],
+    card "A" "Land" "0" [ability "" "{ add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability "{ mana = \"1\" }" "{ add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability "{ tap = false }" "{ add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability "{ tap = true, sacrifice = true }" "{ add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability "{ discard = true }" "{ add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability "{ mana = \"0r\" }, { tap = true }" "{ add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability tap ""],
+    card "A" "Land" "0" [ability tap "{ add_mana = \"R\" }, { add_mana = \"R\" }"],
+    card "A" "Land" "0" [ability tap "{ add_mana = \"\" }"],
+    card "A" "Land" "0" [ability tap "{ add_mana = \"RRRRRRRRRRRRRRRRRRRRR\" }"],
+    card "A" "Land" "0" [ability tap "{ add_mana = \"1\" }"],
+    card "A" "Land" "0" [s!"[[card.ability]]\ncost = [{tap}]"],
+    card "A" "Land" "0" [ability tap "{ add_mana = \"R\" }" ++ "\nextra = 1"],
+    -- Effects.
+    instant "A" "R" "{ add_mana = \"R\" }", instant "A" "R" "{ damage = 0, target = \"any\" }",
+    instant "A" "R" "{ damage = 21, target = \"any\" }", instant "A" "R" "{ damage = 1 }",
+    instant "A" "R" "{ damage = 1, target = \"creature\" }",
+    instant "A" "R" "{ pump = [1], target = \"creature\" }",
+    instant "A" "R" "{ pump = [21, 1], target = \"creature\" }",
+    instant "A" "R" "{ pump = [1, 1], target = \"any\" }",
+    instant "A" "R" "{ destroy = false, target = \"creature\" }",
+    instant "A" "R" "{ destroy = true, target = \"creature\", nonblack = 1 }",
+    instant "A" "R" "{ draw = 1 }", card "A" "Instant" "R",
+    card "A" "Instant" "R" ["effect = 1"], instant "A" "R" "1",
+    card "A" "Instant" "R" ["effect = [{ damage = 1, target = \"any\" }]", "power = 1"],
+    card "A" "Land" "0" ["born = 1979-05-27"], card "A" "Land" "0" ["extra = 1.5"] ]
 
-/-- One card file written two ways: the rows, and the colour letters in them, in other orders. -/
+/-- One card file written two ways: the cards, the abilities, the items of a cost, the keys and
+the colour letters in other orders. -/
 def writtenTwice : String × String :=
-  let file (rows : List String) := "\n".intercalate (header :: rows) ++ "\n"
-  (file ["Bear\tCreature\t1GG\t0\t3\t3\tG", "Twin\tCreature\t1GR\t0\t3\t3\tGR",
-      "Taiga\tLand\t0\tRG\t0\t0\t0", "Forest\tLand\t0\tG\t0\t0\t0",
-      "Grove\tLand\t0\tG\t0\t0\t0", "Mountain\tLand\t0\tR\t0\t0\t0"],
-    file ["Mountain\tLand\t0\tR\t0\t0\t0", "Grove\tLand\t0\tG\t0\t0\t0", "",
-      "Twin\tCreature\t1RG\t0\t3\t3\tRG", "Forest\tLand\t0\tG\t0\t0\t0",
-      "Taiga\tLand\t0\tGR\t0\t0\t0", "Bear\tCreature\t1GG\t0\t3\t3\tG"])
+  let fan (cost effect : String) := ability cost effect
+  let damage := "{ damage = 1, target = \"any\" }"
+  let twoCosts := "{ sacrifice = true }, { mana = \"R\" }"
+  let taiga (first second : String) :=
+    card "Taiga" "Land" "0" [ability tap s!"\{ add_mana = \"{first}\" }",
+      ability tap s!"\{ add_mana = \"{second}\" }"]
+  ("".intercalate [creature "Bear" "1GG" "3" "3", creature "Twin" "1GR" "3" "3",
+      creature "Fanatic" "R" "1" "1" [fan twoCosts damage, fan "{ sacrifice = true }" damage],
+      instant "Bolt" "R" "{ damage = 3, target = \"any\" }",
+      taiga "R" "G", land "Forest" "G", land "Grove" "G", land "Mountain" "R"],
+    "".intercalate [land "Mountain" "R", land "Grove" "G",
+      "[[card]]\ntoughness = 3\nmana_cost = \"1RG\"\ncolors = \"RG\"\npower = 3\n" ++
+        "type = \"Creature\"\nname = \"Twin\"\n",
+      instant "Bolt" "R" "{ target = \"any\", damage = 3 }", land "Forest" "G", taiga "G" "R",
+      creature "Fanatic" "R" "1" "1" [fan "{ sacrifice = true }" damage,
+        fan "{ mana = \"R\" }, { sacrifice = true }" damage],
+      creature "Bear" "1GG" "3" "3"])
 
 /-- Decks that can cast nothing, so their games run long with the lands piling up: a card file
 and the two decks. It guards the winners of such games. -/
 def stuck : String × String × String :=
-  ("\n".intercalate [header, "L0\tLand\t0\tB\t0\t0\t0", "Barrens\tLand\t0\t0\t0\t0\t0",
-      "C1\tCreature\tG\t0\t1\t3\tRG", "C0\tCreature\tW\t0\t4\t4\tW"] ++ "\n",
+  ("".intercalate [land "L0" "B", card "Barrens" "Land" "0",
+      creature "C1" "G" "1" "3" ["colors = \"RG\""], creature "C0" "W" "4" "4"],
     "C1=25,L0=35,Barrens=11", "L0=13,C1=16,C0=11,Barrens=2")
+
+/-- The name of a card file's card and how many copies a deck takes. -/
+def copies (entries : List (String × Nat)) : String :=
+  ",".intercalate (entries.map fun (name, count) => s!"{name}={count}")
+
+/-- Decks that between them reach every kind of card, ability and target. -/
+def spells : List (String × String) :=
+  [ (copies [("Test Jackal", 4), ("Mogg Fanatic", 8), ("Grizzly Bears", 4),
+        ("Lightning Bolt", 6), ("Giant Growth", 6), ("Test Terror", 4), ("Taiga", 12),
+        ("Mountain", 8), ("Forest", 8)],
+      copies [("Kalonian Tusker", 8), ("Test Kite", 6), ("Giant Growth", 8), ("Test Terror", 6),
+        ("Forest", 20), ("Taiga", 8), ("Test Pillar", 4)]) ]
+
+/-- The state after these moves, when each is legal and none ends the game. -/
+def after (state : State) (moves : List Move) : Option State :=
+  moves.foldlM (init := state) fun state move =>
+    if move ∈ state.moves then
+      match state.apply move with
+      | .next next => some next
+      | .won _ => none
+    else none
+
+/-- Whether declare blockers and combat damage still come when the only attacker is destroyed
+after being declared (CR 508.8). No card file can give the ability used here. -/
+def emptiedCombat : Bool :=
+  let ability : Ability := ⟨[.sacrifice], .destroy false, rfl⟩
+  let permanent (number : Nat) (kind : Kind) (abilities : List Ability) : Permanent :=
+    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none⟩, false, true, 0, 0, 0⟩
+  let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
+  let declaring : State :=
+    ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,
+      player (permanent 1 .creature []), player (permanent 2 .land [ability])⟩
+  let blocking := after declaring [.attack 1, .done, .pass,
+    .activate 2 ability [] (some (.permanent 1)), .pass, .pass, .pass, .pass]
+  blocking.any (fun state => (state.phase matches .blockers) && state.attacking.isEmpty) &&
+    (blocking.bind (after · [.done, .pass, .pass])).any (·.phase matches .damage)
 
 /-- Runs each vector. -/
 def checked (all : List (List String × String)) :
@@ -128,15 +249,16 @@ def main (args : List String) : IO UInt32 := do
   let shuffleHelp ← mtg ["shuffle", "--help"]
   let largest ← mtg (shuffle "10000" "0" "0")
   let playHelp ← mtg ["play", "--help"]
-  let cards := (← vectorsPath "cards.tsv").toString
-  let emptyDecks ← mtg (play cards "Kite=0,Ogre=0" "Kite=0" "0" "3")
-  let largestDecks ← mtg (play cards "Ogre=1,Mountain=9999" "Forest=10000" "0" "2")
-  let mostGames ← mtg (play cards "Kite=1" "Mountain=1" "0" "100000")
+  let cards := (← vectorsPath "cards.toml").toString
+  let emptyDecks ← mtg (play cards "Test Kite=0,Test Ogre=0" "Test Kite=0" "0" "3")
+  let largestDecks ← mtg (play cards "Test Ogre=1,Mountain=9999" "Forest=10000" "0" "2")
+  let mostGames ← mtg (play cards "Test Kite=1" "Mountain=1" "0" "100000")
+  let spelled ← spells.mapM fun (deckA, deckB) => mtg (play cards deckA deckB "1" "300")
   let shuffled ← checked (← vectors "shuffle.txt" shuffleVector)
   let played ← checked (← vectors "play.txt" (playVector cards))
   let rejected ← (rejections ++ playRejections cards).mapM fun (input, problem) =>
     return (input, problem, ← mtg input)
-  let (refused, rewritten, long) ← IO.FS.withTempDir fun directory => do
+  let (refused, rewritten, long, accepted, destroyed) ← IO.FS.withTempDir fun directory => do
     let run (name : String) (contents : ByteArray) (deck : String) := do
       let path := directory / name
       IO.FS.writeBinFile path contents
@@ -147,16 +269,23 @@ def main (args : List String) : IO UInt32 := do
     let broken ← refusedFiles.zipIdx.mapM fun (contents, number) => do
       let (path, output) ← run s!"refused{number}" contents.toUTF8 "A=1"
       return (contents, s!"The card file `{path}` is refused.", output)
-    let deck := "Bear=8,Twin=8,Taiga=6,Forest=6,Grove=4,Mountain=8"
+    let deck := copies [("Bear", 8), ("Twin", 8), ("Fanatic", 6), ("Bolt", 6), ("Taiga", 6),
+      ("Forest", 6), ("Grove", 4), ("Mountain", 8)]
     let (_, first) ← run "first" writtenTwice.1.toUTF8 deck
     let (_, second) ← run "second" writtenTwice.2.toUTF8 deck
+    let (_, accepted) ← run "rich" rich.toUTF8
+      (copies [("Taiga", 8), ("Vent", 4), ("Fanatic", 8), ("Trainer", 8), ("Doom", 4),
+        ("Shock", 6)])
+    let (_, destroyed) ← run "doomed" doomed.toUTF8
+      (copies [("Mountain", 16), ("Bear", 14), ("Doom", 10)])
     return ([("a missing file", s!"Cannot read the card file `{missing}`.", unread),
       ("a file that is not text", s!"Cannot read the card file `{binary.1}`.", binary.2)]
       ++ broken, (first, second),
       ← do
         let path := directory / "stuck"
         IO.FS.writeFile path stuck.1
-        mtg (play path.toString stuck.2.1 stuck.2.2 "7381903310428506509" "8"))
+        mtg (play path.toString stuck.2.1 stuck.2.2 "7381903310428506509" "8"),
+      accepted, destroyed)
   lspecMain (do
     describe "mtg --version" do
       itBool "exits 0" (version.exitCode == 0)
@@ -173,6 +302,8 @@ def main (args : List String) : IO UInt32 := do
         itBool "are there" (!checks.isEmpty)
         for (input, expected, output) in checks do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
+    describe "a combat whose only attacker is gone" do
+      itBool "still has declare blockers and combat damage" emptiedCombat
     describe "a deck of 10000 cards" do
       itBool "is accepted" (largest.stdout == " ".intercalate (List.replicate 10000 "0") ++ "\n")
     -- A player due a card from an empty library loses, so whoever opens wins.
@@ -184,7 +315,14 @@ def main (args : List String) : IO UInt32 := do
       itBool "are played" (mostGames.exitCode == 0 && mostGames.stdout.length == 100001)
     describe "decks that can cast nothing" do
       itBool "play the same games" (long.stdout == "AAAAAAAA\n")
-    describe "a card file with its rows and colour letters reordered" do
+    describe "decks of spells and abilities" do
+      itBool "play to the end"
+        (spelled.all fun output => output.exitCode == 0 && output.stdout.length == 301)
+    describe "a card file stating everything a card may" do
+      itBool "is accepted" (accepted.exitCode == 0 && accepted.stdout.length == 41)
+    describe "a card file with spells that destroy" do
+      itBool "plays to the end" (destroyed.exitCode == 0 && destroyed.stdout.length == 41)
+    describe "a card file with its cards, abilities, costs, keys and letters reordered" do
       itBool "plays the same games"
         (rewritten.1.exitCode == 0 && rewritten.1.stdout == rewritten.2.stdout)
     for (input, problem, output) in

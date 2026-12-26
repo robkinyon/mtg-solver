@@ -9,14 +9,14 @@ namespace Mtg
 
 open TurnGame
 
-/-- The game of creatures and lands, on the turn-game layer. -/
+/-- The game of lands, creatures and instants, on the turn-game layer. -/
 def creatureGame : Game State Move View where
-  mover := State.mover
+  mover := State.acting
   moves := State.moves
   some_move := State.some_move
   apply := State.apply
   view := State.view
-  counted := ⟨State.count, State.apply_lowers⟩
+  counted := State.counted
 
 /-- A opens even games and B odd ones. -/
 def opener (number : Nat) : Side :=
@@ -27,10 +27,13 @@ def library (deckA deckB : Deck) (seed : UInt64) (number : Nat) : Side → List 
   | .a => SeededShuffle.shuffle deckA.cards seed (UInt64.ofNat (2 * number)) deckA.short
   | .b => SeededShuffle.shuffle deckB.cards seed (UInt64.ofNat (2 * number + 1)) deckB.short
 
-/-- The state before the first move, with `mine` the library of the player who opens. The first
-turn has no draw, and nothing to attack with. -/
+/-- The state before the first move, with `mine` the library of the player `first` who opens and
+`theirs` the other's: the upkeep of turn 1, with priority. The first turn has no draw. -/
 def State.start (first : Side) (mine theirs : List Card) : State :=
-  ⟨1, .upkeep, first, .deal mine, .deal theirs⟩
+  { turn := 1, phase := .upkeep, active := first, acting := first, stage := .priority false
+    stack := [], attackers := [], blocks := [], assigned := [], number := 0
+    a := .deal (if first = .a then mine else theirs)
+    b := .deal (if first = .a then theirs else mine) }
 
 /-- The state game `number` starts in. -/
 def opening (deckA deckB : Deck) (seed : UInt64) (number : Nat) : State :=
@@ -40,12 +43,12 @@ def opening (deckA deckB : Deck) (seed : UInt64) (number : Nat) : State :=
 
 /-- The creature cards of a deck, each once. -/
 def creaturesOf (deck : Deck) : List Card :=
-  (deck.cards.filter (!·.isLand)).eraseDups
+  (deck.cards.filter Card.isCreature).eraseDups
 
-/-- Each side plays the one strategy, knowing its own deck. -/
+/-- Each side plays the one strategy, knowing its own deck and holding nothing. -/
 def strategies (deckA deckB : Deck) : Side → Strategy View Move
-  | .a => strategy (creaturesOf deckA)
-  | .b => strategy (creaturesOf deckB)
+  | .a => strategy (creaturesOf deckA) .nothing
+  | .b => strategy (creaturesOf deckB) .nothing
 
 /-- The winner of game `number`.
 
