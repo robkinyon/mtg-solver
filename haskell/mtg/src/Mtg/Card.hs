@@ -6,12 +6,17 @@ module Mtg.Card
     Colour (..)
   , everyColour
   , Kind (..)
-  , Cost (..)
+  , ManaCost (..)
   , totalCost
   , combined
-  , canPay
-  , payments
+  , Component (..)
+  , Cost
+  , Effect (..)
+  , Ability (..)
   , Card (..)
+  , manaIn
+  , manaCost
+  , makes
 
     -- * The card file
   , Catalog
@@ -29,7 +34,7 @@ module Mtg.Card
 import Control.Monad (unless, when)
 import Data.Char (isDigit)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (find, genericLength, genericTake, group, sort, subsequences)
+import Data.List (find, sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..), comparing)
@@ -51,77 +56,73 @@ data Kind = Land | Creature
   deriving (Eq)
 
 -- | So much mana of any colour, and one of its colour for each letter.
-data Cost = Cost
+data ManaCost = ManaCost
   { generic :: Natural
   , pips :: [Colour]
   }
   deriving (Eq)
 
 -- | How much mana a cost takes.
-totalCost :: Cost -> Natural
-totalCost (Cost anyColour letters) = anyColour + fromIntegral (length letters)
+totalCost :: ManaCost -> Natural
+totalCost (ManaCost anyColour letters) = anyColour + fromIntegral (length letters)
 
 -- | The costs added together.
-combined :: [Cost] -> Cost
-combined costs = Cost (sum (map generic costs)) (concatMap pips costs)
+combined :: [ManaCost] -> ManaCost
+combined costs = ManaCost (sum (map generic costs)) (concatMap pips costs)
 
--- | Whether each letter can be given its own one of the lands that makes its
--- colour: by Hall's theorem, when no set of colours has more letters than there
--- are lands making one of them.
-assignable :: [Colour] -> [Card] -> Bool
-assignable letters lands = all enough (subsequences everyColour)
-  where
-    enough wanted =
-      length (filter (`elem` wanted) letters)
-        <= length (filter (any (`Set.member` wanted') . taps) lands)
-      where
-        wanted' = Set.fromList wanted
+-- | One thing that paying a cost takes.
+data Component
+  = -- | Mana from the pool.
+    Mana ManaCost
+  | -- | Tapping the permanent that has the cost.
+    TapSelf
+  deriving (Eq)
 
--- | Whether some set of the lands pays the cost.
-canPay :: Cost -> [Card] -> Bool
-canPay price lands = totalCost price <= genericLength lands && assignable (pips price) lands
+-- | Things that must all be paid.
+type Cost = [Component]
 
--- | Every set of the lands that pays the cost, each once, as copies of each land
--- card in card order. A set pays when it holds as many lands as the cost's total
--- and can be given its letters; its other lands pay the generic part.
-payments :: Cost -> [Card] -> [[Card]]
-payments price lands =
-  if canPay price lands
-    then filter (assignable (pips price)) (take' (totalCost price) alike)
-    else []
-  where
-    alike = group (sort lands)
-    take' 0 _ = [[]]
-    take' _ [] = []
-    take' wanted (copies : others) =
-      [ some <> rest
-      | number <- [0 .. min wanted (genericLength copies)]
-      , let some = genericTake number copies
-      , rest <- take' (wanted - number) others
-      ]
+-- | What an ability does: add one mana to its controller's pool.
+newtype Effect = AddMana Colour
+  deriving (Eq)
+
+-- | A cost, and the effect paying it has.
+data Ability = Ability Cost Effect
+  deriving (Eq)
 
 data Card = Card
   { cardName :: Text
   , kind :: Kind
   , cost :: Cost
-  , taps :: Set Colour
-  -- ^ The colours a land can make.
+  -- ^ What casting it costs.
+  , abilities :: [Ability]
   , power :: Natural
   , toughness :: Natural
   , colours :: Set Colour
   }
   deriving (Eq)
 
--- | Card order. Lands coming before creatures never decides it: a land makes a
--- colour and a creature none, so the number of colours made has already.
+-- | The mana a cost asks for, all told.
+manaIn :: Cost -> ManaCost
+manaIn price = combined [due | Mana due <- price]
+
+-- | The mana casting the card costs.
+manaCost :: Card -> ManaCost
+manaCost = manaIn . cost
+
+-- | The colours of mana it can make by tapping alone.
+makes :: Card -> Set Colour
+makes card =
+  Set.fromList [colour | Ability price (AddMana colour) <- abilities card, price == [TapSelf]]
+
+-- | Card order.
 instance Ord Card where
   compare = comparing key
     where
       key card =
-        ( (Down (totalCost (cost card)), Down (power card), Down (toughness card))
-        , (Set.size (taps card), generic (cost card))
-        , [length (filter (== colour) (pips (cost card))) | colour <- everyColour]
-        , [Set.member colour (taps card) | colour <- everyColour]
+        ( (Down (totalCost (manaCost card)), Down (power card), Down (toughness card))
+        , (Set.size (makes card), kind card /= Land, generic (manaCost card))
+        , [length (filter (== colour) (pips (manaCost card))) | colour <- everyColour]
+        , [Set.member colour (makes card) | colour <- everyColour]
         , [Set.member colour (colours card) | colour <- everyColour]
         , cardName card
         )
@@ -156,25 +157,25 @@ readCard row = case Text.split (== '\t') row of
     card <-
       Card name
         <$> lookup (Text.unpack kindField) [("Land", Land), ("Creature", Creature)]
-        <*> readCost costField
-        <*> readColours tapField
+        <*> (pure . Mana <$> readCost costField)
+        <*> (map (Ability [TapSelf] . AddMana) . Set.toList <$> readColours tapField)
         <*> readStrength powerField
         <*> readStrength toughnessField
         <*> readColours colourField
     let allowed = case kind card of
           Land ->
-            cost card == Cost 0 [] && not (Set.null (taps card)) && power card == 0 && toughness card == 0
-          Creature -> Set.null (taps card)
+            manaCost card == ManaCost 0 [] && power card == 0 && toughness card == 0
+          Creature -> null (abilities card)
     unless (allowed && not (Text.null name) && Text.all (`notElem` ",=") name) Nothing
     pure card
   _ -> Nothing
 
 -- | A number, letters, or a number and then letters.
-readCost :: Text -> Maybe Cost
+readCost :: Text -> Maybe ManaCost
 readCost field = do
   let (digits, letters) = Text.span isDigit field
   when (Text.null field) Nothing
-  Cost <$> (if Text.null digits then Just 0 else readNumber digits) <*> readLetters letters
+  ManaCost <$> (if Text.null digits then Just 0 else readNumber digits) <*> readLetters letters
 
 readColours :: Text -> Maybe (Set Colour)
 readColours field = case Text.unpack field of

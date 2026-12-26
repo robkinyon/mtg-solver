@@ -9,24 +9,23 @@ verus! {
 // Spec: PLAY-1 and PLAY-2, the move made is legal and the game ends.
 // Why: a strategy picks among the legal moves, and each lowers the count.
 pub proof fn lemma_move_lowers<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B)
+    requires
+        G::inv(s),
     ensures
-        G::legal(s).contains(chosen::<G, A, B>(s, a, b)),
-        G::after(s, chosen::<G, A, B>(s, a, b)) matches Step::Next(t) ==> G::count(t) < G::count(s),
+        G::legal(s, chosen::<G, A, B>(s, a, b)),
+        G::after(s, chosen::<G, A, B>(s, a, b)) matches Step::Next(t) ==> G::inv(t) && G::count(t)
+            < G::count(s),
 {
-    let moves = G::legal(s);
+    a.lemma_choice(s);
+    b.lemma_choice(s);
     G::lemma_rules(s, chosen::<G, A, B>(s, a, b));
-    a.lemma_choice(G::view(s), moves);
-    b.lemma_choice(G::view(s), moves);
-    let picked = match G::mover(s) {
-        Side::A => a.choice(G::view(s), moves),
-        Side::B => b.choice(G::view(s), moves),
-    };
-    assert(moves[picked] == chosen::<G, A, B>(s, a, b));
 }
 
 // Spec: PLAY-2, every game ends with one winner.
 // Why: the moves reach the winner named.
 pub proof fn lemma_reaches_winner<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B)
+    requires
+        G::inv(s),
     ensures
         reaches::<G, A, B>(s, a, b, winner::<G, A, B>(s, a, b)),
     decreases G::count(s),
@@ -62,6 +61,7 @@ pub proof fn lemma_only_winner<G: Game, A: Strategy<G>, B: Strategy<G>>(
     moves: nat,
 )
     requires
+        G::inv(s),
         played::<G, A, B>(Step::Next(s), a, b, moves) == Step::<G::Model>::Won(side),
     ensures
         winner::<G, A, B>(s, a, b) == side,

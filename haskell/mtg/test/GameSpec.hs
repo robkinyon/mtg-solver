@@ -3,7 +3,7 @@ module GameSpec (gameSpec) where
 
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (fromLeft)
-import Data.List (delete, genericLength, sort, unfoldr, (\\))
+import Data.List (delete, genericLength, sort, unfoldr)
 import Data.List.NonEmpty (toList)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
@@ -34,6 +34,10 @@ agree x y =
   where
     order = compare x y
 
+-- | Whether '/=' says what '==' does not.
+consistent :: Eq a => a -> a -> Property
+consistent x y = let same = x == y in (x /= y) === not same
+
 -- | The line of a card, from its fields separated by spaces, after its name.
 line :: String -> String -> Text.Text
 line name fields = Text.pack (name <> concatMap ('\t' :) (words fields))
@@ -59,6 +63,8 @@ cardFile = do
             <> [creature letters letters "1" "1" "0" | letters <- twoLetters]
             <> [ creature "generic" "1G" "1" "1" "0"
                , creature "more generic" "2" "1" "1" "0"
+               -- A land before a creature that ties with it so far.
+               , line "zz bare" "Land 0 0 0 0 0"
                , creature "not white" "0" "0" "0" "0"
                , creature "white" "0" "0" "0" "W"
                ]
@@ -72,8 +78,9 @@ cardFile = do
   it "orders names by character code" $
     namesOf [line n "Creature 0 0 1 1 0" | n <- ["a", "Z", "A"]] `shouldBe` Right ["A", "Z", "a"]
 
-  it "accepts empty lines, repeated letters of a land and a number before letters" $ do
-    namesOf [Text.empty, line "a b" "Land 0 RR 0 0 0", Text.empty] `shouldBe` Right ["a b"]
+  it "accepts empty lines, a land with no mana ability and a number before letters" $ do
+    namesOf [Text.empty, line "a b" "Land 0 RR 0 0 0", line "c" "Land 0 0 0 0 0", Text.empty]
+      `shouldBe` Right ["c", "a b"]
     namesOf [line "x" "Creature 0R 0 20 20 RG", line "y" "Creature 12 0 0 0 0"]
       `shouldBe` Right ["y", "x"]
 
@@ -94,7 +101,6 @@ cardFile = do
           , line "a" "Spell 0 0 0 0 0"
           , line "a" "Land 1 R 0 0 0"
           , line "a" "Land R R 0 0 0"
-          , line "a" "Land 0 0 0 0 0"
           , line "a" "Land 0 R 1 0 0"
           , line "a" "Land 0 R 0 1 0"
           , line "a" "Creature 0 R 0 0 0"
@@ -123,14 +129,20 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  prop "compares colours, kinds, costs and cards consistently" $
-    forAll (vectorOf 2 anyCard) $ \case
+  prop "compares colours, kinds, costs, hands and cards consistently" $
+    forAll (vectorOf 2 fileCard) $ \case
       [a, b] ->
         conjoin
           [ agree a b
-          , let same = kind a == kind b in (kind a /= kind b) === not same
+          , consistent (kind a) (kind b)
           , conjoin [agree x y | x <- everyColour, y <- everyColour]
-          , let same = cost a == cost b in (cost a /= cost b) === not same
+          , consistent (cost a) (cost b)
+          , consistent (manaCost a) (manaCost b)
+          , consistent (abilities a) (abilities b)
+          , conjoin [consistent x y | x <- cost a, y <- cost b]
+          , conjoin [consistent x y | x <- abilities a, y <- abilities b]
+          , conjoin [consistent x y | Ability _ x <- abilities a, Ability _ y <- abilities b]
+          , conjoin [agree x y | x <- [Unknown, Known a], y <- [Unknown, Known b]]
           ]
       _ -> property False
 
@@ -158,120 +170,116 @@ rules = do
     problem [entry "a" maxCards, entry "b" 1] `shouldBe` Right "counts total more than 10000"
     problem [entry "a" maxCards] `shouldBe` Left "accepted"
 
-  it "starts at turn 1 with no land played" $
+  it "starts in the upkeep of turn 1" $
     let state = deal B [] []
-     in (turnNumber state, landPlayed state, mover state) `shouldBe` (1, False, B)
+     in (turnNumber state, phase state == Upkeep, mover state) `shouldBe` (1, True, B)
 
   prop "deals 7 cards, or the whole library if it holds fewer" $
     forAll (listOf anyCard) $ \libraryA ->
       forAll (listOf anyCard) $ \libraryB ->
         let dealt = deal A libraryA libraryB
             check shuffled player =
-              player === Player 20 (take 7 shuffled) (drop 7 shuffled) [] [] []
+              player === Player 20 (map Known (take 7 shuffled)) (drop 7 shuffled) [] [] 1 0
          in check libraryA (moving dealt) .&&. check libraryB (waiting dealt)
 
-  prop "ends a turn: the opponent untaps, draws and then attacks" $
+  prop "begins the next turn by untapping" $
     forAll states $ \state ->
-      let ending = moving state
+      let ending = state {phase = End}
           next = waiting state
-          attack = sum (map power (creatures next))
-          result = apply creatureGame End state
-       in case library next of
-            [] -> result === Left (mover state)
-            card : rest
-              | attack >= life ending -> result === Left (other (mover state))
-              | otherwise ->
-                  result
-                    === Right
-                      ( State
-                          (other (mover state))
-                          next
-                            { hand = card : hand next
-                            , library = rest
-                            , untapped = untapped next <> tapped next
-                            , tapped = []
-                            }
-                          ending {life = life ending - attack}
-                          (turnNumber state + 1)
-                          False
-                      )
+          untapped = [own {tapped = False, ready = True} | own <- battlefield next]
+       in apply creatureGame Pass ending
+            === Right
+              ( State
+                  (other (mover state))
+                  next {battlefield = untapped, pool = [], landsPlayed = 0}
+                  (moving state) {pool = []}
+                  (turnNumber state + 1)
+                  Upkeep
+              )
 
-  prop "offers each land while none is played, casts of creatures held, and to end the turn" $
-    forAll states $ \state ->
+  it "draws after the upkeep, and attacks as combat begins, with those that may" $ do
+    let fresh = creatureCard "fresh" 0 [] 1
+        old = creatureCard "old" 0 [] 4
+        board attacked =
+          [ Permanent fresh False False
+          , Permanent old attacked True
+          , Permanent old True True
+          ]
+        state now mine theirs = State A mine theirs 2 now
+        attacker = emptyPlayer {battlefield = board False}
+    apply creatureGame Pass (state Upkeep emptyPlayer {library = [fresh]} emptyPlayer)
+      `shouldBe` Right (state Draw emptyPlayer {hand = [Known fresh]} emptyPlayer)
+    apply creatureGame Pass (state Draw attacker emptyPlayer)
+      `shouldBe` Right (state FirstMain attacker emptyPlayer)
+    apply creatureGame Pass (state FirstMain attacker emptyPlayer)
+      `shouldBe` Right (state Combat attacker {battlefield = board True} emptyPlayer {life = 16})
+    apply creatureGame Pass (state FirstMain attacker emptyPlayer {life = 4}) `shouldBe` Left A
+
+  prop "offers lands within the allowance, every tap ability that can be paid, casts and passing" $
+    forAll fileStates $ \state ->
       let player = moving state
           offered = toList (legalMoves creatureGame state)
-          held = nubOrd (sort (hand player))
+          held = nubOrd (sort (knownCards (hand player)))
+          main = phase state `elem` [FirstMain, SecondMain]
        in sort [card | PlayLand card <- offered]
-            === [card | card <- held, kind card == Land, not (landPlayed state)]
+            === [card | card <- held, kind card == Land, main, landsPlayed player < allowance player]
+            .&&. [(place, ability) | Activate place ability [] <- offered]
+              === [ (place, ability)
+                  | phase state /= Untap
+                  , (place, Permanent card False _) <- zip [0 ..] (battlefield player)
+                  , ability <- abilities card
+                  ]
             .&&. property (all (`elem` held) [card | Cast card _ <- offered])
-            .&&. filter (== End) offered === [End]
+            .&&. filter (== Pass) offered === [Pass]
             .&&. length (nubOrd (map show offered)) === length offered
 
-  prop "puts the card played onto the battlefield" $
+  it "pays every part of an ability's cost, however it is made up" $ do
+    let free = Ability [] (AddMana White)
+        dear = Ability [Mana (ManaCost 1 []), Mana (ManaCost 0 [Red])] (AddMana Green)
+        twice = Ability [TapSelf, TapSelf] (AddMana Blue)
+        rock = (landCard "rock" []) {abilities = [free, dear, twice]}
+        state pool' = State A emptyPlayer {battlefield = [Permanent rock False True], pool = pool'} emptyPlayer 3 Upkeep
+        offered pool' = [move | move@Activate {} <- toList (legalMoves creatureGame (state pool'))]
+    offered [Red] `shouldBe` [Activate 0 free []]
+    offered [Blue, Red] `shouldBe` [Activate 0 free [], Activate 0 dear [Blue, Red]]
+    apply creatureGame (Activate 0 dear [Blue, Red]) (state [Blue, Red, Red])
+      `shouldBe` Right (state [Red, Green])
+
+  prop "puts the card played onto the battlefield, untapped and new" $
     forAll states $ \state ->
       let player = moving state
-          landed card =
-            apply creatureGame (PlayLand card) state
-              === Right
-                state
-                  { moving =
-                      player {hand = delete card (hand player), untapped = card : untapped player}
-                  , landPlayed = True
-                  }
-          summoned (card, spent) =
-            apply creatureGame (Cast card spent) state
-              === Right
-                state
-                  { moving =
-                      player
-                        { hand = delete card (hand player)
-                        , creatures = card : creatures player
-                        , untapped = untapped player \\ spent
-                        , tapped = spent <> tapped player
-                        }
-                  }
+          arrived card = battlefield player <> [Permanent card False False]
+          outcome move = fmap (\next -> (hand (moving next), battlefield (moving next))) (apply creatureGame move state)
           offered = toList (legalMoves creatureGame state)
-       in conjoin [landed card | PlayLand card <- offered]
-            .&&. conjoin [summoned (card, spent) | Cast card spent <- offered]
+       in conjoin
+            [ outcome move === Right (delete (Known card) (hand player), arrived card)
+            | move <- offered
+            , card <- case move of
+                PlayLand card -> [card]
+                Cast card _ -> [card]
+                _ -> []
+            ]
 
-  it "lets any lands that hold the letters pay, each way once" $ do
-    let red = landCard "Mountain" [Red]
-        green = landCard "Forest" [Green]
-        both = landCard "Taiga" [Red, Green]
-        ways number letters = payments (Cost number letters)
-    sort (ways 1 [Red] [both, red, green, red])
-      `shouldBe` sort [[red, red], [green, red], [red, both], [green, both]]
-    ways 0 [Red, Green] [both, green] `shouldBe` [[green, both]]
-    ways 0 [Green, Green] [both, red] `shouldBe` []
-    ways 0 [] [red] `shouldBe` [[]]
-    ways (10 ^ (30 :: Int)) [] [green] `shouldBe` []
-    -- Three letters, two lands between them.
-    ways 0 [White, Blue, Black] [landCard "WUB" [White, Blue, Black], landCard "WU" [White, Blue], red]
-      `shouldBe` []
-
-  prop "shows the turn, the life totals, battlefields, library sizes and the player's own cards" $
+  prop "shows everything but the order of the libraries and the opponent's cards" $
     forAll states $ \state ->
       let mine = moving state
           theirs = waiting state
-          board p = sort (creatures p <> untapped p <> tapped p)
           seen = view creatureGame state
        in conjoin
-            [ map ($ seen) [myLife, theirLife, myLibrary, theirLibrary, seenTurn, theirHand]
+            [ map ($ seen) [myLife, theirLife, myLibrary, theirLibrary, seenTurn, myAllowance, myLandsPlayed]
                 === [ life mine
                     , life theirs
                     , genericLength (library mine)
                     , genericLength (library theirs)
                     , turnNumber state
-                    , genericLength (hand theirs)
+                    , allowance mine
+                    , landsPlayed mine
                     ]
-            , map ($ seen) [myHand, myBattlefield, theirBattlefield, myUntapped, theirUntapped]
-                === [ sort (hand mine)
-                    , board mine
-                    , board theirs
-                    , sort (untapped mine)
-                    , sort (untapped theirs)
-                    ]
-            , myLandPlayed seen === landPlayed state
+            , seenPhase seen === phase state
+            , myHand seen === sort (hand mine)
+            , theirHand seen === (Unknown <$ hand theirs)
+            , map ($ seen) [myBattlefield, theirBattlefield] === [battlefield mine, battlefield theirs]
+            , map ($ seen) [myPool, theirPool] === [pool mine, pool theirs]
             ]
 
   prop "SAFE-1: no life total goes to zero or below while the game goes on" $
@@ -281,37 +289,44 @@ rules = do
 
 strategy :: Spec
 strategy = do
-  prop "plays at most one land, then casts while it can, then ends the turn" $
+  prop "plays at most one land in the second main phase, then taps and casts, then passes" $
     forAll turnStarts $ \state ->
       forAll (listOf anyCard) $ \known ->
-        let moves = turn known state
+        let moves = phaseMoves known state
          in counterexample (show moves) $
-              all isCast (drop 1 (init' moves))
-                .&&. End `notElem` init' moves
-                .&&. take 1 (reverse moves) === [End]
+              all tapsOrCasts (drop 1 (init' moves))
+                .&&. Pass `notElem` init' moves
+                .&&. take 1 (reverse moves) === [Pass]
 
-  prop "leaves nothing castable when it ends the turn" $
+  prop "leaves nothing it can cast from its pool when it passes the second main phase" $
     forAll turnStarts $ \state ->
       forAll (listOf anyCard) $ \known ->
-        not (any isCast (toList (legalMoves creatureGame (beforeEnd known state))))
+        not (any isCast (toList (legalMoves creatureGame (beforePass known state))))
 
-  it "plays no land that no creature needs" $ do
-    turn [] (holding [mountain] []) `shouldBe` [End]
-    turn [oneRed] (holding [mountain] [mountain]) `shouldBe` [End]
+  it "passes in every other phase" $
+    mapM_
+      (\now -> phaseMoves [twoRed] (holding [mountain, oneRed] [mountain]) {phase = now} `shouldBe` [Pass])
+      [Upkeep, Draw, FirstMain, Combat, End]
+
+  it "plays no land that no creature needs, nor one without a mana ability" $ do
+    phaseMoves [] (holding [mountain] []) `shouldBe` [Pass]
+    phaseMoves [oneRed] (holding [mountain] [mountain]) `shouldBe` [Pass]
+    phaseMoves [twoRed] (holding [landCard "Barrens" []] []) `shouldBe` [Pass]
 
   it "plays a land for a creature of its deck that could not be paid for" $
-    turn [twoRed] (holding [mountain] [mountain]) `shouldBe` [PlayLand mountain, End]
+    phaseMoves [twoRed] (holding [mountain] [mountain]) `shouldBe` [PlayLand mountain, Pass]
 
   it "plays a land when the creatures held could not be paid for together" $
-    turn [oneRed] (holding [mountain, oneRed, oneRed] [mountain])
-      `shouldBe` [PlayLand mountain, Cast oneRed [mountain], Cast oneRed [mountain], End]
+    phaseMoves [oneRed] (holding [mountain, oneRed, oneRed] [mountain])
+      `shouldBe` [PlayLand mountain, tap 0 Red, Cast oneRed [Red], tap 1 Red, Cast oneRed [Red], Pass]
 
-  it "does not go back to a land after casting" $ do
-    turn [twoRed] (holding [mountain, oneRed] [mountain]) `shouldBe` [PlayLand mountain, Cast oneRed [mountain], End]
-    turn [oneRed] (holding [mountain, oneRed] [mountain]) `shouldBe` [Cast oneRed [mountain], End]
+  it "does not go back to a land after making mana or casting" $ do
+    phaseMoves [twoRed] (holding [mountain, oneRed] [mountain])
+      `shouldBe` [PlayLand mountain, tap 0 Red, Cast oneRed [Red], Pass]
+    phaseMoves [oneRed] (holding [mountain, oneRed] [mountain]) `shouldBe` [tap 0 Red, Cast oneRed [Red], Pass]
 
   it "plays the land that lets most be cast, then matches most letters, then the first" $ do
-    let first hand' = take 1 (turn [] (holding hand' []))
+    let first hand' = take 1 (phaseMoves [] (holding hand' []))
         green = creatureCard "g" 0 [Green] 1
     first [mountain, forest, taiga, creatureCard "1g" 1 [Green] 1, oneRed] `shouldBe` [PlayLand taiga]
     first [mountain, forest, green, oneRed] `shouldBe` [PlayLand forest]
@@ -323,30 +338,47 @@ strategy = do
         cheap = creatureCard "cheap" 0 [Red] 2
         dear = creatureCard "dear" 2 [] 2
         early = creatureCard "a" 0 [Red] 2
-        ready held = (holding held (replicate 9 mountain)) {landPlayed = True}
-    turn [] (ready [dear, cheap, big])
-      `shouldBe` [ Cast big [mountain, mountain]
-                 , Cast cheap [mountain]
-                 , Cast dear [mountain, mountain]
-                 , End
-                 ]
-    turn [] (ready [cheap, early]) `shouldBe` [Cast early [mountain], Cast cheap [mountain], End]
+        casts held = [card | Cast card _ <- phaseMoves [] (holding held (replicate 9 mountain))]
+    casts [dear, cheap, big] `shouldBe` [big, cheap, dear]
+    casts [cheap, early] `shouldBe` [early, cheap]
 
   it "passes over a creature it cannot pay for as well as those before it" $ do
     let big = creatureCard "big" 0 [Red] 3
         second = creatureCard "second" 0 [Red] 2
         small = creatureCard "small" 1 [] 1
-    turn [] (holding [small, second, big] [mountain, forest]) {landPlayed = True}
-      `shouldBe` [Cast big [mountain], Cast small [forest], End]
+    phaseMoves [] (holding [small, second, big] [mountain, forest])
+      `shouldBe` [tap 0 Red, Cast big [Red], tap 1 Green, Cast small [Green], Pass]
 
-  it "pays so that no creature chosen is left without its mana" $ do
+  it "makes mana so that no creature chosen is left without its own" $ do
     let one = creatureCard "one" 1 [] 2
         green = creatureCard "g" 0 [Green] 1
-    turn [] (holding [green, one] [forest, mountain]) {landPlayed = True}
-      `shouldBe` [Cast one [mountain], Cast green [forest], End]
+    phaseMoves [] (holding [green, one] [forest, mountain])
+      `shouldBe` [tap 1 Red, Cast one [Red], tap 0 Green, Cast green [Green], Pass]
+
+  -- Mana made for one creature's generic cost must not take a land that a
+  -- later creature needs for its letter.
+  it "keeps a later creature's letter when paying an earlier one's generic cost" $ do
+    let ogre = creatureCard "Ogre" 2 [Red] 3
+        bears = creatureCard "Bears" 1 [Green] 2
+    phaseMoves [ogre, bears] (holding [bears, ogre] [forest, forest, mountain, mountain, mountain])
+      `shouldBe` [ tap 2 Red
+                 , tap 0 Green
+                 , tap 3 Red
+                 , Cast ogre [Red, Red, Green]
+                 , tap 1 Green
+                 , tap 4 Red
+                 , Cast bears [Red, Green]
+                 , Pass
+                 ]
+
+  it "makes letters in the order of the colours, then any, from the earlier of two lands" $
+    phaseMoves [] (holding [creatureCard "c" 1 [Red, Green] 1] [taiga, taiga, taiga])
+      `shouldBe` [tap 0 Red, tap 1 Green, tap 2 Red, Cast (creatureCard "c" 1 [Red, Green] 1) [Red, Red, Green], Pass]
   where
     isCast (Cast _ _) = True
     isCast _ = False
+    tapsOrCasts (Activate {}) = True
+    tapsOrCasts move = isCast move
     init' moves = reverse (drop 1 (reverse moves))
     mountain = landCard "Mountain" [Red]
     forest = landCard "Forest" [Green]
@@ -354,31 +386,44 @@ strategy = do
     oneRed = creatureCard "r" 0 [Red] 1
     twoRed = creatureCard "rr" 0 [Red, Red] 1
     holding held onBattlefield =
-      State A (Player 20 held [] [] onBattlefield []) (Player 20 [] [] [] [] []) 3 False
+      State
+        A
+        emptyPlayer {hand = map Known held, battlefield = [Permanent card False True | card <- onBattlefield]}
+        emptyPlayer
+        3
+        SecondMain
+
+emptyPlayer :: Player
+emptyPlayer = Player 20 [] [] [] [] 1 0
+
+-- | Tapping the land in that place for a mana of that colour.
+tap :: Int -> Colour -> Move
+tap place colour = Activate place (Ability [TapSelf] (AddMana colour)) []
 
 landCard :: String -> [Colour] -> Card
-landCard name made = Card (Text.pack name) Land (Cost 0 []) (Set.fromList made) 0 0 Set.empty
+landCard name made =
+  Card (Text.pack name) Land [Mana (ManaCost 0 [])] [Ability [TapSelf] (AddMana c) | c <- made] 0 0 Set.empty
 
 creatureCard :: String -> Natural -> [Colour] -> Natural -> Card
 creatureCard name number letters strength =
-  Card (Text.pack name) Creature (Cost number letters) Set.empty strength 1 Set.empty
+  Card (Text.pack name) Creature [Mana (ManaCost number letters)] [] strength 1 Set.empty
 
 -- | The move the greedy strategy makes.
 choose' :: [Card] -> State -> Move
 choose' known state = case greedy known of
   Strategy pick -> pick id (view creatureGame state) (legalMoves creatureGame state)
 
--- | The moves it makes in one turn.
-turn :: [Card] -> State -> [Move]
-turn known state = case (choose' known state, apply creatureGame (choose' known state) state) of
-  (End, _) -> [End]
-  (move, result) -> move : either (const []) (turn known) result
+-- | The moves it makes until it passes.
+phaseMoves :: [Card] -> State -> [Move]
+phaseMoves known state = case (choose' known state, apply creatureGame (choose' known state) state) of
+  (Pass, _) -> [Pass]
+  (move, result) -> move : either (const []) (phaseMoves known) result
 
--- | The state in which it ends the turn.
-beforeEnd :: [Card] -> State -> State
-beforeEnd known state = case (choose' known state, apply creatureGame (choose' known state) state) of
-  (End, _) -> state
-  (_, result) -> either (const state) (beforeEnd known) result
+-- | The state in which it passes.
+beforePass :: [Card] -> State -> State
+beforePass known state = case (choose' known state, apply creatureGame (choose' known state) state) of
+  (Pass, _) -> state
+  (_, result) -> either (const state) (beforePass known) result
 
 -- | A state and those that follow it until the game ends.
 trace :: [Card] -> State -> [State]

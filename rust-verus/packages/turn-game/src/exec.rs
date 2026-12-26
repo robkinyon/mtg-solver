@@ -16,28 +16,32 @@ pub fn play_out<G: Game, A: Strategy<G>, B: Strategy<G>>(state: G::State, a: &A,
         side == winner::<G, A, B>(G::model(state), *a, *b),
 {
     let mut at = state;
+    proof {
+        G::lemma_wf(at);
+    }
     loop
         invariant
             G::wf(at),
+            G::inv(G::model(at)),
             winner::<G, A, B>(G::model(at), *a, *b) == winner::<G, A, B>(G::model(state), *a, *b),
         decreases G::count(G::model(at)),
     {
         proof {
             proofs::lemma_move_lowers::<G, A, B>(G::model(at), *a, *b);
         }
-        let moves = G::moves(&at);
         let seen = G::see(&at);
-        proof {
-            a.lemma_choice(G::sight(seen), moves@);
-            b.lemma_choice(G::sight(seen), moves@);
-        }
-        let picked = match G::whose(&at) {
-            Side::A => a.choose(&seen, moves.as_slice()),
-            Side::B => b.choose(&seen, moves.as_slice()),
+        let m = match G::whose(&at) {
+            Side::A => a.choose(&seen),
+            Side::B => b.choose(&seen),
         };
-        assert(moves@[picked as int] == chosen::<G, A, B>(G::model(at), *a, *b));
-        match G::apply(at, moves[picked]) {
-            Step::Next(next) => at = next,
+        assert(m@ == chosen::<G, A, B>(G::model(at), *a, *b));
+        match G::apply(at, m) {
+            Step::Next(next) => {
+                proof {
+                    G::lemma_wf(next);
+                }
+                at = next;
+            },
             Step::Won(side) => return side,
         }
     }
