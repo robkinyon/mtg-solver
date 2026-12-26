@@ -17,8 +17,6 @@ import TurnGame
 -- | Who is to move, and the counters left, at least one.
 type Pile = (Side, Natural)
 
-deriving instance Eq Side
-
 deriving instance Show Side
 
 -- | A player sees the counters left.
@@ -48,6 +46,9 @@ piles = (,) <$> elements [A, B] <*> (fromIntegral <$> chooseInt (1, 60))
 
 main :: IO ()
 main = hspec . describe "a turn game" $ do
+  it "tells the two players apart" $
+    [x /= y | x <- [A, B], y <- [A, B]] `shouldBe` [False, True, True, False]
+
   prop "PLAY-1: a step makes a legal move" $
     forAll piles $ \state (Fun _ rank) ->
       step nim (const (ranked (curry rank))) state

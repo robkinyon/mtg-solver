@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE Safe #-}
 
 -- | Cards, the card file that names them, and decks of them.
@@ -15,12 +16,12 @@ module Mtg.Card
   , Ability (..)
   , Card (..)
   , manaIn
-  , manaCost
+  , isCreature
   , makes
+  , tapMana
 
     -- * The card file
   , Catalog
-  , header
   , readCatalog
   , catalogCards
 
@@ -34,7 +35,7 @@ module Mtg.Card
 import Control.Monad (unless, when)
 import Data.Char (isDigit)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (find, sort)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Ord (Down (..), comparing)
@@ -43,6 +44,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
+import Mtg.Toml qualified as Toml
 import Numeric.Natural (Natural)
 
 -- | The colours, in the order a cost's letters are paid.
@@ -52,15 +54,12 @@ data Colour = White | Blue | Black | Red | Green
 everyColour :: [Colour]
 everyColour = [White, Blue, Black, Red, Green]
 
-data Kind = Land | Creature
-  deriving (Eq)
-
 -- | So much mana of any colour, and one of its colour for each letter.
 data ManaCost = ManaCost
   { generic :: Natural
   , pips :: [Colour]
   }
-  deriving (Eq)
+  deriving (Eq, Ord)
 
 -- | How much mana a cost takes.
 totalCost :: ManaCost -> Natural
@@ -70,49 +69,66 @@ totalCost (ManaCost anyColour letters) = anyColour + fromIntegral (length letter
 combined :: [ManaCost] -> ManaCost
 combined costs = ManaCost (sum (map generic costs)) (concatMap pips costs)
 
--- | One thing that paying a cost takes.
+-- | One thing that paying a cost takes. Their order here is the order abilities
+-- are compared by.
 data Component
   = -- | Mana from the pool.
     Mana ManaCost
   | -- | Tapping the permanent that has the cost.
     TapSelf
-  deriving (Eq)
+  | -- | Putting it into its owner's graveyard.
+    SacrificeSelf
+  deriving (Eq, Ord)
 
 -- | Things that must all be paid.
 type Cost = [Component]
 
--- | What an ability does: add one mana to its controller's pool.
-newtype Effect = AddMana Colour
-  deriving (Eq)
+-- | The mana a cost asks for, all told.
+manaIn :: Cost -> ManaCost
+manaIn price = combined [due | Mana due <- price]
+
+-- | What an ability or an instant does.
+data Effect
+  = -- | Add these to its controller's pool.
+    AddMana [Colour]
+  | -- | So much damage to a player or creature.
+    Damage Natural
+  | -- | +power/+toughness to a creature until end of turn.
+    Pump Natural Natural
+  | -- | Destroy a creature; if 'True', not a black one.
+    Destroy Bool
+  deriving (Eq, Ord)
 
 -- | A cost, and the effect paying it has.
 data Ability = Ability Cost Effect
-  deriving (Eq)
+  deriving (Eq, Ord)
+
+data Kind = Land | Creature | Instant Effect
+  deriving (Eq, Ord)
 
 data Card = Card
   { cardName :: Text
   , kind :: Kind
-  , cost :: Cost
+  , manaCost :: ManaCost
   -- ^ What casting it costs.
   , abilities :: [Ability]
+  -- ^ In their order, as are the items of each cost.
   , power :: Natural
   , toughness :: Natural
   , colours :: Set Colour
   }
   deriving (Eq)
 
--- | The mana a cost asks for, all told.
-manaIn :: Cost -> ManaCost
-manaIn price = combined [due | Mana due <- price]
+isCreature :: Card -> Bool
+isCreature card = kind card == Creature
 
--- | The mana casting the card costs.
-manaCost :: Card -> ManaCost
-manaCost = manaIn . cost
-
--- | The colours of mana it can make by tapping alone.
+-- | The colours of mana its mana abilities add.
 makes :: Card -> Set Colour
-makes card =
-  Set.fromList [colour | Ability price (AddMana colour) <- abilities card, price == [TapSelf]]
+makes card = Set.fromList (concat [made | Ability _ (AddMana made) <- abilities card])
+
+-- | What each ability adds whose one cost is tapping.
+tapMana :: Card -> [[Colour]]
+tapMana card = [made | Ability [TapSelf] (AddMana made) <- abilities card]
 
 -- | Card order.
 instance Ord Card where
@@ -120,12 +136,19 @@ instance Ord Card where
     where
       key card =
         ( (Down (totalCost (manaCost card)), Down (power card), Down (toughness card))
-        , (Set.size (makes card), kind card /= Land, generic (manaCost card))
+        , (Set.size (makes card), rank (kind card), generic (manaCost card))
         , [length (filter (== colour) (pips (manaCost card))) | colour <- everyColour]
         , [Set.member colour (makes card) | colour <- everyColour]
         , [Set.member colour (colours card) | colour <- everyColour]
         , cardName card
+        , -- No two cards of a file share a name; this only agrees with '=='.
+          (kind card, abilities card)
         )
+      rank :: Kind -> Int
+      rank = \case
+        Land -> 0
+        Creature -> 1
+        Instant _ -> 2
 
 -- | The cards of a card file, in card order.
 newtype Catalog = Catalog [Card]
@@ -133,68 +156,166 @@ newtype Catalog = Catalog [Card]
 catalogCards :: Catalog -> [Card]
 catalogCards (Catalog listed) = listed
 
--- | The first line of a card file.
-header :: Text
-header = Text.pack "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors"
-
 -- | Reads a card file, or says which rule it breaks.
 readCatalog :: Text -> Either String Catalog
-readCatalog text = case Text.split (== '\n') text of
-  first : rows | first == header -> do
-    listed <- traverse readRow [row | row <- zip [2 :: Int ..] rows, not (Text.null (snd row))]
-    let names = map cardName listed
-    when (length (nubOrd names) /= length names) $ Left "a name appears twice"
-    pure (Catalog (sort listed))
-  _ -> Left "the first line is not the header"
+readCatalog text = do
+  file <- maybe (Left "the file is not TOML") Right (Toml.parse text)
+  onlyKeys ["card"] file
+  listed <- case Map.lookup "card" file of
+    Nothing -> Right []
+    Just value -> traverse numbered . zip [1 :: Int ..] =<< list value
+  let names = map cardName listed
+  when (length (nubOrd names) /= length names) $ Left "a name appears twice"
+  pure (Catalog (sort listed))
   where
-    readRow (number, row) =
-      maybe (Left ("line " <> show number <> " is not a card")) Right (readCard row)
+    numbered (place, value) =
+      either (\problem -> Left ("card " <> show place <> ": " <> problem)) Right (readCard =<< table value)
 
--- | The card of a line, if it keeps every rule.
-readCard :: Text -> Maybe Card
-readCard row = case Text.split (== '\t') row of
-  [name, kindField, costField, tapField, powerField, toughnessField, colourField] -> do
-    card <-
-      Card name
-        <$> lookup (Text.unpack kindField) [("Land", Land), ("Creature", Creature)]
-        <*> (pure . Mana <$> readCost costField)
-        <*> (map (Ability [TapSelf] . AddMana) . Set.toList <$> readColours tapField)
-        <*> readStrength powerField
-        <*> readStrength toughnessField
-        <*> readColours colourField
-    let allowed = case kind card of
-          Land ->
-            manaCost card == ManaCost 0 [] && power card == 0 && toughness card == 0
-          Creature -> null (abilities card)
-    unless (allowed && not (Text.null name) && Text.all (`notElem` ",=") name) Nothing
-    pure card
-  _ -> Nothing
+-- | The keys of a table and their values.
+type Table = Map Text Toml.Value
+
+-- | Reads the value of a key.
+type Reader a = Toml.Value -> Either String a
+
+readCard :: Table -> Either String Card
+readCard entry = do
+  name <- required "name" string entry
+  when (Text.null name || Text.any (\c -> c == ',' || c == '=') name) $ Left "not a name"
+  cost <- required "mana_cost" readCost entry
+  colouring <- case Map.lookup "colors" entry of
+    Nothing -> Right (Set.fromList (pips cost))
+    Just value -> Set.fromList <$> coloured value
+  let card kind' = Card name kind' cost
+      common = ["name", "type", "mana_cost", "colors"]
+      written = case Map.lookup "ability" entry of
+        Nothing -> Right []
+        Just value -> fmap sort . traverse readAbility =<< list value
+  required "type" string entry >>= \case
+    "Land" -> do
+      onlyKeys ("ability" : common) entry
+      unless (cost == ManaCost 0 []) $ Left "a land with a mana cost"
+      (\had -> card Land had 0 0 colouring) <$> written
+    "Creature" -> do
+      onlyKeys ("ability" : "power" : "toughness" : common) entry
+      strength <- required "power" (number 0 20) entry
+      endurance <- required "toughness" (number 0 20) entry
+      (\had -> card Creature had strength endurance colouring) <$> written
+    "Instant" -> do
+      onlyKeys ("effect" : common) entry
+      effect <- required "effect" oneEffect entry
+      case effect of
+        AddMana _ -> Left "an instant that adds mana"
+        _ -> Right (card (Instant effect) [] 0 0 colouring)
+    _ -> Left "not a type"
+
+readAbility :: Reader Ability
+readAbility value = do
+  entry <- table value
+  onlyKeys ["cost", "effect"] entry
+  price <- sort <$> (traverse readComponent =<< required "cost" list entry)
+  unless (TapSelf `elem` price || SacrificeSelf `elem` price) $
+    Left "an ability that neither taps nor sacrifices"
+  Ability price <$> required "effect" oneEffect entry
+
+readComponent :: Reader Component
+readComponent value =
+  table value >>= \entry -> case Map.toList entry of
+    [("mana", due)] -> Mana <$> readCost due
+    [("tap", yes)] -> TapSelf <$ true yes
+    [("sacrifice", yes)] -> SacrificeSelf <$ true yes
+    _ -> Left "not a cost"
+
+-- | A list of exactly one effect.
+oneEffect :: Reader Effect
+oneEffect value =
+  list value >>= \case
+    [single] -> readEffect =<< table single
+    _ -> Left "not exactly one effect"
+
+readEffect :: Table -> Either String Effect
+readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "destroy"] of
+  "add_mana" : _ -> do
+      onlyKeys ["add_mana"] entry
+      made <- required "add_mana" coloured entry
+      when (null made || length made > 20) $ Left "not 1 to 20 letters"
+      pure (AddMana made)
+  "damage" : _ -> do
+      onlyKeys ["damage", "target"] entry
+      required "target" (word "any") entry
+      Damage <$> required "damage" (number 1 20) entry
+  "pump" : _ -> do
+      onlyKeys ["pump", "target"] entry
+      required "target" (word "creature") entry
+      required "pump" list entry >>= \case
+        [first, second] -> Pump <$> number 0 20 first <*> number 0 20 second
+        _ -> Left "not a power and a toughness"
+  "destroy" : _ -> do
+      onlyKeys ["destroy", "target", "nonblack"] entry
+      required "destroy" true entry
+      required "target" (word "creature") entry
+      Destroy <$> maybe (Right False) boolean (Map.lookup "nonblack" entry)
+  _ -> Left "not an effect"
+
+onlyKeys :: [Text] -> Table -> Either String ()
+onlyKeys allowed entry = mapM_ refuse (filter (`notElem` allowed) (Map.keys entry))
+  where
+    refuse key = Left ("the key " <> show key <> " is not allowed")
+
+required :: Text -> Reader a -> Table -> Either String a
+required key reader entry =
+  maybe (Left ("the key " <> show key <> " is missing")) reader (Map.lookup key entry)
+
+table :: Reader Table
+table = \case
+  Toml.Table entry -> Right entry
+  _ -> Left "not a table"
+
+list :: Reader [Toml.Value]
+list = \case
+  Toml.Array values -> Right values
+  _ -> Left "not a list"
+
+string :: Reader Text
+string = \case
+  Toml.String chars -> Right chars
+  _ -> Left "not a string"
+
+boolean :: Reader Bool
+boolean = \case
+  Toml.Boolean value -> Right value
+  _ -> Left "not true or false"
+
+true :: Reader ()
+true value = boolean value >>= \yes -> unless yes (Left "not true")
+
+word :: Text -> Reader ()
+word expected value = string value >>= \found -> unless (found == expected) (Left "not a target")
+
+number :: Integer -> Integer -> Reader Natural
+number low high = \case
+  Toml.Integer found | found >= low, found <= high -> Right (fromInteger found)
+  _ -> Left ("not a number from " <> show low <> " to " <> show high)
 
 -- | A number, letters, or a number and then letters.
-readCost :: Text -> Maybe ManaCost
-readCost field = do
-  let (digits, letters) = Text.span isDigit field
-  when (Text.null field) Nothing
-  ManaCost <$> (if Text.null digits then Just 0 else readNumber digits) <*> readLetters letters
+readCost :: Reader ManaCost
+readCost value = do
+  field <- string value
+  let (digits, rest) = Text.span isDigit field
+  when (Text.null field) $ Left "not a mana cost"
+  anyColour <- case decimal digits of
+    Right (found, _) -> Right found
+    Left _ -> Right 0
+  ManaCost anyColour <$> colourLetters rest
 
-readColours :: Text -> Maybe (Set Colour)
-readColours field = case Text.unpack field of
-  "0" -> Just Set.empty
-  "" -> Nothing
-  _ -> Set.fromList <$> readLetters field
+-- | The colours of a string of letters, in the order they are paid.
+coloured :: Reader [Colour]
+coloured value = string value >>= colourLetters
 
--- | The colours of the letters, in the order they are paid.
-readLetters :: Text -> Maybe [Colour]
-readLetters = fmap sort . traverse (`lookup` zip "WUBRG" everyColour) . Text.unpack
-
-readStrength :: Text -> Maybe Natural
-readStrength field = find (<= 20) (readNumber field)
-
--- | An unsigned decimal number, digits only, of any size.
-readNumber :: Text -> Maybe Natural
-readNumber field = case decimal field of
-  Right (number, rest) | Text.null rest -> Just number
-  _ -> Nothing
+colourLetters :: Text -> Either String [Colour]
+colourLetters =
+  maybe (Left "not colour letters") (Right . sort)
+    . traverse (`lookup` zip "WUBRG" everyColour)
+    . Text.unpack
 
 -- | How many copies there are of each of some cards.
 newtype Deck = Deck (Map Card Natural)

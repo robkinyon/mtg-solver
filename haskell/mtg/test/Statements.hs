@@ -1,9 +1,10 @@
--- | The clauses of spec/goals.md up to milestone 5, each as a function that is
+-- | The clauses of spec/goals.md up to milestone 6, each as a function that is
 -- true of every input if the claim holds.
 module Statements
   ( deck_1_1
   , deck_1_2
   , deck_2_1
+  , deck_3_1
   , game_1_1
   , game_1_2
   , game_1_3
@@ -37,16 +38,26 @@ module Statements
   , turn_7_1
   , turn_7_2
   , turn_7_3
+  , combat_1_1
+  , combat_2_1
+  , combat_3_1
+  , spell_1_1
+  , spell_2_1
+  , spell_3_1
+  , spell_3_2
+  , spell_4_1
+  , hold_1_1
   ) where
 
-import Data.List (delete, genericDrop, genericLength, genericReplicate, nub, sort, sortOn, subsequences, (\\))
+import Data.List (genericDrop, genericLength, genericReplicate, isSubsequenceOf, nub, sort, sortOn, subsequences, (\\))
 import Data.List.NonEmpty (toList)
-import Data.Maybe (isNothing, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word64)
+import Document
 import Instances ()
 import Mtg.Card
 import Mtg.Game
@@ -79,8 +90,8 @@ deck_2_1 catalog entriesA entriesB seed game =
     (Right deckA, Right deckB) ->
       let state = opening deckA deckB seed game
           (a, b)
-            | even game = (moving state, waiting state)
-            | otherwise = (waiting state, moving state)
+            | even game = (active state, inactive state)
+            | otherwise = (inactive state, active state)
        in holds a entriesA && holds b entriesB
     _ -> False
   where
@@ -88,12 +99,29 @@ deck_2_1 catalog entriesA entriesB seed game =
       sort (map cardName (knownCards (hand player) <> library player))
         == sort (concat [genericReplicate copies name | (name, copies) <- entries])
 
+-- | DECK-3.1: In every state reached from the deal, each player's library,
+-- hand, spells on the stack, permanents and graveyard together hold each card
+-- as often as their deck.
+deck_3_1 :: Deck -> Deck -> State -> Bool
+deck_3_1 deckA deckB state = holds A deckA && holds B deckB
+  where
+    holds side own =
+      let player = playerOf side state
+       in sort
+            ( library player
+                <> knownCards (hand player)
+                <> [card | Object by (Spell card) _ <- stack state, by == side]
+                <> map permanentCard (battlefield player)
+                <> graveyard player
+            )
+            == cards own
+
 -- | GAME-1.1: After a turn that does not end the game, the other player moves.
--- (Until the turn ends, the same player does.)
+-- (Until the turn ends, it is the same player's turn.)
 game_1_1 :: State -> Bool
 game_1_1 state =
   and
-    [ mover next == if endsTurn state move then other (mover state) else mover state
+    [ activeSide next == if endsTurn state move then other (activeSide state) else activeSide state
     | (move, next) <- afterMoves state
     ]
 
@@ -102,26 +130,27 @@ game_1_1 state =
 game_1_2 :: State -> Bool
 game_1_2 state = case nextDraw state of
   Left _ -> True
-  Right next -> length (library (moving next)) + 1 == length (library (waiting state))
+  Right next -> length (library (active next)) + 1 == length (library (inactive state))
 
 -- | GAME-1.3: The first turn takes no card from a library: both players hold the
 -- first 7 cards of theirs, or all of it, and no move of that turn takes another.
 game_1_3 :: Side -> [Card] -> [Card] -> Bool
 game_1_3 opener libraryA libraryB =
-  mover state == opener
-    && dealt (moving state) opener
-    && dealt (waiting state) (other opener)
+  activeSide state == opener
+    && dealt opener
+    && dealt (other opener)
     && keeps state
   where
     state = deal opener libraryA libraryB
-    dealt player side =
-      let cardsOf = case side of A -> libraryA; B -> libraryB
+    dealt side =
+      let player = playerOf side state
+          cardsOf = case side of A -> libraryA; B -> libraryB
        in library player == drop 7 cardsOf && sort (hand player) == sort (map Known (take 7 cardsOf))
     -- Passing through the turn, no move takes a card.
     keeps from =
       and [librariesOf next == librariesOf from | (move, next) <- afterMoves from, not (endsTurn from move)]
-        && case apply creatureGame Pass from of
-          Right next | mover next == opener -> keeps next
+        && case apply creatureGame (onwards from) from of
+          Right next | activeSide next == opener -> keeps next
           _ -> True
 
 -- | GAME-1.4: Every later turn takes the front card of the mover's library, and
@@ -134,20 +163,26 @@ game_1_4 state =
     , not (endsTurn state move)
     , not (draws move)
     ]
-    && case (library (waiting state), nextDraw state) of
+    && case (library (inactive state), nextDraw state) of
       ([], _) -> True
       (card : rest, Right next) ->
-        library (moving next) == rest
-          && sort (hand (moving next)) == sort (Known card : hand (waiting state))
+        library (active next) == rest
+          && sort (hand (active next)) == sort (Known card : hand (inactive state))
       (_, Left _) -> False
   where
-    draws move = move == Pass && phase state == Upkeep && turnNumber state > 1
+    -- The second pass of the upkeep, which ends it.
+    draws move =
+      move == Pass
+        && phase state == Upkeep
+        && passed state
+        && null (stack state)
+        && turnNumber state > 1
 
 -- | GAME-2.1: A turn after the first, with an empty library, is won by the
 -- opponent. (The turn that begins when this one ends.)
 game_2_1 :: State -> Bool
 game_2_1 state =
-  not (null (library (waiting state))) || nextDraw state == Left (mover state)
+  not (null (library (inactive state))) || nextDraw state == Left (activeSide state)
 
 -- | GAME-3.1: Playing turn after turn from any state reaches a winner, the one
 -- the program reports.
@@ -156,12 +191,12 @@ game_3_1 known state =
   winnerInTurns enough state == Just (playOut creatureGame (const (greedy known)) state)
   where
     -- This turn, one for each card left, and the one that finds none.
-    enough = length (library (moving state)) + length (library (waiting state)) + 2
+    enough = length (library (active state)) + length (library (inactive state)) + 2
     winnerInTurns :: Int -> State -> Maybe Side
     winnerInTurns 0 _ = Nothing
     winnerInTurns turns from = either Just (winnerInTurns (turns - 1)) (turn from)
     turn from = case step creatureGame (const (greedy known)) from of
-      Right next | mover next == mover from -> turn next
+      Right next | activeSide next == activeSide from -> turn next
       result -> result
 
 -- | GAME-3.2: No state and libraries lead to two different winners.
@@ -169,7 +204,7 @@ game_3_2 :: [Card] -> State -> Int -> Int -> Bool
 game_3_2 known state few many =
   and [a == b | Just a <- [within' few], Just b <- [within' many]]
   where
-    within' moves = winnerWithin moves (const (greedy known)) state
+    within' count = winnerWithin count (const (greedy known)) state
 
 -- | SAMPLE-1.1: In a run of any length, entry @n@ is the winner of game @n@.
 sample_1_1 :: Deck -> Deck -> Word64 -> Word64 -> Word64 -> Bool
@@ -203,7 +238,7 @@ sample_1_2 catalog entriesA reorderedA entriesB reorderedB seed games =
 play_1_1 :: (Side -> Strategy View Move) -> State -> Bool
 play_1_1 strategies state =
   step creatureGame strategies state
-    `elem` [apply creatureGame move state | move <- toList (legalMoves creatureGame state)]
+    `elem` [apply creatureGame move state | move <- moves state]
 
 -- | PLAY-2.1: In the creature game, every legal move that does not end it lowers
 -- the count.
@@ -224,23 +259,25 @@ play_2_2 strategies state =
 -- either library is reordered or the opponent holds as many other cards.
 play_3_1 :: State -> [Card] -> [Card] -> [HandCard] -> Bool
 play_3_1 state mine theirs otherHand =
-  sort mine /= sort (library (moving state))
-    || sort theirs /= sort (library (waiting state))
-    || length otherHand /= length (hand (waiting state))
+  sort mine /= sort (library (playerOf me state))
+    || sort theirs /= sort (library (playerOf (other me) state))
+    || length otherHand /= length (hand (playerOf (other me) state))
     || seen changed == seen state
   where
+    me = toMove creatureGame state
     changed =
-      state
-        { moving = (moving state) {library = mine}
-        , waiting = (waiting state) {library = theirs, hand = otherHand}
-        }
+      with me (\player -> player {library = mine}) $
+        with (other me) (\player -> player {library = theirs, hand = otherHand}) state
+    with side change from
+      | side == activeSide from = from {active = change (active from)}
+      | otherwise = from {inactive = change (inactive from)}
     seen from = (view creatureGame from, legalMoves creatureGame from)
 
 -- | What the player to move knows, in a game of deck A against deck B: their own
 -- deck and what they see. (The card file is the same for both games compared.)
 knowledge :: Deck -> Deck -> State -> ([Card], View)
 knowledge deckA deckB state =
-  (cards (case mover state of A -> deckA; B -> deckB), view creatureGame state)
+  (cards (case toMove creatureGame state of A -> deckA; B -> deckB), view creatureGame state)
 
 -- | PLAY-3.2: Two games that agree on what a player knows give the same choice,
 -- whatever the opponent's deck and hand and the order of either library.
@@ -248,8 +285,7 @@ play_3_2 :: (Deck, Deck, State) -> (Deck, Deck, State) -> Bool
 play_3_2 one two = knows one /= knows two || choice one == choice two
   where
     knows (deckA, deckB, state) = knowledge deckA deckB state
-    choice (deckA, deckB, state) = case matchStrategies deckA deckB (mover state) of
-      Strategy pick -> pick id (view creatureGame state) (legalMoves creatureGame state)
+    choice (deckA, deckB, state) = chooses (matchStrategies deckA deckB (toMove creatureGame state)) state
 
 -- | CARDS-1.1: A card file that is accepted gives cards with non-empty names, no
 -- two alike.
@@ -260,74 +296,67 @@ cards_1_1 text = case readCatalog text of
     let names = map cardName (catalogCards catalog)
      in not (any Text.null names) && nub names == names
 
--- | CARDS-2.1: Reordering a card file's rows changes nothing: the same cards in
--- the same order, or a refusal.
-cards_2_1 :: [Text] -> [Text] -> Bool
-cards_2_1 rows reordered = sort rows /= sort reordered || readRows rows == readRows reordered
+-- | CARDS-2.1: Reordering a card file's cards, a card's abilities, a cost's
+-- items or any keys changes nothing: the same cards in the same order, or a
+-- refusal.
+cards_2_1 :: [Toml] -> [Toml] -> Bool
+cards_2_1 file reordered = unordered file /= unordered reordered || readFile' file == readFile' reordered
 
 -- | CARDS-3.1: Reordering the colour letters in a line changes nothing read from
--- it. (The colour letters are those of the cost, tap_mana and colors.)
-cards_3_1 :: [Text] -> [Text] -> Bool
-cards_3_1 rows reordered =
-  map sorted rows /= map sorted reordered || readRows rows == readRows reordered
-  where
-    sorted = zipWith field [0 :: Int ..] . Text.split (== '\t')
-    field place text
-      | place `elem` [2, 3, 6] =
-          let chars = Text.unpack text
-           in Text.pack (refill chars (sort (filter isColour chars)))
-      | otherwise = text
-    isColour = (`elem` "WUBRG")
-    -- Puts the letters, in order, where the colour letters were.
-    refill (old : rest) letters@(letter : more)
-      | isColour old = letter : refill rest more
-      | otherwise = old : refill rest letters
-    refill rest _ = rest
+-- it.
+cards_3_1 :: [Toml] -> [Toml] -> Bool
+cards_3_1 file reordered = lettersSorted file /= lettersSorted reordered || readFile' file == readFile' reordered
 
 -- | MANA-1.1: A legal cast spends from the pool as much mana as the cost's
 -- total.
 mana_1_1 :: State -> Bool
 mana_1_1 state =
   and
-    [ null (pool (moving next) \\ pool (moving state))
-        && genericLength (pool (moving state))
-          == totalCost (manaCost card) + genericLength (pool (moving next))
-    | (Cast card _, next) <- afterMoves state
+    [ null (poolOf next \\ poolOf state)
+        && genericLength (poolOf state) == totalCost (manaCost card) + genericLength (poolOf next)
+    | (Cast card _ _, next) <- afterMoves state
     ]
+  where
+    poolOf = pool . playerOf (toMove creatureGame state)
 
 -- | MANA-1.2: Each colour letter of the cost is paid with its own mana of that
 -- colour from the pool.
 mana_1_2 :: State -> Bool
 mana_1_2 state =
   and
-    [ null (pips (manaCost card) \\ (pool (moving state) \\ pool (moving next)))
-    | (Cast card _, next) <- afterMoves state
+    [ null (pips (manaCost card) \\ (poolOf state \\ poolOf next))
+    | (Cast card _ _, next) <- afterMoves state
     ]
+  where
+    poolOf = pool . playerOf (toMove creatureGame state)
 
 -- | MANA-1.3: Starting from an empty pool, every creature the strategy chooses
 -- is cast: no mana it makes for one leaves a later one unpayable. (It chooses
--- once any land is played, in the second main phase.)
+-- once any land is played, in its second main phase with an empty stack; the
+-- opponent here only passes.)
 mana_1_3 :: [Card] -> State -> Bool
 mana_1_3 own state =
-  not (null (pool player)) || case (chooses state, apply creatureGame (chooses state) state) of
+  not (null (pool player)) || case (chooses (greedy own) state, apply creatureGame (chooses (greedy own) state) state) of
     (PlayLand _, Right next) -> mana_1_3 own next
-    _ -> casts state == chosen
+    _ -> sort chosen == sort (casts state)
   where
-    chooses from = case greedy own of
-      Strategy pick -> pick id (view creatureGame from) (legalMoves creatureGame from)
-    casts from = case (chooses from, apply creatureGame (chooses from) from) of
-      (Cast card _, Right next) -> card : casts next
-      (Activate {}, Right next) -> casts next
-      _ -> []
-    player = moving state
+    me = activeSide state
+    casts from
+      | toMove creatureGame from /= me = continue Pass
+      | otherwise = case chooses (greedy own) from of
+          Pass | null (stack from) -> []
+          move@(Cast card _ _) -> card : continue move
+          move -> continue move
+      where
+        continue move = either (const []) casts (apply creatureGame move from)
+    player = active state
     lands =
-      [ permanentCard land
-      | land <- battlefield player
-      , not (tapped land)
-      , kind (permanentCard land) == Land
+      [ permanentCard there
+      | there <- battlefield player
+      , not (tapped there)
+      , kind (permanentCard there) == Land
       ]
-    held =
-      [card | phase state == SecondMain, card <- knownCards (hand player), kind card == Creature]
+    held = [card | phase state == SecondMain, card <- knownCards (hand player), isCreature card]
     chosen = foldl' choose [] (sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) held)
     choose picked card
       | payable (combined (map manaCost (card : picked))) lands = picked <> [card]
@@ -338,56 +367,69 @@ mana_1_3 own state =
 mana_2_1 :: State -> Bool
 mana_2_1 state =
   and
-    [ sort (pool (moving next) <> spent) == sort (pool (moving state))
-        && battlefield (moving next) == battlefield (moving state) <> [Permanent card False False]
-        && battlefield (waiting next) == battlefield (waiting state)
-    | (Cast card spent, next) <- afterMoves state
+    [ sort (poolOf next <> spent) == sort (poolOf state)
+        && battlefields next == battlefields state
+    | (Cast _ spent _, next) <- afterMoves state
     ]
+  where
+    poolOf = pool . playerOf (toMove creatureGame state)
 
--- | MANA-3.1: The pool is empty after the phase changes: whichever phase is
--- entered, and after a pass.
+-- | MANA-3.1: The pool is empty after a step or phase ends.
 mana_3_1 :: State -> Bool
 mana_3_1 state =
-  all (empty . (`enter` state)) phases
-    && either (const True) empty (apply creatureGame Pass state)
-  where
-    empty next = null (pool (moving next)) && null (pool (waiting next))
+  and
+    [ null (pool (active next)) && null (pool (inactive next))
+    | (_, next) <- afterMoves state
+    , (phase next, turnNumber next) /= (phase state, turnNumber state)
+    ]
 
 -- | MANA-4.1: An ability is legal only when every part of its cost can be paid;
--- activating it pays exactly those parts and adds its effect, and changes
--- nothing else.
+-- activating it pays exactly those parts and, for a mana ability, adds its mana,
+-- changing nothing else; another goes on the stack.
 mana_4_1 :: State -> Bool
 mana_4_1 state =
   and
-    [ case splitAt place (battlefield player) of
+    [ case break ((== source) . number) (battlefield player) of
         (before, own : after) ->
-          let Ability price (AddMana colour) = ability
-              taps = length (filter (== TapSelf) price)
+          let Ability price effect = ability
+              times part = length (filter (== part) price)
               due = combined [mana | Mana mana <- price]
               left = pool player \\ spent
+              sick = isCreature (permanentCard own) && not (ready own)
+              paid = own {tapped = tapped own || times TapSelf > 0}
+              gone = times SacrificeSelf > 0
+              (mana', put) = case effect of
+                AddMana made -> (sort (made <> left), [])
+                _ -> (left, [Object me (Activated (permanentCard own) effect) aim])
+              payer =
+                player
+                  { battlefield = before <> [paid | not gone] <> after
+                  , graveyard = [permanentCard own | gone] <> graveyard player
+                  , pool = mana'
+                  }
+              expected = state {stack = put <> stack state, window = Priority me False}
            in ability `elem` abilities (permanentCard own)
-                -- Every part can be paid: a permanent is tapped once at most.
-                && taps <= (if tapped own then 0 else 1)
+                -- Every part can be paid: tapped once at most, and not by a
+                -- creature new this turn; sacrificed once at most.
+                && times TapSelf <= (if tapped own || sick then 0 else 1)
+                && times SacrificeSelf <= 1
                 -- The mana spent was there, and is what the cost asks for.
                 && sort (spent <> left) == sort (pool player)
                 && genericLength spent == totalCost due
                 && null (pips due \\ spent)
                 && next
-                  == state
-                    { moving =
-                        player
-                          { battlefield = before <> (own {tapped = tapped own || taps > 0} : after)
-                          , pool = sort (colour : left)
-                          }
-                    }
+                  == if me == activeSide state
+                    then expected {active = payer}
+                    else expected {inactive = payer}
         _ -> False
-    | (Activate place ability spent, next) <- afterMoves state
+    | (Activate source ability spent aim, next) <- afterMoves state
     ]
   where
-    player = moving state
+    me = toMove creatureGame state
+    player = playerOf me state
 
--- | TURN-1.1: Passing in the end phase, when the game goes on, raises the turn
--- number by one; no other move changes it.
+-- | TURN-1.1: The end of a cleanup, when the game goes on, raises the turn number
+-- by one; no move that does not end it changes it.
 turn_1_1 :: State -> Bool
 turn_1_1 state =
   and
@@ -399,21 +441,19 @@ turn_1_1 state =
 turn_2_1 :: State -> Bool
 turn_2_1 state =
   and
-    [ life (of' (mover state) next) <= life (moving state)
-        && life (of' (other (mover state)) next) <= life (waiting state)
+    [ life (playerOf side next) <= life (playerOf side state)
     | (_, next) <- afterMoves state
+    , side <- [A, B]
     ]
-  where
-    of' side next = if mover next == side then moving next else waiting next
 
 -- | TURN-3.1: Playing a card adds no card to a hand.
 turn_3_1 :: State -> Bool
 turn_3_1 state =
   and
-    [ null (hand (moving next) \\ hand (moving state))
-        && null (hand (waiting next) \\ hand (waiting state))
+    [ null (hand (playerOf side next) \\ hand (playerOf side state))
     | (move, next) <- afterMoves state
     , Just _ <- [played move]
+    , side <- [A, B]
     ]
 
 -- | TURN-4.1: A land play is legal only while fewer lands have been played this
@@ -422,123 +462,291 @@ turn_3_1 state =
 turn_4_1 :: State -> Bool
 turn_4_1 state =
   and
-    [ landsPlayed player < allowance player
-    | PlayLand _ <- toList (legalMoves creatureGame state)
+    [ landsPlayed (active state) < allowance (active state)
+    | PlayLand _ <- moves state
     ]
     && and
-      [ allowance (moving next) == allowance player
-          && landsPlayed (moving next)
-            == landsPlayed player + (case move of PlayLand _ -> 1; _ -> 0)
+      [ allowance (playerOf side next) == allowance (playerOf side state)
+          && landsPlayed (playerOf side next)
+            == landsPlayed (playerOf side state)
+              + (case move of PlayLand _ | side == activeSide state -> 1; _ -> 0)
       | (move, next) <- afterMoves state
       , not (endsTurn state move)
+      , side <- [A, B]
       ]
-  where
-    player = moving state
 
--- | TURN-5.1: With cards from a card file, every move but a pass takes a card
--- from the mover's hand or taps an untapped permanent.
+-- | TURN-5.1: With cards from a card file, every move but a pass or done takes a
+-- card from a hand, taps or sacrifices a permanent, gives a point of damage or
+-- makes a creature block.
 turn_5_1 :: Catalog -> State -> Bool
 turn_5_1 catalog state =
-  any ((`notElem` catalogCards catalog) . permanentCard) (battlefield player)
-    || and [takesCard next || tapsOne next | (move, next) <- afterMoves state, move /= Pass]
+  any ((`notElem` catalogCards catalog) . permanentCard) (battlefields state)
+    || and
+      [ takesCard next || tapsOrSacrifices next || givesPoint move next || blocks next
+      | (move, next) <- afterMoves state
+      , move /= Pass
+      , move /= Done
+      ]
   where
-    player = moving state
+    mine = playerOf (toMove creatureGame state)
     takesCard next =
-      length (hand (moving next)) + 1 == length (hand player)
-        && null (hand (moving next) \\ hand player)
-    tapsOne next =
+      length (hand (mine next)) + 1 == length (hand (mine state))
+        && null (hand (mine next) \\ hand (mine state))
+    tapsOrSacrifices next =
       or
-        [ not (tapped before) && tapped after
-        | (before, after) <- zip (battlefield player) (battlefield (moving next))
+        [ case find' (number before) (mine next) of
+            Nothing -> True
+            Just after -> not (tapped before) && tapped after
+        | before <- battlefield (mine state)
         ]
+    -- The point is on the blocker, unless the damage it completed killed it.
+    givesPoint (Assign blocker) next =
+      let points = fmap combat . find' blocker . playerOf (other (toMove creatureGame state))
+       in case (points state, points next) of
+            (Just (Blocking a n), Just (Blocking b m)) -> a == b && m == n + 1
+            (Just _, Nothing) -> True
+            _ -> False
+    givesPoint _ _ = False
+    blocks next = or [isBlocking after && not (isBlocking before) | before <- battlefield (mine state), Just after <- [find' (number before) (mine next)]]
 
 -- | TURN-6.1: A legal play is of a card the mover holds.
 turn_6_1 :: State -> Bool
 turn_6_1 state =
   and
-    [ Known card `elem` hand (moving state)
-    | move <- toList (legalMoves creatureGame state)
+    [ Known card `elem` hand (playerOf (toMove creatureGame state) state)
+    | move <- moves state
     , Just card <- [played move]
     ]
 
--- | TURN-6.2: In a main phase, a creature held may be cast exactly when the
--- pool can pay its cost, with each way of paying it.
+-- | TURN-6.2: In a main phase of their own turn, with the stack empty, a player
+-- with priority may cast a creature held exactly when the pool can pay its cost,
+-- with each way of paying it.
 turn_6_2 :: State -> Bool
 turn_6_2 state =
   and
-    [ sort [sort spent | Cast c spent <- toList (legalMoves creatureGame state), c == card]
-        == sort [spent | phase state `elem` [FirstMain, SecondMain], spent <- paying (manaCost card) (pool (moving state))]
-    | card <- knownCards (hand (moving state))
-    , kind card == Creature
+    [ sort [sort spent | Cast c spent Nothing <- moves state, c == card]
+        == sort [spent | sorceryTime state, spent <- paying (manaCost card) (pool player)]
+    | card <- nub (knownCards (hand player))
+    , isCreature card
     ]
+  where
+    player = playerOf (toMove creatureGame state) state
 
--- | TURN-7.1: A turn goes through untap, upkeep, draw, first main, combat,
--- second main and end, in that order, and no move is made in untap.
+-- | TURN-7.1: A turn goes through its steps and phases in order, skipping
+-- declare blockers and combat damage only when nothing attacks, and no player has
+-- priority in untap or cleanup. ("Nothing attacks" is that no creature was
+-- declared as an attacker that turn, whether or not it is still there: 508.8.)
 turn_7_1 :: State -> Bool
 turn_7_1 state =
   and
-    [ case move of
-        Pass
-          | phase state == End ->
-              mover next == other (mover state)
-                && phase next == Upkeep
-                -- It has been through untap.
-                && and [not (tapped own) && ready own | own <- battlefield (moving next)]
-                && landsPlayed (moving next) == 0
-          | otherwise ->
-              mover next == mover state
-                && [phase next] == take 1 (drop 1 (dropWhile (/= phase state) order))
-        _ -> mover next == mover state && phase next == phase state && phase state /= Untap
+    [ (phase next `notElem` [Untap, Cleanup] || window next == Declaring)
+        && if endsTurn state move
+          then
+            activeSide next == other (activeSide state)
+              && phase next == Upkeep
+              -- It has been through untap.
+              && and [not (tapped own) && ready own | own <- battlefield (active next)]
+              && landsPlayed (active next) == 0
+          else
+            activeSide next == activeSide state
+              && (phase next == phase state || follows (phase next))
+      && attacked next == (not (endsTurn state move) && (attacked state || declares move))
     | (move, next) <- afterMoves state
     ]
   where
-    order = [Untap, Upkeep, Draw, FirstMain, Combat, SecondMain, End]
+    declares = \case
+      Attack _ -> True
+      _ -> False
+    order =
+      [ Untap, Upkeep, Draw, FirstMain, BeginCombat, DeclareAttackers
+      , DeclareBlockers, CombatDamage, EndCombat, SecondMain, End, Cleanup
+      ]
+    follows new = case drop 1 (dropWhile (/= phase state) order) of
+      DeclareBlockers : _
+        | not (attacked state) -> new == EndCombat
+      due : _ -> new == due
+      [] -> False
 
--- | TURN-7.2: Lands are played and creatures cast only in a main phase.
+-- | TURN-7.2: Lands are played and creatures cast only in a main phase of their
+-- player's turn with the stack empty.
 turn_7_2 :: State -> Bool
-turn_7_2 state =
-  phase state == FirstMain
-    || phase state == SecondMain
-    || and [isNothing (played move) | move <- toList (legalMoves creatureGame state)]
+turn_7_2 state = sorceryTime state || not (any sorcery (moves state))
+  where
+    sorcery = \case
+      PlayLand _ -> True
+      Cast card _ _ -> isCreature card
+      _ -> False
 
 -- | TURN-7.3: A creature attacks only if it is untapped and its player has had
--- it since the turn began. (Those that attack become tapped, the opponent loses
--- exactly their power, and only passing to combat does either.)
+-- it since the turn began. (And only an attack makes a creature attack.)
 turn_7_3 :: State -> Bool
 turn_7_3 state =
   and
-    [ life (waiting next) == life (waiting state) | (move, next) <- afterMoves state, move /= Pass
+    [ any
+        (\own -> number own == attacker && isCreature (permanentCard own) && ready own && not (tapped own))
+        (battlefield (active state))
+    | Attack attacker <- moves state
     ]
-    && case apply creatureGame Pass state of
-      Right next
-        | mover next == mover state ->
-            let attackers =
-                  [ before
-                  | (before, after) <- zip (battlefield (moving state)) (battlefield (moving next))
-                  , not (tapped before) && tapped after
-                  ]
-             in all ready attackers
-                  && life (waiting state) - life (waiting next) == strength attackers
-      -- A game lost to the attack: those that may attack are enough.
-      Left _ | phase state == FirstMain -> strength may >= life (waiting state)
-      _ -> True
+    && and
+      [ move == Attack (number after)
+      | (move, next) <- afterMoves state
+      , after <- battlefields next
+      , isAttacking after
+      , not (any (\before -> number before == number after && isAttacking before) (battlefields state))
+      ]
+
+-- | COMBAT-1.1: A block is legal only for an untapped creature of the defending
+-- player that blocks nothing yet, against an attacker.
+combat_1_1 :: State -> Bool
+combat_1_1 state =
+  and
+    [ any
+        (\own -> number own == blocker && isCreature (permanentCard own) && not (tapped own) && combat own == Out)
+        (battlefield (inactive state))
+        && any (\own -> number own == attacker && isAttacking own) (battlefield (active state))
+    | Block blocker attacker <- moves state
+    ]
+
+-- | COMBAT-2.1: A move that takes a creature from the battlefield adds no
+-- permanent.
+combat_2_1 :: State -> Bool
+combat_2_1 state =
+  and
+    [ all (`elem` numbers state) (numbers next)
+    | (_, next) <- afterMoves state
+    , any (\own -> isCreature (permanentCard own) && number own `notElem` numbers next) (battlefields state)
+    ]
   where
-    may = [own | own <- creatures (moving state), ready own, not (tapped own)]
-    strength = sum . map (power . permanentCard)
+    numbers = map number . battlefields
 
--- | Whether each letter can be given its own land that makes its colour.
-assignable :: [Colour] -> [Card] -> Bool
-assignable [] _ = True
-assignable (letter : rest) lands =
-  any (\land -> Set.member letter (makes land) && assignable rest (delete land lands)) lands
+-- | COMBAT-3.1: In every state where a player has priority, every creature has
+-- toughness above its marked damage.
+combat_3_1 :: State -> Bool
+combat_3_1 state =
+  window state == Declaring
+    || and [endurance own > damage own | own <- battlefields state, isCreature (permanentCard own)]
 
--- | Whether some set of the lands, as many as the cost's total, can be given its
--- letters.
+-- | SPELL-1.1: Resolving an object on the stack leaves the turn number and the
+-- phase as they were.
+spell_1_1 :: State -> Bool
+spell_1_1 state =
+  and
+    [ (turnNumber next, phase next, activeSide next) == (turnNumber state, phase state, activeSide state)
+    | (_, next) <- afterMoves state
+    , length (stack next) < length (stack state)
+    ]
+
+-- | SPELL-2.1: A legal cast or activation with a target names a player or a
+-- permanent on the battlefield.
+spell_2_1 :: State -> Bool
+spell_2_1 state = all (there . aimOf) (moves state)
+  where
+    aimOf = \case
+      Cast _ _ aim -> aim
+      Activate _ _ _ aim -> aim
+      _ -> Nothing
+    there = \case
+      Just (AtPermanent wanted) -> wanted `elem` map number (battlefields state)
+      _ -> True
+
+-- | SPELL-3.1: The object that resolves is the last one put on the stack. (A move
+-- leaves the stack as it was, puts one object on top or takes the top one off;
+-- and a creature that arrives is the top one's.)
+spell_3_1 :: State -> Bool
+spell_3_1 state =
+  and
+    [ stack next == stack state
+        || drop 1 (stack next) == stack state
+        || (stack next == drop 1 (stack state) && arrivals next `isSubsequenceOf` topCard)
+    | (_, next) <- afterMoves state
+    ]
+  where
+    topCard = [card | Object _ (Spell card) _ <- take 1 (stack state)]
+    arrivals next =
+      [ permanentCard own
+      | length (stack next) < length (stack state)
+      , own <- battlefields next
+      , number own >= entered state
+      ]
+
+-- | SPELL-3.2: An object resolves only on the second of two passes in a row, by
+-- different players. (Over the moves of a game, each with the states before and
+-- after it, that starts with nothing passed.)
+spell_3_2 :: [(State, Move, State)] -> Bool
+spell_3_2 steps = and (zipWith resolves (Nothing : map Just steps) steps)
+  where
+    resolves previous (before, move, after) =
+      length (stack after) >= length (stack before)
+        || move == Pass
+          && case previous of
+            Just (earlier, Pass, _) -> toMove creatureGame earlier /= toMove creatureGame before
+            _ -> False
+
+-- | SPELL-4.1: Resolving with an illegal target changes only the stack and, for a
+-- spell, its owner's graveyard.
+spell_4_1 :: State -> Bool
+spell_4_1 state = case (window state, stack state) of
+  (Priority _ True, top : rest)
+    | Just aim <- target top
+    , not (legalAim (effectOf (thing top)) aim) ->
+        let expected = state {stack = rest, window = Priority (activeSide state) False}
+            spent player = player {graveyard = [card | Spell card <- [thing top]] <> graveyard player}
+         in apply creatureGame Pass state
+              == Right
+                ( if caster top == activeSide state
+                    then expected {active = spent (active state)}
+                    else expected {inactive = spent (inactive state)}
+                )
+  _ -> True
+  where
+    effectOf = \case
+      Activated _ effect -> Just effect
+      Spell card | Instant effect <- kind card -> Just effect
+      Spell _ -> Nothing
+    -- A player for damage; a creature still there, and not black if it must not
+    -- be. A creature spell has no target to be illegal.
+    legalAim Nothing _ = True
+    legalAim (Just effect) (AtPlayer _) = case effect of
+      Damage _ -> True
+      _ -> False
+    legalAim (Just effect) (AtPermanent wanted) =
+      any
+        ( \own ->
+            number own == wanted
+              && isCreature (permanentCard own)
+              && (effect /= Destroy True || Set.notMember Black (colours (permanentCard own)))
+        )
+        (battlefields state)
+
+-- | HOLD-1.1: If a held cost can be paid before the strategy casts or
+-- activates, it can be paid after. (By the untapped lands, since a pool empties
+-- before the other player's turn.)
+hold_1_1 :: ManaCost -> [Card] -> State -> Bool
+hold_1_1 held own state = case (move, apply creatureGame move state) of
+  (Cast {}, Right next) -> keeps next
+  (Activate {}, Right next) -> keeps next
+  _ -> True
+  where
+    me = toMove creatureGame state
+    move = chooses (holding held own) state
+    keeps next = not (canHold state) || canHold next
+    canHold from =
+      payable
+        held
+        [ permanentCard there
+        | there <- battlefield (playerOf me from)
+        , not (tapped there)
+        , kind (permanentCard there) == Land
+        ]
+
+-- | Whether the lands can pay the cost: each that makes mana by tapping does so
+-- in one of its ways, and together that is as much mana as the cost's total,
+-- its letters among it.
 payable :: ManaCost -> [Card] -> Bool
 payable price lands =
   any
-    (\set -> genericLength set == totalCost price && assignable (pips price) set)
-    (subsequences lands)
+    (\chosen -> let made = concat chosen in genericLength made >= totalCost price && null (pips price \\ made))
+    (mapM tapMana (filter (not . null . tapMana) lands))
 
 -- | The ways of paying the cost from the pool: as much mana as its total, its
 -- letters among it.
@@ -551,42 +759,91 @@ paying price mana =
     , null (pips price \\ spent)
     ]
 
-creatures :: Player -> [Permanent]
-creatures player = [own | own <- battlefield player, kind (permanentCard own) == Creature]
+chooses :: Strategy View Move -> State -> Move
+chooses (Strategy pick) state = pick id (view creatureGame state) (legalMoves creatureGame state)
 
--- | Whether the move is the one that ends the turn.
+moves :: State -> [Move]
+moves = toList . legalMoves creatureGame
+
+battlefields :: State -> [Permanent]
+battlefields state = battlefield (active state) <> battlefield (inactive state)
+
+find' :: Natural -> Player -> Maybe Permanent
+find' wanted player = listToMaybe [own | own <- battlefield player, number own == wanted]
+
+isAttacking, isBlocking :: Permanent -> Bool
+isAttacking own = case combat own of
+  Attacking _ -> True
+  _ -> False
+isBlocking own = case combat own of
+  Blocking _ _ -> True
+  _ -> False
+
+passed :: State -> Bool
+passed state = case window state of
+  Priority _ yes -> yes
+  Declaring -> False
+
+-- | A main phase of their own turn, with priority and an empty stack.
+sorceryTime :: State -> Bool
+sorceryTime state = case window state of
+  Priority side _ ->
+    side == activeSide state && phase state `elem` [FirstMain, SecondMain] && null (stack state)
+  Declaring -> False
+
+-- | Whether the move is the one that ends the turn: the last pass of the end
+-- phase with no more than 7 cards to hold, or the last discard of a cleanup.
 endsTurn :: State -> Move -> Bool
-endsTurn state move = move == Pass && phase state == End
+endsTurn state move = case (phase state, move) of
+  (End, Pass) -> passed state && null (stack state) && length (hand (active state)) <= 7
+  (Cleanup, Discard _) -> length (hand (active state)) <= 8
+  (Cleanup, Done) -> True
+  _ -> False
 
--- | The next turn as far as its draw: the end phase is passed, then the upkeep.
+-- | Passing, or ending a declaration or a cleanup, or else the first discard.
+onwards :: State -> Move
+onwards state = case (window state, moves state) of
+  (Priority _ _, _) -> Pass
+  (Declaring, offered) | Done `elem` offered -> Done
+  (Declaring, offered) -> fromMaybe Done (listToMaybe offered)
+
+-- | The next turn as far as its draw: this one is ended, with nothing to
+-- discard, and the upkeep is passed.
 nextDraw :: State -> Either Side State
 nextDraw state =
-  apply creatureGame Pass state {phase = End} >>= apply creatureGame Pass
+  apply creatureGame Pass ending >>= apply creatureGame Pass >>= apply creatureGame Pass
+  where
+    ending =
+      state
+        { phase = End
+        , window = Priority (activeSide state) True
+        , stack = []
+        , active = (active state) {hand = take 7 (hand (active state))}
+        }
 
 -- | The card a move plays.
 played :: Move -> Maybe Card
 played (PlayLand card) = Just card
-played (Cast card _) = Just card
+played (Cast card _ _) = Just card
+played (Discard card) = Just card
 played _ = Nothing
 
 -- | The legal moves that do not end the game, and the states they lead to.
 afterMoves :: State -> [(Move, State)]
 afterMoves state =
   [ (move, next)
-  | move <- toList (legalMoves creatureGame state)
+  | move <- moves state
   , Right next <- [apply creatureGame move state]
   ]
 
 librariesOf :: State -> ([Card], [Card])
-librariesOf state = (library (moving state), library (waiting state))
+librariesOf state = (library (playerOf A state), library (playerOf B state))
 
-readRows :: [Text] -> Maybe [Card]
-readRows rows =
-  either (const Nothing) (Just . catalogCards) $
-    readCatalog (Text.intercalate (Text.pack "\n") (header : rows))
+readFile' :: [Toml] -> Maybe [Card]
+readFile' = either (const Nothing) (Just . catalogCards) . readCatalog . render
 
 -- | The winner, if the game ends within that many moves.
 winnerWithin :: Int -> (Side -> Strategy View Move) -> State -> Maybe Side
 winnerWithin 0 _ _ = Nothing
-winnerWithin moves strategies state =
-  either Just (winnerWithin (moves - 1) strategies) (step creatureGame strategies state)
+winnerWithin steps strategies state =
+  either Just (winnerWithin (steps - 1) strategies) (step creatureGame strategies state)

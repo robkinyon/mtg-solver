@@ -4,24 +4,37 @@
 module Mtg.Game
   ( HandCard (..)
   , knownCards
+  , Combat (..)
   , Permanent (..)
+  , strength
+  , endurance
   , Player (..)
   , Phase (..)
   , phases
+  , mainPhase
+  , Window (..)
+  , Target (..)
+  , Thing (..)
+  , Object (..)
   , State (..)
+  , playerOf
   , Move (..)
   , View (..)
   , deal
   , draw
-  , enter
+  , mayAttack
+  , mayBlock
+  , mayPay
+  , mayAffect
+  , payments
   , creatureGame
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, genericTake, group, sort, (\\))
+import Data.List (delete, genericLength, genericTake, group, partition, sort, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (maybeToList)
+import Data.Set qualified as Set
 import Mtg.Card
 import Numeric.Natural (Natural)
 import TurnGame
@@ -33,13 +46,52 @@ data HandCard = Known Card | Unknown
 knownCards :: [HandCard] -> [Card]
 knownCards held = [card | Known card <- held]
 
+-- | What a permanent is doing in combat.
+data Combat
+  = Out
+  | -- | Attacking, and whether it has been blocked.
+    Attacking Bool
+  | -- | Blocking the attacker of that number, with so many points of its damage
+    -- given to this blocker so far.
+    Blocking Natural Natural
+  deriving (Eq, Ord)
+
 -- | One thing on a battlefield.
 data Permanent = Permanent
-  { permanentCard :: Card
+  { number :: Natural
+  -- ^ No other permanent of the game has had it.
+  , permanentCard :: Card
   , tapped :: Bool
   , ready :: Bool
   -- ^ Whether its controller has had it since their turn began.
+  , damage :: Natural
+  , bonus :: (Natural, Natural)
+  -- ^ Added to power and toughness until end of turn.
+  , combat :: Combat
   }
+  deriving (Eq)
+
+strength, endurance :: Permanent -> Natural
+strength own = power (permanentCard own) + fst (bonus own)
+endurance own = toughness (permanentCard own) + snd (bonus own)
+
+isAttacking :: Permanent -> Bool
+isAttacking own = case combat own of
+  Attacking _ -> True
+  _ -> False
+
+mayAttack, mayBlock :: Permanent -> Bool
+mayAttack own = isCreature (permanentCard own) && ready own && mayBlock own
+mayBlock own = isCreature (permanentCard own) && not (tapped own) && combat own == Out
+
+-- | Whether the parts of a cost that fall on the permanent can all be paid: it
+-- is tapped at most once, a creature only if its controller has had it since
+-- their turn began (302.6), and sacrificed at most once.
+mayPay :: Cost -> Permanent -> Bool
+mayPay price own = times TapSelf <= tappings && times SacrificeSelf <= 1
+  where
+    times part = length (filter (== part) price)
+    tappings = if tapped own || (isCreature (permanentCard own) && not (ready own)) then 0 else 1
 
 data Player = Player
   { life :: !Natural
@@ -47,7 +99,9 @@ data Player = Player
   , library :: ![Card]
   -- ^ The next card to draw first.
   , battlefield :: ![Permanent]
-  -- ^ In the order they entered: a permanent's place here names it.
+  -- ^ In the order they entered.
+  , graveyard :: ![Card]
+  -- ^ The last to arrive first.
   , pool :: ![Colour]
   -- ^ The unspent mana, in the order of the colours.
   , allowance :: !Natural
@@ -55,71 +109,170 @@ data Player = Player
   , landsPlayed :: !Natural
   -- ^ How many they have played this turn.
   }
-
--- | The phases of a turn. No moves are made in untap.
-data Phase = Untap | Upkeep | Draw | FirstMain | Combat | SecondMain | End
   deriving (Eq)
+
+-- | The steps and phases of a turn. No player has priority in untap or cleanup.
+data Phase
+  = Untap
+  | Upkeep
+  | Draw
+  | FirstMain
+  | BeginCombat
+  | DeclareAttackers
+  | DeclareBlockers
+  | CombatDamage
+  | EndCombat
+  | SecondMain
+  | End
+  | Cleanup
+  deriving (Eq, Ord)
 
 -- | In the order a turn goes through them.
 phases :: [Phase]
-phases = [Untap, Upkeep, Draw, FirstMain, Combat, SecondMain, End]
+phases =
+  [ Untap
+  , Upkeep
+  , Draw
+  , FirstMain
+  , BeginCombat
+  , DeclareAttackers
+  , DeclareBlockers
+  , CombatDamage
+  , EndCombat
+  , SecondMain
+  , End
+  , Cleanup
+  ]
+
+mainPhase :: Phase -> Bool
+mainPhase now = now == FirstMain || now == SecondMain
+
+-- | Who moves next, and how.
+data Window
+  = -- | What begins or ends the step is being done: declaring attackers or
+    -- blockers, dividing combat damage, or discarding.
+    Declaring
+  | -- | That player has priority. 'True' if the other has just passed.
+    Priority Side Bool
+  deriving (Eq)
+
+data Target = AtPlayer Side | AtPermanent Natural
+  deriving (Eq)
+
+-- | What is on the stack.
+data Thing
+  = -- | A card that has been cast and has not yet resolved.
+    Spell Card
+  | -- | An ability of the card, with its effect.
+    Activated Card Effect
+  deriving (Eq)
+
+data Object = Object
+  { caster :: Side
+  , thing :: Thing
+  , target :: Maybe Target
+  }
+  deriving (Eq)
 
 -- | A game between two moves, in a turn that has begun.
 data State = State
-  { mover :: !Side
+  { activeSide :: !Side
   -- ^ Whose turn it is.
-  , moving :: !Player
-  -- ^ The mover.
-  , waiting :: !Player
-  -- ^ The mover's opponent.
+  , active :: !Player
+  , inactive :: !Player
+  -- ^ The other player.
   , turnNumber :: !Natural
   , phase :: !Phase
+  , window :: !Window
+  , stack :: ![Object]
+  -- ^ The last put there first.
+  , entered :: !Natural
+  -- ^ How many permanents have entered, which numbers the next.
+  , attacked :: !Bool
+  -- ^ Whether a creature has been declared as an attacker this turn, even if
+  -- none attacks any more (508.8).
   }
+  deriving (Eq)
 
 data Move
   = -- | Put a land from hand onto the battlefield.
     PlayLand Card
-  | -- | Use an ability of the permanent in that place on the mover's
-    -- battlefield, paying this mana from the pool as part of its cost.
-    Activate Int Ability [Colour]
-  | -- | Cast the card in hand as a spell, paying this mana from the pool. It
-    -- resolves into a creature at once: nothing can respond to it yet.
-    Cast Card [Colour]
-  | -- | Go on to the next phase, or from the end phase to the next turn.
+  | -- | Use an ability of the permanent of that number, paying this mana from
+    -- the pool as part of its cost.
+    Activate Natural Ability [Colour] (Maybe Target)
+  | -- | Cast the card in hand as a spell, paying this mana from the pool.
+    Cast Card [Colour] (Maybe Target)
+  | -- | Give priority to the other player.
     Pass
+  | Attack Natural
+  | -- | The first creature blocks the second.
+    Block Natural Natural
+  | -- | Give one point of combat damage to that blocker.
+    Assign Natural
+  | -- | End a declaration.
+    Done
+  | Discard Card
+  deriving (Eq)
 
 -- | What the player to move can see. The fields are lazy: a strategy that does
 -- not look costs nothing.
 data View = View
-  { myLife :: Natural
+  { mySide :: Side
+  , myTurn :: Bool
+  , myLife :: Natural
   , theirLife :: Natural
   , myLibrary :: Natural
   -- ^ How many cards are left to draw.
   , theirLibrary :: Natural
   , seenTurn :: Natural
   , seenPhase :: Phase
+  , seenWindow :: Window
+  , seenStack :: [Object]
   , myHand :: [HandCard]
   -- ^ In card order.
   , theirHand :: [HandCard]
   , myBattlefield :: [Permanent]
   , theirBattlefield :: [Permanent]
+  , myGraveyard :: [Card]
+  , theirGraveyard :: [Card]
   , myPool :: [Colour]
   , theirPool :: [Colour]
   , myAllowance :: Natural
   , myLandsPlayed :: Natural
   }
+  deriving (Eq)
+
+playerOf :: Side -> State -> Player
+playerOf side state = if side == activeSide state then active state else inactive state
+
+onPlayer :: Side -> (Player -> Player) -> State -> State
+onPlayer side change state =
+  if side == activeSide state
+    then state {active = change (active state)}
+    else state {inactive = change (inactive state)}
+
+onBoth :: (Player -> Player) -> State -> State
+onBoth change state = state {active = change (active state), inactive = change (inactive state)}
+
+onPermanents :: (Permanent -> Permanent) -> Player -> Player
+onPermanents change player = player {battlefield = map change (battlefield player)}
+
+-- | Changes the one permanent of that number.
+onNumber :: Natural -> (Permanent -> Permanent) -> Player -> Player
+onNumber wanted change = onPermanents (\own -> if number own == wanted then change own else own)
 
 -- | The start of a game, from who opens it and the libraries of A and of B. The
--- first turn is in its upkeep, the first phase with moves.
+-- first turn is in its upkeep, the first step with moves.
 deal :: Side -> [Card] -> [Card] -> State
 deal opener libraryA libraryB = case opener of
   A -> start (player libraryA) (player libraryB)
   B -> start (player libraryB) (player libraryA)
   where
-    start first second = State opener first second 1 Upkeep
+    start first second =
+      State opener first second 1 Upkeep (Priority opener False) [] 0 False
     player shuffled =
       let (held, rest) = splitAt 7 shuffled
-       in Player 20 (map Known held) rest [] [] 1 0
+       in Player 20 (map Known held) rest [] [] [] 1 0
 
 -- | The next card of the player's library, and the player with it in hand. There
 -- is none if the library is empty.
@@ -128,101 +281,223 @@ draw player = case library player of
   [] -> Nothing
   card : rest -> Just (card, player {hand = Known card : hand player, library = rest})
 
--- | Moves to a phase, which empties both mana pools.
-enter :: Phase -> State -> State
-enter next state =
-  state {phase = next, moving = emptied (moving state), waiting = emptied (waiting state)}
+-- * Steps
+
+-- | Begins a step or phase, which empties both mana pools, and does what begins
+-- it.
+enter :: Phase -> State -> Either Side State
+enter next before = case next of
+  Untap -> enter Upkeep (untapStep state)
+  Draw -> drawStep state >>= begin
+  DeclareAttackers -> Right declaring
+  DeclareBlockers -> Right declaring
+  CombatDamage -> if null (assignable state) then combatDamage state else Right declaring
+  SecondMain -> begin (onBoth (onPermanents (\own -> own {combat = Out})) state)
+  Cleanup -> if length (hand (active state)) > 7 then Right declaring else endTurn state
+  _ -> begin state
   where
-    emptied player = player {pool = []}
+    state = onBoth (\player -> player {pool = []}) before {phase = next}
+    declaring = state {window = Declaring}
+    begin from = priority (activeSide from) from
 
--- | Passes: on to the next phase that has moves, doing what begins it.
-pass :: State -> Either Side State
-pass state = case phase state of
-  Untap -> Right (enter Upkeep state)
-  Upkeep -> drawStep (enter Draw state)
-  Draw -> Right (enter FirstMain state)
-  FirstMain -> attack (enter Combat state)
-  Combat -> Right (enter SecondMain state)
-  SecondMain -> Right (enter End state)
-  End -> Right (enter Upkeep (untapStep (nextTurn state)))
+-- | Goes on to the next step or phase.
+advance :: State -> Either Side State
+advance state = case phase state of
+  Upkeep -> enter Draw state
+  Draw -> enter FirstMain state
+  FirstMain -> enter BeginCombat state
+  BeginCombat -> enter DeclareAttackers state
+  DeclareAttackers -> enter (if attacked state then DeclareBlockers else EndCombat) state
+  DeclareBlockers -> enter CombatDamage state
+  CombatDamage -> enter EndCombat state
+  EndCombat -> enter SecondMain state
+  SecondMain -> enter End state
+  -- The end step: no player has priority in untap or cleanup.
+  _ -> enter Cleanup state
 
--- | The next turn, in its untap phase.
-nextTurn :: State -> State
-nextTurn state =
+-- | The end of cleanup: damage and bonuses end, and the other player's turn
+-- begins.
+endTurn :: State -> Either Side State
+endTurn state =
   enter
     Untap
-    state
-      { mover = other (mover state)
-      , moving = waiting state
-      , waiting = moving state
+    worn
+      { activeSide = other (activeSide state)
+      , active = inactive worn
+      , inactive = active worn
       , turnNumber = turnNumber state + 1
+      , attacked = False
       }
+  where
+    worn = onBoth (onPermanents (\own -> own {damage = 0, bonus = (0, 0), combat = Out})) state
 
 untapStep :: State -> State
 untapStep state =
   state
-    { moving =
-        player
-          { battlefield = [own {tapped = False, ready = True} | own <- battlefield player]
-          , landsPlayed = 0
+    { active =
+        (onPermanents (\own -> own {tapped = False, ready = True}) (active state))
+          { landsPlayed = 0
           }
     }
-  where
-    player = moving state
 
--- | The draw that begins the draw phase, on every turn but the first.
+-- | The draw that begins the draw step, on every turn but the first.
 drawStep :: State -> Either Side State
 drawStep state =
   if turnNumber state == 1
     then Right state
     else
       maybe
-        (Left (other (mover state)))
-        (\(_, drawn) -> Right state {moving = drawn})
-        (draw (moving state))
+        (Left (other (activeSide state)))
+        (\(_, drawn) -> Right state {active = drawn})
+        (draw (active state))
 
--- | The attack that begins combat.
-attack :: State -> Either Side State
-attack state =
-  if damage >= life defender
-    then Left (mover state)
-    else
-      Right
-        state
-          { moving = player {battlefield = map declare (battlefield player)}
-          , waiting = defender {life = life defender - damage}
-          }
+-- * State-based actions
+
+-- | A player is about to receive priority: state-based actions first (704).
+grant :: Window -> State -> Either Side State
+grant next state = case (life (active state) == 0, life (inactive state) == 0) of
+  (True, _) -> Left (other (activeSide state))
+  (_, True) -> Left (activeSide state)
+  _ -> Right (onBoth dying state {window = next})
   where
-    player = moving state
-    defender = waiting state
-    attacks own = kind (permanentCard own) == Creature && ready own && not (tapped own)
-    declare own = if attacks own then own {tapped = True} else own
-    damage = sum [power (permanentCard own) | own <- battlefield player, attacks own]
+    dying = bury (\own -> isCreature (permanentCard own) && damage own >= endurance own)
 
--- | A card that has been cast and has not yet resolved.
-newtype Spell = Spell Card
+-- | That player receives priority.
+priority :: Side -> State -> Either Side State
+priority side = grant (Priority side False)
+
+-- | Puts the permanents picked out into the graveyard, all at once.
+bury :: (Permanent -> Bool) -> Player -> Player
+bury picked player =
+  player
+    { battlefield = rest
+    , graveyard = reverse (map permanentCard gone) <> graveyard player
+    }
+  where
+    (gone, rest) = partition picked (battlefield player)
+
+-- * Combat
+
+-- | The defending player's blockers of the attacker of that number.
+blockersOf :: Natural -> State -> [Permanent]
+blockersOf attacker state =
+  [own | own <- battlefield (inactive state), blocks (combat own)]
+  where
+    blocks = \case
+      Blocking blocked _ -> blocked == attacker
+      _ -> False
+
+-- | The blockers that may be given a point of damage: those of an attacker with
+-- several blockers and power not yet divided among them (510.1c).
+assignable :: State -> [Permanent]
+assignable state =
+  concat
+    [ several
+    | attacker <- battlefield (active state)
+    , isAttacking attacker
+    , let several = blockersOf (number attacker) state
+    , length several > 1
+    , sum (map given several) < strength attacker
+    ]
+
+-- | The points of damage given to a blocker.
+given :: Permanent -> Natural
+given own = case combat own of
+  Blocking _ points -> points
+  _ -> 0
+
+-- | All combat damage at once (510.2).
+combatDamage :: State -> Either Side State
+combatDamage state =
+  priority
+    (activeSide state)
+    state
+      { active = onPermanents struck (active state)
+      , inactive = (onPermanents blocker (inactive state)) {life = less (life (inactive state)) unblocked}
+      }
+  where
+    attackers = filter isAttacking (battlefield (active state))
+    unblocked = sum [strength own | own <- attackers, combat own == Attacking False]
+    struck own =
+      if isAttacking own then hurt (sum (map strength (blockersOf (number own) state))) own else own
+    blocker own = case combat own of
+      Blocking blocked points ->
+        hurt
+          ( sum
+              [ if length (blockersOf blocked state) == 1 then strength attacker else points
+              | attacker <- attackers
+              , number attacker == blocked
+              ]
+          )
+          own
+      _ -> own
+
+hurt :: Natural -> Permanent -> Permanent
+hurt points own = own {damage = damage own + points}
+
+-- | Subtraction that stops at zero.
+less :: Natural -> Natural -> Natural
+less a b = if a > b then a - b else 0
+
+-- * Spells and abilities
+
+-- | Whether the effect may be aimed at that permanent's card.
+mayAffect :: Effect -> Card -> Bool
+mayAffect effect card = case effect of
+  Destroy True -> isCreature card && Set.notMember Black (colours card)
+  _ -> isCreature card
+
+-- | What an effect that goes on the stack may be aimed at.
+targets :: Effect -> State -> [Target]
+targets effect state = case effect of
+  Damage _ -> AtPlayer A : AtPlayer B : creatures
+  _ -> creatures
+  where
+    creatures =
+      [ AtPermanent (number own)
+      | player <- [active state, inactive state]
+      , own <- battlefield player
+      , mayAffect effect (permanentCard own)
+      ]
+
+-- | Does the effect to its target, or nothing if that is no longer legal.
+affect :: Effect -> Maybe Target -> State -> State
+affect effect aim state = case aim of
+  Just at | at `elem` targets effect state -> case effect of
+    Damage points -> case at of
+      AtPlayer side -> onPlayer side (\player -> player {life = less (life player) points}) state
+      AtPermanent wanted -> onBoth (onNumber wanted (hurt points)) state
+    Pump more tougher ->
+      onBoth (onPermanents (aimedAt at (\own -> own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}))) state
+    _ -> onBoth (bury ((== at) . AtPermanent . number)) state
+  _ -> state
+  where
+    aimedAt at change own = if AtPermanent (number own) == at then change own else own
+
+-- | Resolves the last object put on the stack.
+resolve :: Object -> State -> State
+resolve (Object side what aim) state = case what of
+  Spell card -> case kind card of
+    Instant effect -> onPlayer side (discarded card) (affect effect aim state)
+    _ -> arrive side card state
+  Activated _ effect -> affect effect aim state
+
+-- | Puts a card in the player's graveyard.
+discarded :: Card -> Player -> Player
+discarded card player = player {graveyard = card : graveyard player}
+
+-- | Puts a card onto the battlefield as a new permanent, untapped.
+arrive :: Side -> Card -> State -> State
+arrive side card state =
+  (onPlayer side with state) {entered = entered state + 1}
+  where
+    with player =
+      player
+        { battlefield = battlefield player <> [Permanent (entered state) card False False 0 (0, 0) Out]
+        }
 
 leaveHand :: Card -> Player -> Player
 leaveHand card player = player {hand = delete (Known card) (hand player)}
-
--- | Puts a card onto the battlefield as a permanent, untapped.
-arrive :: Card -> Player -> Player
-arrive card player =
-  player {battlefield = battlefield player <> [Permanent card False False]}
-
--- | Plays a land the player holds.
-playLand :: Card -> Player -> Player
-playLand card player =
-  (arrive card (leaveHand card player)) {landsPlayed = landsPlayed player + 1}
-
--- | Casts a card the player holds, with this mana from the pool.
-cast :: Card -> [Colour] -> Player -> (Spell, Player)
-cast card spent player =
-  (Spell card, (leaveHand card player) {pool = pool player \\ spent})
-
--- | A creature spell resolves into a creature.
-resolve :: Spell -> Player -> Player
-resolve (Spell card) = arrive card
 
 -- | Every way of taking the mana a cost asks for from the pool, each once: a
 -- mana of its colour for each letter, and any others for the generic part.
@@ -234,106 +509,203 @@ payments (ManaCost anyColour letters) mana =
     choose _ [] = []
     choose wanted (alike : rest) =
       [ some <> more
-      | number <- [0 .. min wanted (genericLength alike)]
-      , let some = genericTake number alike
-      , more <- choose (wanted - number) rest
+      | amount <- [0 .. min wanted (genericLength alike)]
+      , let some = genericTake amount alike
+      , more <- choose (wanted - amount) rest
       ]
 
--- | Every mana that can be taken from the pool in paying a whole cost, for the
--- permanent that has the cost, if one does: none unless every part can be paid.
-settle :: Cost -> Maybe Permanent -> [Colour] -> [[Colour]]
-settle price source mana =
-  [ spent
-  | length (filter (== TapSelf) price) <= length (filter (not . tapped) (maybeToList source))
-  , spent <- payments (manaIn price) mana
-  ]
+-- * Moves
 
--- | Uses an ability of the permanent in that place: pays its cost, the mana
--- given among it, and adds its mana.
-activate :: Int -> Ability -> [Colour] -> Player -> Player
-activate place (Ability price (AddMana colour)) spent player =
-  player
-    { battlefield =
-        [ if there == place && TapSelf `elem` price then own {tapped = True} else own
-        | (there, own) <- zip [0 ..] (battlefield player)
-        ]
-    , pool = sort (colour : (pool player \\ spent))
-    }
+-- | Whose move it is.
+mover :: State -> Side
+mover state = case window state of
+  Priority side _ -> side
+  Declaring -> if phase state == DeclareBlockers then other (activeSide state) else activeSide state
 
 legal :: State -> NonEmpty Move
-legal state = foldr NonEmpty.cons (Pass :| []) (lands <> activations <> casts)
+legal state = case window state of
+  Declaring -> case declarations state of
+    [] -> Done :| []
+    first : rest -> first :| rest
+  Priority side _ -> foldr NonEmpty.cons (Pass :| []) (plays side state)
+
+declarations :: State -> [Move]
+declarations state = case phase state of
+  DeclareAttackers ->
+    [Attack (number own) | own <- battlefield (active state), mayAttack own] <> [Done]
+  DeclareBlockers ->
+    [ Block (number own) (number attacker)
+    | own <- battlefield (inactive state)
+    , mayBlock own
+    , attacker <- battlefield (active state)
+    , isAttacking attacker
+    ]
+      <> [Done]
+  CombatDamage -> map (Assign . number) (assignable state)
+  Cleanup -> map Discard (nubOrd (knownCards (hand (active state))))
+  _ -> []
+
+-- | What the player with priority may do besides passing.
+plays :: Side -> State -> [Move]
+plays side state = lands <> activations <> casts
   where
-    player = moving state
+    player = playerOf side state
     held = nubOrd (knownCards (hand player))
-    main = phase state `elem` [FirstMain, SecondMain]
+    -- A main phase of the player's own turn, with the stack empty.
+    sorcery = side == activeSide state && mainPhase (phase state) && null (stack state)
     lands =
       [ PlayLand card
-      | main
+      | sorcery
       , landsPlayed player < allowance player
       , card <- held
       , kind card == Land
       ]
     activations =
-      [ Activate place ability spent
-      | phase state /= Untap
-      , (place, own) <- zip [0 ..] (battlefield player)
-      , ability@(Ability price _) <- abilities (permanentCard own)
-      , spent <- settle price (Just own) (pool player)
+      [ Activate (number own) ability spent aim
+      | own <- battlefield player
+      , ability@(Ability price effect) <- nubOrd (abilities (permanentCard own))
+      , mayPay price own
+      , spent <- payments (manaIn price) (pool player)
+      , aim <- case effect of
+          AddMana _ -> [Nothing]
+          _ -> map Just (targets effect state)
       ]
     casts =
-      [ Cast card spent
-      | main
-      , card <- held
-      , kind card == Creature
-      , spent <- settle (cost card) Nothing (pool player)
+      [ Cast card spent aim
+      | card <- held
+      , aim <- case kind card of
+          Land -> []
+          Creature -> [Nothing | sorcery]
+          Instant effect -> map Just (targets effect state)
+      , spent <- payments (manaCost card) (pool player)
       ]
 
--- | The game of lands and creatures.
+-- | Makes a legal move.
+make :: Move -> State -> Either Side State
+make move state = case move of
+  PlayLand card ->
+    keep $
+      onPlayer
+        mine
+        (\player -> (leaveHand card player) {landsPlayed = landsPlayed player + 1})
+        (arrive mine card state)
+  Cast card spent aim ->
+    keep (push (Spell card) aim (onPlayer mine (spend spent . leaveHand card) state))
+  Activate source (Ability price effect) spent aim ->
+    let pay own = if TapSelf `elem` price then own {tapped = True} else own
+        gone = bury (\own -> SacrificeSelf `elem` price && number own == source)
+        paid = onPlayer mine (gone . onNumber source pay . spend spent) state
+     in keep $ case effect of
+          AddMana made -> onPlayer mine (\player -> player {pool = sort (made <> pool player)}) paid
+          -- The source was on the battlefield when the ability was activated.
+          _ ->
+            foldr
+              (\own -> push (Activated (permanentCard own) effect) aim)
+              paid
+              (filter ((== source) . number) (battlefield (playerOf mine state)))
+  Pass -> case (window state, stack state) of
+    (Priority _ True, []) -> advance state
+    (Priority _ True, top : rest) -> priority (activeSide state) (resolve top state {stack = rest})
+    _ -> grant (Priority (other mine) True) state
+  Attack attacker ->
+    Right (onPlayer mine (onNumber attacker (\own -> own {tapped = True, combat = Attacking False})) state {attacked = True})
+  Block blocker attacker ->
+    Right $
+      onBoth
+        ( onNumber blocker (\own -> own {combat = Blocking attacker 0})
+            . onNumber attacker (\own -> own {combat = Attacking True})
+        )
+        state
+  Assign blocker ->
+    let one own = case combat own of
+          Blocking blocked points | number own == blocker -> own {combat = Blocking blocked (points + 1)}
+          _ -> own
+        next = onPlayer (other mine) (onPermanents one) state
+     in if null (assignable next) then combatDamage next else Right next
+  -- Only a declaration of attackers or blockers can be ended.
+  Done -> priority (activeSide state) state
+  Discard card ->
+    let next = onPlayer mine (discarded card . leaveHand card) state
+     in if length (hand (active next)) > 7 then Right next else endTurn next
+  where
+    mine = mover state
+    -- The player keeps priority (117.3c).
+    keep = priority mine
+    spend spent player = player {pool = pool player \\ spent}
+    push what aim from = from {stack = Object mine what aim : stack from}
+
+-- | A measure of a state that every move lowers, when every ability of a card
+-- taps or sacrifices. From the most to the least significant: the draws to
+-- come, the steps left in the turn, what there is left to use up, and who is to
+-- move.
+measure :: State -> Natural
+measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
+  where
+    players = [active state, inactive state]
+    total :: (Player -> [a]) -> Natural
+    total part = sum (map (genericLength . part) players)
+    libraries = total library
+    spells = sum [1 | Object _ (Spell _) _ <- stack state]
+    everyCard =
+      libraries + total hand + total battlefield + total graveyard + spells
+    -- More than 'unused' can be: cards do not come or go, and a creature's
+    -- power grows by at most two pumps of 20 for each of them in a turn.
+    above = 100 * (everyCard + 1) * (everyCard + 1)
+    -- Each library counts 2, and 1 more until this turn's draw, if it has one,
+    -- is behind.
+    drawsLeft = 2 * libraries + (if turnNumber state == 1 || phase state > Upkeep then 1 else 0)
+    stepsLeft = genericLength (filter (> phase state) phases)
+    unused =
+      6 * total hand
+        + sum [case what of Spell _ -> 5; Activated _ _ -> 1 | Object _ what _ <- stack state]
+        + sum (map worth (concatMap battlefield players))
+        + points
+    -- An untapped permanent counts more, and a blocker has used a block.
+    worth own =
+      (if tapped own then 2 else 4) - (case combat own of Blocking _ _ -> 1; _ -> 0)
+    -- The points of combat damage still to be divided.
+    points =
+      if window state == Declaring && phase state == CombatDamage
+        then
+          sum (map strength (battlefield (active state)))
+            `less` sum (map given (battlefield (inactive state)))
+        else 0
+    urgency = case window state of
+      Declaring -> 2
+      Priority _ passed -> if passed then 0 else 1
+
+-- | The game of lands, creatures and instants.
 creatureGame :: Game State Move View
 creatureGame =
   Game
     { toMove = mover
     , legalMoves = legal
-    , apply = \move state ->
-        let player = moving state
-         in case move of
-              PlayLand card -> Right state {moving = playLand card player}
-              Activate place ability spent ->
-                Right state {moving = activate place ability spent player}
-              Cast card spent -> Right state {moving = uncurry resolve (cast card spent player)}
-              Pass -> pass state
-    , view = \(State _ mine theirs number now) ->
-        View
-          { myLife = life mine
-          , theirLife = life theirs
-          , myLibrary = genericLength (library mine)
-          , theirLibrary = genericLength (library theirs)
-          , seenTurn = number
-          , seenPhase = now
-          , myHand = sort (hand mine)
-          , theirHand = map (const Unknown) (hand theirs)
-          , myBattlefield = battlefield mine
-          , theirBattlefield = battlefield theirs
-          , myPool = pool mine
-          , theirPool = pool theirs
-          , myAllowance = allowance mine
-          , myLandsPlayed = landsPlayed mine
-          }
-    , -- Turns still to draw count for the most: each library counts 2, and 1
-      -- more until this turn's draw, if it has one, is behind. No move but
-      -- passing changes that, and nothing else can make up for one of it. Then
-      -- the phases left in the turn, a card in hand 2 and an untapped permanent
-      -- 1.
-      count = \state ->
-        let players = [moving state, waiting state]
-            libraries = sum (map (genericLength . library) players)
-            hands = sum (map (genericLength . hand) players)
-            permanents = concatMap battlefield players
-            everything = libraries + hands + genericLength permanents
-            drawsLeft =
-              2 * libraries
-                + (if turnNumber state == 1 || phase state `notElem` [Untap, Upkeep] then 1 else 0)
-            phasesLeft = genericLength (dropWhile (/= phase state) phases)
-            untapped = genericLength (filter (not . tapped) permanents)
-         in drawsLeft * (everything + 6) + phasesLeft + 2 * hands + untapped
+    , apply = make
+    , view = \state ->
+        let side = mover state
+            mine = playerOf side state
+            theirs = playerOf (other side) state
+         in View
+              { mySide = side
+              , myTurn = side == activeSide state
+              , myLife = life mine
+              , theirLife = life theirs
+              , myLibrary = genericLength (library mine)
+              , theirLibrary = genericLength (library theirs)
+              , seenTurn = turnNumber state
+              , seenPhase = phase state
+              , seenWindow = window state
+              , seenStack = stack state
+              , myHand = sort (hand mine)
+              , theirHand = map (const Unknown) (hand theirs)
+              , myBattlefield = battlefield mine
+              , theirBattlefield = battlefield theirs
+              , myGraveyard = graveyard mine
+              , theirGraveyard = graveyard theirs
+              , myPool = pool mine
+              , theirPool = pool theirs
+              , myAllowance = allowance mine
+              , myLandsPlayed = landsPlayed mine
+              }
+    , count = measure
     }

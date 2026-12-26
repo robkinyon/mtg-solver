@@ -20,10 +20,12 @@ library
     Mtg.Sample
     Mtg.Strategy
 
+  other-modules:   Mtg.Toml
   build-depends:
     , containers     ^>=0.7
     , seeded-shuffle
     , text           ^>=2.1
+    , toml-reader    ==0.3.0.0
     , turn-game
 
 executable mtg
@@ -48,6 +50,7 @@ test-suite mtg-test
   main-is:            Spec.hs
   other-modules:
     Checks
+    Document
     GameSpec
     Generators
     Instances
