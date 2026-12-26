@@ -41,6 +41,7 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | TURN-4 | proved | `TurnEngine.PolicyMove` `TurnEngine.ResolveCardBehaviors` |
 | TURN-5 | proved | `TurnEngine.PlayCard` `TurnEngine.PolicyMove` |
 | TURN-6 | proved | `TurnEngine.FirstPlayable` `TurnEngine.PreferredLand` `TurnEngine.BestPlay` |
+| TURN-7 | not covered | |
 | COMBAT-1 | proved | `MatchCombat.PairBlockers` |
 | COMBAT-2 | proved | `MatchSpells.RemoveTarget` |
 | SPELL-1 | proved | `MatchSpells.ResolveMatchSpells` `Lookahead.PhaseResult` |

@@ -39,6 +39,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | TURN-4 | 5 | A player plays no more lands in a turn than their allowance. |
 | TURN-5 | 5 | Every action uses something up, so a phase ends. |
 | TURN-6 | 5 | A card is played only if it is held, affordable and legal in that phase. |
+| TURN-7 | 5 | Each phase of a turn allows only what belongs to it. |
 | COMBAT-1 | 6 | A creature that has blocked is not available to block again in that combat. |
 | COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
 | SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |

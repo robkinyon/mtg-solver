@@ -145,14 +145,17 @@ The game's rules, which sampling and exact solving both rest on.
 | MANA-1.3 | 5 | Every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
 | MANA-2.1 | 5 | The mana a cast does not spend stays in the pool, and a cast taps nothing. | proved | proved |
 | MANA-3.1 | 5 | The pool is empty after the phase changes. | proved | proved |
-| MANA-4.1 | 5 | A land's ability is legal only while that land is untapped; it taps that land and adds one mana of the ability's colour, and changes nothing else. | proved | proved |
-| TURN-1.1 | 5 | Ending a turn that does not end the game raises the turn number by one; no other move changes it. | proved | proved |
+| MANA-4.1 | 5 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and adds its effect, and changes nothing else. | proved | proved |
+| TURN-1.1 | 5 | Passing in the end phase, when the game goes on, raises the turn number by one; no other move changes it. | proved | proved |
 | TURN-2.1 | 5 | No move raises a life total. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
 | TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
-| TURN-5.1 | 5 | Every move but ending the turn takes a card from the mover's hand or taps an untapped permanent. | proved | proved |
+| TURN-5.1 | 5 | With cards from a card file, every move but a pass takes a card from the mover's hand or taps an untapped permanent. | proved | proved |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
 | TURN-6.2 | 5 | A creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
+| TURN-7.1 | 5 | A turn goes through untap, upkeep, draw, first main, combat, second main and end, in that order, and no move is made in untap. | proved | none |
+| TURN-7.2 | 5 | Lands are played and creatures cast only in a main phase. | proved | none |
+| TURN-7.3 | 5 | A creature attacks only if its player has had it since the turn began or it has haste. | proved | none |
 
 ### Sampling
 

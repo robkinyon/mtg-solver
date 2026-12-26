@@ -15,16 +15,17 @@ milestones. This chapter replaces the cards, decks and turn of
 Tab-separated text. The first line is the header, and every other line that is
 not empty is a card:
 
-    name	type	cost	tap_mana	power	toughness	colors
+    name	type	cost	tap_mana	power	toughness	colors	keywords
 
 - `name` is non-empty and unique, and holds no `,` or `=`.
 - `type` is `Land` or `Creature`.
 - `cost` is `0`, or an optional number (generic mana) followed by colour letters,
   such as `2`, `1R` or `GG`. A land's cost is `0`.
-- `tap_mana` is the colours a land can make, such as `R` or `BR`, at least one;
-  a creature's is `0`.
+- `tap_mana` is the colours a land can make by tapping, such as `R` or `BR`, or
+  `0` for a land with no mana ability; a creature's is `0`.
 - `power` and `toughness` are from 0 to 20; a land's are `0`.
 - `colors` is the card's colour letters, or `0` for none.
+- `keywords` is `haste` or `0`; a land's is `0`.
 
 Colour letters are `W`, `U`, `B`, `R` and `G`. The order of the letters in
 `tap_mana` and `colors`, and of the colour letters in `cost`, changes nothing.
@@ -44,7 +45,8 @@ The order of the file's rows never matters. Cards are ordered by, in turn:
 8. whether it makes `W`, a card that does not coming first, then `U`, `B`, `R`
    and `G`;
 9. whether it has colour `W`, likewise, then `U`, `B`, `R` and `G`;
-10. name, by character code.
+10. whether it has haste, a card that does not coming first;
+11. name, by character code.
 
 ## Decks
 
@@ -59,10 +61,13 @@ A **cost** is a list of things that must all be paid. In this milestone there ar
 two kinds: an amount of **mana**, and **tapping** the permanent that has the
 cost. Later cards add others, so a cost is not just mana.
 
-An **ability** of a permanent is a cost and an effect. A land has one ability for
-each colour in its `tap_mana`: its cost is tapping the land, and its effect adds
-one mana of that colour to its controller's mana pool. Lands pay for nothing
-themselves. No creature has an ability yet. Casting a card has a cost too: for a
+An **ability** of a permanent is a cost and an effect. An ability that only adds
+mana is a **mana ability**. Not every land has one, and a mana ability's cost
+need not be tapping, or be only tapping: the rules read the whole cost list. In
+this milestone the card file can only give a land one mana ability for each
+colour in its `tap_mana`, whose cost is tapping the land and whose effect adds
+one mana of that colour to its controller's mana pool. No creature has an ability
+yet. Lands pay for nothing themselves. Casting a card has a cost too: for a
 creature, the mana of its `cost`.
 
 ## Things in the game
@@ -86,24 +91,32 @@ creature, the mana of its `cost`.
 Each player has a hand, a library, a battlefield, a mana pool and a life total.
 A turn, for the player taking it, is these phases in order:
 
-1. **Untap.** Untap their permanents. No land has been played this turn.
-2. **Draw**, except on the game's first turn, as before.
-3. **Combat.** Attack, as before, with the creatures this player has had since
-   the turn began. An attacking creature becomes tapped.
-4. **Main.** Make moves until the turn is ended.
+1. **Untap.** Untap their permanents. No land has been played this turn. No
+   moves are made in this phase.
+2. **Upkeep.**
+3. **Draw.** Draw first, except on the game's first turn, as before.
+4. **First main.**
+5. **Combat.** First attack, as before, with the creatures this player has had
+   since the turn began and those with haste. An attacking creature becomes
+   tapped.
+6. **Second main.**
+7. **End.**
 
-Moves are made only in the main phase. The turn number is 1 on the first turn and
-one higher on each turn after, whoever takes it.
+In every phase but untap the player taking the turn makes moves until they pass.
+Passing goes on to the next phase; passing in the end phase ends the turn. The
+turn number is 1 on the first turn and one higher on each turn after, whoever
+takes it.
 
 ### Legal moves
 
-- **Play a land** held in hand, if this player has played fewer lands this turn
-  than their allowance. It enters untapped.
-- **Activate an ability** of one of the player's permanents, if its cost can be
-  paid: here, tap an untapped land for one mana of a colour it makes.
-- **Cast a creature** held in hand, paying its cost from the mana pool. It goes
-  to the battlefield, untapped.
-- **End the turn**, always.
+- **Play a land** held in hand, in a main phase, if this player has played fewer
+  lands this turn than their allowance. It enters untapped.
+- **Activate an ability** of one of the player's permanents, in any phase with
+  moves, if every part of its cost can be paid: here, tap an untapped land for
+  one mana of a colour it makes.
+- **Cast a creature** held in hand, in a main phase, paying its cost from the
+  mana pool. It goes to the battlefield, untapped.
+- **Pass**, always.
 
 A move on a permanent names that permanent by its place on the battlefield.
 
@@ -121,14 +134,20 @@ they the **combined cost** of several creatures: their costs added together.
 
 ## The strategy
 
-After the attack:
+The strategy passes in the upkeep, draw, combat and end phases. A creature with
+haste is cast in the first main phase, so that it can attack; one without it is
+cast in the second.
+
+In each main phase it takes these steps, looking in the first main phase only at
+the creatures held that have haste, and in the second at those that do not:
 
 1. **Land.** If a land is wanted, play the best one held. A land is wanted when
-   - some creature in the player's own deck could not be paid for with the
-     untapped lands; or
-   - the combined cost of the creatures held could not be paid.
+   - in the second main phase, some creature in the player's own deck could not
+     be paid for with the untapped lands; or
+   - the combined cost of the creatures held that this phase looks at could not
+     be paid.
 
-   The best land maximises `a × (d + 1) + m`, counted as if it were on the
+   Only a land with a mana ability is played. The best one maximises `a × (d + 1) + m`, counted as if it were on the
    battlefield: `a` is the number of creature cards held that could each be paid
    for alone; `d` is the number of colour letters in the costs of the creature
    cards held; `m` is, summed over the colours, the smaller of the untapped lands
@@ -145,7 +164,7 @@ After the attack:
    one card, the earlier on the battlefield is tapped. A generic mana is made in
    the first colour, in the order above, that the land makes. Then cast the
    creature with the mana in the pool.
-4. End the turn.
+4. Pass.
 
 ### What a player knows
 

@@ -1,12 +1,15 @@
-name	type	cost	tap_mana	power	toughness	colors
-Jackal	Creature	R	0	2	1	R
-Goblin Raider	Creature	1R	0	3	2	R
-Ogre	Creature	2R	0	4	4	R
-Bears	Creature	1G	0	2	2	G
-Tusker	Creature	GG	0	3	3	G
-Titan	Creature	2RG	0	6	6	RG
-Kite	Creature	0	0	1	1	0
-Mountain	Land	0	R	0	0	0
-Forest	Land	0	G	0	0	0
-Taiga	Land	0	GR	0	0	0
-Pillar	Land	0	W	0	0	0
+name	type	cost	tap_mana	power	toughness	colors	keywords
+Jackal	Creature	R	0	2	1	R	0
+Goblin Raider	Creature	1R	0	3	2	R	0
+Ogre	Creature	2R	0	4	4	R	0
+Bears	Creature	1G	0	2	2	G	0
+Tusker	Creature	GG	0	3	3	G	0
+Titan	Creature	2RG	0	6	6	RG	0
+Kite	Creature	0	0	1	1	0	0
+Mountain	Land	0	R	0	0	0	0
+Forest	Land	0	G	0	0	0	0
+Taiga	Land	0	GR	0	0	0	0
+Pillar	Land	0	W	0	0	0	0
+Raging Goblin	Creature	R	0	1	1	R	haste
+Viashino Slaughtermaster	Creature	2R	0	3	2	R	haste
+Ash Barrens	Land	0	0	0	0	0	0
