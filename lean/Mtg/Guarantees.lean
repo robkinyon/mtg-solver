@@ -1489,23 +1489,10 @@ theorem turn_7_2 : Spec.TURN_7_2 := by
 
 /-- Spec: TURN-7.3, "a creature attacks only if it is untapped and its player has had it
 since the turn began".
-Why: a creature that attacked as it arrived would be worth more than it is. -/
+Why: a missed attacker or a wrong winner at lethal damage changes the result. -/
 theorem turn_7_3 : Spec.TURN_7_3 := by
-  refine ⟨fun state next first moved => ?_, fun _ => rfl⟩
-  replace moved : state.pass = .next next := moved
-  simp only [State.pass, first, State.combatStep, State.enter] at moved
-  by_cases dead : state.them.life - ({ state.me with pool := [] } : Player).attack = 0
-  · simp only [dead, ↓reduceIte] at moved
-    cases moved
-  · simp only [dead, ↓reduceIte] at moved
-    cases moved
-    refine ⟨rfl, fun place before after was now tapped => ?_⟩
-    simp only [Player.attacked, List.getElem?_map, was, Option.map_some, Option.some.injEq] at now
-    split at now
-    · next attacks =>
-      simp only [Permanent.attacks, Bool.and_eq_true] at attacks
-      exact .inr attacks.1.2
-    · subst now
-      exact .inl tapped
+  refine ⟨fun state first => ?_, fun _ => rfl⟩
+  simp only [State.apply, State.pass, first, State.combatStep, State.enter, Player.attack,
+    Player.attacked, Permanent.attacks, Nat.sub_eq_zero_iff_le]
 
 end Mtg

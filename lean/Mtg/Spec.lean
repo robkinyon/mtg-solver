@@ -337,17 +337,17 @@ def TURN_7_2 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨
     ∃ spent, .cast card spent ∈ state.moves) → state.phase = .firstMain ∨ state.phase = .secondMain
 
-/-- The attack is made as the first main phase is passed. A card arrives not yet held since the
-turn began. -/
+/-- Every eligible creature attacks on entering combat, with lethal damage ending the game. -/
 def TURN_7_3 : Prop :=
-  (∀ state next : State, state.phase = .firstMain → state.apply .pass = .next next →
-    next.them.life = state.them.life
-        - ((state.me.battlefield.filter fun permanent =>
-              !permanent.card.isLand && permanent.since && !permanent.tapped).map
-            (·.card.power)).sum ∧
-      ∀ (place : Nat) (before after : Permanent), state.me.battlefield[place]? = some before →
-        next.me.battlefield[place]? = some after → after.tapped = true →
-          before.tapped = true ∨ before.since = true) ∧
+  (∀ state : State, state.phase = .firstMain →
+    let eligible := fun p : Permanent => !p.card.isLand && p.since && !p.tapped
+    let damage := ((state.me.battlefield.filter eligible).map (·.card.power)).sum
+    state.apply .pass = if state.them.life ≤ damage then .won state.mover else
+      .next { state with
+        phase := .combat
+        me := { state.me with pool := [], battlefield := state.me.battlefield.map fun p =>
+          if eligible p then { p with tapped := true } else p }
+        them := { state.them with pool := [], life := state.them.life - damage } }) ∧
   ∀ card : Card, (Permanent.entering card).since = false
 
 end Mtg.Spec

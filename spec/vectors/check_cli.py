@@ -66,9 +66,10 @@ def games(cards):
 
 
 def card_limits(cards):
+    # Milestone 6 allows zero toughness and removes the creature on resolution.
     for cost, toughness, valid in (("10000", 1, True), ("9999G", 1, True),
                                    ("10001", 1, False), ("10000G", 1, False),
-                                   ("0", 0, False)):
+                                   ("0", 0, cards.suffix == ".toml")):
         if cards.suffix == ".tsv":
             row = "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors\n"
             row += f"Giant\tCreature\t{cost}\t0\t20\t{toughness}\t0\n"
@@ -76,8 +77,8 @@ def card_limits(cards):
             row = f'[[card]]\nname = "Giant"\ntype = "Creature"\nmana_cost = "{cost}"\n'
             row += f"power = 20\ntoughness = {toughness}\n"
         cards.write_text(row)
-        run("play", "--cards", str(cards), "--deck-a", "Giant=0", "--deck-b", "Giant=0",
-            "--seed", "0", "--games", "1", expected="A" if valid else None)
+        run("play", "--cards", str(cards), "--deck-a", "Giant=8", "--deck-b", "Giant=9",
+            "--seed", "0", "--games", "1", expected="B" if valid else None)
 
 
 if __name__ == "__main__":

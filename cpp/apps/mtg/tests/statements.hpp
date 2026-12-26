@@ -752,27 +752,29 @@ inline bool TURN_7_2(const Creatures& rules, const State& state) {
 
 // A creature attacks only if it is untapped and its player has had it since the
 // turn began.
-inline bool TURN_7_3(const Creatures& rules, State state) {
-    // The pass from the first main phase is the one that attacks.
+inline bool TURN_7_3(const Creatures& rules, const State& state) {
     if (state.phase != Phase::first_main) {
         return true;
     }
-    // More life than any attack takes, so that the game goes on to be looked at.
-    const Player other = mtg::opponent(state.active);
-    state.sides.at(std::to_underlying(other)).life = SIZE_MAX;
-    const State after = std::get<State>(rules.apply(state, Pass{}));
+    auto expected = mover(state).battlefield;
     std::size_t damage = 0;
-    for (std::size_t place = 0; place < mover(state).battlefield.size(); ++place) {
-        const Permanent& before = mover(state).battlefield.at(place);
-        if (!before.tapped && mover(after).battlefield.at(place).tapped) {
-            if (!before.since_turn_began) {
-                return false;
-            }
-            damage += rules.catalog().at(before.card).power;
+    for (Permanent& permanent : expected) {
+        const auto& card = rules.catalog().at(permanent.card);
+        if (!card.land && !permanent.tapped && permanent.since_turn_began) {
+            permanent.tapped = true;
+            damage += card.power;
         }
     }
-    // The damage is that of those that became tapped, and no other's.
-    return side_of(state, other).life - side_of(after, other).life == damage;
+    const Player other = mtg::opponent(state.active);
+    const auto life = side_of(state, other).life;
+    const Outcome result = rules.apply(state, Pass{});
+    if (damage >= life) {
+        const auto* winner = std::get_if<Player>(&result);
+        return winner != nullptr && *winner == state.active;
+    }
+    const auto* after = std::get_if<State>(&result);
+    return after != nullptr && mover(*after).battlefield == expected &&
+           side_of(*after, other).life == life - damage;
 }
 
 // In a run of any length, entry n is the winner of game n.

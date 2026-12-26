@@ -585,10 +585,11 @@ pub open spec fn TURN_7_2() -> bool {
 
 /// TURN-7.3: a creature attacks only if it is untapped and its player has had it
 /// since the turn began: passing from the first main phase taps those attacking,
-/// and takes no more life than their power.
+/// and takes exactly their power, ending the game if it is lethal.
 pub open spec fn TURN_7_3() -> bool {
     &&& forall|cards: Seq<Face>, p: Permanent<nat>|
-        #[trigger] attacks(cards, p) ==> !p.tapped && p.since_turn_began
+        #[trigger] attacks(cards, p) <==> (p.card < cards.len() && !cards[p.card as int].land
+            && !p.tapped && p.since_turn_began)
     &&& forall|s: State|
         s.phase is FirstMain ==> (#[trigger] apply(s, Move::Pass) matches Step::Next(t) ==> {
             &&& t.me.battlefield.len() == s.me.battlefield.len()
@@ -601,8 +602,12 @@ pub open spec fn TURN_7_3() -> bool {
                 } else {
                     s.me.battlefield[i]
                 }
-            &&& t.them.life + strength(s.cards, s.me.battlefield) >= s.them.life
+            &&& t.them.life > 0
+            &&& t.them.life + strength(s.cards, s.me.battlefield) == s.them.life
         })
+    &&& forall|s: State|
+        s.phase is FirstMain && strength(s.cards, s.me.battlefield) >= s.them.life
+            ==> #[trigger] apply(s, Move::Pass) == Step::Won(s.mover)
 }
 
 // ---- Sampling. ----

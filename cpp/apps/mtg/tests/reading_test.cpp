@@ -31,18 +31,18 @@ TEST_CASE("a card is read from its line") {
 
 TEST_CASE("a card file that breaks a rule is refused") {
     const std::string line = GENERATE(values<std::string>({
-        "\tCreature\t0\t0\t1\t1\t0",    "a,b\tCreature\t0\t0\t1\t1\t0",
-        "a=b\tCreature\t0\t0\t1\t1\t0", "a\tSorcery\t0\t0\t1\t1\t0",
-        "a\tCreature\t\t0\t1\t1\t0",    "a\tCreature\tR1\t0\t1\t1\t0",
+        "\tCreature\t0\t0\t1\t1\t0",       "a,b\tCreature\t0\t0\t1\t1\t0",
+        "a=b\tCreature\t0\t0\t1\t1\t0",    "a\tSorcery\t0\t0\t1\t1\t0",
+        "a\tCreature\t\t0\t1\t1\t0",       "a\tCreature\tR1\t0\t1\t1\t0",
         "a\tCreature\t10000G\t0\t1\t1\t0", "a\tCreature\t0\t0\t20\t0\t0",
-        "a\tCreature\t1X\t0\t1\t1\t0",  "a\tCreature\t4294967296\t0\t1\t1\t0",
-        "a\tCreature\t0\tR\t1\t1\t0",   "a\tCreature\t0\t0\t21\t1\t0",
-        "a\tCreature\t0\t0\t1\t21\t0",  "a\tCreature\t0\t0\t-1\t1\t0",
-        "a\tCreature\t0\t0\t1\t1\t",    "a\tCreature\t0\t0\t1\t1\tC",
-        "a\tCreature\t0\t0\t1\t1",      "a\tCreature\t0\t0\t1\t1\t0\t",
-        "a\tCreature\t0\t0\t1\t1\t0\r", "a\tLand\t1\tR\t0\t0\t0",
-        "a\tLand\t0\tR\t1\t0\t0",       "a\tLand\t0\tR\t0\t1\t0",
-        "a\tLand\t0\t\t0\t0\t0",        " ",
+        "a\tCreature\t1X\t0\t1\t1\t0",     "a\tCreature\t4294967296\t0\t1\t1\t0",
+        "a\tCreature\t0\tR\t1\t1\t0",      "a\tCreature\t0\t0\t21\t1\t0",
+        "a\tCreature\t0\t0\t1\t21\t0",     "a\tCreature\t0\t0\t-1\t1\t0",
+        "a\tCreature\t0\t0\t1\t1\t",       "a\tCreature\t0\t0\t1\t1\tC",
+        "a\tCreature\t0\t0\t1\t1",         "a\tCreature\t0\t0\t1\t1\t0\t",
+        "a\tCreature\t0\t0\t1\t1\t0\r",    "a\tLand\t1\tR\t0\t0\t0",
+        "a\tLand\t0\tR\t1\t0\t0",          "a\tLand\t0\tR\t0\t1\t0",
+        "a\tLand\t0\t\t0\t0\t0",           " ",
     }));
     CAPTURE(line);
     CHECK_THROWS_AS(mtg::read_catalog(statements::card_file({line})), std::invalid_argument);

@@ -509,22 +509,18 @@ turn_7_3 state =
   and
     [ life (waiting next) == life (waiting state) | (move, next) <- afterMoves state, move /= Pass
     ]
-    && case apply creatureGame Pass state of
-      Right next
-        | mover next == mover state ->
-            let attackers =
-                  [ before
-                  | (before, after) <- zip (battlefield (moving state)) (battlefield (moving next))
-                  , not (tapped before) && tapped after
-                  ]
-             in all ready attackers
-                  && life (waiting state) - life (waiting next) == strength attackers
-      -- A game lost to the attack: those that may attack are enough.
-      Left _ | phase state == FirstMain -> strength may >= life (waiting state)
-      _ -> True
+    && (phase state /= FirstMain || case apply creatureGame Pass state of
+          Left winner -> damage >= before && winner == mover state
+          Right next ->
+            damage < before && mover next == mover state
+              && life (waiting next) == before - damage
+              && battlefield (moving next) == map tap field)
   where
-    may = [own | own <- creatures (moving state), ready own, not (tapped own)]
-    strength = sum . map (power . permanentCard)
+    field = battlefield (moving state)
+    before = life (waiting state)
+    eligible p = kind (permanentCard p) == Creature && ready p && not (tapped p)
+    damage = sum [power (permanentCard p) | p <- field, eligible p]
+    tap p = if eligible p then p {tapped = True} else p
 
 -- | Whether each letter can be given its own land that makes its colour.
 assignable :: [Colour] -> [Card] -> Bool
@@ -550,9 +546,6 @@ paying price mana =
     , genericLength spent == totalCost price
     , null (pips price \\ spent)
     ]
-
-creatures :: Player -> [Permanent]
-creatures player = [own | own <- battlefield player, kind (permanentCard own) == Creature]
 
 -- | Whether the move is the one that ends the turn.
 endsTurn :: State -> Move -> Bool
