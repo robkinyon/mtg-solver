@@ -4,7 +4,16 @@ use super::*;
 use crate::parse::parse;
 use turn_game::Strategy;
 
-const CARDS: &[u8] = include_bytes!("../../../spec/vectors/cards.toml");
+/// A shared test vector. `spec/` is beside the project or inside it.
+fn vector(name: &str) -> String {
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let spec = ["spec", "../spec"]
+        .map(|directory| project.join(directory))
+        .into_iter()
+        .find(|directory| directory.is_dir())
+        .expect("spec/ not found");
+    std::fs::read_to_string(spec.join("vectors").join(name)).unwrap()
+}
 
 fn named(catalog: &Catalog, name: &str) -> usize {
     catalog.cards.iter().position(|card| card.name.iter().copied().eq(name.chars())).unwrap()
@@ -26,7 +35,7 @@ fn creature(catalog: &Catalog, number: usize, name: &str) -> Permanent<usize> {
 }
 
 fn catalog() -> Rc<Catalog> {
-    let cards = read_catalog(&parse(CARDS).unwrap()).unwrap();
+    let cards = read_catalog(&parse(vector("cards.toml").as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
 }
 
@@ -264,8 +273,8 @@ fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
 /// them, in the same build as the moves only a test makes.
 #[test]
 fn the_vector_games_finish() {
-    let document = parse(CARDS).unwrap();
-    for line in include_str!("../../../spec/vectors/play.txt").lines() {
+    let document = parse(vector("cards.toml").as_bytes()).unwrap();
+    for line in vector("play.txt").lines() {
         if line.starts_with('#') {
             continue;
         }
