@@ -8,8 +8,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <ios>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
@@ -80,8 +81,10 @@ Result run_play(const std::string& deck_a, const std::string& deck_b, const std:
 }
 
 mtg::Catalog shared_catalog() {
-    std::ifstream file{shared_cards()};
-    return mtg::read_catalog(std::string{std::istreambuf_iterator<char>{file}, {}});
+    std::ifstream file{shared_cards(), std::ios::binary};
+    std::string text(std::filesystem::file_size(shared_cards()), '\0');
+    file.read(text.data(), static_cast<std::streamsize>(text.size()));
+    return mtg::read_catalog(text);
 }
 
 // The entries of a deck, each as name=count.
