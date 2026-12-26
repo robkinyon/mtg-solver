@@ -1,7 +1,7 @@
 # Guarantees
 
-The truths every version has to demonstrate. Lean proves them; Haskell and C++
-test them. Each applies from the milestone shown, where its chapter defines the
+The truths every version has to demonstrate. Lean and Rust with Verus prove them;
+Haskell and C++ test them. Each applies from the milestone shown, where its chapter defines the
 terms exactly.
 
 A version marks where it demonstrates one by naming the ID there. A test must

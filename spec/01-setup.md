@@ -33,7 +33,7 @@ that does nothing yet but identify itself.
   that misses.
 - `ci.yml` is a GitHub Actions workflow running `check.sh`. It will be moved to
   `.github/workflows/<language>.yml`, with the project in a directory named
-  `lean/`, `haskell/` or `cpp/`; write its paths for that place, and have it run
+  `lean/`, `haskell/`, `cpp/` or `rust-verus/`; write its paths for that place, and have it run
   on pull requests and pushes to `main` that touch the project or `spec/`.
 - A short `README.md` gives the commands. `LICENSE` is the MIT license.
 - Nothing unused: no code, dependency, setting or comment without a purpose.
@@ -50,3 +50,11 @@ where useful, as errors. No partial functions. `hlint` passes. No Liquid Haskell
 **C++.** C++23 with CMake and vcpkg in manifest mode. A broad warning set, as
 errors. `clang-tidy` passes. The tests also run under the address and
 undefined-behavior sanitizers. No formal verification.
+
+**Rust with Verus.** A Cargo workspace, with the Rust toolchain and the Verus
+release pinned. Verus verifies every function that the game's results depend on.
+Compiler and `clippy` warnings are errors. `check.sh` fails on `assume`,
+`admit`, or a function allowed to loop without a `decreases`. What Verus cannot
+check, such as reading arguments and printing, is marked `external` or
+`external_body`, kept in the program crate, and listed by name in a file that
+`check.sh` compares against the source.

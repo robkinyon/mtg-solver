@@ -32,6 +32,11 @@ abstract module, proved by the module refining it, which may not add
 preconditions. Dafny's come in three pairs of files in `dafny/src`:
 `SharedStatements.dfy` and `SharedGuarantees.dfy`, then `Sampling…` and `Exact…`. Haskell and C++ name a test after the clause.
 
+Rust statements are `pub open spec fn GAME_2_1() -> bool` in a statement file,
+`rust-verus/mtg/src/statements.rs`, each proved by a `proof fn game_2_1()` in a
+proof file whose only `ensures` is that statement, with no `requires`. A clause
+marked proved for Lean is proved there too.
+
 Haskell and C++ have no proofs, so every clause is tested there:
 
 - A statement file holds one named predicate per clause, over its inputs, with
@@ -193,6 +198,8 @@ checked by machine.
   `lean/packages/turn-game/TurnGame.lean`. They hold the few proofs the
   definitions cannot be written without.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.
+- Rust with Verus: the statement file, the definitions the statements read,
+  every item Verus is told not to check, and `check.sh`.
 - Haskell and C++: the statement files, the input generators (a weak generator
   tests nothing), the definitions, the turn-game package and `check.sh`.
 - Dafny statements and checks: `dafny/src/*Statements.dfy` and

@@ -1,0 +1,7 @@
+mtg/src/cli.rs number
+mtg/src/cli.rs games
+mtg/src/cli.rs counts
+mtg/src/cli.rs deck
+mtg/src/cli.rs run
+mtg/src/cli.rs refuse
+mtg/src/cli.rs main
