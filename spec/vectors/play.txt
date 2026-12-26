@@ -6,3 +6,6 @@ Tusker=10,Ogre=10,Mountain=10,Forest=10|Kite=30,Jackal=4,Mountain=6|7|40|BBBBBBB
 Kite=12|Kite=12|3|12|ABABABABABAB
 Ogre=20,Pillar=10|Jackal=3,Mountain=9|18446744073709551615|20|AABBBAABAAABAAABAAAB
 Mountain=9|Forest=9|5|8|ABABABAB
+Raging Goblin=20,Mountain=20|Jackal=20,Mountain=20|11|30|BBBBABABBBBBABABBBBBBBABBBBBAB
+Viashino Slaughtermaster=10,Raging Goblin=6,Ogre=6,Mountain=16,Ash Barrens=2|Bears=14,Tusker=8,Forest=16,Ash Barrens=2|12|40|AAABABAABAABAAAABABAAAABABAAAABBAAABBAAB
+Raging Goblin=12,Goblin Raider=12,Mountain=12,Taiga=4|Viashino Slaughtermaster=16,Ogre=8,Mountain=16|13|40|AAAAAAAAAAAABBAAAAAAAAAAAAAAAAABABAAAAAA
