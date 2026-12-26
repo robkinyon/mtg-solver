@@ -542,7 +542,7 @@ module MatchSample {
     requires |a.counts| == |other.counts| == |b.counts| == |r.cards| && DeckSize(a) == DeckSize(other)
     requires Arranges(aOrder, a) && Arranges(otherOrder, other) && Arranges(bOrder, b)
     requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
-    requires TurnEngine.Decklist(r.cards, other.counts) == r.seats.aList
+    requires Listing(r.seats, r.cards, other, b) == r.seats
     requires var drawn := PlayDeal(r, a, b, requestedOpening, life, first, aOrder, bOrder, seed, game).1;
       aOrder[..drawn] == otherOrder[..drawn]
     ensures r == MatchAnalysis.MatchRules(other, b, requestedOpening, r.cards, r.seats)
@@ -574,12 +574,6 @@ module MatchSample {
     assert Winner(r, swapped, otherRest, bRest, seed, game) == (winner, left);
     PlayDealEnds(r, other, b, requestedOpening, life, first, otherOrder, bOrder, seed, game, winner, left);
     PlayDealEnds(r, a, b, requestedOpening, life, first, aOrder, bOrder, seed, game, winner, left);
-  }
-
-  // Seats that know the decklists a graveyard is told from.
-  function Listing(seats: Seats, cards: seq<TurnEngine.EngineCard>, a: Deck, b: Deck): Seats
-  {
-    seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts))
   }
 
   // Winners of consecutive sampled games. Even games have A on the play and odd
@@ -690,6 +684,7 @@ module MatchSample {
     requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
     requires s == MatchAnalysis.MatchRules(other, b, requestedOpening, s.cards, s.seats)
     requires alike ==> r.cards == s.cards && r.seats == s.seats && DeckSize(a) == DeckSize(other)
+    requires alike ==> Listing(r.seats, r.cards, other, b) == r.seats
     ensures game.original < 2 && game.variant < 2
     ensures game.original == PlayDeal(r, a, b, requestedOpening, life, first, aOrder, bOrder, seed, number).0
     ensures game.variant == PlayDeal(s, other, b, requestedOpening, life, first, otherOrder, bOrder, seed, number).0
@@ -718,6 +713,10 @@ module MatchSample {
     var s := MatchGame.Rules(cards, Listing(variant, cards, other, b), ZeroCounts(|cards|),
       Factorials(DeckSize(other) - OpeningDraw(other, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
     var alike := r.seats == s.seats && DeckSize(a) == DeckSize(other);
+    if alike {
+      assert Holds(other.counts) == s.seats.aOwn == r.seats.aOwn;
+      assert Listing(r.seats, cards, other, b) == r.seats;
+    }
     var numbers: seq<nat> := seq(count, i requires 0 <= i => from + i);
     games := ParallelMap.Map(
       (game: nat) requires game < 0x1_0000_0000 =>
@@ -731,6 +730,7 @@ module MatchSample {
     requires r == MatchAnalysis.MatchRules(a, b, requestedOpening, r.cards, r.seats)
     requires s == MatchAnalysis.MatchRules(other, b, requestedOpening, s.cards, s.seats)
     requires alike ==> r.cards == s.cards && r.seats == s.seats && DeckSize(a) == DeckSize(other)
+    requires alike ==> Listing(r.seats, r.cards, other, b) == r.seats
     requires seed < 0x1_0000_0000_0000_0000 && game < 0x1_0000_0000
     ensures paired.original < 2 && paired.variant < 2
   {
