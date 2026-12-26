@@ -5,12 +5,17 @@ cd "$(dirname "$0")"
 source scripts/tools.sh
 
 # The latest finished milestone.
-MILESTONE=3
+MILESTONE=4
 
 fail() {
     echo "check.sh: $*" >&2
     exit 1
 }
+
+echo "== Verus checks every package"
+for package in mtg packages/*; do
+    grep -qx 'verify = true' "$package/Cargo.toml" || fail "$package is not verified"
+done
 
 echo "== no unproved claims"
 if grep -rnwE 'assume|admit|assume_specification|exec_allows_no_decreases_clause|axiom' \

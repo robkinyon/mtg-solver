@@ -29,6 +29,7 @@ fn bad_command_lines() {
         &["--help", "--bogus"],
         &["--version", "positional"],
         &["--help=1"],
+        &["help"],
     ] {
         refused(args);
     }

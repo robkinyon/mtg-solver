@@ -13,6 +13,10 @@ use seeded_shuffle::proofs::*;
 #[cfg(verus_only)]
 use seeded_shuffle::spec::*;
 #[cfg(verus_only)]
+use turn_game::proofs::*;
+#[cfg(verus_only)]
+use turn_game::spec::*;
+#[cfg(verus_only)]
 use vstd::arithmetic::div_mod::*;
 #[cfg(verus_only)]
 use vstd::multiset::Multiset;
@@ -139,14 +143,87 @@ pub proof fn shuffle_4<C>()
     }
 }
 
-// ---- The game ends. ----
+// ---- The rules obey the layer's. ----
 
-// Spec: GAME-3, every game ends.
-// Why: a turn that goes on uses up a card, or the first turn.
-pub proof fn lemma_turn_ends(s: State)
+// Spec: PLAY-2, every game ends.
+// Why: the layer needs every legal move to lower the count.
+pub proof fn lemma_move_counts(s: State, m: Move)
     ensures
-        turn(s) matches Step::Next(t) ==> remaining(t) < remaining(s),
+        legal(s).len() > 0,
+        legal(s).contains(m) ==> (apply(s, m) matches Step::Next(t) ==> count(t) < count(s)),
 {
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    if legal(s).contains(m) {
+        match m {
+            Move::Play(power) => lemma_legal_play(s, power),
+            Move::End => {
+                if s.them.library.len() > 0 {
+                    lemma_creatures_insert(s.them.hand, s.them.library[0]);
+                }
+            },
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a legal play is of a creature held.
+pub proof fn lemma_legal_play(s: State, power: u8)
+    requires
+        legal(s).contains(Move::Play(power)),
+    ensures
+        1 <= power <= MOST_POWER,
+        s.me.hand.count(power as nat) > 0,
+        creatures(s.me.hand.remove(power as nat)) + 1 == creatures(s.me.hand),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    let i = choose|i: int| 0 <= i < legal(s).len() && legal(s)[i] == Move::Play(power);
+    assert(plays(s.me.hand, MOST_POWER as nat)[i] == Move::Play(power));
+    lemma_plays(s.me.hand, MOST_POWER as nat, i);
+    let rest = s.me.hand.remove(power as nat);
+    assert(rest.insert(power as nat) =~= s.me.hand);
+    lemma_creatures_insert(rest, power as nat);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: each play listed is of a power held.
+proof fn lemma_plays(hand: Multiset<nat>, most: nat, i: int)
+    requires
+        most <= MOST_POWER,
+        0 <= i < plays(hand, most).len(),
+    ensures
+        plays(hand, most)[i] matches Move::Play(power) && 1 <= power <= most && hand.count(
+            power as nat,
+        ) > 0,
+    decreases most,
+{
+    if most > 0 {
+        let lower = plays(hand, (most - 1) as nat);
+        if hand.count(most) > 0 {
+            if i > 0 {
+                assert(plays(hand, most)[i] == lower[i - 1]);
+                lemma_plays(hand, (most - 1) as nat, i - 1);
+            }
+        } else {
+            lemma_plays(hand, (most - 1) as nat, i);
+        }
+    }
+}
+
+// Spec: PLAY-2, every game ends.
+// Why: a card drawn adds at most one creature to a hand.
+proof fn lemma_creatures_insert(hand: Multiset<nat>, card: nat)
+    ensures
+        creatures(hand.insert(card)) == creatures(hand) + if card == 0 {
+            0nat
+        } else {
+            1nat
+        },
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    assert(hand.count(0) <= hand.len());
 }
 
 // ---- Decks. ----
@@ -421,41 +498,39 @@ pub proof fn lemma_power_none(hand: Multiset<nat>, most: nat)
     }
 }
 
-// Spec: SAFE-1, no sum overflows.
-// Why: the sum so far is no more than the whole.
-pub proof fn lemma_power_grows(hand: Multiset<nat>, low: nat, high: nat)
+// Spec: PLAY-2, every game ends.
+// Why: the code counts a hand by power, and a play lowers a count.
+pub proof fn lemma_held_remove(counts: Seq<u16>, card: int)
     requires
-        low <= high,
+        0 <= card < counts.len(),
+        counts[card] > 0,
     ensures
-        power(hand, low) <= power(hand, high),
-    decreases high - low,
-{
-    if low < high {
-        lemma_power_grows(hand, low, (high - 1) as nat);
-    }
-}
-
-// Spec: GAME-1, a turn plays every creature held.
-// Why: the code empties the counts of creatures and keeps the blanks.
-pub proof fn lemma_creatures_gone(before: Seq<u16>, after: Seq<u16>)
-    requires
-        before.len() == after.len() == MOST_POWER + 1,
-        forall|c: int| 0 <= c < before.len() ==> #[trigger] after[c] == if 1 <= c {
-            0
-        } else {
-            before[c]
-        },
-    ensures
-        held(after) == held(before).filter(|card: nat| !(1 <= card <= MOST_POWER)),
+        held(counts.update(card, (counts[card] - 1) as u16)) == held(counts).remove(card as nat),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
 
-    let kept = held(before).filter(|card: nat| !(1 <= card <= MOST_POWER));
-    assert forall|c: nat| #[trigger] held(after).count(c) == kept.count(c) by {
-        lemma_held_count(after, c);
-        lemma_held_count(before, c);
+    let lowered = counts.update(card, (counts[card] - 1) as u16);
+    assert forall|c: nat| #[trigger]
+        held(lowered).count(c) == held(counts).remove(card as nat).count(c) by {
+        lemma_held_count(lowered, c);
+        lemma_held_count(counts, c);
     }
-    assert(held(after) =~= kept);
+    assert(held(lowered) =~= held(counts).remove(card as nat));
+}
+
+// Spec: SAFE-1, no sum overflows.
+// Why: playing a creature moves its power from the hand to the battlefield.
+pub proof fn lemma_power_remove(hand: Multiset<nat>, card: nat, most: nat)
+    requires
+        1 <= card <= most,
+        hand.count(card) > 0,
+    ensures
+        power(hand.remove(card), most) + card == power(hand, most),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    assert(hand.remove(card).insert(card) =~= hand);
+    lemma_power_insert(hand.remove(card), card, most);
 }
 
 // ---- Shuffled libraries. ----
@@ -532,28 +607,28 @@ pub proof fn deck_1_2()
 }
 
 // Spec: GAME-1.1
-// Why: a turn that goes on hands over to the other side.
+// Why: ending a turn hands over to the other side.
 pub proof fn game_1_1()
     ensures GAME_1_1(),
 {
 }
 
 // Spec: GAME-1.2
-// Why: a turn that goes on clears the mark of the first.
+// Why: ending a turn draws for the next.
 pub proof fn game_1_2()
     ensures GAME_1_2(),
 {
 }
 
 // Spec: GAME-1.3
-// Why: the first turn does not draw.
+// Why: the deal is the start, and a play touches no library.
 pub proof fn game_1_3()
     ensures GAME_1_3(),
 {
 }
 
 // Spec: GAME-1.4
-// Why: every other turn draws.
+// Why: the card drawn is the front one.
 pub proof fn game_1_4()
     ensures GAME_1_4(),
 {
@@ -566,67 +641,94 @@ pub proof fn game_2_1()
 {
 }
 
-// Spec: GAME-3, every game ends with one winner.
-// Why: the turns reach the winner named.
-proof fn lemma_reaches_winner(s: State)
-    ensures
-        reaches(s, winner(s)),
-    decreases remaining(s),
-{
-    lemma_turn_ends(s);
-    reveal_with_fuel(after, 2);
-    match turn(s) {
-        Step::Won(side) => {
-            assert(after(Step::Next(s), 1) == Step::Won(side));
-        },
-        Step::Next(t) => {
-            lemma_reaches_winner(t);
-            let turns = choose|turns: nat| #[trigger]
-                after(Step::Next(t), turns) == Step::Won(winner(t));
-            assert(after(Step::Next(s), turns + 1) == after(Step::Next(t), turns));
-        },
-    }
-}
-
-// Spec: GAME-3, every game ends with one winner.
-// Why: any side the turns reach is that winner.
-proof fn lemma_only_winner(s: State, side: Side, turns: nat)
-    requires
-        after(Step::Next(s), turns) == Step::Won(side),
-    ensures
-        winner(s) == side,
-    decreases turns,
-{
-    lemma_turn_ends(s);
-    if turns > 0 {
-        match turn(s) {
-            Step::Won(_) => {},
-            Step::Next(t) => lemma_only_winner(t, side, (turns - 1) as nat),
-        }
-    }
-}
-
 // Spec: GAME-3.1
-// Why: turns come to an end.
+// Why: the program's strategies are strategies of the layer.
 pub proof fn game_3_1()
     ensures GAME_3_1(),
 {
-    assert forall|s: State| reaches(s, #[trigger] winner(s)) by {
-        lemma_reaches_winner(s);
+    assert forall|s: State|
+        reaches::<Creatures, Greedy, Greedy>(s, Greedy, Greedy, #[trigger] reported(s)) by {
+        lemma_reaches_winner::<Creatures, Greedy, Greedy>(s, Greedy, Greedy);
     }
 }
 
 // Spec: GAME-3.2
-// Why: a turn has one result.
-pub proof fn game_3_2()
-    ensures GAME_3_2(),
+// Why: a move has one result.
+pub proof fn game_3_2<A: Strategy<Creatures>, B: Strategy<Creatures>>()
+    ensures GAME_3_2::<A, B>(),
 {
-    assert forall|s: State, x: Side, y: Side|
-        #[trigger] reaches(s, x) && #[trigger] reaches(s, y) implies x == y by {
-        let m = choose|turns: nat| #[trigger] after(Step::Next(s), turns) == Step::Won(x);
-        let n = choose|turns: nat| #[trigger] after(Step::Next(s), turns) == Step::Won(y);
-        lemma_only_winner(s, x, m);
-        lemma_only_winner(s, y, n);
+    assert forall|s: State, a: A, b: B, x: Side, y: Side|
+        #[trigger] reaches::<Creatures, A, B>(s, a, b, x) && #[trigger] reaches::<Creatures, A, B>(
+            s,
+            a,
+            b,
+            y,
+        ) implies x == y by {
+        let m = choose|moves: nat| #[trigger]
+            played::<Creatures, A, B>(Step::Next(s), a, b, moves) == Step::<State>::Won(x);
+        let n = choose|moves: nat| #[trigger]
+            played::<Creatures, A, B>(Step::Next(s), a, b, moves) == Step::<State>::Won(y);
+        lemma_only_winner::<Creatures, A, B>(s, a, b, x, m);
+        lemma_only_winner::<Creatures, A, B>(s, a, b, y, n);
+    }
+}
+
+// Spec: PLAY-1.1
+// Why: a strategy can only point at a legal move.
+pub proof fn play_1_1<G: Game, A: Strategy<G>, B: Strategy<G>>()
+    ensures PLAY_1_1::<G, A, B>(),
+{
+    assert forall|s: G::Model, a: A, b: B|
+        by_a_legal_move::<G>(s, #[trigger] played::<G, A, B>(Step::Next(s), a, b, 1)) by {
+        lemma_move_lowers::<G, A, B>(s, a, b);
+        reveal_with_fuel(played, 2);
+        let m = chosen::<G, A, B>(s, a, b);
+        let i = choose|i: int| 0 <= i < G::legal(s).len() && G::legal(s)[i] == m;
+        assert(played::<G, A, B>(Step::Next(s), a, b, 1) == G::after(s, G::legal(s)[i]));
+    }
+}
+
+// Spec: PLAY-2.1
+// Why: it is what the layer asked of the rules.
+pub proof fn play_2_1()
+    ensures PLAY_2_1(),
+{
+    assert forall|s: State, m: Move| legal(s).contains(m) implies (#[trigger] apply(
+        s,
+        m,
+    ) matches Step::Next(t) ==> count(t) < count(s)) by {
+        lemma_move_counts(s, m);
+    }
+}
+
+// Spec: PLAY-2.2
+// Why: the count runs out.
+pub proof fn play_2_2<A: Strategy<Creatures>, B: Strategy<Creatures>>()
+    ensures PLAY_2_2::<A, B>(),
+{
+    assert forall|s: State, a: A, b: B|
+        reaches::<Creatures, A, B>(s, a, b, #[trigger] winner::<Creatures, A, B>(s, a, b)) by {
+        lemma_reaches_winner::<Creatures, A, B>(s, a, b);
+    }
+}
+
+// Spec: PLAY-3.1
+// Why: a view holds a library's size only.
+pub proof fn play_3_1()
+    ensures PLAY_3_1(),
+{
+    broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+    assert forall|s: State, mine: Seq<nat>, theirs: Seq<nat>|
+        mine.to_multiset() == s.me.library.to_multiset() && theirs.to_multiset()
+            == s.them.library.to_multiset() implies {
+        let t = #[trigger] reordered(s, mine, theirs);
+        view(t) == view(s) && legal(t) == legal(s)
+    } by {
+        assert(mine.len() == mine.to_multiset().len());
+        assert(theirs.len() == theirs.to_multiset().len());
+        assert(s.me.library.len() == s.me.library.to_multiset().len());
+        assert(s.them.library.len() == s.them.library.to_multiset().len());
     }
 }
 

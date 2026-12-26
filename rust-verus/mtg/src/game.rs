@@ -3,6 +3,7 @@
 
 use crate::deck::*;
 use crate::rules::*;
+use turn_game::{play_out, Game, Side, Step, Strategy};
 #[cfg(verus_only)]
 use crate::proofs::*;
 #[cfg(verus_only)]
@@ -23,11 +24,23 @@ pub open spec fn held(counts: Seq<u16>) -> Multiset<nat> {
     )
 }
 
+/// The total power of the creatures in `hand` with a power up to `most`.
+pub open spec fn power(hand: Multiset<nat>, most: nat) -> nat
+    decreases most,
+{
+    if most == 0 {
+        0
+    } else {
+        power(hand, (most - 1) as nat) + most * hand.count(most)
+    }
+}
+
 pub open spec fn powers(cards: Seq<u8>) -> Seq<nat> {
     cards.map_values(|card: u8| card as nat)
 }
 
 /// How many copies a deck holds of each power.
+#[derive(Clone, Copy)]
 pub struct Deck {
     counts: [usize; KINDS],
 }
@@ -259,150 +272,209 @@ impl Seat {
         seat
     }
 
-    /// Puts every creature in hand onto the battlefield.
-    fn play_creatures(&mut self)
+    /// Puts a creature of power `card` from hand onto the battlefield.
+    fn play(&mut self, card: u8)
         requires
             old(self).wf(),
+            1 <= card <= MOST_POWER,
+            old(self)@.hand.count(card as nat) > 0,
         ensures
             final(self).wf(),
-            final(self)@ == play_creatures(old(self)@),
+            final(self)@ == (Player {
+                hand: old(self)@.hand.remove(card as nat),
+                field: old(self)@.field + card as nat,
+                ..old(self)@
+            }),
     {
-        let ghost hand = held(self.hand@);
-        let mut card = 1;
-        while card < KINDS
-            invariant
-                1 <= card <= KINDS,
-                self.drawn == old(self).drawn <= MOST_CARDS,
-                self.drawn <= self.library@.len() <= MOST_CARDS,
-                self.library == old(self).library,
-                self.life == old(self).life,
-                hand == held(old(self).hand@),
-                old(self).wf(),
-                self.field == old(self).field + power(hand, (card - 1) as nat),
-                forall|c: int|
-                    0 <= c < KINDS ==> #[trigger] self.hand@[c] == if 1 <= c < card {
-                        0
-                    } else {
-                        old(self).hand@[c]
-                    },
-            decreases KINDS - card,
-        {
-            proof {
-                lemma_held_count(old(self).hand@, card as nat);
-                lemma_power_grows(hand, card as nat, MOST_POWER as nat);
-            }
-            assert(card * old(self).hand@[card as int] == power(hand, card as nat) - power(
-                hand,
-                (card - 1) as nat,
-            ));
-            self.field += card * self.hand[card] as usize;
-            self.hand[card] = 0;
-            card += 1;
-        }
+        let kind = card as usize;
         proof {
-            lemma_creatures_gone(old(self).hand@, self.hand@);
-            lemma_power_none(held(self.hand@), MOST_POWER as nat);
+            lemma_held_count(self.hand@, card as nat);
+            lemma_held_remove(self.hand@, card as int);
+            lemma_power_remove(held(self.hand@), card as nat, MOST_POWER as nat);
         }
+        self.hand[kind] -= 1;
+        self.field += card as usize;
     }
 }
 
-/// The game between turns.
+/// The game between two moves.
 pub struct Table {
     mover: Side,
     me: Seat,
     them: Seat,
-    first: bool,
 }
 
-impl View for Table {
-    type V = State;
-
-    closed spec fn view(&self) -> State {
-        State { mover: self.mover, me: self.me@, them: self.them@, first: self.first }
-    }
+/// What the player to move can see.
+// The layer hands this to any strategy; the program's one looks at none of it.
+#[allow(dead_code)]
+pub struct Seen {
+    my_life: u8,
+    their_life: u8,
+    my_field: usize,
+    their_field: usize,
+    my_library: usize,
+    their_library: usize,
+    hand: [u16; KINDS],
 }
 
-enum Outcome {
-    Next(Table),
-    Won(Side),
-}
-
-impl Outcome {
-    spec fn view(self) -> Step {
-        match self {
-            Outcome::Next(table) => Step::Next(table@),
-            Outcome::Won(side) => Step::Won(side),
-        }
-    }
-}
-
-impl Side {
-    fn other(self) -> (other: Side)
-        ensures
-            other == self.spec_other(),
-    {
-        match self {
-            Side::A => Side::B,
-            Side::B => Side::A,
-        }
-    }
-}
+/// The rules of the creature game, for the `turn-game` layer.
+pub struct Creatures;
 
 impl Table {
-    spec fn wf(&self) -> bool {
-        self.me.wf() && self.them.wf()
+    /// A turn other than the game's first begins: draw, then attack.
+    fn begin_turn(mut self) -> (step: Step<Table>)
+        requires
+            self.me.wf(),
+            self.them.wf(),
+        ensures
+            match step {
+                Step::Next(table) => Creatures::wf(table) && begin_turn(Creatures::model(self))
+                    == Step::Next(Creatures::model(table)),
+                Step::Won(side) => begin_turn(Creatures::model(self)) == Step::<State>::Won(side),
+            },
+    {
+        if self.me.drawn == self.me.library.len() {
+            return Step::Won(self.mover.other());
+        }
+        if self.them.life as usize <= self.me.field {
+            return Step::Won(self.mover);
+        }
+        self.me.draw();
+        self.them.life -= self.me.field as u8;
+        Step::Next(self)
+    }
+}
+
+impl Game for Creatures {
+    type State = Table;
+
+    type Model = State;
+
+    type Seen = Seen;
+
+    type Sight = Sight;
+
+    type Move = Move;
+
+    closed spec fn model(table: Table) -> State {
+        State { mover: table.mover, me: table.me@, them: table.them@ }
     }
 
-    fn turn(mut self) -> (outcome: Outcome)
-        requires
-            self.wf(),
-        ensures
-            outcome.view() == turn(self@),
-            outcome matches Outcome::Next(table) ==> table.wf(),
-    {
-        if !self.first {
-            if self.me.drawn == self.me.library.len() {
-                return Outcome::Won(self.mover.other());
-            }
-            self.me.draw();
+    closed spec fn sight(seen: Seen) -> Sight {
+        Sight {
+            my_life: seen.my_life as nat,
+            their_life: seen.their_life as nat,
+            my_field: seen.my_field as nat,
+            their_field: seen.their_field as nat,
+            my_library: seen.my_library as nat,
+            their_library: seen.their_library as nat,
+            hand: held(seen.hand@),
         }
-        let power = self.me.field;
-        let life = if self.them.life as usize > power {
-            (self.them.life as usize - power) as u8
-        } else {
-            0
-        };
-        if life == 0 {
-            return Outcome::Won(self.mover);
-        }
-        self.me.play_creatures();
-        self.them.life = life;
-        Outcome::Next(
-            Table { mover: self.mover.other(), me: self.them, them: self.me, first: false },
-        )
     }
 
-    fn play_out(self) -> (side: Side)
-        requires
-            self.wf(),
-        ensures
-            side == winner(self@),
-    {
-        let mut table = self;
-        loop
+    closed spec fn wf(table: Table) -> bool {
+        table.me.wf() && table.them.wf()
+    }
+
+    open spec fn mover(s: State) -> Side {
+        s.mover
+    }
+
+    open spec fn legal(s: State) -> Seq<Move> {
+        legal(s)
+    }
+
+    open spec fn after(s: State, m: Move) -> Step<State> {
+        apply(s, m)
+    }
+
+    open spec fn view(s: State) -> Sight {
+        view(s)
+    }
+
+    open spec fn count(s: State) -> nat {
+        count(s)
+    }
+
+    // Spec: PLAY-2, every game ends.
+    // Why: the creature game meets what the layer asks of rules.
+    proof fn lemma_rules(s: State, m: Move) {
+        lemma_move_counts(s, m);
+    }
+
+    fn whose(table: &Table) -> (side: Side) {
+        table.mover
+    }
+
+    fn moves(table: &Table) -> (moves: Vec<Move>) {
+        let ghost hand = table.me@.hand;
+        let mut moves = Vec::new();
+        let mut card = MOST_POWER;
+        while card > 0
             invariant
-                table.wf(),
-                winner(table@) == winner(self@),
-            decreases remaining(table@),
+                card <= MOST_POWER,
+                hand == held(table.me.hand@),
+                moves@ + plays(hand, card as nat) == plays(hand, MOST_POWER as nat),
+            decreases card,
         {
             proof {
-                lemma_turn_ends(table@);
+                lemma_held_count(table.me.hand@, card as nat);
             }
-            match table.turn() {
-                Outcome::Next(next) => table = next,
-                Outcome::Won(side) => return side,
+            let ghost before = moves@;
+            if table.me.hand[card as usize] > 0 {
+                moves.push(Move::Play(card));
             }
+            assert(moves@ + plays(hand, (card - 1) as nat) =~= before + plays(hand, card as nat));
+            card -= 1;
         }
+        assert(moves@ =~= plays(hand, MOST_POWER as nat));
+        moves.push(Move::End);
+        moves
+    }
+
+    fn see(table: &Table) -> (seen: Seen) {
+        Seen {
+            my_life: table.me.life,
+            their_life: table.them.life,
+            my_field: table.me.field,
+            their_field: table.them.field,
+            my_library: table.me.library.len() - table.me.drawn,
+            their_library: table.them.library.len() - table.them.drawn,
+            hand: table.me.hand,
+        }
+    }
+
+    fn apply(table: Table, m: Move) -> (step: Step<Table>) {
+        match m {
+            Move::Play(card) => {
+                proof {
+                    lemma_legal_play(Self::model(table), card);
+                }
+                let mut table = table;
+                table.me.play(card);
+                Step::Next(table)
+            },
+            Move::End => Table {
+                mover: table.mover.other(),
+                me: table.them,
+                them: table.me,
+            }.begin_turn(),
+        }
+    }
+}
+
+impl Strategy<Creatures> for Greedy {
+    open spec fn choice(&self, sight: Sight, moves: Seq<Move>) -> int {
+        0
+    }
+
+    // Spec: PLAY-1, only legal moves are made.
+    // Why: ending the turn is always legal, so there is a first move.
+    proof fn lemma_choice(&self, sight: Sight, moves: Seq<Move>) {
+    }
+
+    fn choose(&self, _seen: &Seen, _moves: &[Move]) -> (picked: usize) {
+        0
     }
 }
 
@@ -456,12 +528,12 @@ pub fn play(a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners: Vec<Side>)
         let me = Seat::deal(library(cards_a.as_slice(), seed, stream));
         let them = Seat::deal(library(cards_b.as_slice(), seed, stream + 1));
         let table = if g % 2 == 0 {
-            Table { mover: Side::A, me, them, first: true }
+            Table { mover: Side::A, me, them }
         } else {
-            Table { mover: Side::B, me: them, them: me, first: true }
+            Table { mover: Side::B, me: them, them: me }
         };
-        assert(table@ == opening(a@, b@, seed, g as nat));
-        winners.push(table.play_out());
+        assert(Creatures::model(table) == opening(a@, b@, seed, g as nat));
+        winners.push(play_out::<Creatures, _, _>(table, &Greedy, &Greedy));
         g += 1;
     }
     winners
