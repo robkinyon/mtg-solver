@@ -1,47 +1,47 @@
 [[card]]
-name = "Jackal"
+name = "Test Jackal"
 type = "Creature"
 mana_cost = "R"
 power = 2
 toughness = 1
 
 [[card]]
-name = "Goblin Raider"
+name = "Test Goblin Raider"
 type = "Creature"
 mana_cost = "1R"
 power = 3
 toughness = 2
 
 [[card]]
-name = "Ogre"
+name = "Test Ogre"
 type = "Creature"
 mana_cost = "2R"
 power = 4
 toughness = 4
 
 [[card]]
-name = "Bears"
+name = "Grizzly Bears"
 type = "Creature"
 mana_cost = "1G"
 power = 2
 toughness = 2
 
 [[card]]
-name = "Tusker"
+name = "Kalonian Tusker"
 type = "Creature"
 mana_cost = "GG"
 power = 3
 toughness = 3
 
 [[card]]
-name = "Titan"
+name = "Test Titan"
 type = "Creature"
 mana_cost = "2RG"
 power = 6
 toughness = 6
 
 [[card]]
-name = "Kite"
+name = "Test Kite"
 type = "Creature"
 mana_cost = "0"
 power = 1
@@ -79,7 +79,7 @@ cost = [{ tap = true }]
 effect = [{ add_mana = "R" }]
 
 [[card]]
-name = "Pillar"
+name = "Test Pillar"
 type = "Land"
 mana_cost = "0"
 
@@ -88,12 +88,12 @@ cost = [{ tap = true }]
 effect = [{ add_mana = "W" }]
 
 [[card]]
-name = "Ash Barrens"
+name = "Test Ash Barrens"
 type = "Land"
 mana_cost = "0"
 
 [[card]]
-name = "Fanatic"
+name = "Mogg Fanatic"
 type = "Creature"
 mana_cost = "R"
 power = 1
@@ -104,19 +104,19 @@ cost = [{ sacrifice = true }]
 effect = [{ damage = 1, target = "any" }]
 
 [[card]]
-name = "Bolt"
+name = "Lightning Bolt"
 type = "Instant"
 mana_cost = "R"
 effect = [{ damage = 3, target = "any" }]
 
 [[card]]
-name = "Growth"
+name = "Giant Growth"
 type = "Instant"
 mana_cost = "G"
 effect = [{ pump = [3, 3], target = "creature" }]
 
 [[card]]
-name = "Terror"
+name = "Test Terror"
 type = "Instant"
 mana_cost = "1B"
 effect = [{ destroy = true, target = "creature", nonblack = true }]
