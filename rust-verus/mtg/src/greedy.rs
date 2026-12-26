@@ -904,8 +904,7 @@ fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
         can == payable(sourced(from@), cost@),
 {
     let ghost all = sourced(from@);
-    let mut front: Vec<Cost> = Vec::new();
-    front.push(cost);
+    let mut front = vec![cost];
     let mut i = 0;
     assert(all.skip(0) =~= all);
     assert(some_payable(all, front@) == payable(all, cost@)) by {
@@ -1452,7 +1451,7 @@ fn playable_of(seen: &Seen) -> (lands: Vec<usize>)
         assert(faces[c as int] == cards@[c as int]@);
         let made = yields_of(&cards[c]);
         assert(wides(made@).len() == made@.len());
-        wanted.push(matches!(cards[c].kind, Kind::Land) && made.len() > 0);
+        wanted.push(matches!(cards[c].kind, Kind::Land) && !made.is_empty());
     }
     let lands = held_of(wanted.as_slice(), seen.game.seats[k].hand.as_slice());
     assert(marked_copies(wanted@, mine(v).hand) =~= Seq::new(
@@ -1711,11 +1710,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
     let lands = playable_of(seen);
     let (k, _) = seen.seats();
     let seat = &seen.game.seats[k];
-    let left = if seat.lands_played < seat.land_allowance {
-        seat.land_allowance - seat.lands_played
-    } else {
-        0
-    };
+    let left = seat.land_allowance.saturating_sub(seat.lands_played);
     assert(left == plays_left(mine(v)));
     let most = least_number(left, lands.len());
     assert(cards_of(lands@).len() == lands@.len());
@@ -2006,7 +2001,7 @@ fn lands_needed_of(
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
     let due = due_of(held, seen, cost);
-    let Some(all) = fewest_of(seen, from, due) else { return None };
+    let all = fewest_of(seen, from, due)?;
     let ghost list = each_cards(all@);
     let ghost wanted = Seq::new(
         list.len(),
@@ -2094,7 +2089,7 @@ fn land_first_of(held: Cost, seen: &Seen, from: &[Vec<Five<usize>>], cost: Cost,
         },
 {
     match lands_needed_of(held, seen, from, cost, used) {
-        Some(lands) => if lands.len() > 0 {
+        Some(lands) => if !lands.is_empty() {
             assert(cards_of(lands@)[0] == lands@[0] as nat);
             Some(Action::PlayLand(lands[0]))
         } else {
@@ -2430,71 +2425,69 @@ fn mana_ability_of(
         assert(small(faces[p.card as int].abilities[a as int].effect));
         let mut mark = false;
         assert(sources[i as int].len() == from@[i as int]@.len());
-        if from[i].len() > 0 {
-            if let Some(output) = tapped_for(skill) {
-                let adds = match colour {
-                    Some(c) => count_in(output, c) > 0,
-                    None => true,
-                };
-                if adds {
-                    let more = plus(pool, output);
-                    let mut others: Vec<Vec<Five<usize>>> = Vec::new();
-                    while others.len() < from.len()
-                        invariant
-                            others@.len() <= from@.len(),
-                            modest(from@),
-                            modest(others@),
-                            i < from@.len(),
-                            forall|x: int|
-                                0 <= x < others@.len() ==> (#[trigger] others@[x])@ == if x == i {
-                                    Seq::<Five<usize>>::empty()
-                                } else {
-                                    from@[x]@
-                                },
-                        decreases from@.len() - others@.len(),
-                    {
-                        let x = others.len();
-                        let source = if x == i {
-                            Vec::new()
-                        } else {
-                            let copy = vstd::slice::slice_to_vec(from[x].as_slice());
-                            assert(copy@ =~= from@[x as int]@);
-                            copy
-                        };
-                        others.push(source);
-                    }
-                    assert(sourced(others@) =~= sources.update(i as int, Seq::empty())) by {
-                        assert forall|x: int| 0 <= x < others@.len() implies #[trigger] sourced(
-                            others@,
-                        )[x] == sources.update(i as int, Seq::empty())[x] by {
-                            if x == i {
-                                assert(wides(others@[x]@) =~= Seq::empty());
-                            }
+        if let (false, Some(output)) = (from[i].is_empty(), tapped_for(skill)) {
+            let adds = match colour {
+                Some(c) => count_in(output, c) > 0,
+                None => true,
+            };
+            if adds {
+                let more = plus(pool, output);
+                let mut others: Vec<Vec<Five<usize>>> = Vec::new();
+                while others.len() < from.len()
+                    invariant
+                        others@.len() <= from@.len(),
+                        modest(from@),
+                        modest(others@),
+                        i < from@.len(),
+                        forall|x: int|
+                            0 <= x < others@.len() ==> (#[trigger] others@[x])@ == if x == i {
+                                Seq::<Five<usize>>::empty()
+                            } else {
+                                from@[x]@
+                            },
+                    decreases from@.len() - others@.len(),
+                {
+                    let x = others.len();
+                    let source = if x == i {
+                        Vec::new()
+                    } else {
+                        let copy = vstd::slice::slice_to_vec(from[x].as_slice());
+                        assert(copy@ =~= from@[x as int]@);
+                        copy
+                    };
+                    others.push(source);
+                }
+                assert(sourced(others@) =~= sources.update(i as int, Seq::empty())) by {
+                    assert forall|x: int| 0 <= x < others@.len() implies #[trigger] sourced(
+                        others@,
+                    )[x] == sources.update(i as int, Seq::empty())[x] by {
+                        if x == i {
+                            assert(wides(others@[x]@) =~= Seq::empty());
                         }
                     }
-                    let aside = set_aside_of(others.as_slice(), more, cost, later);
-                    assert(widen(aside).at(0) <= widen(more).at(0) && widen(aside).at(1) <= widen(
-                        more,
-                    ).at(1) && widen(aside).at(2) <= widen(more).at(2));
-                    assert(widen(aside).at(3) <= widen(more).at(3) && widen(aside).at(4) <= widen(
-                        more,
-                    ).at(4));
-                    let surplus = Five {
-                        w: more.w - aside.w,
-                        u: more.u - aside.u,
-                        b: more.b - aside.b,
-                        r: more.r - aside.r,
-                        g: more.g - aside.g,
-                    };
-                    assert(widen(surplus) =~= five(
-                        |k: int| (widen(more).at(k) - widen(aside).at(k)) as nat,
-                    ));
-                    let due = add_costs(
-                        left_over_more(cost, aside),
-                        left_over_more(later, surplus),
-                    );
-                    mark = payable_of(others.as_slice(), due);
                 }
+                let aside = set_aside_of(others.as_slice(), more, cost, later);
+                assert(widen(aside).at(0) <= widen(more).at(0) && widen(aside).at(1) <= widen(
+                    more,
+                ).at(1) && widen(aside).at(2) <= widen(more).at(2));
+                assert(widen(aside).at(3) <= widen(more).at(3) && widen(aside).at(4) <= widen(
+                    more,
+                ).at(4));
+                let surplus = Five {
+                    w: more.w - aside.w,
+                    u: more.u - aside.u,
+                    b: more.b - aside.b,
+                    r: more.r - aside.r,
+                    g: more.g - aside.g,
+                };
+                assert(widen(surplus) =~= five(
+                    |k: int| (widen(more).at(k) - widen(aside).at(k)) as nat,
+                ));
+                let due = add_costs(
+                    left_over_more(cost, aside),
+                    left_over_more(later, surplus),
+                );
+                mark = payable_of(others.as_slice(), due);
             }
         }
         marks.push(mark);
@@ -3391,8 +3384,7 @@ fn casting_of(held: Cost, seen: &Seen, c: usize, target: Option<Target<usize>>) 
     assert(faces[c as int] == card@);
     assert(tame(faces));
     assert(faces[c as int].cost.total() <= MOST_COST);
-    let mut used: Vec<usize> = Vec::new();
-    used.push(c);
+    let used = vec![c];
     assert(cards_of(used@) =~= seq![c as nat]);
     toward_of(held, seen, card.cost, NOTHING, used.as_slice(), None, Deal::Cast(c, target))
 }
@@ -4121,7 +4113,7 @@ fn best_land_of(seen: &Seen) -> (best: Option<usize>)
         assert(faces[c as int] == card@);
         let made = yields_of(card);
         assert(wides(made@).len() == made@.len());
-        if matches!(card.kind, Kind::Land) && made.len() > 0 && copies_held(hand, c) > 0 {
+        if matches!(card.kind, Kind::Land) && !made.is_empty() && copies_held(hand, c) > 0 {
             let w = worth_of(seen, c);
             let better = match best {
                 None => true,
@@ -4211,14 +4203,13 @@ fn ready_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         return None;
     }
     let ghost suits = |e: Effect| e is Pump;
-    let Some(c) = instant_of(held, seen, Wish::Pumps, Ghost(suits)) else { return None };
+    let c = instant_of(held, seen, Wish::Pumps, Ghost(suits))?;
     let card = &seen.game.catalog.cards[c];
     assert(faces[c as int] == card@);
     assert(tame(faces));
     assert(faces[c as int].cost.total() <= MOST_COST);
     let from = sources_of(seen, None);
-    let mut used: Vec<usize> = Vec::new();
-    used.push(c);
+    let used = vec![c];
     assert(cards_of(used@) =~= seq![c as nat]);
     land_first_of(held, seen, from.as_slice(), card.cost, used.as_slice())
 }
@@ -4363,26 +4354,24 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
         let mut mark = false;
-        if matches!(cards[c].kind, Kind::Instant) && copies_held(hand, c) > 0 {
-            if let Some(Deed::AddMana(mana)) = cards[c].effect {
-                assert(small(faces[c as int].effect->0));
-                mark = enables_of(held, seen, cards[c].cost, mana) && counts_of(
-                    held,
-                    seen,
-                    cards[c].cost,
-                    None,
-                );
-            }
+        if let (Kind::Instant, true, Some(Deed::AddMana(mana))) =
+            (cards[c].kind, copies_held(hand, c) > 0, cards[c].effect)
+        {
+            assert(small(faces[c as int].effect->0));
+            mark = enables_of(held, seen, cards[c].cost, mana) && counts_of(
+                held,
+                seen,
+                cards[c].cost,
+                None,
+            );
         }
         marks.push(mark);
     }
     proof {
         lemma_marked(marks@, faces.len(), holds);
     }
-    match first_of(marks.as_slice()) {
-        Some(c) => Some(casting_of(held, seen, c, None)),
-        None => None,
-    }
+    let c = first_of(marks.as_slice())?;
+    Some(casting_of(held, seen, c, None))
 }
 
 /// My creature in this combat that is first in card order.
