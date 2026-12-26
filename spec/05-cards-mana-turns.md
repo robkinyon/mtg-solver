@@ -71,6 +71,10 @@ creature, the mana of its `cost`.
 
 ## Things in the game
 
+- Every card but a land is **cast**; a land is only **played**. A cast card is a
+  **spell**, and becomes a creature only when the spell **resolves**. Nothing can
+  respond to a spell yet, so it resolves as part of the move that casts it.
+
 - A **permanent** is one thing on a battlefield: a card, whether it is
   **tapped**, and whether its controller has had it since their turn began. These
   belong to the permanent itself; nothing keeps a separate list of which things
@@ -112,8 +116,9 @@ takes it.
 - **Activate an ability** of one of the player's permanents, in any phase with
   moves, if every part of its cost can be paid: here, tap an untapped land for
   one mana of a colour it makes.
-- **Cast a creature** held in hand, in a main phase, paying its cost from the
-  mana pool. It goes to the battlefield, untapped.
+- **Cast a creature card** held in hand, in a main phase, paying its cost from
+  the mana pool. It is a spell until it resolves, when it goes to the
+  battlefield as a creature, untapped.
 - **Pass**, always.
 
 A move on a permanent names that permanent by its place on the battlefield.
