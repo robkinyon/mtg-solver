@@ -217,7 +217,7 @@ func searchLand(state MatchPlay.MatchState, cards dafny.Sequence, seats MatchPla
 
 func experimentMatch(stdout io.Writer, a, b, cards dafny.Sequence, seats MatchPlay.Seats, method string, value int, seed int64) error {
 	firstA, firstB := MatchPlay.Companion_Side_.Create_A_(), MatchPlay.Companion_Side_.Create_B_()
-	seats = MatchPlay.Companion_Seats_.Create_Seats_(seats.Dtor_a(), seats.Dtor_b(), a, b)
+	seats = MatchPlay.Companion_Seats_.Create_Seats_(seats.Dtor_a(), seats.Dtor_b(), a, b, seats.Dtor_aOwn(), seats.Dtor_bOwn())
 	if method == "sample" {
 		rng := rand.New(rand.NewSource(seed))
 		return printMatchJSON(stdout, MatchAnalysis.Companion_Matchup_.Create_Matchup_(sampleWins(a, b, cards, seats, firstA, value, rng), sampleWins(a, b, cards, seats, firstB, value, rng)), dafny.Zero, dafny.Zero)

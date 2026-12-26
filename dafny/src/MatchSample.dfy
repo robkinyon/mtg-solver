@@ -714,7 +714,7 @@ module MatchSample {
       Factorials(DeckSize(other) - OpeningDraw(other, requestedOpening) + DeckSize(b) - OpeningDraw(b, requestedOpening)));
     var alike := r.seats == s.seats && DeckSize(a) == DeckSize(other);
     if alike {
-      assert Holds(other.counts) == s.seats.a.own == r.seats.a.own;
+      assert Holds(other.counts) == s.seats.aOwn == r.seats.aOwn;
       assert Listing(r.seats, cards, other, b) == r.seats;
     }
     var numbers: seq<nat> := seq(count, i requires 0 <= i => from + i);

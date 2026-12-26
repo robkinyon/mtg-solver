@@ -14,22 +14,27 @@ module MatchPlay {
 
   // Each player's own strategy, including how far that player looks ahead.
   // `aList` and `bList` are the decklists, which tell a graveyard from a library.
-  datatype Seats = Seats(a: Strategy, b: Strategy, aList: seq<nat> := [], bList: seq<nat> := [])
+  datatype Seats = Seats(a: Strategy, b: Strategy, aList: seq<nat> := [], bList: seq<nat> := [],
+    aOwn: seq<bool> := [], bOwn: seq<bool> := [])
 
   // Seats that know both decklists: the cards each player can draw, and what a
   // graveyard is told from.
   function Listing(seats: Seats, cards: seq<TurnEngine.EngineCard>, a: Deck, b: Deck): Seats
   {
-    Seats(seats.a.(own := Holds(a.counts)), seats.b.(own := Holds(b.counts)),
-      TurnEngine.Decklist(cards, a.counts), TurnEngine.Decklist(cards, b.counts))
+    seats.(aList := TurnEngine.Decklist(cards, a.counts), bList := TurnEngine.Decklist(cards, b.counts),
+      aOwn := Holds(a.counts), bOwn := Holds(b.counts))
   }
 
   function Holds(counts: seq<nat>): seq<bool>
   { seq(|counts|, i requires 0 <= i < |counts| => counts[i] > 0) }
 
+  // One player's strategy, told which cards are in their own deck.
+  function Playing(seats: Seats, side: Side): TurnEngine.Strategy
+  { if side == A then seats.a.(own := seats.aOwn) else seats.b.(own := seats.bOwn) }
+
   // Give both players one forecast horizon.
   function WithLookahead(seats: Seats, lookahead: nat): Seats
-  { Seats(seats.a.(lookahead := lookahead), seats.b.(lookahead := lookahead)) }
+  { seats.(a := seats.a.(lookahead := lookahead), b := seats.b.(lookahead := lookahead)) }
 
   datatype Player = Player(hand: seq<nat>, permanents: seq<nat>, library: Deck, life: nat, turn: nat, tapped: seq<nat>, readySources: seq<TapSource>)
   // `owed` counts the extra cards the active player draws before the turn.
@@ -124,7 +129,7 @@ module MatchPlay {
     var initial := GameState(active.hand,active.permanents,EmptyMana,Seat(state,Opponent(state.active)).life,
       active.turn,0,SpellPhase).(seen := seen,regrowths := TurnEngine.SumCounts(seen));
     var turn := if state.skipDraw then initial else AddDrawnCardToHand(initial,draw);
-    var strategy := if state.active == A then seats.a else seats.b;
+    var strategy := Playing(seats,state.active);
     var horizon := Utilities.Min(strategy.lookahead,DeckSize(library)) as nat;
     var cycles := DeckSize(Seat(state,Opponent(state.active)).library) >= 2;
     match PlayDrawnTurn(HideLibraries(state),turn,horizon,cycles,cards,seats)
@@ -159,7 +164,7 @@ module MatchPlay {
       step.state.a.library == state.a.library && step.state.b.library == state.b.library
   {
     // `strategy` belongs to the player taking the turn, `opposing` to the defender.
-    var (strategy,opposing) := if state.active == A then (seats.a,seats.b) else (seats.b,seats.a);
+    var (strategy,opposing) := (Playing(seats,state.active),Playing(seats,Opponent(state.active)));
     var active := Position(Seat(state,state.active));
     var defending := Seat(state,Opponent(state.active));
     // Life to pay is judged against the creatures now on the battlefield.

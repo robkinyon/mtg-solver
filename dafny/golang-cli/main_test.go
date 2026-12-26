@@ -16,6 +16,7 @@ import (
 	"GoldfishGame"
 	"Lookahead"
 	"Mana"
+	"MatchPlay"
 	"ParallelMap"
 	"Progress"
 	"TurnEngine"
@@ -141,7 +142,7 @@ func TestDualLandTapAndSummoningSickness(t *testing.T) {
 				color = green
 			}
 			sources := dafny.SeqOf(Mana.Companion_TapSource_.Create_TapSource_(dafny.IntOfInt(index), choices, dafny.One))
-			payment := mana.FundCost(mana.EmptyMana(), sources, Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, mana.ManaOf(color, dafny.One)))
+			payment := mana.FundCost(mana.EmptyMana(), sources, Mana.Companion_ManaCost_.Create_ManaCost_(dafny.Zero, mana.ManaOf(color, dafny.One)), mana.EmptyCost())
 			if !payment.Dtor_ok() || mana.SourceCount(payment.Dtor_sources()).Sign() != 0 {
 				t.Fatalf("%s should tap once for %c", name, symbol)
 			}
@@ -168,13 +169,64 @@ func TestDualLandTapAndSummoningSickness(t *testing.T) {
 		t.Fatal("Taiga must offer one mana of either color")
 	}
 	refreshed = turn.FinishLandPhase(state, refreshed, cards, defaultStrategy())
-	played := turn.PlayCard(cards, dafny.IntOfInt(elf), refreshed)
+	played := turn.PlayCard(cards, dafny.IntOfInt(elf), refreshed, mana.EmptyCost())
 	if mana.SourceCount(played.Dtor_sources()).Sign() != 0 || turn.CanFund(played, redCost) {
 		t.Fatal("Taiga is tapped and the newly cast Elf has summoning sickness")
 	}
 	ready := turn.StartTurn(played, cards, defaultStrategy())
 	if !turn.CanFund(ready, engineCard(cards, bear).Dtor_cost()) {
 		t.Fatal("the Elf and Taiga must both be untapped on the following turn")
+	}
+}
+
+// A payment tries other sources before giving up, and keeps a held cost payable.
+func TestPaymentLooksAhead(t *testing.T) {
+	mana := Mana.Companion_Default___
+	white := Mana.Companion_Color_.Create_White_()
+	blue := Mana.Companion_Color_.Create_Blue_()
+	black := Mana.Companion_Color_.Create_Black_()
+	source := func(index int, colors ...interface{}) Mana.TapSource {
+		return Mana.Companion_TapSource_.Create_TapSource_(dafny.IntOfInt(index), dafny.SeqOf(colors...), dafny.One)
+	}
+	cost := func(generic int, colored Mana.ManaPool) Mana.ManaCost {
+		return Mana.Companion_ManaCost_.Create_ManaCost_(dafny.IntOfInt(generic), colored)
+	}
+	// White from the first dual land would leave no blue.
+	duals := dafny.SeqOf(source(0, white, blue), source(1, white, black))
+	whiteAndBlue := cost(0, mana.AddMana(mana.ManaOf(white, dafny.One), mana.ManaOf(blue, dafny.One)))
+	if !mana.FundCost(mana.EmptyMana(), duals, whiteAndBlue, mana.EmptyCost()).Dtor_ok() {
+		t.Fatal("two dual lands must pay white and blue")
+	}
+	// Generic mana from the first land would strand the held black spell.
+	basics := dafny.SeqOf(source(0, black), source(1, white))
+	payment := mana.FundCost(mana.EmptyMana(), basics, cost(1, mana.EmptyMana()), cost(0, mana.ManaOf(black, dafny.One)))
+	if !payment.Dtor_ok() || !payment.Dtor_sources().Equals(dafny.SeqOf(source(0, black))) {
+		t.Fatalf("the black source must stay untapped: %v", payment)
+	}
+}
+
+// A land is wanted for the player's own cards, not for the opponent's.
+func TestLandWantedByOwnDeckOnly(t *testing.T) {
+	cards := testCatalog(t)
+	mana := Mana.Companion_Default___
+	forest := cardPosition(t, "Forest")
+	tusker := cardPosition(t, "Kalonian Tusker")
+	hand := make([]uint, cards.Cardinality())
+	hand[forest] = 1
+	state := TurnEngine.Companion_GameState_.Create_GameState_(deckCounts(hand), testCounts(t, cards), mana.EmptyMana(),
+		dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_LandPhase_(), dafny.SeqOf(), dafny.Zero, dafny.Zero, dafny.Zero, dafny.SeqOf(), dafny.Zero)
+	for owns, plays := range map[bool]bool{true: true, false: false} {
+		var own []interface{}
+		for i := 0; i < int(cards.Cardinality()); i++ {
+			own = append(own, i == forest || owns && i == tusker)
+		}
+		seats := MatchPlay.Companion_Seats_.Create_Seats_(defaultStrategy(), defaultStrategy(), dafny.SeqOf(), dafny.SeqOf(),
+			dafny.SeqOf(own...), dafny.SeqOf())
+		strategy := MatchPlay.Companion_Default___.Playing(seats, MatchPlay.Companion_Side_.Create_A_())
+		action := TurnEngine.Companion_Default___.PolicyMove(state, cards, strategy).Dtor_action()
+		if action.Is_Cast() != plays {
+			t.Errorf("with the Tusker in the player's deck %v, got %v", owns, action)
+		}
 	}
 }
 
