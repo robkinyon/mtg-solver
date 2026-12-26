@@ -115,7 +115,8 @@ After the attack:
 
 A player knows the card file, their own deck's list and what they can see: what
 [milestone 4](04-turn-game.md) says, plus the turn number, each battlefield's
-cards, which lands on either side are untapped, and whether they have played a
+cards, which lands on either side are untapped, how many cards the opponent
+holds, and whether they have played a
 land this turn. Their choices depend on nothing else: not the opponent's deck or
 hand, nor the order of either library.
 

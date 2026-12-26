@@ -134,7 +134,7 @@ The game's rules, which sampling and exact solving both rest on.
 | PLAY-1.1 | 4 | Each step of a game applies one of the legal moves of its state. | proved | none |
 | PLAY-2.1 | 4 | In the creature game, every legal move that does not end it lowers the count. | proved | none |
 | PLAY-2.2 | 4 | Making the chosen moves from any state reaches a winner, the one reported. | proved | none |
-| PLAY-3.1 | 4 | What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds other cards. | proved | none |
+| PLAY-3.1 | 4 | What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds as many other cards. | proved | none |
 | PLAY-3.2 | 5 | Two games that agree on what a player knows give the same choice, whatever the opponent's deck and hand and the order of either library. | proved | proved |
 | CARDS-1.1 | 5 | A card file that is accepted gives cards with non-empty names, no two alike. | proved | proved |
 | CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
