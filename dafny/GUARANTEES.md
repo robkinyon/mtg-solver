@@ -33,6 +33,8 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | DECK-2 | proved | `Decks.RemoveOpeningHand` `OpeningTurn.RunOpeningTurn` |
 | MANA-1 | proved | `Mana.PayMana` |
 | MANA-2 | proved | `Mana.FundCost` |
+| MANA-3 | proved | `TurnEngine.StartTurn` `TurnEngine.FinishLandPhase` |
+| MANA-4 | proved | `Mana.FundCost` |
 | TURN-1 | proved | `TurnEngine.BeginTurn` `TurnEngine.RunTurn` |
 | TURN-2 | proved | `TurnEngine.PlayCard` `TurnEngine.PolicyMove` |
 | TURN-3 | proved | `TurnEngine.PlayCard` `TurnEngine.BeginTurn` |
@@ -43,6 +45,7 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | COMBAT-2 | proved | `MatchSpells.RemoveTarget` |
 | SPELL-1 | proved | `MatchSpells.ResolveMatchSpells` `Lookahead.PhaseResult` |
 | SPELL-2 | proved | `MatchSpells.TargetCreature` |
+| HOLD-1 | not covered | |
 | LOOK-1 | proved | `Lookahead.CompareForecast` |
 | SAMPLE-2 | proved | `MatchSample.UndrawnCardsAreUnread` |
 | SAMPLE-3 | proved | `MatchSample.PlayPair` |
