@@ -1,0 +1,82 @@
+name: Contract replay
+on:
+  push:
+    branches: [adversary/contract-replay]
+permissions:
+  contents: read
+jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Lean version itself comes from lean/lean-toolchain.
+      - name: Install elan
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfLO https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan-x86_64-unknown-linux-gnu.tar.gz" | sha256sum --check
+          tar xzf elan-x86_64-unknown-linux-gnu.tar.gz
+          ./elan-init -y --default-toolchain none
+          echo "$HOME/.elan/bin" >>"$GITHUB_PATH"
+      - name: Replay each mutation independently
+        working-directory: lean
+        run: |
+          python3 ../adversary/replay.py lean "lake build mtg" ".lake/build/bin/mtg"
+  haskell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426 # v2.13.1
+        with:
+          ghc-version: "9.12.5"
+          cabal-version: "3.16.1.0"
+          cabal-update: false # check.sh does it
+      - name: Replay each mutation independently
+        working-directory: haskell
+        run: |
+          cabal update
+          python3 ../adversary/replay.py haskell "cabal build exe:mtg" "$(cabal list-bin exe:mtg)"
+  cpp:
+    runs-on: ubuntu-24.04
+    container: gcc:15.2.0@sha256:3ae15afe768b06d0c0fe088d822ba5f8045c26630bdacc8d8e7713cf5d8e7289
+    defaults:
+      run:
+        working-directory: cpp
+    env:
+      VCPKG_ROOT: /opt/vcpkg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system packages
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends pkg-config python3-venv unzip zip
+      - name: Install the pinned tools
+        run: |
+          python3 -m venv /opt/tools
+          /opt/tools/bin/pip install -r requirements.txt
+          echo /opt/tools/bin >> "$GITHUB_PATH"
+      - name: Install vcpkg at the baseline in vcpkg.json
+        run: |
+          baseline=$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')
+          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout --quiet "$baseline"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Replay each mutation independently
+        working-directory: cpp
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake --preset release
+          python3 ../adversary/replay.py cpp "cmake --build build/release --target mtg" "build/release/apps/mtg/mtg"
+  rust-verus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust-verus
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - name: Replay each mutation independently
+        working-directory: rust-verus
+        run: |
+          python3 ../adversary/replay.py rust-verus "cargo build --locked -p mtg" "target/debug/mtg"
