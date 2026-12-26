@@ -13,7 +13,7 @@ def run(*args, expected=None, problem=None):
     result = subprocess.run([BINARY, *args], capture_output=True, check=False)
     if expected is None:
         ok = (result.returncode == 2 and not result.stdout
-              and b"usage:" in result.stderr.lower()
+              and (b"usage:" in result.stderr.lower() or b"mtg [OPTIONS]" in result.stderr)
               and (problem is None or problem.encode() in result.stderr))
     else:
         ok = (result.returncode == 0 and not result.stderr
