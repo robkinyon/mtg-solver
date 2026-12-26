@@ -167,3 +167,29 @@ type = "Creature"
 mana_cost = "1B"
 power = 2
 toughness = 2
+
+[[card]]
+name = "Llanowar Elves"
+type = "Creature"
+mana_cost = "G"
+power = 1
+toughness = 1
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "G" }]
+
+[[card]]
+name = "Dark Ritual"
+type = "Instant"
+mana_cost = "B"
+effect = [{ add_mana = "BBB" }]
+
+[[card]]
+name = "Test Grove"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "GG" }]
