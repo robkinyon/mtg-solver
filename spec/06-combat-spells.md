@@ -246,9 +246,23 @@ this cost and the other chosen ones, payable: sources in card order, then the
 one that entered first, then a source's abilities in their order. All it adds
 goes into the pool, and what is not spent stays there.
 
+### Playable lands
+
+A land held is **playable** when its player is in their own main phase with
+priority and the stack empty, has a land play left, and the land has a mana
+ability whose one cost is tapping. A spell or ability **counts** when its cost is
+payable from the sources together with as many playable lands as there are land
+plays left. Every step below considers what counts, not only what is payable
+now.
+
+When what a step chooses needs lands, it first plays them: as few as will pay;
+among equal numbers, those with which the most other spells held are payable,
+each taken alone; then the earliest in card order. They are played one move at a time, the earliest in
+card order first, and then the spell is cast or the ability used.
+
 With priority, the strategy makes the first move below that it can. While its
-own spell or ability is on top of the stack it passes. A spell or ability it
-cannot pay for is not a move it can make.
+own spell or ability is on top of the stack it passes. A spell or ability that
+does not count is not considered.
 
 1. **Finish.** Damage the opponent with a spell or ability that takes their life
    to 0: the first such instant held, in card order, or else the first such
@@ -262,28 +276,33 @@ cannot pay for is not a move it can make.
 3. **Clear a blocker**, in the player's own first main, with the stack empty,
    when the player has a creature that can attack and the opponent an untapped
    creature: as in 2.
-4. **Land**, in a main phase, if a land is wanted: play the best one held that
-   has a mana ability whose one cost is tapping. A land is wanted when some
-   spell in the player's own deck, or the combined cost of the spells held,
-   could not be paid from the sources. The best one maximises `a × (d + 1) + m`,
-   counted as if it were on the battlefield: `a` is the number of spells held
-   that could each be paid for alone; `d` is the number of colour letters in the
-   costs of the spells held; `m` is, summed over the colours, the smaller of the
-   sources that can add the colour and the letters of that colour in those
-   costs. Ties go to the earlier land in card order.
+4. **Ready a pump**, in the player's own first main, when the player has a
+   creature that can attack: if the first pump spell held that counts is not
+   payable without them, play the lands it needs.
 5. **Pump**, in the declare blockers step with the stack empty: on the player's own turn the target is
    their first attacker in card order, and otherwise their first blocker. Cast
    the first pump spell held on it.
 6. **Mana spells**, in the second main with the stack empty: the first instant
-   held, in card order, that adds mana, can be paid for, and after which some
-   creature held that is not payable now would be.
+   held, in card order, that adds mana, counts, and after which some
+   creature held that does not count now would.
 7. **Creatures**, in the second main with the stack empty: go through the
    creatures held, highest power first, then lowest total cost, then card order,
-   and choose each whose cost, combined with those already chosen, is payable.
-   Cast them in that order, one at a time, each resolving before the next.
+   and choose each whose cost, combined with those already chosen, counts.
+   Play the lands the chosen ones need together, then cast them in that order,
+   one at a time, each resolving before the next.
 8. **Burn**, in the second main with the stack empty: the first damage spell
    held, at the strongest creature it can kill, otherwise at the opponent.
-9. Otherwise pass.
+9. **Land**, in the player's own second main with the stack empty: while a land
+   play is left and a land is wanted, play the best one held that has a mana
+   ability whose one cost is tapping. A land is wanted when some spell in the
+   player's own deck, or the combined cost of the spells held, could not be paid
+   from the sources. The best one maximises `a × (d + 1) + m`, counted as if it
+   were on the battlefield: `a` is the number of spells held that could each be
+   paid for alone; `d` is the number of colour letters in the costs of the
+   spells held; `m` is, summed over the colours, the smaller of the sources that
+   can add the colour and the letters of that colour in those costs. Ties go to
+   the earlier land in card order.
+10. Otherwise pass.
 
 **Attacks:** every creature that may attack does.
 
