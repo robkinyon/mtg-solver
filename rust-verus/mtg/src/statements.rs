@@ -165,12 +165,24 @@ pub open spec fn whole_deck(p: Player) -> bool {
         ) == p.deck[card as int]
 }
 
+/// The first seven cards (or the whole shorter deck) are known and the rest
+/// stay in the order given by this player's stream.
+pub open spec fn exact_deal(p: Player, seed: u64, stream: u64) -> bool {
+    let order = shuffled(card_order(p.deck), seed, stream);
+    let count = if order.len() < 7 { order.len() } else { 7 };
+    &&& p.hand == order.take(count as int).map_values(|card: nat| HandCard::Known(card))
+    &&& p.library == order.skip(count as int)
+}
+
 /// DECK-2.1: at the deal, each player's hand and library together hold each card
 /// as often as their deck.
 pub open spec fn DECK_2_1() -> bool {
     forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         total(a) <= MOST_CARDS && total(b) <= MOST_CARDS ==> {
             let s = #[trigger] opening(cards, a, b, seed, g);
+            &&& s.turn == 1 && s.mover == if g % 2 == 0 { Side::A } else { Side::B }
+            &&& exact_deal(s.me, seed, (2 * g + g % 2) as u64)
+            &&& exact_deal(s.them, seed, (2 * g + 1 - g % 2) as u64)
             &&& whole_deck(s.me) && whole_deck(s.them)
             &&& (s.me.deck, s.them.deck) == if s.mover == Side::A {
                 (a, b)

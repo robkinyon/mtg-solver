@@ -216,8 +216,14 @@ def DECK_2_1 : Prop :=
     let deck : Side → Deck
       | .a => deckA
       | .b => deckB
-    (state.me.hand ++ state.me.library.cards).Perm (deck state.mover).cards ∧
-      (state.them.hand ++ state.them.library.cards).Perm (deck state.mover.other).cards
+    let order : Side → List Card
+      | .a => SeededShuffle.shuffle deckA.cards seed (UInt64.ofNat (2 * number)) deckA.short
+      | .b => SeededShuffle.shuffle deckB.cards seed (UInt64.ofNat (2 * number + 1)) deckB.short
+    let exactDeal := fun (player : Player) (side : Side) =>
+      player.hand = (order side).take 7 ∧ player.library.cards = (order side).drop 7 ∧
+        (player.hand ++ player.library.cards).Perm (deck side).cards
+    state.turn = 1 ∧ state.mover = (if number % 2 = 0 then .a else .b) ∧
+      exactDeal state.me state.mover ∧ exactDeal state.them state.mover.other
 
 def MANA_1_1 : Prop :=
   ∀ (state : State) (card : Card) (spent : List Color), .cast card spent ∈ state.moves →
@@ -341,12 +347,12 @@ def TURN_7_2 : Prop :=
 def TURN_7_3 : Prop :=
   (∀ state : State, state.phase = .firstMain →
     let eligible := fun p : Permanent => !p.card.isLand && p.since && !p.tapped
+    let tapped := fun p : Permanent => if eligible p then { p with tapped := true } else p
     let damage := ((state.me.battlefield.filter eligible).map (·.card.power)).sum
     state.apply .pass = if state.them.life ≤ damage then .won state.mover else
       .next { state with
         phase := .combat
-        me := { state.me with pool := [], battlefield := state.me.battlefield.map fun p =>
-          if eligible p then { p with tapped := true } else p }
+        me := { state.me with pool := [], battlefield := state.me.battlefield.map tapped }
         them := { state.them with pool := [], life := state.them.life - damage } }) ∧
   ∀ card : Card, (Permanent.entering card).since = false
 

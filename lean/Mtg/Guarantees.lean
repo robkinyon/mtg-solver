@@ -604,14 +604,14 @@ deck".
 Why: a deal that lost or copied a card would play another deck. -/
 theorem deck_2_1 : Spec.DECK_2_1 := by
   intro deckA deckB seed number
-  intro state deck
+  intro state deck order exactDeal
   have dealt : ∀ side, ((Player.deal (library deckA deckB seed number side)).hand
       ++ (Player.deal (library deckA deckB seed number side)).library.cards).Perm
       (deck side).cards := by
     intro side
     simp only [Player.deal, Library.ofList, List.take_append_drop]
     cases side <;> exact SeededShuffle.shuffle_perm ..
-  exact ⟨dealt _, dealt _⟩
+  exact ⟨rfl, rfl, ⟨rfl, rfl, dealt _⟩, ⟨rfl, rfl, dealt _⟩⟩
 
 /-- Spec: MANA-1.1, "a legal cast spends from the pool as much mana as the cost's total".
 Why: a cheaper payment would let a player cast what they cannot afford. -/

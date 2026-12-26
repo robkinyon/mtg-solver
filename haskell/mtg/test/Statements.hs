@@ -53,6 +53,7 @@ import Mtg.Game
 import Mtg.Sample
 import Mtg.Strategy
 import Numeric.Natural (Natural)
+import SeededShuffle (shuffle)
 import TurnGame
 
 -- | DECK-1.1: A draw takes one copy of the card drawn from the drawer's
@@ -81,7 +82,13 @@ deck_2_1 catalog entriesA entriesB seed game =
           (a, b)
             | even game = (moving state, waiting state)
             | otherwise = (waiting state, moving state)
-       in holds a entriesA && holds b entriesB
+          dealt side player list =
+            let (held, rest) = splitAt 7 (shuffle seed (2 * game + side) (cards list))
+             in hand player == map Known held && library player == rest
+       in turnNumber state == 1
+            && mover state == (if even game then A else B)
+            && dealt 0 a deckA && dealt 1 b deckB
+            && holds a entriesA && holds b entriesB
     _ -> False
   where
     holds player entries =

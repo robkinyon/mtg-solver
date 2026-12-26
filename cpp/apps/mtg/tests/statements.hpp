@@ -16,6 +16,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <seeded_shuffle/shuffle.hpp>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -448,8 +449,21 @@ inline bool DECK_2_1(const Matchup& matchup, std::uint64_t seed, std::uint64_t n
     const auto shuffled = mtg::libraries(matchup.decks, seed, number);
     const State dealt =
         Creatures::deal({shuffled.at(0), shuffled.at(1)}, number % 2 == 0 ? Player::a : Player::b);
+    if (dealt.turn != 1 || dealt.active != (number % 2 == 0 ? Player::a : Player::b)) {
+        return false;
+    }
     return std::ranges::all_of(std::array{Player::a, Player::b}, [&](Player player) {
         const Side& side = side_of(dealt, player);
+        const auto index = std::to_underlying(player);
+        auto order = mtg::in_card_order(matchup.decks.at(index));
+        seeded_shuffle::shuffle(order, {.seed = seed, .stream = (2 * number) + index});
+        const Library expected{order};
+        const auto size = std::min(mtg::opening_hand, expected.size());
+        const auto first = expected.first(size);
+        if (side.hand != Hand(first.begin(), first.end()) ||
+            !std::ranges::equal(side.library, expected.subspan(size))) {
+            return false;
+        }
         Cards held = counted(side.library, matchup.catalog.size());
         std::ranges::transform(held, counted(side.hand, matchup.catalog.size()), held.begin(),
                                std::plus{});
