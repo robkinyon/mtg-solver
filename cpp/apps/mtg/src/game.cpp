@@ -2,8 +2,11 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
+#include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <turn_game/game.hpp>
 #include <utility>
@@ -29,9 +32,52 @@ Side draw(Side side) {
     return side;
 }
 
+bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost) {
+    const auto taps = std::ranges::count(cost, CostPart{TapThis{}});
+    const auto sacrifices = std::ranges::count(cost, CostPart{SacrificeThis{}});
+    const bool ready = !permanent.tapped && (!is_creature(card) || permanent.since_turn_began);
+    return taps <= (ready ? 1 : 0) && sacrifices <= 1;
+}
+
+bool may_target(const CardInfo& card, const Effect& effect) {
+    const auto* destroy = std::get_if<Destroy>(&effect);
+    const bool black = (card.colours & colour(colour_letters.find('B'))) != 0;
+    return !std::holds_alternative<AddMana>(effect) && is_creature(card) &&
+           (destroy == nullptr || !destroy->nonblack || !black);
+}
+
 namespace {
 
 Side& side_of(State& state, Player player) { return state.sides.at(std::to_underlying(player)); }
+
+const Side& side_of(const State& state, Player player) {
+    return state.sides.at(std::to_underlying(player));
+}
+
+// The permanent with the number, on either battlefield, or nothing.
+auto* find(auto& state, std::size_t number) {
+    decltype(state.sides.front().battlefield.data()) found = nullptr;
+    for (auto& side : state.sides) {
+        for (auto& permanent : side.battlefield) {
+            if (permanent.number == number) {
+                found = &permanent;
+            }
+        }
+    }
+    return found;
+}
+
+// Puts the permanents that match into their owners' graveyards, all at once.
+void bury(State& state, const auto& matches) {
+    for (Side& side : state.sides) {
+        for (const Permanent& permanent : side.battlefield) {
+            if (matches(permanent)) {
+                side.graveyard.push_back(permanent.card);
+            }
+        }
+        std::erase_if(side.battlefield, matches);
+    }
+}
 
 // Every way of taking the cost from the pool: the mana of each letter, and for
 // the generic part any other.
@@ -61,90 +107,209 @@ std::vector<ManaPool> payments(const ManaPool& pool, const Mana& cost) {
     return paying;
 }
 
-// Every way of paying all the parts of a cost, as the mana each takes from the
-// pool: none if some part cannot be paid. Only a permanent can be tapped.
-std::vector<ManaPool> ways(const Cost& cost, const ManaPool& pool, const Permanent* permanent) {
-    const auto taps = std::ranges::count_if(
-        cost, [](const CostPart& part) { return part == CostPart{TapThis{}}; });
-    if (taps > (permanent != nullptr && !permanent->tapped ? 1 : 0)) {
-        return {};
+// Whether the effect may aim at the target now.
+bool legal_target(const Catalog& catalog, const State& state, const Effect& effect,
+                  const Target& target) {
+    if (std::holds_alternative<Player>(target)) {
+        return std::holds_alternative<Damage>(effect);
     }
-    return payments(pool, mana_of(cost));
+    const Permanent* permanent = find(state, std::get<std::size_t>(target));
+    return permanent != nullptr && may_target(catalog.at(permanent->card), effect);
 }
 
-// Pays the cost the way named. Throws std::logic_error if that is no way of
-// paying it.
-void pay(const Cost& cost, ManaPool& pool, Permanent* permanent, const ManaPool& mana) {
-    if (!std::ranges::contains(ways(cost, pool, permanent), mana)) {
-        throw std::logic_error{"paid a cost in a way that does not pay it"};
+// Every target a spell or ability of the effect may name: none to choose, for
+// one that adds mana or a creature spell.
+std::vector<std::optional<Target>> targets(const Catalog& catalog, const State& state,
+                                           const std::optional<Effect>& effect) {
+    if (!effect || std::holds_alternative<AddMana>(*effect)) {
+        return {std::nullopt};
     }
-    std::ranges::transform(pool, mana, pool.begin(), std::minus{});
-    if (std::ranges::contains(cost, CostPart{TapThis{}})) {
-        permanent->tapped = true;
+    std::vector<Target> all{Player::a, Player::b};
+    for (const Side& side : state.sides) {
+        for (const Permanent& permanent : side.battlefield) {
+            all.emplace_back(permanent.number);
+        }
+    }
+    std::vector<std::optional<Target>> result;
+    for (const Target& target : all) {
+        if (legal_target(catalog, state, *effect, target)) {
+            result.emplace_back(target);
+        }
+    }
+    return result;
+}
+
+// Whether each card is held.
+std::vector<bool> held(const Catalog& catalog, const Side& side) {
+    std::vector<bool> result(catalog.size());
+    for (const HandCard& card : side.hand) {
+        result.at(std::get<Card>(card)) = true;
+    }
+    return result;
+}
+
+void add_plays(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
+    const Side& own = side_of(state, state.priority);
+    // When lands are played and creatures cast.
+    const bool own_time =
+        state.priority == state.active && state.stack.empty() && is_main(state.phase);
+    const std::vector<bool> holds = held(catalog, own);
+    for (Card card = 0; card < catalog.size(); ++card) {
+        const CardInfo& info = catalog.at(card);
+        if (!holds.at(card)) {
+            continue;
+        }
+        if (is_land(info)) {
+            if (own_time && own.lands_played < own.land_allowance) {
+                moves.emplace_back(PlayLand{card});
+            }
+            continue;
+        }
+        if (is_creature(info) && !own_time) {
+            continue;
+        }
+        const auto aims = targets(catalog, state, info.effect);
+        for (const ManaPool& mana : payments(own.pool, info.cost)) {
+            for (const std::optional<Target>& target : aims) {
+                moves.emplace_back(Cast{
+                    .card = card,
+                    .mana = mana,
+                    .target = target,
+                });
+            }
+        }
     }
 }
 
-// Takes the card from the hand. Throws std::logic_error if it is not held.
-void take(Hand& hand, Card card) {
-    const auto held = std::ranges::find(hand, HandCard{card});
-    if (held == hand.end()) {
-        throw std::logic_error{"played a card that is not held"};
+void add_activations(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
+    const Side& own = side_of(state, state.priority);
+    for (const Permanent& permanent : own.battlefield) {
+        const CardInfo& info = catalog.at(permanent.card);
+        for (std::size_t ability = 0; ability < info.abilities.size(); ++ability) {
+            const Ability& one = info.abilities.at(ability);
+            if (!can_use(info, permanent, one.cost)) {
+                continue;
+            }
+            const auto aims = targets(catalog, state, one.effect);
+            for (const ManaPool& mana : payments(own.pool, mana_of(one.cost))) {
+                for (const std::optional<Target>& target : aims) {
+                    moves.emplace_back(Activate{
+                        .number = permanent.number,
+                        .ability = ability,
+                        .mana = mana,
+                        .target = target,
+                    });
+                }
+            }
+        }
     }
-    hand.erase(held);
 }
 
-void play_land(const Catalog& catalog, Side& own, const PlayLand& move) {
-    take(own.hand, move.card);
-    if (!catalog.at(move.card).land || own.lands_played >= own.land_allowance) {
-        throw std::logic_error{"played a land past the allowance, or no land"};
+void add_blocks(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
+    for (const Permanent& blocker : side_of(state, opponent(state.active)).battlefield) {
+        if (!is_creature(catalog.at(blocker.card)) || blocker.tapped || blocker.blocking) {
+            continue;
+        }
+        for (const Permanent& attacker : side_of(state, state.active).battlefield) {
+            if (attacker.attacking) {
+                moves.emplace_back(Block{.blocker = blocker.number, .attacker = attacker.number});
+            }
+        }
     }
-    ++own.lands_played;
-    own.battlefield.push_back({.card = move.card});
 }
 
-void activate(const Catalog& catalog, Side& own, const Activate& move) {
-    Permanent& permanent = own.battlefield.at(move.place);
-    const Ability& ability = catalog.at(permanent.card).abilities.at(move.ability);
-    pay(ability.cost, own.pool, &permanent, move.mana);
-    ++own.pool.at(ability.effect.colour);
+// The creatures of the side that block the attacker.
+auto blockers_of(auto& defender, std::size_t attacker) {
+    return defender.battlefield | std::views::filter([attacker](const Permanent& permanent) {
+               return permanent.blocking == attacker;
+           });
 }
 
-Spell cast(const Catalog& catalog, Side& own, const Cast& move) {
-    take(own.hand, move.card);
-    const CardInfo& info = catalog.at(move.card);
-    if (info.land) {
-        throw std::logic_error{"cast a land"};
+// Calls act with the blockers of each attacker that has damage still to be
+// divided: only one with several blockers has any to divide.
+void for_each_undivided(const Catalog& catalog, const State& state, const auto& act) {
+    const Side& defender = side_of(state, opponent(state.active));
+    for (const Permanent& attacker : side_of(state, state.active).battlefield) {
+        if (!attacker.attacking) {
+            continue;
+        }
+        auto blockers = blockers_of(defender, attacker.number);
+        std::size_t count = 0;
+        std::size_t given = 0;
+        for (const Permanent& blocker : blockers) {
+            ++count;
+            given += blocker.assigned;
+        }
+        if (count > 1 && given < power_of(catalog, attacker)) {
+            act(blockers);
+        }
     }
-    pay(info.cost, own.pool, nullptr, move.mana);
-    return {.card = move.card};
 }
 
-// The spell becomes a creature of its caster.
-void resolve(Side& own, const Spell& spell) { own.battlefield.push_back({.card = spell.card}); }
+bool any_undivided(const Catalog& catalog, const State& state) {
+    bool found = false;
+    for_each_undivided(catalog, state, [&found](auto&) { found = true; });
+    return found;
+}
 
-// Every change of phase empties the mana pools.
+// State-based actions, then priority for the player.
+turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Player player) {
+    for (const Player loser : {Player::a, Player::b}) {
+        if (side_of(state, loser).life == 0) {
+            return opponent(loser);
+        }
+    }
+    bury(state, [&catalog](const Permanent& permanent) {
+        return is_creature(catalog.at(permanent.card)) &&
+               permanent.damage >= toughness_of(catalog, permanent);
+    });
+    state.awaits = Awaits::priority;
+    state.priority = player;
+    return state;
+}
+
+// All the combat damage, at once.
+turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
+    Side& attacking = side_of(state, state.active);
+    Side& defending = side_of(state, opponent(state.active));
+    for (Permanent& attacker : attacking.battlefield) {
+        if (!attacker.attacking) {
+            continue;
+        }
+        const std::size_t power = power_of(catalog, attacker);
+        if (!attacker.blocked) {
+            defending.life -= std::min(defending.life, power);
+            continue;
+        }
+        auto blockers = blockers_of(defending, attacker.number);
+        const bool alone = std::ranges::distance(blockers) == 1;
+        for (Permanent& blocker : blockers) {
+            blocker.damage += alone ? power : blocker.assigned;
+            attacker.damage += power_of(catalog, blocker);
+        }
+    }
+    const Player active = state.active;
+    return give_priority(catalog, std::move(state), active);
+}
+
+// Every change of step empties the mana pools.
 void enter(State& state, Phase phase) {
     state.phase = phase;
+    state.passed = false;
     for (Side& side : state.sides) {
         side.pool = {};
     }
 }
 
-// Every creature that may attack does, and is tapped.
-void attack(const Catalog& catalog, Side& own, std::size_t& life) {
-    std::size_t damage = 0;
-    for (Permanent& permanent : own.battlefield) {
-        const CardInfo& info = catalog.at(permanent.card);
-        if (!info.land && !permanent.tapped && permanent.since_turn_began) {
-            permanent.tapped = true;
-            damage += info.power;
+// Ends the cleanup, and begins the opponent's turn, through untap to upkeep.
+turn_game::Outcome<State> next_turn(const Catalog& catalog, State state) {
+    for (Side& side : state.sides) {
+        for (Permanent& permanent : side.battlefield) {
+            permanent.damage = 0;
+            permanent.power_bonus = 0;
+            permanent.toughness_bonus = 0;
         }
     }
-    life -= std::min(life, damage);
-}
-
-// Ends the turn and begins the opponent's, through untap to upkeep.
-void next_turn(State& state) {
     state.active = opponent(state.active);
     ++state.turn;
     enter(state, Phase::untap);
@@ -155,144 +320,361 @@ void next_turn(State& state) {
     }
     own.lands_played = 0;
     enter(state, Phase::upkeep);
+    const Player active = state.active;
+    return give_priority(catalog, std::move(state), active);
 }
 
-turn_game::Outcome<State> pass(const Catalog& catalog, State state) {
-    if (state.phase == Phase::end) {
-        next_turn(state);
+// The step or phase after this one: declare blockers and combat damage are
+// skipped when no creature was declared as an attacker, though one declared may
+// have left since (508.8).
+Phase following(const State& state) {
+    const auto next = static_cast<Phase>(std::to_underlying(state.phase) + 1);
+    const bool fighting = next == Phase::declare_blockers || next == Phase::combat_damage;
+    return fighting && !state.attacked ? Phase::end_of_combat : next;
+}
+
+// Goes on to the next step or phase and does what begins it.
+turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
+    if (state.phase == Phase::end_of_combat) {
+        state.attacked = false;
+        for (Side& side : state.sides) {
+            for (Permanent& permanent : side.battlefield) {
+                permanent.attacking = false;
+                permanent.blocked = false;
+                permanent.blocking.reset();
+                permanent.assigned = 0;
+            }
+        }
+    }
+    enter(state, following(state));
+    const Player active = state.active;
+    Side& own = side_of(state, active);
+    if (state.phase == Phase::declare_attackers) {
+        state.awaits = Awaits::attackers;
         return state;
     }
-    enter(state, static_cast<Phase>(std::to_underlying(state.phase) + 1));
-    const Player player = state.active;
-    Side& own = side_of(state, player);
+    if (state.phase == Phase::declare_blockers) {
+        state.awaits = Awaits::blockers;
+        return state;
+    }
+    if (state.phase == Phase::combat_damage) {
+        if (any_undivided(catalog, state)) {
+            state.awaits = Awaits::damage;
+            return state;
+        }
+        return deal_damage(catalog, std::move(state));
+    }
+    if (state.phase == Phase::cleanup) {
+        if (own.hand.size() > most_held) {
+            state.awaits = Awaits::discard;
+            return state;
+        }
+        return next_turn(catalog, std::move(state));
+    }
     // The game's first turn draws no card.
     if (state.phase == Phase::draw && state.turn > 1) {
         if (own.library.empty()) {
-            return opponent(player);
+            return opponent(active);
         }
         own = draw(own);
     }
-    if (state.phase == Phase::combat) {
-        Side& theirs = side_of(state, opponent(player));
-        attack(catalog, own, theirs.life);
-        if (theirs.life == 0) {
-            return player;
-        }
-    }
-    return state;
+    return give_priority(catalog, std::move(state), active);
 }
+
+// Takes the card from the hand, which holds it.
+void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
+
+// Does what a spell or ability does to a target that is legal.
+void affect(State& state, const Effect& effect, const Target& target) {
+    if (const auto* player = std::get_if<Player>(&target)) {
+        std::size_t& life = side_of(state, *player).life;
+        life -= std::min(life, std::get<Damage>(effect).amount);
+        return;
+    }
+    const std::size_t number = std::get<std::size_t>(target);
+    if (const auto* damage = std::get_if<Damage>(&effect)) {
+        find(state, number)->damage += damage->amount;
+    } else if (const auto* pump = std::get_if<Pump>(&effect)) {
+        find(state, number)->power_bonus += pump->power;
+        find(state, number)->toughness_bonus += pump->toughness;
+    } else {
+        bury(state, [number](const Permanent& permanent) { return permanent.number == number; });
+    }
+}
+
+// Carries out the top of the stack.
+void resolve(const Catalog& catalog, State& state) {
+    const StackObject object = state.stack.back();
+    state.stack.pop_back();
+    const CardInfo& info = catalog.at(object.card);
+    Side& own = side_of(state, object.controller);
+    if (!object.ability && is_creature(info)) {
+        own.battlefield.push_back({.number = state.next_number++, .card = object.card});
+        return;
+    }
+    const std::optional<Effect> effect =
+        object.ability ? std::optional{info.abilities.at(*object.ability).effect} : info.effect;
+    // A spell or ability whose target is no longer legal does nothing.
+    // Every instant and every ability put here has an effect and a target.
+    if (effect && object.target && legal_target(catalog, state, *effect, *object.target)) {
+        affect(state, *effect, *object.target);
+    }
+    if (!object.ability) {
+        own.graveyard.push_back(object.card);
+    }
+}
+
+// What each legal move does. A visitor made for one move and gone with it.
+// NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
+struct Doing {
+    const Catalog& catalog;
+    State state;
+
+    turn_game::Outcome<State> keep_priority() {
+        state.passed = false;
+        const Player player = state.priority;
+        return give_priority(catalog, std::move(state), player);
+    }
+
+    turn_game::Outcome<State> operator()(const Pass& /*move*/) {
+        if (!state.passed) {
+            state.passed = true;
+            state.priority = opponent(state.priority);
+            return std::move(state);
+        }
+        if (state.stack.empty()) {
+            return end_step(catalog, std::move(state));
+        }
+        resolve(catalog, state);
+        state.priority = state.active;
+        return keep_priority();
+    }
+
+    turn_game::Outcome<State> operator()(const PlayLand& move) {
+        Side& own = side_of(state, state.priority);
+        take(own.hand, move.card);
+        ++own.lands_played;
+        own.battlefield.push_back({.number = state.next_number++, .card = move.card});
+        return keep_priority();
+    }
+
+    turn_game::Outcome<State> operator()(const Cast& move) {
+        Side& own = side_of(state, state.priority);
+        take(own.hand, move.card);
+        std::ranges::transform(own.pool, move.mana, own.pool.begin(), std::minus{});
+        state.stack.push_back({
+            .controller = state.priority,
+            .card = move.card,
+            .target = move.target,
+        });
+        return keep_priority();
+    }
+
+    turn_game::Outcome<State> operator()(const Activate& move) {
+        Side& own = side_of(state, state.priority);
+        const auto source = std::ranges::find(own.battlefield, move.number, &Permanent::number);
+        const Card card = source->card;
+        const Ability& ability = catalog.at(card).abilities.at(move.ability);
+        std::ranges::transform(own.pool, move.mana, own.pool.begin(), std::minus{});
+        if (std::ranges::contains(ability.cost, CostPart{TapThis{}})) {
+            source->tapped = true;
+        }
+        if (std::ranges::contains(ability.cost, CostPart{SacrificeThis{}})) {
+            own.graveyard.push_back(card);
+            own.battlefield.erase(source);
+        }
+        if (const auto* mana = std::get_if<AddMana>(&ability.effect)) {
+            for (const std::size_t added : mana->colours) {
+                ++own.pool.at(added);
+            }
+        } else {
+            state.stack.push_back({
+                .controller = state.priority,
+                .card = card,
+                .ability = move.ability,
+                .target = move.target,
+            });
+        }
+        return keep_priority();
+    }
+
+    turn_game::Outcome<State> operator()(const Attack& move) {
+        Permanent& attacker = *find(state, move.number);
+        attacker.tapped = true;
+        attacker.attacking = true;
+        state.attacked = true;
+        return std::move(state);
+    }
+
+    turn_game::Outcome<State> operator()(const Block& move) {
+        find(state, move.blocker)->blocking = move.attacker;
+        find(state, move.attacker)->blocked = true;
+        return std::move(state);
+    }
+
+    turn_game::Outcome<State> operator()(const Assign& move) {
+        ++find(state, move.blocker)->assigned;
+        if (any_undivided(catalog, state)) {
+            return std::move(state);
+        }
+        return deal_damage(catalog, std::move(state));
+    }
+
+    turn_game::Outcome<State> operator()(const Discard& move) {
+        Side& own = side_of(state, state.active);
+        take(own.hand, move.card);
+        own.graveyard.push_back(move.card);
+        if (own.hand.size() > most_held) {
+            return std::move(state);
+        }
+        return next_turn(catalog, std::move(state));
+    }
+
+    turn_game::Outcome<State> operator()(const Done& /*move*/) {
+        const Player active = state.active;
+        return give_priority(catalog, std::move(state), active);
+    }
+};
+// NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
 
 }  // namespace
 
-std::vector<Move> Creatures::legal_moves(const State& state) const {
+Player Rules::to_move(const State& state) {
+    if (state.awaits == Awaits::priority) {
+        return state.priority;
+    }
+    return state.awaits == Awaits::blockers ? opponent(state.active) : state.active;
+}
+
+std::vector<Move> Rules::legal_moves(const State& state) const {
+    std::vector<Move> moves;
     if (state.phase == Phase::untap) {
-        return {};
+        return moves;
     }
-    const Side& own = state.sides.at(std::to_underlying(state.active));
-    std::vector<bool> held(catalog().size());
-    for (const HandCard& card : own.hand) {
-        held.at(std::get<Card>(card)) = true;
-    }
-    std::vector<Move> moves{Pass{}};
-    // Cards are played only in a main phase.
-    for (Card card = 0; is_main(state.phase) && card < catalog().size(); ++card) {
-        if (!held.at(card)) {
-            continue;
-        }
-        if (catalog().at(card).land) {
-            if (own.lands_played < own.land_allowance) {
-                moves.emplace_back(PlayLand{card});
+    if (state.awaits == Awaits::priority) {
+        moves.emplace_back(Pass{});
+        add_plays(catalog(), state, moves);
+        add_activations(catalog(), state, moves);
+    } else if (state.awaits == Awaits::attackers) {
+        for (const Permanent& permanent : side_of(state, state.active).battlefield) {
+            if (is_creature(catalog().at(permanent.card)) && !permanent.tapped &&
+                permanent.since_turn_began) {
+                moves.emplace_back(Attack{permanent.number});
             }
-            continue;
         }
-        for (const ManaPool& mana : ways(catalog().at(card).cost, own.pool, nullptr)) {
-            moves.emplace_back(Cast{.card = card, .mana = mana});
-        }
-    }
-    for (std::size_t place = 0; place < own.battlefield.size(); ++place) {
-        const Permanent& permanent = own.battlefield.at(place);
-        const std::vector<Ability>& abilities = catalog().at(permanent.card).abilities;
-        for (std::size_t ability = 0; ability < abilities.size(); ++ability) {
-            for (const ManaPool& mana : ways(abilities.at(ability).cost, own.pool, &permanent)) {
-                moves.emplace_back(Activate{.place = place, .ability = ability, .mana = mana});
+        moves.emplace_back(Done{});
+    } else if (state.awaits == Awaits::blockers) {
+        add_blocks(catalog(), state, moves);
+        moves.emplace_back(Done{});
+    } else if (state.awaits == Awaits::damage) {
+        for_each_undivided(catalog(), state, [&moves](auto& blockers) {
+            for (const Permanent& blocker : blockers) {
+                moves.emplace_back(Assign{blocker.number});
+            }
+        });
+    } else {
+        const std::vector<bool> holds = held(catalog(), side_of(state, state.active));
+        for (Card card = 0; card < catalog().size(); ++card) {
+            if (holds.at(card)) {
+                moves.emplace_back(Discard{card});
             }
         }
     }
     return moves;
 }
 
-turn_game::Outcome<State> Creatures::apply(State state, const Move& move) const {
-    if (state.phase == Phase::untap ||
-        (!is_main(state.phase) &&
-         (std::holds_alternative<PlayLand>(move) || std::holds_alternative<Cast>(move)))) {
-        throw std::logic_error{"a move in a phase that does not allow it"};
+turn_game::Outcome<State> Rules::apply(State state, const Move& move) const {
+    if (!std::ranges::contains(legal_moves(state), move)) {
+        throw std::logic_error{"a move that is not legal"};
     }
-    Side& own = side_of(state, state.active);
-    if (const auto* land = std::get_if<PlayLand>(&move)) {
-        play_land(catalog(), own, *land);
-    } else if (const auto* ability = std::get_if<Activate>(&move)) {
-        activate(catalog(), own, *ability);
-    } else if (const auto* casting = std::get_if<Cast>(&move)) {
-        // Nothing can respond yet, so the spell resolves at once.
-        resolve(own, cast(catalog(), own, *casting));
-    } else {
-        return pass(catalog(), std::move(state));
-    }
-    return state;
+    return std::visit(Doing{.catalog = catalog(), .state = std::move(state)}, move);
 }
 
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): as declared
-View Creatures::view(const State& state) const {
-    const Side& own = state.sides.at(std::to_underlying(state.active));
-    const Side& theirs = state.sides.at(std::to_underlying(opponent(state.active)));
+View Rules::view(const State& state) const {
+    const Player player = to_move(state);
+    const Side& own = side_of(state, player);
+    const Side& theirs = side_of(state, opponent(player));
     const auto seen = [](const Side& side, Hand hand) {
         return Seen{
             .life = side.life,
             .library = side.library.size(),
             .hand = std::move(hand),
             .battlefield = side.battlefield,
+            .graveyard = side.graveyard,
             .pool = side.pool,
         };
     };
     return {
+        .player = player,
         .own = seen(own, own.hand),
         .theirs = seen(theirs, Hand(theirs.hand.size(), UnknownCard{})),
+        .active = state.active,
         .turn = state.turn,
         .phase = state.phase,
+        .awaits = state.awaits,
+        .stack = state.stack,
         .land_allowance = own.land_allowance,
         .lands_played = own.lands_played,
     };
 }
 
-// The count falls with every move when abilities cost tapping, as those of a card
-// file do. Its parts, the weightiest first:
+// The count falls with every move when abilities cost tapping or sacrificing, as
+// those of a card file do. Its parts, the weightiest first:
 // - the cards left to draw, and one more once this turn is past drawing, which
 //   the first turn counts as from its start: ending a turn lowers this;
-// - the phases left in the turn, which passing lowers;
-// - the cards in hand, twice, and the untapped permanents: playing a card or
-//   tapping lowers this.
-// Cards are never more or fewer, so their number bounds the lighter parts.
-std::size_t Creatures::count(const State& state) {
+// - the steps left in the turn;
+// - what is left to do in the step, where each thing weighs more than what it can
+//   turn into, with room for the pass or declaration that a move undoes.
+// Cards are never more or fewer, so their number bounds the last part.
+std::size_t Rules::count(const State& state) {
+    constexpr std::size_t in_hand = 13;
+    constexpr std::size_t spell = 11;
+    constexpr std::size_t ability = 2;
+    constexpr std::size_t untapped = 8;
+    constexpr std::size_t tapped = 4;
+    constexpr std::size_t declaring = 2;
     std::size_t cards = 0;
     std::size_t left = 0;
-    std::size_t ready = 0;
+    std::size_t now = 0;
+    std::size_t power = 0;  // bonuses, which bound the damage there is to divide
+    std::size_t given = 0;  // damage divided so far
     for (const Side& side : state.sides) {
-        cards += side.library.size() + side.hand.size() + side.battlefield.size();
+        cards += side.library.size() + side.hand.size() + side.battlefield.size() +
+                 side.graveyard.size();
         left += side.library.size();
-        ready += (2 * side.hand.size()) + static_cast<std::size_t>(std::ranges::count(
-                                              side.battlefield, false, &Permanent::tapped));
+        now += in_hand * side.hand.size();
+        for (const Permanent& permanent : side.battlefield) {
+            now += (permanent.tapped ? tapped : untapped) + (permanent.blocking ? 0 : 1);
+            power += permanent.power_bonus;
+            given += permanent.assigned;
+        }
+    }
+    for (const StackObject& object : state.stack) {
+        cards += object.ability ? 0U : 1U;
+        now += object.ability ? ability : spell;
+    }
+    // More than any attack has to divide: no card's power is above 20, and each
+    // card pumps at most a few times a turn.
+    constexpr std::size_t per_square = 200;
+    const std::size_t divisible = (per_square * (cards + 1) * (cards + 1)) + power;
+    if (state.awaits == Awaits::priority) {
+        now += state.passed ? 0 : 1;
+    } else if (state.awaits == Awaits::attackers || state.awaits == Awaits::blockers) {
+        now += declaring;
+    } else if (state.awaits == Awaits::damage) {
+        now += divisible - given;
     }
     left += state.turn == 1 || state.phase >= Phase::draw ? 1 : 0;
-    // A pass is worth more than the card it may draw.
-    const auto phases =
-        static_cast<std::size_t>(std::to_underlying(Phase::end) - std::to_underlying(state.phase));
-    // The phases and what is ready come to less than one more card left to draw.
-    constexpr std::size_t above_phases = 20;
-    return (((3 * cards) + above_phases) * left) + (3 * phases) + ready;
+    // More than the last part can be.
+    const std::size_t step = (2 * per_square) * (cards + 1) * (cards + 1);
+    const auto steps = static_cast<std::size_t>(std::to_underlying(Phase::cleanup) -
+                                                std::to_underlying(state.phase));
+    return (step * ((left * (std::to_underlying(Phase::cleanup) + 1)) + steps)) + now;
 }
 
-State Creatures::deal(const std::array<Library, 2>& libraries, Player opener) {
-    State state{.sides = {}, .active = opener};
+State Rules::deal(const std::array<Library, 2>& libraries, Player opener) {
+    State state{.sides = {}, .active = opener, .priority = opener, .stack = {}};
     for (std::size_t player = 0; player < libraries.size(); ++player) {
         Side& side = state.sides.at(player);
         side.library = libraries.at(player);

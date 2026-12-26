@@ -1,4 +1,5 @@
 // What a card file may hold, and the order its cards are kept in.
+#include <algorithm>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -9,53 +10,135 @@
 #include <string_view>
 #include <vector>
 
-#include "statements.hpp"
+namespace {
 
-TEST_CASE("a card is read from its line") {
-    const mtg::Catalog cards = mtg::read_catalog(statements::card_file(
-        {"", "Titan\tCreature\t12GWR\t0\t6\t5\tGR", "Grove\tLand\t0\tGW\t0\t0\t0", ""}));
-    CHECK(cards ==
-          mtg::Catalog{{.name = "Titan",
-                        .land = false,
-                        .cost = {mtg::Mana{.generic = 12, .coloured = {1, 0, 0, 1, 1}}},
-                        .abilities = {},
-                        .power = 6,
-                        .toughness = 5,
-                        .colours = mtg::colour(3) | mtg::colour(4)},
-                       {.name = "Grove",
-                        .land = true,
-                        .cost = {},
-                        .abilities = {{.cost = {mtg::TapThis{}}, .effect = {.colour = 0}},
-                                      {.cost = {mtg::TapThis{}}, .effect = {.colour = 4}}}}});
+// A card of the fields, each written "key = value".
+std::string card(const std::vector<std::string>& fields) {
+    std::string result = "[[card]]\n";
+    for (const std::string& field : fields) {
+        result += field + "\n";
+    }
+    return result;
+}
+
+std::string creature(const std::string& more) {
+    return card({
+        "name = \"a\"",
+        "type = \"Creature\"",
+        "mana_cost = \"0\"",
+        "power = 1",
+        "toughness = 1",
+        more,
+    });
+}
+
+std::string land(const std::string& more) {
+    return card({"name = \"a\"", "type = \"Land\"", "mana_cost = \"0\"", more});
+}
+
+std::string instant(const std::string& more) {
+    return card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"0\"", more});
+}
+
+std::string ability(const std::string& cost, const std::string& effect) {
+    return land("ability = [{ cost = " + cost + ", effect = " + effect + " }]");
+}
+
+}  // namespace
+
+TEST_CASE("a card is read from its table") {
+    const mtg::Catalog cards =
+        mtg::read_catalog(card({
+                              "name = \"Titan\"",
+                              "type = \"Creature\"",
+                              "mana_cost = \"12GWR\"",
+                              "power = 6",
+                              "toughness = 5",
+                              "colors = \"GR\"",
+                          }) +
+                          card({"name = \"Grove\"", "type = \"Land\"", "mana_cost = \"0\""}) +
+                          "[[card.ability]]\n"
+                          "cost = [{ sacrifice = true }, { mana = \"1W\" }, { tap = true }]\n"
+                          "effect = [{ add_mana = \"GW\" }]\n" +
+                          card({
+                              "name = \"Zap\"",
+                              "type = \"Instant\"",
+                              "mana_cost = \"R\"",
+                              "effect = [{ damage = 3, target = \"any\" }]",
+                          }));
+    REQUIRE(cards.size() == 3);
+    const auto named = [&cards](std::string_view name) {
+        return *std::ranges::find(cards, name, &mtg::CardInfo::name);
+    };
+    CHECK(named("Titan") == mtg::CardInfo{.name = "Titan",
+                                          .type = mtg::CardType::creature,
+                                          .cost = {.generic = 12, .coloured = {1, 0, 0, 1, 1}},
+                                          .power = 6,
+                                          .toughness = 5,
+                                          .colours = mtg::colour(3) | mtg::colour(4)});
+    // A cost's items are kept tap, sacrifice and mana in one order.
+    CHECK(named("Grove").abilities ==
+          std::vector<mtg::Ability>{{.cost = {mtg::Mana{.generic = 1, .coloured = {1, 0, 0, 0, 0}},
+                                              mtg::TapThis{}, mtg::SacrificeThis{}},
+                                     .effect = mtg::AddMana{{0, 4}}}});
+    CHECK(named("Zap").effect == mtg::Effect{mtg::Damage{3}});
+    // A card's colours default to those of its cost.
+    CHECK(named("Zap").colours == mtg::colour(3));
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {
-    const std::string line = GENERATE(values<std::string>({
-        "\tCreature\t0\t0\t1\t1\t0",    "a,b\tCreature\t0\t0\t1\t1\t0",
-        "a=b\tCreature\t0\t0\t1\t1\t0", "a\tSorcery\t0\t0\t1\t1\t0",
-        "a\tCreature\t\t0\t1\t1\t0",    "a\tCreature\tR1\t0\t1\t1\t0",
-        "a\tCreature\t1X\t0\t1\t1\t0",  "a\tCreature\t4294967296\t0\t1\t1\t0",
-        "a\tCreature\t0\tR\t1\t1\t0",   "a\tCreature\t0\t0\t21\t1\t0",
-        "a\tCreature\t0\t0\t1\t21\t0",  "a\tCreature\t0\t0\t-1\t1\t0",
-        "a\tCreature\t0\t0\t1\t1\t",    "a\tCreature\t0\t0\t1\t1\tC",
-        "a\tCreature\t0\t0\t1\t1",      "a\tCreature\t0\t0\t1\t1\t0\t",
-        "a\tCreature\t0\t0\t1\t1\t0\r", "a\tLand\t1\tR\t0\t0\t0",
-        "a\tLand\t0\tR\t1\t0\t0",       "a\tLand\t0\tR\t0\t1\t0",
-        "a\tLand\t0\t\t0\t0\t0",        " ",
-    }));
-    CAPTURE(line);
-    CHECK_THROWS_AS(mtg::read_catalog(statements::card_file({line})), std::invalid_argument);
-}
-
-TEST_CASE("a card file is refused without its header, or with a name twice") {
     const std::string file = GENERATE(values<std::string>({
-        "",
-        "\n",
-        "name\ttype\n",
-        statements::card_file({"a\tLand\t0\tR\t0\t0\t0", "a\tLand\t0\tG\t0\t0\t0"}),
+        "card = 1",
+        "card = [1]",
+        "other = 1",
+        "[[card]",
+        creature("loyalty = 1"),
+        creature("effect = [{ damage = 1, target = \"any\" }]"),
+        creature("colors = \"C\""),
+        creature("colors = 1"),
+        creature("ability = 1"),
+        creature("") + creature(""),
+        card({"name = \"\"", "type = \"Land\"", "mana_cost = \"0\""}),
+        card({"name = \"a,b\"", "type = \"Land\"", "mana_cost = \"0\""}),
+        card({"name = \"a=b\"", "type = \"Land\"", "mana_cost = \"0\""}),
+        card({"name = \"a\"", "type = \"Sorcery\"", "mana_cost = \"0\""}),
+        card({"name = \"a\"", "type = \"Land\""}),
+        card({"name = \"a\"", "type = \"Land\"", "mana_cost = \"1\""}),
+        card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"R1\""}),
+        card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"\""}),
+        card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"4294967296\""}),
+        card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"0\"", "power = 21",
+              "toughness = 1"}),
+        card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"0\"", "power = -1",
+              "toughness = 1"}),
+        card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"0\"", "power = 1"}),
+        land("power = 1"),
+        instant(""),
+        instant("effect = []"),
+        instant("effect = [{ add_mana = \"R\" }]"),
+        instant("effect = [{ damage = 0, target = \"any\" }]"),
+        instant("effect = [{ damage = 1, target = \"creature\" }]"),
+        instant("effect = [{ damage = 1 }]"),
+        instant("effect = [{ pump = [1], target = \"creature\" }]"),
+        instant("effect = [{ pump = [1, 21], target = \"creature\" }]"),
+        instant("effect = [{ destroy = false, target = \"creature\" }]"),
+        instant("effect = [{ destroy = true, target = \"creature\", nonblack = 1 }]"),
+        instant("effect = [{ draw = 1 }]"),
+        ability("[]", "[{ add_mana = \"R\" }]"),
+        ability("[{ mana = \"1\" }]", "[{ add_mana = \"R\" }]"),
+        ability("[{ tap = false }]", "[{ add_mana = \"R\" }]"),
+        ability("[{ tap = true, sacrifice = true }]", "[{ add_mana = \"R\" }]"),
+        ability("[{ untap = true }]", "[{ add_mana = \"R\" }]"),
+        ability("[{ tap = true }]", "[{ add_mana = \"\" }]"),
+        ability("[{ tap = true }]", "[{ add_mana = \"RRRRRRRRRRRRRRRRRRRRR\" }]"),
     }));
     CAPTURE(file);
     CHECK_THROWS_AS(mtg::read_catalog(file), std::invalid_argument);
+}
+
+TEST_CASE("a card file with no cards holds none") {
+    CHECK(mtg::read_catalog("").empty());
+    CHECK(mtg::read_catalog("card = []").empty());
 }
 
 // Each pair differs first in the criterion named, and where it can, the later
@@ -63,26 +146,51 @@ TEST_CASE("a card file is refused without its header, or with a name twice") {
 TEST_CASE("cards are kept in card order") {
     struct Case {
         std::string_view by;
-        std::string first;
+        std::string first;  // named by its first letter
         std::string second;
     };
-    const auto [by, first, second] = GENERATE(values<Case>({
-        {"total cost", "b\tCreature\t2R\t0\t1\t1\t0", "a\tCreature\t2\t0\t9\t9\t0"},
-        {"power", "b\tCreature\t1\t0\t3\t1\t0", "a\tCreature\t1\t0\t2\t9\t0"},
-        {"toughness", "b\tCreature\t0\t0\t0\t2\t0", "a\tCreature\t0\t0\t0\t0\t0"},
-        {"colours made", "b\tCreature\t0\t0\t0\t0\t0", "a\tLand\t0\tR\t0\t0\t0"},
-        {"generic cost", "b\tCreature\tWW\t0\t1\t1\t0", "a\tCreature\t1U\t0\t1\t1\t0"},
-        {"W in the cost", "b\tCreature\tUU\t0\t1\t1\t0", "a\tCreature\tWG\t0\t1\t1\t0"},
-        {"R in the cost", "b\tCreature\tRG\t0\t1\t1\t0", "a\tCreature\tRR\t0\t1\t1\t0"},
-        {"makes W", "b\tLand\t0\tU\t0\t0\t0", "a\tLand\t0\tW\t0\t0\t0"},
-        {"makes R", "b\tLand\t0\tG\t0\t0\t0", "a\tLand\t0\tR\t0\t0\tW"},
-        {"colour W", "b\tCreature\t0\t0\t0\t0\tU", "a\tCreature\t0\t0\t0\t0\tW"},
-        {"colour G", "b\tCreature\t0\t0\t0\t0\t0", "a\tCreature\t0\t0\t0\t0\tG"},
-        {"name", "B\tCreature\t0\t0\t0\t0\t0", "a\tCreature\t0\t0\t0\t0\t0"},
+    const auto made = [](const std::string& name, const std::string& cost, int power, int toughness,
+                         const std::string& colours) {
+        return card({
+            "name = \"" + name + "\"",
+            "type = \"Creature\"",
+            "mana_cost = \"" + cost + "\"",
+            "power = " + std::to_string(power),
+            "toughness = " + std::to_string(toughness),
+            "colors = \"" + colours + "\"",
+        });
+    };
+    const auto tapping = [](const std::string& name, const std::string& mana,
+                            const std::string& colours) {
+        return card({
+            "name = \"" + name + "\"",
+            "type = \"Land\"",
+            "mana_cost = \"0\"",
+            "colors = \"" + colours + "\"",
+            "ability = [{ cost = [{ tap = true }], effect = [{ add_mana = \"" + mana + "\" }] }]",
+        });
+    };
+    const auto [by, first, second] = GENERATE_COPY(values<Case>({
+        {"total cost", made("b", "2R", 1, 1, ""), made("a", "2", 9, 9, "")},
+        {"power", made("b", "1", 3, 1, ""), made("a", "1", 2, 9, "")},
+        {"toughness", made("b", "0", 0, 2, ""), made("a", "0", 0, 0, "")},
+        {"colours made", made("b", "0", 0, 0, ""), tapping("a", "R", "")},
+        {"type", tapping("b", "R", ""),
+         card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"0\"", "power = 0",
+               "toughness = 0",
+               R"(ability = [{ cost = [{ tap = true }], effect = [{ add_mana = "R" }] }])"})},
+        {"generic cost", made("b", "WW", 1, 1, ""), made("a", "1U", 1, 1, "")},
+        {"W in the cost", made("b", "UU", 1, 1, ""), made("a", "WG", 1, 1, "")},
+        {"R in the cost", made("b", "RG", 1, 1, ""), made("a", "RR", 1, 1, "")},
+        {"makes W", tapping("b", "U", ""), tapping("a", "W", "")},
+        {"makes R", tapping("b", "G", ""), tapping("a", "R", "W")},
+        {"colour W", made("b", "0", 0, 0, "U"), made("a", "0", 0, 0, "W")},
+        {"colour G", made("b", "0", 0, 0, ""), made("a", "0", 0, 0, "G")},
+        {"name", made("B", "0", 0, 0, ""), made("a", "0", 0, 0, "")},
     }));
     CAPTURE(by);
-    for (const auto& lines : {std::vector{first, second}, std::vector{second, first}}) {
-        const mtg::Catalog cards = mtg::read_catalog(statements::card_file(lines));
-        CHECK(cards.at(0).name == first.substr(0, 1));
+    const std::string name = first.substr(first.find('"') + 1, 1);
+    for (const std::string& file : {first + second, second + first}) {
+        CHECK(mtg::read_catalog(file).at(0).name == name);
     }
 }

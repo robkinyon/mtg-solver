@@ -61,7 +61,7 @@ Result run_shuffle(const std::string& cards, const std::string& seed, const std:
 }
 
 // The card file of the shared vectors.
-std::string shared_cards() { return std::string{MTG_VECTORS} + "/cards.tsv"; }
+std::string shared_cards() { return std::string{MTG_VECTORS} + "/cards.toml"; }
 
 Result run_play(const std::string& deck_a, const std::string& deck_b, const std::string& seed,
                 const std::string& games, const std::string& cards = shared_cards()) {
@@ -144,8 +144,10 @@ std::optional<std::size_t> digits(std::string_view text) {
 // apart from the program.
 bool is_named_deck(const std::string& text) {
     std::set<std::string_view> names{
-        "Jackal", "Goblin Raider", "Ogre",   "Bears", "Tusker", "Titan",
-        "Kite",   "Mountain",      "Forest", "Taiga", "Pillar",
+        "Test Jackal", "Test Goblin Raider", "Test Ogre",    "Grizzly Bears",  "Kalonian Tusker",
+        "Test Titan",  "Test Kite",          "Mountain",     "Forest",         "Taiga",
+        "Test Pillar", "Test Ash Barrens",   "Mogg Fanatic", "Lightning Bolt", "Giant Growth",
+        "Test Terror",
     };
     std::size_t total = 0;
     for (const auto part : std::views::split(text + ",", ',')) {
@@ -256,7 +258,7 @@ TEST_CASE("a deck holds at most 10000 cards") {
     CHECK(std::ranges::count(result.out, ' ') == most_cards - 1);
 }
 
-TEST_CASE("SAMPLE-1: the program reproduces the shared games") {
+TEST_CASE("SAMPLE-1: the program plays the shared games") {
     // deck A, deck B, seed, games and winners
     const std::vector<std::vector<std::string>> vectors = shared_vectors("play.txt", 5);
     REQUIRE_FALSE(vectors.empty());
@@ -297,14 +299,16 @@ TEST_CASE("SAMPLE-1: the program prints the winner of each game of any decks") {
 
 TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
     CHECK(rc::check([] {
-        const auto character = rc::gen::elementOf(std::string{"Kite0123456789,,==-+x .[]{}%\"'"});
-        const auto entry = rc::gen::map(
-            rc::gen::pair(rc::gen::element<std::string>("Kite", "Mountain", "Goblin Raider",
-                                                        "Titan", "kite", ""),
-                          rc::gen::inRange(0, 6000)),
-            [](const std::pair<std::string, int>& both) {
-                return both.first + "=" + std::to_string(both.second);
-            });
+        const auto character =
+            rc::gen::elementOf(std::string{"Test Kite0123456789,,==-+x .[]{}%\"'"});
+        const auto entry =
+            rc::gen::map(rc::gen::pair(rc::gen::element<std::string>("Test Kite", "Mountain",
+                                                                     "Test Goblin Raider",
+                                                                     "Test Titan", "test kite", ""),
+                                       rc::gen::inRange(0, 6000)),
+                         [](const std::pair<std::string, int>& both) {
+                             return both.first + "=" + std::to_string(both.second);
+                         });
         // Mostly lists that are nearly or wholly right, and some text of any shape.
         const auto text = *rc::gen::oneOf(
             rc::gen::container<std::string>(character),
@@ -314,8 +318,8 @@ TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
                 [](const std::pair<std::string, char>& both) { return both.first + both.second; }));
 
         const bool first = *rc::gen::arbitrary<bool>();
-        const Result result =
-            first ? run_play(text, "Kite=1", "1", "2") : run_play("Kite=1", text, "1", "2");
+        const Result result = first ? run_play(text, "Test Kite=1", "1", "2")
+                                    : run_play("Test Kite=1", text, "1", "2");
         if (is_named_deck(text)) {
             RC_ASSERT(result.status == 0);
             RC_ASSERT(result.err.empty());
@@ -330,10 +334,10 @@ TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
 TEST_CASE("play takes 10000 cards a deck and 100000 games") {
     // Free creatures end the game soon: a long one, with hands in the thousands,
     // takes too long in the slower builds.
-    const Result cards = run_play("Jackal=9999,Forest=1", "Kite=10000", "0", "1");
+    const Result cards = run_play("Test Jackal=9999,Forest=1", "Test Kite=10000", "0", "1");
     CHECK(cards.status == 0);
     CHECK(cards.out.size() == 2);
-    const Result games = run_play("Kite=0", "Kite=0", "0", "100000");
+    const Result games = run_play("Test Kite=0", "Test Kite=0", "0", "100000");
     CHECK(games.status == 0);
     CHECK(games.out.size() == 100001);
 }
@@ -342,7 +346,7 @@ TEST_CASE("a card file that cannot be read or is refused is a bad value") {
     const std::string path = GENERATE(
         values<std::string>({"/no/such/file", "/", std::string{MTG_VECTORS} + "/play.txt"}));
     CAPTURE(path);
-    const Result result = run_play("Kite=1", "Kite=1", "1", "1", path);
+    const Result result = run_play("Test Kite=1", "Test Kite=1", "1", "1", path);
     CHECK(result.status == 2);
     CHECK(result.out.empty());
     CHECK_THAT(result.err, ContainsSubstring("--cards"));
@@ -360,7 +364,7 @@ TEST_CASE("a bad play command names the problem") {
             "--seed", "1",       "--games",      games,
         };
     };
-    const std::vector<std::string> good = play("Kite=1", "Kite=1", "1");
+    const std::vector<std::string> good = play("Test Kite=1", "Test Kite=1", "1");
     const auto with = [&good](const std::vector<std::string>& more) {
         std::vector<std::string> arguments = good;
         arguments.insert(arguments.end(), more.begin(), more.end());
@@ -380,23 +384,23 @@ TEST_CASE("a bad play command names the problem") {
         {without("--seed"), "--seed"},
         {without("--games"), "--games"},
         {with({"--cards", shared_cards()}), "--cards"},
-        {with({"--deck-a", "Kite=1"}), "--deck-a"},
+        {with({"--deck-a", "Test Kite=1"}), "--deck-a"},
         {with({"--games", "1"}), "--games"},
         {with({"--stream", "1"}), "--stream"},
         {with({"shuffle"}), "shuffle"},
         {with({"play"}), "play"},
-        {play("", "Kite=1", "1"), "--deck-a"},
-        {play("Kite=1", "3", "1"), "--deck-b"},
-        {play("Kite=1,", "Kite=1", "1"), "--deck-a"},
-        {play("=1", "Kite=1", "1"), "--deck-a"},
-        {play("Kite=", "Kite=1", "1"), "--deck-a"},
-        {play("Kite=1=1", "Kite=1", "1"), "--deck-a"},
-        {play("Roc=1", "Kite=1", "1"), "--deck-a"},
-        {play("Kite=1,Kite=1", "Kite=1", "1"), "--deck-a"},
-        {play("Kite=5000,Ogre=5001", "Kite=1", "1"), "--deck-a"},
-        {play("Kite=1", "Kite=1", "0"), "--games"},
-        {play("Kite=1", "Kite=1", "100001"), "--games"},
-        {play("Kite=1", "Kite=1", "+1"), "--games"},
+        {play("", "Test Kite=1", "1"), "--deck-a"},
+        {play("Test Kite=1", "3", "1"), "--deck-b"},
+        {play("Test Kite=1,", "Test Kite=1", "1"), "--deck-a"},
+        {play("=1", "Test Kite=1", "1"), "--deck-a"},
+        {play("Test Kite=", "Test Kite=1", "1"), "--deck-a"},
+        {play("Test Kite=1=1", "Test Kite=1", "1"), "--deck-a"},
+        {play("Roc=1", "Test Kite=1", "1"), "--deck-a"},
+        {play("Test Kite=1,Test Kite=1", "Test Kite=1", "1"), "--deck-a"},
+        {play("Test Kite=5000,Test Ogre=5001", "Test Kite=1", "1"), "--deck-a"},
+        {play("Test Kite=1", "Test Kite=1", "0"), "--games"},
+        {play("Test Kite=1", "Test Kite=1", "100001"), "--games"},
+        {play("Test Kite=1", "Test Kite=1", "+1"), "--games"},
         {{"play", "--games", "0", "--help"}, "--games"},
         {{"play", "--cards", "/no/such/file", "--help"}, "--cards"},
         {{"--version", "play", "--deck-a", "x"}, "--deck-a"},
