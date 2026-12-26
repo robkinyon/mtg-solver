@@ -71,5 +71,7 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | STRAT-3 | not covered | |
 | LIMIT-1 | not covered | |
 | LIMIT-2 | not covered | |
+| PERF-1 | not covered | |
+| PERF-2 | not covered | |
 
 Every result also relies on the two assumed modules, `Shuffle` and `ParallelMap`.
