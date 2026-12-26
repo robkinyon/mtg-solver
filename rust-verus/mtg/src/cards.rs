@@ -276,7 +276,8 @@ pub open spec fn read(f: Seq<Seq<u8>>) -> Option<Row> {
     };
     if f.len() == 7 && f[0].len() > 0 && !f[0].contains(44u8) && !f[0].contains(61u8) && (land
         || creature) && cost(f[2]) is Some && (land ==> cost(f[2])->0.total() == 0) && makes is Some
-        && number(f[4], most) is Some && number(f[5], most) is Some && colors is Some {
+        && number(f[4], most) is Some && number(f[5], most) is Some && (creature ==> number(f[5], most)->0 > 0)
+        && colors is Some {
         Some(
             Row {
                 name: f[0],

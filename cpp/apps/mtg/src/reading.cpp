@@ -20,8 +20,7 @@ namespace {
 
 constexpr std::size_t most_cards = 10000;
 constexpr std::size_t strongest = 20;  // the most power or toughness
-// The specification sets no limit; this keeps any sum of costs within 64 bits.
-constexpr std::uint64_t most_generic = std::numeric_limits<std::uint32_t>::max();
+constexpr std::size_t most_cost = 10000;
 constexpr std::string_view header = "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors";
 constexpr std::size_t fields = 7;
 
@@ -79,12 +78,15 @@ Mana read_mana(std::string_view text) {
     const auto digits = std::min(text.find_first_not_of("0123456789"), text.size());
     if (digits > 0) {
         cost.generic = read_number(text.substr(0, digits));
-        if (cost.generic > most_generic) {
-            throw std::invalid_argument{"a cost is at most " + std::to_string(most_generic)};
+        if (cost.generic > most_cost) {
+            throw std::invalid_argument{"a cost is at most " + std::to_string(most_cost)};
         }
     }
     for (const char letter : text.substr(digits)) {
         ++cost.coloured.at(read_letter(letter));
+    }
+    if (total(cost) > most_cost) {
+        throw std::invalid_argument{"a total cost is at most " + std::to_string(most_cost)};
     }
     return cost;
 }
@@ -138,6 +140,9 @@ CardInfo read_card(std::string_view line) {
     };
     if (land && (mana != Mana{} || card.power != 0 || card.toughness != 0)) {
         throw std::invalid_argument{"a land's cost, power, toughness are 0"};
+    }
+    if (!land && card.toughness == 0) {
+        throw std::invalid_argument{"a creature has positive toughness"};
     }
     if (!land && tap_mana != "0") {
         throw std::invalid_argument{"a creature's tap_mana is 0"};

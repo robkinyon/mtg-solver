@@ -21,10 +21,12 @@ not empty is a card:
 - `name` is non-empty and unique, and holds no `,` or `=`.
 - `type` is `Land` or `Creature`.
 - `cost` is `0`, or an optional number (generic mana) followed by colour letters,
-  such as `2`, `1R` or `GG`. A land's cost is `0`.
+  such as `2`, `1R` or `GG`. The number plus the count of letters is at most
+  10000. A land's cost is `0`.
 - `tap_mana` is the colours a land can make by tapping, such as `R` or `BR`, or
   `0` for a land with no mana ability; a creature's is `0`.
-- `power` and `toughness` are from 0 to 20; a land's are `0`.
+- A creature's `power` is from 0 to 20 and its `toughness` from 1 to 20.
+  Both are `0` for a land. This chapter has no state-based removal of creatures.
 - `colors` is the card's colour letters, or `0` for none.
 
 Colour letters are `W`, `U`, `B`, `R` and `G`. The order of the letters in
@@ -101,6 +103,10 @@ A turn, for the player taking it, is these phases in order:
 4. **First main.**
 5. **Combat.** First attack, as before, with the untapped creatures this player
    has had since the turn began. An attacking creature becomes tapped.
+   This chapter combines the start of combat and declaring attackers. The
+   attack happens on entry to combat, before any combat move. There is no
+   opportunity to respond before the attack. The pool empties on entry and
+   again on leaving combat. A chapter with responses must separate these steps.
 6. **Second main.**
 7. **End.**
 
@@ -198,4 +204,8 @@ refused is an error like any other bad value. The output is unchanged.
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with
   [vectors/cards.tsv](vectors/cards.tsv), is reproduced by the built program.
+- Each `check.sh` runs [the shared executable checks](vectors/check_cli.py)
+  with Python 3. These compare exit status, both streams, exact shuffle labels,
+  the entire alternating empty-deck sequence, and the seed-42 replay prefix
+  across the 65536-game boundary.
 - `check.sh` holds milestone 5.

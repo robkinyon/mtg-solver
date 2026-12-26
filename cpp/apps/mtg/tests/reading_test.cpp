@@ -34,6 +34,7 @@ TEST_CASE("a card file that breaks a rule is refused") {
         "\tCreature\t0\t0\t1\t1\t0",    "a,b\tCreature\t0\t0\t1\t1\t0",
         "a=b\tCreature\t0\t0\t1\t1\t0", "a\tSorcery\t0\t0\t1\t1\t0",
         "a\tCreature\t\t0\t1\t1\t0",    "a\tCreature\tR1\t0\t1\t1\t0",
+        "a\tCreature\t10000G\t0\t1\t1\t0", "a\tCreature\t0\t0\t20\t0\t0",
         "a\tCreature\t1X\t0\t1\t1\t0",  "a\tCreature\t4294967296\t0\t1\t1\t0",
         "a\tCreature\t0\tR\t1\t1\t0",   "a\tCreature\t0\t0\t21\t1\t0",
         "a\tCreature\t0\t0\t1\t21\t0",  "a\tCreature\t0\t0\t-1\t1\t0",
@@ -69,16 +70,16 @@ TEST_CASE("cards are kept in card order") {
     const auto [by, first, second] = GENERATE(values<Case>({
         {"total cost", "b\tCreature\t2R\t0\t1\t1\t0", "a\tCreature\t2\t0\t9\t9\t0"},
         {"power", "b\tCreature\t1\t0\t3\t1\t0", "a\tCreature\t1\t0\t2\t9\t0"},
-        {"toughness", "b\tCreature\t0\t0\t0\t2\t0", "a\tCreature\t0\t0\t0\t0\t0"},
-        {"colours made", "b\tCreature\t0\t0\t0\t0\t0", "a\tLand\t0\tR\t0\t0\t0"},
+        {"toughness", "b\tCreature\t0\t0\t0\t2\t0", "a\tCreature\t0\t0\t0\t1\t0"},
+        {"colours made", "b\tLand\t0\t0\t0\t0\t0", "a\tLand\t0\tR\t0\t0\t0"},
         {"generic cost", "b\tCreature\tWW\t0\t1\t1\t0", "a\tCreature\t1U\t0\t1\t1\t0"},
         {"W in the cost", "b\tCreature\tUU\t0\t1\t1\t0", "a\tCreature\tWG\t0\t1\t1\t0"},
         {"R in the cost", "b\tCreature\tRG\t0\t1\t1\t0", "a\tCreature\tRR\t0\t1\t1\t0"},
         {"makes W", "b\tLand\t0\tU\t0\t0\t0", "a\tLand\t0\tW\t0\t0\t0"},
         {"makes R", "b\tLand\t0\tG\t0\t0\t0", "a\tLand\t0\tR\t0\t0\tW"},
-        {"colour W", "b\tCreature\t0\t0\t0\t0\tU", "a\tCreature\t0\t0\t0\t0\tW"},
-        {"colour G", "b\tCreature\t0\t0\t0\t0\t0", "a\tCreature\t0\t0\t0\t0\tG"},
-        {"name", "B\tCreature\t0\t0\t0\t0\t0", "a\tCreature\t0\t0\t0\t0\t0"},
+        {"colour W", "b\tCreature\t0\t0\t0\t1\tU", "a\tCreature\t0\t0\t0\t1\tW"},
+        {"colour G", "b\tCreature\t0\t0\t0\t1\t0", "a\tCreature\t0\t0\t0\t1\tG"},
+        {"name", "B\tCreature\t0\t0\t0\t1\t0", "a\tCreature\t0\t0\t0\t1\t0"},
     }));
     CAPTURE(by);
     for (const auto& lines : {std::vector{first, second}, std::vector{second, first}}) {

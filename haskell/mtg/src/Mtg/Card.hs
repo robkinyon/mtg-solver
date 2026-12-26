@@ -165,7 +165,7 @@ readCard row = case Text.split (== '\t') row of
     let allowed = case kind card of
           Land ->
             manaCost card == ManaCost 0 [] && power card == 0 && toughness card == 0
-          Creature -> null (abilities card)
+          Creature -> null (abilities card) && toughness card > 0 && totalCost (manaCost card) <= 10000
     unless (allowed && not (Text.null name) && Text.all (`notElem` ",=") name) Nothing
     pure card
   _ -> Nothing
