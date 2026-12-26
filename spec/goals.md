@@ -213,6 +213,8 @@ and from milestone 8 is the one the strategy files give.
 | BOUNDS-2.1 | 9 | A higher confidence gives limits at least as far apart. | to do | to do |
 | LIMIT-1.1 | 9 | A refused request plays no game and prints no result. | to do | to do |
 | LIMIT-2.1 | 9 | A run's memory stays within the limit given, or it ends with an error. | to do | to do |
+| PERF-1.1 | 10 | Each benchmark's recorded winners are reproduced on one thread and on all. | tested | tested |
+| PERF-2.1 | 10 | The `large` benchmark meets its time and memory marks. | measured | measured |
 
 ### Exact
 
