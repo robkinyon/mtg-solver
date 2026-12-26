@@ -203,6 +203,16 @@ The game's rules, which sampling and exact solving both rest on.
 
 The strategy named in SAMPLE-1 is fixed at milestone 3, play every creature,
 and from milestone 8 is the one the strategy files give.
+| SAMPLE-2.1 | 9 | Two games that draw the same cards in the same order, with no card reading a library, have the same winner. | to do | to do |
+| SAMPLE-3.1 | 9 | A second game is skipped only when its winner equals the first's. | to do | to do |
+| PARALLEL-1.1 | 9 | For any split of the game numbers into ranges, the merged counts equal those of one run. | to do | to do |
+| SIDE-1.1 | 9 | An accepted sideboarded deck has the main deck's size, and with its sideboard the same cards as before. | to do | to do |
+| SIDE-2.1 | 9 | Raising any per-game chance for A never lowers A's chance to win the match. | to do | to do |
+| SIDE-3.1 | 9 | The match's chance equals that of giving each player a fixed number of games to start. | to do | to do |
+| BOUNDS-1.1 | 9 | For every count of wins, 0 <= lower <= wins/games <= upper <= 1. | to do | to do |
+| BOUNDS-2.1 | 9 | A higher confidence gives limits at least as far apart. | to do | to do |
+| LIMIT-1.1 | 9 | A refused request plays no game and prints no result. | to do | to do |
+| LIMIT-2.1 | 9 | A run's memory stays within the limit given, or it ends with an error. | to do | to do |
 
 ### Exact
 
