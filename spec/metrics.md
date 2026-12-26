@@ -19,9 +19,9 @@ the coordinating agent had to correct course.
 | 4 | Lean | 115k | 15 | 0 | 0 | 988 | 203 | 0 |
 | 4 | Haskell | 114k | 12 | 0 | 0 | 346 | 738 | 0 |
 | 4 | C++ | 134k | 21 | 0 | 0 | 510 | 1322 | 0 |
-| 5 | Lean | 248k | 38 | 0 | 0 | 2009 | 248 | not run |
-| 5 | Haskell | 239k | 49 | 0 | 0 | 629 | 1447 | not run |
-| 5 | C++ | 346k | 67 | 0 | 0 | 1019 | 2186 | not run |
+| 5 | Lean | 248k | 38 | 0 | 0 | 2069 | 248 | not run |
+| 5 | Haskell | 239k | 49 | 0 | 0 | 633 | 1467 | not run |
+| 5 | C++ | 346k | 67 | 0 | 0 | 1021 | 2247 | not run |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so

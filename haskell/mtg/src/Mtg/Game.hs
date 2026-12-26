@@ -63,11 +63,14 @@ data View = View
   -- ^ How many cards are left to draw.
   , theirLibrary :: Natural
   , seenTurn :: Natural
+  , theirHand :: Natural
+  -- ^ How many cards the opponent holds.
   , myHand :: [Card]
   -- ^ This and the lists below are in card order.
   , myBattlefield :: [Card]
   , theirBattlefield :: [Card]
   , myUntapped :: [Card]
+  , theirUntapped :: [Card]
   , myLandPlayed :: Bool
   }
 
@@ -158,10 +161,12 @@ creatureGame =
           , myLibrary = genericLength (library mine)
           , theirLibrary = genericLength (library theirs)
           , seenTurn = number
+          , theirHand = genericLength (hand theirs)
           , myHand = sort (hand mine)
           , myBattlefield = battlefield mine
           , theirBattlefield = battlefield theirs
           , myUntapped = sort (untapped mine)
+          , theirUntapped = sort (untapped theirs)
           , myLandPlayed = played
           }
     , -- A card drawn counts once in hand, so twice in a library.

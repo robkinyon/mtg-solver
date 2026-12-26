@@ -172,7 +172,9 @@ structure View where
   librarySize : Nat
   theirLife : Nat
   theirLands : List Card
+  theirUntapped : List Card
   theirCreatures : List Card
+  theirHandSize : Nat
   theirLibrarySize : Nat
 
 def State.view (state : State) : View :=
@@ -186,7 +188,9 @@ def State.view (state : State) : View :=
     librarySize := state.me.library.size
     theirLife := state.them.life
     theirLands := state.them.lands
+    theirUntapped := state.them.untapped
     theirCreatures := state.them.creatures
+    theirHandSize := state.them.hand.length
     theirLibrarySize := state.them.library.size }
 
 /-- What every move that does not end the game lowers: a play takes a card from a hand, and

@@ -256,15 +256,21 @@ rules = do
           board p = sort (creatures p <> untapped p <> tapped p)
           seen = view creatureGame state
        in conjoin
-            [ map ($ seen) [myLife, theirLife, myLibrary, theirLibrary, seenTurn]
+            [ map ($ seen) [myLife, theirLife, myLibrary, theirLibrary, seenTurn, theirHand]
                 === [ life mine
                     , life theirs
                     , genericLength (library mine)
                     , genericLength (library theirs)
                     , turnNumber state
+                    , genericLength (hand theirs)
                     ]
-            , map ($ seen) [myHand, myBattlefield, theirBattlefield, myUntapped]
-                === [sort (hand mine), board mine, board theirs, sort (untapped mine)]
+            , map ($ seen) [myHand, myBattlefield, theirBattlefield, myUntapped, theirUntapped]
+                === [ sort (hand mine)
+                    , board mine
+                    , board theirs
+                    , sort (untapped mine)
+                    , sort (untapped theirs)
+                    ]
             , myLandPlayed seen === landPlayed state
             ]
 

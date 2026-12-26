@@ -97,7 +97,7 @@ Player expected_winner(const std::vector<Card>& library_a, const std::vector<Car
 // Chapter 5's choosing and paying worked the plain way: the creature cards and
 // lands one by one, and every way of paying tried.
 std::optional<mtg::Play> plain_cast(const mtg::Catalog& catalog, const mtg::View& view) {
-    const Cards& untapped = view.untapped;
+    const Cards& untapped = view.own.untapped;
     // The mana a card's cost wants, its colour letters first.
     const auto mana = [&](Card card) {
         std::vector<mtg::Colours> wanted = statements::letters_of(catalog.at(card).cost);
@@ -267,14 +267,16 @@ TEST_CASE("PLAY-3: a player sees what chapters 4 and 5 list") {
         const auto seen = [&](Player player) {
             return mtg::Seen{.life = side(state, player).life,
                              .library = position.libraries.at(std::to_underlying(player)).size(),
-                             .battlefield = side(state, player).battlefield};
+                             .battlefield = side(state, player).battlefield,
+                             .untapped = rules_of(position).untapped(side(state, player))};
         };
         const Side& own = side(state, state.active);
         RC_ASSERT(rules_of(position).view(state) ==
                   (mtg::View{.own = seen(state.active),
                              .theirs = seen(mtg::opponent(state.active)),
                              .hand = own.hand,
-                             .untapped = rules_of(position).untapped(own),
+                             .their_hand =
+                                 statements::total(side(state, mtg::opponent(state.active)).hand),
                              .turn = state.turn,
                              .land_played = state.land_played}));
     }));

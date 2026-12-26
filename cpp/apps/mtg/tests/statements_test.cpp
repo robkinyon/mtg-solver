@@ -5,6 +5,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
@@ -18,6 +19,7 @@ using generators::any_cards;
 using generators::any_catalog;
 using generators::any_doubtful_lines;
 using generators::any_entries;
+using generators::any_hand;
 using generators::any_library;
 using generators::any_matchup;
 using generators::any_move;
@@ -166,17 +168,58 @@ TEST_CASE("PLAY_2_2") {
 }
 
 // Spec: PLAY-3.1 "What a player sees, and their legal moves, do not change when either library is
-// reordered or the opponent holds other cards."
+// reordered or the opponent holds as many other cards."
 // Why: PLAY-3 lets a choice depend only on what its player can see, and neither the order of a
-// library nor the opponent's hand is seen.
+// library nor which cards the opponent holds is seen.
 TEST_CASE("PLAY_3_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
         const std::vector<Card> library_a = any_order_of(position.libraries.at(0));
         const std::vector<Card> library_b = any_order_of(position.libraries.at(1));
-        const Cards held = *any_cards(position.matchup.catalog.size());
+        const std::size_t other_player = 1 - static_cast<std::size_t>(position.rest.active);
+        const Cards held = *any_hand(position.matchup.catalog.size(),
+                                     statements::total(position.rest.sides.at(other_player).hand));
         RC_ASSERT(statements::PLAY_3_1(rules_of(position), state_of(position),
                                        {library_a, library_b}, held));
+    }));
+}
+
+// Spec: PLAY-3.2 "Two games that agree on what a player knows give the same choice, whatever the
+// opponent's deck and hand and the order of either library."
+// Why: PLAY-3 lets a choice depend only on what its player knows, so the program must not play as
+// if it saw the opponent's cards or what either of them draws next.
+TEST_CASE("PLAY_3_2") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        const auto mover = static_cast<std::size_t>(position.rest.active);
+        const std::size_t other_player = 1 - mover;
+        const std::size_t kinds = position.matchup.catalog.size();
+        // Only a deck can make a land wanted when no creature is held, so often
+        // none is, and no mana is spent.
+        if (*rc::gen::arbitrary<bool>()) {
+            position.rest.land_played = false;
+            position.rest.sides.at(mover).tapped.assign(kinds, 0);
+            for (Card card = 0; card < kinds; ++card) {
+                if (!position.matchup.catalog.at(card).land) {
+                    position.rest.sides.at(mover).hand.at(card) = 0;
+                }
+            }
+        }
+        Position other = position;
+        // None of the cards, or one of each, differ most from another deck.
+        other.matchup.decks.at(other_player) = *rc::gen::oneOf(
+            rc::gen::just(Cards(kinds, 0)), rc::gen::just(Cards(kinds, 1)), any_cards(kinds));
+        other.rest.sides.at(other_player).hand =
+            *any_hand(kinds, statements::total(position.rest.sides.at(other_player).hand));
+        other.libraries.at(mover) = any_order_of(position.libraries.at(mover));
+        other.libraries.at(other_player) = *rc::gen::container<std::vector<Card>>(
+            position.libraries.at(other_player).size(),
+            rc::gen::resize(rc::kNominalSize, rc::gen::inRange<Card>(0, kinds)));
+        const mtg::State state = state_of(position);
+        const mtg::State changed = state_of(other);
+        RC_ASSERT(statements::knows(position.matchup, state) ==
+                  statements::knows(other.matchup, changed));
+        RC_ASSERT(statements::PLAY_3_2(position.matchup, state, other.matchup, changed));
     }));
 }
 
@@ -301,19 +344,6 @@ TEST_CASE("TURN_4_1") {
         const mtg::Move land = any_play(position, true, false);
         RC_ASSERT(
             statements::TURN_4_1(rules_of(position), state_of(position), land, *any_strategies()));
-    }));
-}
-
-// Spec: TURN-4.2 "Which land the strategy plays, if any, depends on no card that is only in the
-// opponent's deck."
-// Why: TURN-4's one land play a turn goes by the player's own cards: a card in the other deck
-// cannot make a land wanted.
-TEST_CASE("TURN_4_2") {
-    CHECK(rc::check([] {
-        Position position = *any_position();
-        position.rest.land_played = false;
-        const Cards other = *any_cards(position.matchup.catalog.size());
-        RC_ASSERT(statements::TURN_4_2(position.matchup, state_of(position), other));
     }));
 }
 

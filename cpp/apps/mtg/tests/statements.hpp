@@ -19,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <turn_game/game.hpp>
 #include <utility>
 #include <variant>
@@ -255,7 +256,7 @@ inline bool PLAY_2_2(const Creatures& rules, const State& state, const Strategie
 }
 
 // What a player sees, and their legal moves, do not change when either library is
-// reordered or the opponent holds other cards.
+// reordered or the opponent holds as many other cards.
 inline bool PLAY_3_1(const Creatures& rules, const State& state,
                      const std::array<Library, 2>& reordered, const Cards& held) {
     State other = state;
@@ -265,9 +266,48 @@ inline bool PLAY_3_1(const Creatures& rules, const State& state,
         }
         other.sides.at(player).library = reordered.at(player);
     }
-    other.sides.at(std::to_underlying(mtg::opponent(state.active))).hand = held;
+    Cards& theirs = other.sides.at(std::to_underlying(mtg::opponent(state.active))).hand;
+    if (total(held) != total(theirs)) {
+        return true;
+    }
+    theirs = held;
     return rules.view(other) == rules.view(state) &&
            rules.legal_moves(other) == rules.legal_moves(state);
+}
+
+// What the player to move knows: the card file, their own deck's list, and what
+// they can see. It is read from the game itself, not from the rules' view of it.
+inline auto knows(const Matchup& matchup, const State& state) {
+    const Creatures rules{matchup.catalog};
+    const auto seen = [&](Player player) {
+        const Side& side = side_of(state, player);
+        return std::tuple{side.life, side.library.size(), side.battlefield, rules.untapped(side)};
+    };
+    return std::tuple{matchup.catalog,
+                      matchup.decks.at(std::to_underlying(state.active)),
+                      state.active,
+                      seen(state.active),
+                      seen(mtg::opponent(state.active)),
+                      mover(state).hand,
+                      total(side_of(state, mtg::opponent(state.active)).hand),
+                      state.turn,
+                      state.land_played};
+}
+
+// The move the programs built for a matchup make in a state of it.
+inline Move choice(const Matchup& matchup, const State& state) {
+    const Creatures rules{matchup.catalog};
+    const std::vector<Move> moves = rules.legal_moves(state);
+    const auto programs = mtg::programs(matchup);
+    return moves.at(programs.at(std::to_underlying(state.active))(rules.view(state), moves));
+}
+
+// Two games that agree on what a player knows give the same choice, whatever the
+// opponent's deck and hand and the order of either library.
+inline bool PLAY_3_2(const Matchup& matchup, const State& state, const Matchup& other_matchup,
+                     const State& other_state) {
+    return knows(matchup, state) != knows(other_matchup, other_state) ||
+           choice(matchup, state) == choice(other_matchup, other_state);
 }
 
 // A card file: the header, then these lines.
@@ -514,22 +554,6 @@ inline bool TURN_4_1(const Creatures& rules, const State& state, const Move& lan
         }
         next = std::get<State>(rules.apply(next, move));
     }
-}
-
-// Which land the strategy plays, if any, depends on no card that is only in the
-// opponent's deck: the opponent's deck may be swapped for any other.
-inline bool TURN_4_2(const Matchup& matchup, const State& state, const Cards& other_deck) {
-    const Creatures rules{matchup.catalog};
-    const std::vector<Move> moves = rules.legal_moves(state);
-    const auto land = [&](const Matchup& known) -> std::optional<Card> {
-        const auto programs = mtg::programs(known);
-        const Move move =
-            moves.at(programs.at(std::to_underlying(state.active))(rules.view(state), moves));
-        return plays_land(rules, move) ? std::optional{move->card} : std::nullopt;
-    };
-    Matchup swapped = matchup;
-    swapped.decks.at(std::to_underlying(mtg::opponent(state.active))) = other_deck;
-    return land(matchup) == land(swapped);
 }
 
 // Every play takes a card from the mover's hand.

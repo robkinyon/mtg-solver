@@ -201,13 +201,43 @@ theorem game_3_2 : Spec.GAME_3_2 := by
       exact ih rest
 
 /-- Spec: PLAY-3.1, "what a player sees does not change with the order of either library or the
-cards the opponent holds".
+cards the opponent holds, as many".
 Why: a strategy is given the view and the legal moves alone, so if neither changes, no strategy
 can act on what is hidden. -/
 theorem play_3_1 : Spec.PLAY_3_1 := by
-  intro state mine theirs held own other
+  intro state mine theirs held own other many
   exact ⟨by simp [creatureGame, State.view, Library.ofList, state.me.library.sized,
-    state.them.library.sized, own, other], rfl⟩
+    state.them.library.sized, own, other, many], rfl⟩
+
+/-- Spec: PLAY-3.2, "two games that agree on what a player knows give the same choice".
+Why: a strategy that saw the opponent's deck, hand or the order of a library would report win
+rates no player could get. -/
+theorem play_3_2 : Spec.PLAY_3_2 := by
+  intro deckA deckB otherA otherB state other same
+  simp only [Spec.knowledge, Spec.Knowledge.mk.injEq] at same
+  obtain ⟨mover, deck, turn, landPlayed, life, hand, lands, untapped, creatures, librarySize,
+    theirLife, theirLands, theirUntapped, theirCreatures, theirHandSize, theirLibrarySize⟩ := same
+  have view : state.view = other.view := by
+    simp only [State.view, state.me.library.sized, state.them.library.sized,
+      other.me.library.sized, other.them.library.sized, turn, landPlayed, life, hand, lands,
+      untapped, creatures, librarySize, theirLife, theirLands, theirUntapped, theirCreatures,
+      theirHandSize, theirLibrarySize]
+  have moves : state.moves = other.moves := by
+    simp only [State.moves, landPlayed, hand, untapped]
+  have strategy : strategies deckA deckB state.mover = strategies otherA otherB other.mover := by
+    rw [← mover]
+    cases side : state.mover <;> rw [← mover, side] at deck <;>
+      simp only [strategies, creaturesOf, deck]
+  have chooses : ∀ (strategy : Strategy View Move) (view : View) (first second : List Move)
+      (some : first ≠ []) (also : second ≠ []), first = second →
+      (strategy view first some).val = (strategy view second also).val := by
+    intro strategy view first second some also same
+    subst same
+    rfl
+  show (strategies deckA deckB state.mover state.view state.moves state.some_move).val
+    = (strategies otherA otherB other.mover other.view other.moves other.some_move).val
+  rw [strategy, view]
+  exact chooses _ _ _ _ _ _ moves
 
 /-- Spec: SAMPLE-1.1, "in a run of any length, entry n is the winner of game n".
 Why: asking for more games must extend the sample, never change games already in it. -/
@@ -599,7 +629,7 @@ theorem sorted_erase {hand : List Card} {card : Card} (held : card ∈ hand)
   · exact List.mem_of_mem_erase (List.mem_filter.mp (List.mem_mergeSort.mp inA)).1
   · exact (List.mem_filter.mp (List.mem_mergeSort.mp (List.mem_of_mem_erase inB))).1
 
-/-- Spec: chapter 5, "1. Land"; MANA-1.3 and TURN-4.2.
+/-- Spec: chapter 5, "1. Land"; MANA-1.3.
 Why: the strategy makes the land play when there is one to make. -/
 theorem strategy_land {own : List Card} {view : View} {moves : List Move} {move : Move}
     (nonEmpty : moves ≠ []) (land : landMove own view moves = some move) :
@@ -886,12 +916,6 @@ theorem turn_6_1 : Spec.TURN_6_1 := by
   | cast =>
     cases plays
     exact ((state.cast_mem _ _).mp legal).1
-
-/-- Spec: TURN-4.2, "which land the strategy plays depends on no card that is only in the
-opponent's deck".
-Why: a land played for a card the player cannot have would be a land played for nothing. -/
-theorem turn_4_2 : Spec.TURN_4_2 :=
-  ⟨fun _ _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ _ => rfl⟩
 
 /-- Spec: TURN-6.2, "a creature held may be cast with exactly the sets of untapped lands that pay
 its cost".

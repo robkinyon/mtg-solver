@@ -21,6 +21,48 @@ inductive LaterInTurn (state : State) : State → Prop where
   | after {mid later move} : LaterInTurn state mid → move ∈ mid.moves → move ≠ .endTurn →
       mid.apply move = .next later → LaterInTurn state later
 
+/-- What the player to move knows, after chapter 5's "What a player knows", the card file aside:
+which player they are, their own deck's list and what they can see. It is listed apart from
+`View`, so that a view showing more than this breaks PLAY-3.2. -/
+structure Knowledge where
+  mover : Side
+  deck : List Card
+  turn : Nat
+  landPlayed : Bool
+  life : Nat
+  hand : List Card
+  lands : List Card
+  untapped : List Card
+  creatures : List Card
+  librarySize : Nat
+  theirLife : Nat
+  theirLands : List Card
+  theirUntapped : List Card
+  theirCreatures : List Card
+  theirHandSize : Nat
+  theirLibrarySize : Nat
+
+/-- What the player to move knows in the game between these decks, at `state`. -/
+noncomputable def knowledge (deckA deckB : Deck) (state : State) : Knowledge :=
+  { mover := state.mover
+    deck := match state.mover with
+      | .a => deckA.cards
+      | .b => deckB.cards
+    turn := state.turn
+    landPlayed := state.landPlayed
+    life := state.me.life
+    hand := state.me.hand
+    lands := state.me.lands
+    untapped := state.me.untapped
+    creatures := state.me.creatures
+    librarySize := state.me.library.cards.length
+    theirLife := state.them.life
+    theirLands := state.them.lands
+    theirUntapped := state.them.untapped
+    theirCreatures := state.them.creatures
+    theirHandSize := state.them.hand.length
+    theirLibrarySize := state.them.library.cards.length }
+
 /-- Each colour letter can be given its own land of `lands` that makes that colour. -/
 inductive Given : List Color → List Card → Prop where
   | none (spare : List Card) : Given [] spare
@@ -114,11 +156,18 @@ def PLAY_3_1 : Prop :=
   ∀ (state : State) (mine theirs held : List Card),
     mine.length = state.me.library.cards.length →
     theirs.length = state.them.library.cards.length →
+    held.length = state.them.hand.length →
       let other : State := { state with
         me := { state.me with library := .ofList mine }
         them := { state.them with hand := held, library := .ofList theirs } }
       creatureGame.view other = creatureGame.view state ∧
         creatureGame.moves other = creatureGame.moves state
+
+def PLAY_3_2 : Prop :=
+  ∀ (deckA deckB otherA otherB : Deck) (state other : State),
+    knowledge deckA deckB state = knowledge otherA otherB other →
+      creatureGame.choice (strategies deckA deckB) state
+        = creatureGame.choice (strategies otherA otherB) other
 
 def CARDS_1_1 : Prop :=
   ∀ (text : String) (catalog : List Card), Catalog.parse? text = some catalog →
@@ -191,17 +240,6 @@ def TURN_3_1 : Prop :=
 def TURN_4_1 : Prop :=
   ∀ (state next later : State) (card : Card), state.apply (.land card) = .next next →
     LaterInTurn next later → ∀ other, .land other ∉ later.moves
-
-def TURN_4_2 : Prop :=
-  (∀ (deckA deckB other : Deck),
-    strategies deckA deckB .a = strategies deckA other .a ∧
-      strategies deckB deckA .b = strategies other deckA .b) ∧
-  ∀ (own : List Card) (view : View) (moves : List Move) (life size : Nat)
-    (lands creatures : List Card),
-    landMove own { view with
-        theirLife := life, theirLibrarySize := size, theirLands := lands,
-        theirCreatures := creatures } moves
-      = landMove own view moves
 
 def TURN_5_1 : Prop :=
   ∀ (state : State) (move : Move) (card : Card), move ∈ state.moves → move.card? = some card →

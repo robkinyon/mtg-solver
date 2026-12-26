@@ -15,7 +15,7 @@ import Statements
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import TurnGame (Game (..), Strategy (..))
+import TurnGame (Game (..), Side (..), Strategy (..))
 
 checks :: Spec
 checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
@@ -92,16 +92,34 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   prop "PLAY-2.2: the chosen moves reach the winner reported" $ \picks ->
     forAll states $ \state -> within 1000000 (play_2_2 (strategies picks) state)
 
-  -- Spec: "What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds other cards."
+  -- Spec: "What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds as many other cards."
   -- Why: PLAY-3 lets a choice depend only on what its player can see, and nobody sees a library's order or another's hand.
   prop "PLAY-3.1: a library's order and the opponent's hand are not seen" $
     checkCoverage . forAll states $ \state ->
       forAll (shuffle (library (moving state))) $ \mine ->
         forAll (shuffle (library (waiting state))) $ \theirs ->
-          forAll (listOf anyCard) $ \otherHand ->
+          forAll (vectorOf (length (hand (waiting state))) anyCard) $ \otherHand ->
             cover 50 (mine /= library (moving state) && theirs /= library (waiting state)) "both are reordered" $
               cover 70 (otherHand /= hand (waiting state)) "the hand differs" $
                 play_3_1 state mine theirs otherHand
+
+  -- Spec: "Two games that agree on what a player knows give the same choice, whatever the opponent's deck and hand and the order of either library."
+  -- Why: PLAY-3; a choice that leaned on anything hidden would be one no player could make.
+  prop "PLAY-3.2: what a player does not know does not change the choice" $
+    checkCoverage . forAll matchups $ \(catalog, ownEntries, theirEntries) ->
+      forAll (deckEntries catalog) $ \otherEntries ->
+        forAll (oneof [states, turnStarts]) $ \state ->
+          forAll (unknownTo state) $ \changed ->
+            case (deck catalog ownEntries, deck catalog theirEntries, deck catalog otherEntries) of
+              (Right own, Right theirs, Right others) ->
+                let seated opposing from = case mover from of
+                      A -> (own, opposing, from)
+                      B -> (opposing, own, from)
+                 in cover 10 (playsLand own state) "a land is played" $
+                      cover 1 (counting own theirs state) "counting the opponent's creatures would differ" $
+                        cover 50 (waiting changed /= waiting state) "what is hidden differs" $
+                          play_3_2 (seated theirs state) (seated others changed)
+              _ -> property False
 
   -- Spec: "In a run of any length, entry `n` is the winner of game `n`."
   -- Why: SAMPLE-1 makes a result depend on the game's number, not on how many games are played.
@@ -208,20 +226,6 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll states $ \state ->
       cover 30 (canPlayLand state) "a land can be played" (turn_4_1 picks state)
 
-  -- Spec: "Which land the strategy plays, if any, depends on no card that is only in the opponent's deck."
-  -- Why: TURN-4; the one land play of a turn goes to what the player's own deck needs.
-  prop "TURN-4.2: the land played does not depend on the opponent's deck" $
-    checkCoverage . forAll matchups $ \(catalog, ownEntries, theirEntries) ->
-      forAll (deckEntries catalog) $ \otherEntries ->
-        forAll turnStarts $ \state ->
-          forAll players $ \opponent ->
-            case (deck catalog ownEntries, deck catalog theirEntries, deck catalog otherEntries) of
-              (Right own, Right theirs, Right others) ->
-                cover 20 (playsLand own state) "a land is played" $
-                  cover 1 (counting own theirs state) "counting the opponent's creatures would differ" $
-                    turn_4_2 own theirs others state opponent
-              _ -> property False
-
   -- Spec: "Every play takes a card from the mover's hand."
   -- Why: TURN-5; every action uses something up, so a turn ends.
   prop "TURN-5.1: a play takes a card from the hand" $
@@ -260,6 +264,21 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       Right next -> life (waiting next) < life (moving state)
       Left _ -> False
     accepted = isRight . readCatalog
+
+    -- The same state but for what the mover cannot know: the order of their own
+    -- cards, and the opponent's hand and library.
+    unknownTo state = do
+      let mine = moving state
+          theirs = waiting state
+      held <- shuffle (hand mine)
+      drawn <- shuffle (library mine)
+      otherHand <- vectorOf (length (hand theirs)) anyCard
+      otherLibrary <- vectorOf (length (library theirs)) anyCard
+      pure
+        state
+          { moving = mine {hand = held, library = drawn}
+          , waiting = theirs {hand = otherHand, library = otherLibrary}
+          }
 
     chooses own state = case greedy own of
       Strategy pick -> pick id (view creatureGame state) (legalMoves creatureGame state)

@@ -17,6 +17,7 @@ module Statements
   , play_2_1
   , play_2_2
   , play_3_1
+  , play_3_2
   , cards_1_1
   , cards_2_1
   , cards_3_1
@@ -28,7 +29,6 @@ module Statements
   , turn_2_1
   , turn_3_1
   , turn_4_1
-  , turn_4_2
   , turn_5_1
   , turn_6_1
   , turn_6_2
@@ -207,11 +207,12 @@ play_2_2 strategies state =
     enough = fromIntegral (count creatureGame state) + 1
 
 -- | PLAY-3.1: What a player sees, and their legal moves, do not change when
--- either library is reordered or the opponent holds other cards.
+-- either library is reordered or the opponent holds as many other cards.
 play_3_1 :: State -> [Card] -> [Card] -> [Card] -> Bool
 play_3_1 state mine theirs otherHand =
   sort mine /= sort (library (moving state))
     || sort theirs /= sort (library (waiting state))
+    || length otherHand /= length (hand (waiting state))
     || seen changed == seen state
   where
     changed =
@@ -220,6 +221,21 @@ play_3_1 state mine theirs otherHand =
         , waiting = (waiting state) {library = theirs, hand = otherHand}
         }
     seen from = (view creatureGame from, legalMoves creatureGame from)
+
+-- | What the player to move knows, in a game of deck A against deck B: their own
+-- deck and what they see. (The card file is the same for both games compared.)
+knowledge :: Deck -> Deck -> State -> ([Card], View)
+knowledge deckA deckB state =
+  (cards (case mover state of A -> deckA; B -> deckB), view creatureGame state)
+
+-- | PLAY-3.2: Two games that agree on what a player knows give the same choice,
+-- whatever the opponent's deck and hand and the order of either library.
+play_3_2 :: (Deck, Deck, State) -> (Deck, Deck, State) -> Bool
+play_3_2 one two = knows one /= knows two || choice one == choice two
+  where
+    knows (deckA, deckB, state) = knowledge deckA deckB state
+    choice (deckA, deckB, state) = case matchStrategies deckA deckB (mover state) of
+      Strategy pick -> pick id (view creatureGame state) (legalMoves creatureGame state)
 
 -- | CARDS-1.1: A card file that is accepted gives cards with non-empty names, no
 -- two alike.
@@ -341,22 +357,6 @@ turn_4_1 picks state = and [noLandFrom picks next | (PlayLand _, next) <- afterP
           (pick : rest, plays@(_ : _)) ->
             all (noLandFrom rest . snd) (take 1 (drop (pick `mod` length plays) plays))
           _ -> True
-
--- | TURN-4.2: Which land the strategy plays, if any, depends on no card that is
--- only in the opponent's deck. (The opponent's deck and every card of theirs in
--- the game are replaced.)
-turn_4_2 :: Deck -> Deck -> Deck -> State -> Player -> Bool
-turn_4_2 own theirs others state opponent =
-  land theirs state == land others state {waiting = opponent}
-  where
-    land opposing from =
-      let both = case mover from of
-            A -> matchStrategies own opposing
-            B -> matchStrategies opposing own
-       in case both (mover from) of
-            Strategy pick -> case pick id (view creatureGame from) (legalMoves creatureGame from) of
-              PlayLand card -> Just card
-              _ -> Nothing
 
 -- | TURN-5.1: Every play takes a card from the mover's hand.
 turn_5_1 :: State -> Bool

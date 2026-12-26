@@ -159,18 +159,19 @@ turn_game::Outcome<State> Creatures::apply(State state, const Move& move) const 
 View Creatures::view(const State& state) const {
     const Side& own = state.sides.at(std::to_underlying(state.active));
     const Side& theirs = state.sides.at(std::to_underlying(opponent(state.active)));
-    const auto seen = [](const Side& side) {
+    const auto seen = [this](const Side& side) {
         return Seen{
             .life = side.life,
             .library = side.library.size(),
             .battlefield = side.battlefield,
+            .untapped = untapped(side),
         };
     };
     return {
         .own = seen(own),
         .theirs = seen(theirs),
         .hand = own.hand,
-        .untapped = untapped(own),
+        .their_hand = std::reduce(theirs.hand.begin(), theirs.hand.end()),
         .turn = state.turn,
         .land_played = state.land_played,
     };

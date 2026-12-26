@@ -33,17 +33,17 @@ bool land_wanted(const Catalog& catalog, const Cards& deck, const View& view) {
         if (info.land) {
             continue;
         }
-        if (deck.at(card) > 0 && !can_pay(catalog, view.untapped, info.cost)) {
+        if (deck.at(card) > 0 && !can_pay(catalog, view.own.untapped, info.cost)) {
             return true;
         }
         add(held, info.cost, view.hand.at(card));
     }
-    return !can_pay(catalog, view.untapped, held);
+    return !can_pay(catalog, view.own.untapped, held);
 }
 
 // How good it would be to have the land on the battlefield: a * (d + 1) + m.
 std::size_t land_score(const Catalog& catalog, const View& view, Card land) {
-    Cards lands = view.untapped;
+    Cards lands = view.own.untapped;
     ++lands.at(land);
     std::size_t affordable = 0;  // a: creatures held that could each be paid for
     Cost held;                   // the costs of the creatures held
@@ -142,7 +142,7 @@ std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view) {
         for (std::size_t copy = 0; copy < view.hand.at(card); ++copy) {
             Cost with = combined;
             add(with, catalog.at(card).cost);
-            if (!can_pay(catalog, view.untapped, with)) {
+            if (!can_pay(catalog, view.own.untapped, with)) {
                 break;
             }
             chosen.push_back(card);
@@ -159,7 +159,7 @@ std::size_t Program::operator()(const View& view, std::span<const Move> moves) c
     bool unspent = true;
     for (Card card = 0; card < catalog.size(); ++card) {
         unspent = unspent && (!catalog.at(card).land ||
-                              view.untapped.at(card) == view.own.battlefield.at(card));
+                              view.own.untapped.at(card) == view.own.battlefield.at(card));
     }
     if (unspent && land_wanted(catalog, *deck_, view)) {
         if (const auto land = best_land(catalog, view, moves)) {
@@ -170,7 +170,7 @@ std::size_t Program::operator()(const View& view, std::span<const Move> moves) c
     const std::vector<Card> chosen = chosen_creatures(catalog, view);
     Move wanted;
     if (!chosen.empty()) {
-        wanted = Play{.card = chosen.front(), .lands = payment(catalog, view.untapped, chosen)};
+        wanted = Play{.card = chosen.front(), .lands = payment(catalog, view.own.untapped, chosen)};
     }
     return static_cast<std::size_t>(std::ranges::find(moves, wanted) - moves.begin());
 }

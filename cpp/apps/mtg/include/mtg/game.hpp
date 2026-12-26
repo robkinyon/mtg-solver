@@ -68,6 +68,7 @@ struct Seen {
     std::size_t life;
     std::size_t library;  // how many cards
     Cards battlefield;
+    Cards untapped;  // the lands among them
 
     friend bool operator==(const Seen&, const Seen&) = default;
 };
@@ -75,8 +76,8 @@ struct Seen {
 struct View {
     Seen own;
     Seen theirs;
-    Cards hand;      // their own
-    Cards untapped;  // their own lands
+    Cards hand;              // their own
+    std::size_t their_hand;  // how many cards the opponent holds
     std::size_t turn;
     bool land_played;
 

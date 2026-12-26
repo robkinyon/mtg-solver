@@ -121,6 +121,20 @@ inline rc::Gen<mtg::Cards> any_cards(std::size_t kinds) {
         kinds, rc::gen::resize(rc::kNominalSize, rc::gen::inRange<std::size_t>(0, 4)));
 }
 
+// A hand of that many cards, of any kinds.
+inline rc::Gen<mtg::Cards> any_hand(std::size_t kinds, std::size_t size) {
+    return rc::gen::map(
+        rc::gen::container<std::vector<mtg::Card>>(
+            size, rc::gen::resize(rc::kNominalSize, rc::gen::inRange<mtg::Card>(0, kinds))),
+        [kinds](const std::vector<mtg::Card>& cards) {
+            mtg::Cards hand(kinds);
+            for (const mtg::Card card : cards) {
+                ++hand.at(card);
+            }
+            return hand;
+        });
+}
+
 // Up to 39 cards, and at least the number asked for.
 inline rc::Gen<std::vector<mtg::Card>> any_library(std::size_t kinds, std::size_t least = 0) {
     return rc::gen::mapcat(rc::gen::inRange<std::size_t>(least, 40), [kinds](std::size_t size) {
@@ -238,9 +252,10 @@ class Arbitrary {
             take(side->life);
             take(side->library);
             std::ranges::for_each(side->battlefield, take);
+            std::ranges::for_each(side->untapped, take);
         }
         std::ranges::for_each(view.hand, take);
-        std::ranges::for_each(view.untapped, take);
+        take(view.their_hand);
         take(view.turn);
         take(view.land_played ? 1 : 0);
         return word % moves.size();
