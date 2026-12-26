@@ -182,6 +182,9 @@ int main(int argc, char* const* argv) {
     } catch (const CLI::Success& request) {
         // CLI11 answers --help and --version before it rejects unknown arguments.
         try {
+            if (app.get_help_ptr()->count() != 0 && app.get_option("--version")->count() != 0) {
+                throw CLI::ExtrasError{{"--help", "--version"}};
+            }
             if (app.remaining_size(true) > 0) {
                 throw CLI::ExtrasError{app.remaining(true)};
             }

@@ -72,7 +72,7 @@ creature =
     <*> (pure . Mana <$> (ManaCost <$> upTo 0 2 <*> (sort <$> between 0 2 colour)))
     <*> pure []
     <*> oneof [upTo 0 3, upTo 0 20]
-    <*> upTo 0 3
+    <*> upTo 1 3
     <*> colourSet 0 2
 
 -- | A card as a card file can give it.

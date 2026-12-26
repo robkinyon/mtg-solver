@@ -78,3 +78,6 @@ fi
 
 echo "== tests and line coverage"
 cargo llvm-cov --locked --workspace --fail-under-lines 100 --show-missing-lines
+
+# Check the built program against the shared command-line contract.
+python3 "$spec"/vectors/check_cli.py target/debug/mtg

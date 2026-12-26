@@ -46,6 +46,7 @@ def invalid (value flag type : String) : String :=
 def rejections : List (List String × String) :=
   [ ([], "No subcommand or option given."),
     (["--bogus"], "Unknown flag `--bogus`."),
+    (["--help", "--version"], "Choose either --help or --version."),
     (["deck"], "Redundant positional argument `deck`."),
     (["--version", "deck"], "Redundant positional argument `deck`."),
     (["shuffle"], "Missing required flag `--cards`."),
@@ -95,6 +96,7 @@ def refusedFiles : List String :=
     "A\tLand\t0\tR\t0\t1\t0", "A\tLand\t0\tX\t0\t0\t0", "A\tLand\t0\t\t0\t0\t0",
     "A\tCreature\t\t0\t1\t1\t0", "A\tCreature\tR1\t0\t1\t1\t0",
     "A\tCreature\t1r\t0\t1\t1\t0", "A\tCreature\t1\tR\t1\t1\t0",
+    "A\tCreature\t10000G\t0\t1\t1\t0", "A\tCreature\t0\t0\t20\t0\t0",
     "A\tCreature\t1\t0\t21\t1\t0", "A\tCreature\t1\t0\t1\t21\t0",
     "A\tCreature\t1\t0\t-1\t1\t0", "A\tCreature\t1\t0\t1\t\t0",
     "A\tCreature\t1\t0\t1\t1\t", "A\tCreature\t1\t0\t1\t1", "A\tCreature\t1\t0\t1\t1\t0\t",

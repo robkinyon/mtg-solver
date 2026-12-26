@@ -2,6 +2,8 @@
 0|0|0|
 1|0|0|0
 3,2,2|42|7|0 0 2 2 1 0 1
+# The first word is zero, rejected for bound 3. The next two draws are 1 and 0.
+1,1,1|0|9671129802530838437|1 0 2
 1,1,1|0|0|2 0 1
 1,1,1|0|1|2 1 0
 1,1,1|1|0|0 1 2

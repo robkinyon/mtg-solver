@@ -79,10 +79,10 @@ def Card.ofFields? : List String → Option Card
       ← decimal? power, ← decimal? toughness, ← colors? colors⟩
     guard (name ≠ "" ∧ ',' ∉ name.toList ∧ '=' ∉ name.toList)
     guard (type = "Land" ∨ type = "Creature")
-    guard (card.power ≤ maxPower ∧ card.toughness ≤ maxPower)
+    guard (card.cost.total ≤ 10000 ∧ card.power ≤ maxPower ∧ card.toughness ≤ maxPower)
     guard (if card.isLand then
         card.cost.total = 0 ∧ card.power = 0 ∧ card.toughness = 0
-      else tapMana = "0")
+      else tapMana = "0" ∧ card.toughness > 0)
     return card
   | _ => none
 

@@ -648,6 +648,9 @@ pub proof fn deck_2_1()
     assert forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         total(a) <= MOST_CARDS && total(b) <= MOST_CARDS implies {
         let s = #[trigger] opening(cards, a, b, seed, g);
+        &&& s.turn == 1 && s.mover == if g % 2 == 0 { Side::A } else { Side::B }
+        &&& exact_deal(s.me, seed, (2 * g + g % 2) as u64)
+        &&& exact_deal(s.them, seed, (2 * g + 1 - g % 2) as u64)
         &&& whole_deck(s.me) && whole_deck(s.them)
         &&& (s.me.deck, s.them.deck) == if s.mover == Side::A {
             (a, b)
@@ -657,6 +660,7 @@ pub proof fn deck_2_1()
     } by {
         lemma_dealt(a, seed, (2 * g) as u64);
         lemma_dealt(b, seed, (2 * g + 1) as u64);
+        assert(g % 2 == 0 || g % 2 == 1);
     }
 }
 
@@ -898,7 +902,10 @@ pub proof fn mana_1_3()
     assert forall|s: State|
         playable(s) && s.phase is SecondMain && s.me.pool == no_mana() && !(choice(
             view(s),
-        ) is PlayLand) implies #[trigger] cast_by(s) == plan(view(s)) by {
+        ) is PlayLand) implies #[trigger] cast_by(s) == walk(
+            s.cards, untapped_lands(s.cards, s.me.battlefield), no_mana(),
+            candidates(s.cards, s.me.hand), Seq::empty(),
+        ) by {
         lemma_casts_plan(s);
     }
 }

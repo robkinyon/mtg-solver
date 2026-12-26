@@ -382,7 +382,7 @@ fn read_card(f: &[Vec<u8>]) -> (card: Option<Card>)
         (Some((generic, pips)), Some(makes), Some(power), Some(toughness), Some(colors)) => {
             let nothing = generic == 0 && pips.w == 0 && pips.u == 0 && pips.b == 0 && pips.r == 0
                 && pips.g == 0;
-            if land && !nothing {
+            if (land && !nothing) || (creature && toughness == 0) {
                 return None;
             }
             let name = vstd::slice::slice_to_vec(name);

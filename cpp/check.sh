@@ -98,3 +98,6 @@ clang-tidy -p build/release --quiet \
 # brace is not counted: g++ puts the clean-up after an exception on it.
 gcovr --root . --filter '(apps|packages)/.*/(src|include)/' --merge-lines --fail-under-line 100 \
     --exclude-noncode-lines --print-summary build/coverage
+
+# Check the built program against the shared command-line contract.
+python3 "${guarantees%/*}"/vectors/check_cli.py build/release/apps/mtg/mtg

@@ -53,7 +53,7 @@ inline std::string card_line(const std::string& name, bool land) {
     // Mostly strong enough that games end by damage.
     const auto power = *rc::gen::oneOf(rc::gen::inRange(0, 4), rc::gen::inRange(0, 21));
     return name + "\tCreature\t" + cost + "\t0\t" + std::to_string(power) + "\t" +
-           one_of({"0", "1", "2", "20"}) + "\t" + one_of({"0", "R", "G", "RG", "GR", "WUBRG"});
+           one_of({"1", "2", "20"}) + "\t" + one_of({"0", "R", "G", "RG", "GR", "WUBRG"});
 }
 
 // From 2 to 8 card lines, at least one land and one creature, in any order.

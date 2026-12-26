@@ -604,14 +604,14 @@ deck".
 Why: a deal that lost or copied a card would play another deck. -/
 theorem deck_2_1 : Spec.DECK_2_1 := by
   intro deckA deckB seed number
-  intro state deck
+  intro state deck order exactDeal
   have dealt : ∀ side, ((Player.deal (library deckA deckB seed number side)).hand
       ++ (Player.deal (library deckA deckB seed number side)).library.cards).Perm
       (deck side).cards := by
     intro side
     simp only [Player.deal, Library.ofList, List.take_append_drop]
     cases side <;> exact SeededShuffle.shuffle_perm ..
-  exact ⟨dealt _, dealt _⟩
+  exact ⟨rfl, rfl, ⟨rfl, rfl, dealt _⟩, ⟨rfl, rfl, dealt _⟩⟩
 
 /-- Spec: MANA-1.1, "a legal cast spends from the pool as much mana as the cost's total".
 Why: a cheaper payment would let a player cast what they cannot afford. -/
@@ -1308,6 +1308,7 @@ Why: the strategy chooses creatures by what can be paid together, so making mana
 that. -/
 theorem mana_1_3 : Spec.MANA_1_3 := by
   intro own state unique drained noLand
+  rw [← chosen_eq]
   have start : landMove own state.view state.moves = none := by
     cases land : landMove own state.view state.moves with
     | none => rfl
@@ -1489,23 +1490,11 @@ theorem turn_7_2 : Spec.TURN_7_2 := by
 
 /-- Spec: TURN-7.3, "a creature attacks only if it is untapped and its player has had it
 since the turn began".
-Why: a creature that attacked as it arrived would be worth more than it is. -/
+Why: a missed attacker or a wrong winner at lethal damage changes the result. -/
 theorem turn_7_3 : Spec.TURN_7_3 := by
-  refine ⟨fun state next first moved => ?_, fun _ => rfl⟩
-  replace moved : state.pass = .next next := moved
-  simp only [State.pass, first, State.combatStep, State.enter] at moved
-  by_cases dead : state.them.life - ({ state.me with pool := [] } : Player).attack = 0
-  · simp only [dead, ↓reduceIte] at moved
-    cases moved
-  · simp only [dead, ↓reduceIte] at moved
-    cases moved
-    refine ⟨rfl, fun place before after was now tapped => ?_⟩
-    simp only [Player.attacked, List.getElem?_map, was, Option.map_some, Option.some.injEq] at now
-    split at now
-    · next attacks =>
-      simp only [Permanent.attacks, Bool.and_eq_true] at attacks
-      exact .inr attacks.1.2
-    · subst now
-      exact .inl tapped
+  refine ⟨fun state first => ?_, fun _ => rfl⟩
+  simp only [State.apply, State.pass, first, State.combatStep, State.enter, Player.attack,
+    Player.attacked, Permanent.attacks, Nat.sub_eq_zero_iff_le]
+  rfl
 
 end Mtg
