@@ -140,17 +140,19 @@ The game's rules, which sampling and exact solving both rest on.
 | CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
 | CARDS-3.1 | 5 | Reordering the colour letters in a line changes nothing read from it. | proved | proved |
 | DECK-2.1 | 5 | At the deal, each player's hand and library together hold each card as often as their deck. | proved | proved |
-| MANA-1.1 | 5 | A legal cast taps as many lands as the cost's total, each untapped before and none twice. | proved | proved |
-| MANA-1.2 | 5 | Each colour letter of the cost can be given its own tapped land that makes that colour. | proved | proved |
-| MANA-1.3 | 5 | Every creature the strategy chooses is cast: no payment of its leaves a later one unpayable. | proved | proved |
-| MANA-2.1 | 5 | The lands a payment does not tap stay untapped. | proved | proved |
+| MANA-1.1 | 5 | A legal cast spends from the pool as much mana as the cost's total. | proved | proved |
+| MANA-1.2 | 5 | Each colour letter of the cost is paid with its own mana of that colour from the pool. | proved | proved |
+| MANA-1.3 | 5 | Every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
+| MANA-2.1 | 5 | The mana a cast does not spend stays in the pool, and a cast taps nothing. | proved | proved |
+| MANA-3.1 | 5 | The pool is empty after the phase changes. | proved | proved |
+| MANA-4.1 | 5 | A land's ability is legal only while that land is untapped; it taps that land and adds one mana of the ability's colour, and changes nothing else. | proved | proved |
 | TURN-1.1 | 5 | Ending a turn that does not end the game raises the turn number by one; no other move changes it. | proved | proved |
 | TURN-2.1 | 5 | No move raises a life total. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
-| TURN-4.1 | 5 | After a land is played, no land play is legal until the turn ends. | proved | proved |
-| TURN-5.1 | 5 | Every play takes a card from the mover's hand. | proved | proved |
+| TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
+| TURN-5.1 | 5 | Every move but ending the turn takes a card from the mover's hand or taps an untapped permanent. | proved | proved |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
-| TURN-6.2 | 5 | A creature held may be cast with exactly the sets of untapped lands that pay its cost. | proved | proved |
+| TURN-6.2 | 5 | A creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
 
 ### Sampling
 
