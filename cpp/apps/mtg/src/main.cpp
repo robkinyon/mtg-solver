@@ -3,9 +3,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
+#include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
+#include <mtg/strategy.hpp>
 #include <optional>
 #include <seeded_shuffle/shuffle.hpp>
 #include <span>
@@ -39,7 +43,7 @@ struct Shuffle {
 
 // What `play` was asked for.
 struct Play {
-    std::array<mtg::Cards, 2> decks{};
+    mtg::Matchup matchup;
     std::uint64_t seed = 0;
     std::uint64_t games = 0;
 };
@@ -66,10 +70,36 @@ Shuffle read_shuffle(const CLI::App& command) {
     return request;
 }
 
+mtg::Catalog read_cards(const std::string& path) {
+    std::ifstream file{path, std::ios::binary};
+    std::string text;
+    for (std::array<char, BUFSIZ> part{};
+         file.read(part.data(), part.size()) || file.gcount() > 0;) {
+        text.append(part.data(), static_cast<std::size_t>(file.gcount()));
+    }
+    // A read that reaches the end of a file sets eof; any other failure does not.
+    if (!file.eof() || file.bad()) {
+        throw std::invalid_argument{"cannot read '" + path + "'"};
+    }
+    return mtg::read_catalog(text);
+}
+
 Play read_play(const CLI::App& command) {
     Play request;
-    read(command, "--deck-a", mtg::read_deck, request.decks.at(0));
-    read(command, "--deck-b", mtg::read_deck, request.decks.at(1));
+    read(command, "--cards", read_cards, request.matchup.catalog);
+    // Without a card file, as with --help, only how a deck is written is checked.
+    const bool named = given(command, "--cards").has_value();
+    for (std::size_t player = 0; player < request.matchup.decks.size(); ++player) {
+        const auto reader = [&](const std::string& text) {
+            if (!named) {
+                mtg::read_entries(text);
+                return mtg::Cards{};
+            }
+            return mtg::read_deck(request.matchup.catalog, text);
+        };
+        read(command, player == 0 ? "--deck-a" : "--deck-b", reader,
+             request.matchup.decks.at(player));
+    }
     read(command, "--seed", mtg::read_number, request.seed);
     read(command, "--games", mtg::read_number, request.games);
     if (given(command, "--games") && (request.games < 1 || request.games > most_games)) {
@@ -90,7 +120,7 @@ void print(const std::vector<std::size_t>& cards) {
 
 // Writes a line of the winners of the games, from game 0 on.
 void print(const Play& request) {
-    for (const mtg::Player winner : mtg::run(request.decks, request.seed, request.games)) {
+    for (const mtg::Player winner : mtg::run(request.matchup, request.seed, request.games)) {
         std::cout << (winner == mtg::Player::a ? 'A' : 'B');
     }
     std::cout << '\n';
@@ -125,7 +155,8 @@ int main(int argc, char* const* argv) {
     option(*shuffle, "--stream", "Stream of the seed, from 0 to 2^64 - 1");
 
     CLI::App* play = subcommand("play", "Prints the winner, A or B, of each of a run of games.");
-    option(*play, "--deck-a", "Deck A, as power=count entries, as in 3=10,1=5,0=25");
+    option(*play, "--cards", "A card file, tab-separated");
+    option(*play, "--deck-a", "Deck A, as name=count entries, as in Bears=20,Forest=20");
     option(*play, "--deck-b", "Deck B, likewise");
     option(*play, "--seed", "Seed, from 0 to 2^64 - 1");
     option(*play, "--games", "How many games to play, from 1 to 100000");

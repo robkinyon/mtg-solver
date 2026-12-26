@@ -12,14 +12,14 @@ def shuffle (cards seed stream : String) : List String :=
   ["shuffle", "--cards", cards, "--seed", seed, "--stream", stream]
 
 /-- A vector file of the specification, beside the project or inside it. -/
-def vectorsFile (name : String) : IO String := do
+def vectorsPath (name : String) : IO System.FilePath := do
   let inside : System.FilePath := "spec/vectors" / name
-  IO.FS.readFile (if ← inside.pathExists then inside else ".." / inside)
+  return if ← inside.pathExists then inside else ".." / inside
 
 /-- The command line and expected output of each vector, a line of fields separated by `|`. -/
 def vectors (name : String) (command : List String → Option (List String × String)) :
     IO (List (List String × String)) := do
-  let lines := (← vectorsFile name).splitOn "\n" |>.filter fun line =>
+  let lines := (← IO.FS.readFile (← vectorsPath name)).splitOn "\n" |>.filter fun line =>
     !line.isEmpty && !line.startsWith "#"
   lines.mapM fun line => do
     let some (input, expected) := command (line.splitOn "|")
@@ -27,15 +27,16 @@ def vectors (name : String) (command : List String → Option (List String × St
     return (input, expected ++ "\n")
 
 /-- `mtg play` with these option values. -/
-def play (deckA deckB seed games : String) : List String :=
-  ["play", "--deck-a", deckA, "--deck-b", deckB, "--seed", seed, "--games", games]
+def play (cards deckA deckB seed games : String) : List String :=
+  ["play", "--cards", cards, "--deck-a", deckA, "--deck-b", deckB, "--seed", seed,
+    "--games", games]
 
 def shuffleVector : List String → Option (List String × String)
   | [cards, seed, stream, order] => some (shuffle cards seed stream, order)
   | _ => none
 
-def playVector : List String → Option (List String × String)
-  | [deckA, deckB, seed, games, winners] => some (play deckA deckB seed games, winners)
+def playVector (cards : String) : List String → Option (List String × String)
+  | [deckA, deckB, seed, games, winners] => some (play cards deckA deckB seed games, winners)
   | _ => none
 
 def invalid (value flag type : String) : String :=
@@ -62,22 +63,59 @@ def rejections : List (List String × String) :=
     (shuffle "1, 2" "0" "0", invalid "1, 2" "cards" "Counts"),
     (shuffle "10001" "0" "0", invalid "10001" "cards" "Counts"),
     (shuffle "5000,5001" "0" "0", invalid "5000,5001" "cards" "Counts"),
-    (["play"], "Missing required flag `--deck-a`."),
-    (["play", "--deck-a", "0=1", "--seed", "0", "--games", "1"],
+    (["play"], "Missing required flag `--cards`.") ]
+
+/-- The command lines of `mtg play` that must fail, given the path of a good card file. -/
+def playRejections (cards : String) : List (List String × String) :=
+  let played := play cards "Kite=1" "Kite=1"
+  [ (["play", "--cards", cards], "Missing required flag `--deck-a`."),
+    (["play", "--cards", cards, "--deck-a", "Kite=1", "--seed", "0", "--games", "1"],
       "Missing required flag `--deck-b`."),
-    (["play", "--deck-a", "0=1", "--deck-b", "0=1", "--games", "1"],
+    (["play", "--cards", cards, "--deck-a", "Kite=1", "--deck-b", "Kite=1", "--games", "1"],
       "Missing required flag `--seed`."),
-    (["play", "--deck-a", "0=1", "--deck-b", "0=1", "--seed", "0"],
+    (["play", "--cards", cards, "--deck-a", "Kite=1", "--deck-b", "Kite=1", "--seed", "0"],
       "Missing required flag `--games`."),
-    (play "0=1" "0=1" "0" "1" ++ ["--games", "1"], "Duplicate flag `--games`."),
-    (play "0=1" "0=1" "18446744073709551616" "1", invalid "18446744073709551616" "seed" "UInt64"),
-    (play "0=1" "0=1" "0" "0", invalid "0" "games" "Games"),
-    (play "0=1" "0=1" "0" "100001", invalid "100001" "games" "Games"),
-    (play "0=1" "0=1" "0" "+1", invalid "+1" "games" "Games") ] ++
-  ["", "1", "1=", "=1", "1=2=3", "1=1,", "1=1, 2=1", "-1=1", "21=1", "1=1,1=2", "0=10001",
-      "1=5000,2=5001"].flatMap fun deck =>
-    [ (play deck "0=1" "0" "1", invalid deck "deck-a" "Deck"),
-      (play "0=1" deck "0" "1", invalid deck "deck-b" "Deck") ]
+    (played "0" "1" ++ ["--games", "1"], "Duplicate flag `--games`."),
+    (played "18446744073709551616" "1", invalid "18446744073709551616" "seed" "UInt64"),
+    (played "0" "0", invalid "0" "games" "Games"),
+    (played "0" "100001", invalid "100001" "games" "Games"),
+    (played "0" "+1", invalid "+1" "games" "Games") ] ++
+  ["", "Kite", "Kite=", "=1", "Kite=1=2", "Kite=1,", "Kite=1, Ogre=1", "Kite=-1", "Wurm=1",
+      "kite=1", "Kite=1,Kite=2", "Kite=10001", "Kite=5000,Ogre=5001"].flatMap fun deck =>
+    [ (play cards deck "Kite=1" "0" "1", invalid deck "deck-a" "Deck"),
+      (play cards "Kite=1" deck "0" "1", invalid deck "deck-b" "Deck") ]
+
+def header : String := "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors"
+
+/-- Card files that must be refused: each breaks one rule. -/
+def refusedFiles : List String :=
+  [ "", "name\ttype\nA\tLand\t0\tR\t0\t0\t0" ] ++
+  [ "\tLand\t0\tR\t0\t0\t0", "A,B\tLand\t0\tR\t0\t0\t0", "A=B\tLand\t0\tR\t0\t0\t0",
+    "A\tSpell\tR\t0\t0\t0\tR", "A\tLand\t1\tR\t0\t0\t0", "A\tLand\t0\tR\t1\t0\t0",
+    "A\tLand\t0\tR\t0\t1\t0", "A\tLand\t0\tX\t0\t0\t0", "A\tLand\t0\t\t0\t0\t0",
+    "A\tCreature\t\t0\t1\t1\t0", "A\tCreature\tR1\t0\t1\t1\t0",
+    "A\tCreature\t1r\t0\t1\t1\t0", "A\tCreature\t1\tR\t1\t1\t0",
+    "A\tCreature\t1\t0\t21\t1\t0", "A\tCreature\t1\t0\t1\t21\t0",
+    "A\tCreature\t1\t0\t-1\t1\t0", "A\tCreature\t1\t0\t1\t\t0",
+    "A\tCreature\t1\t0\t1\t1\t", "A\tCreature\t1\t0\t1\t1", "A\tCreature\t1\t0\t1\t1\t0\t",
+    "A\tLand\t0\tR\t0\t0\t0\nA\tLand\t0\tG\t0\t0\t0" ].map (header ++ "\n" ++ ·)
+
+/-- One card file written two ways: the rows, and the colour letters in them, in other orders. -/
+def writtenTwice : String × String :=
+  let file (rows : List String) := "\n".intercalate (header :: rows) ++ "\n"
+  (file ["Bear\tCreature\t1GG\t0\t3\t3\tG", "Twin\tCreature\t1GR\t0\t3\t3\tGR",
+      "Taiga\tLand\t0\tRG\t0\t0\t0", "Forest\tLand\t0\tG\t0\t0\t0",
+      "Grove\tLand\t0\tG\t0\t0\t0", "Mountain\tLand\t0\tR\t0\t0\t0"],
+    file ["Mountain\tLand\t0\tR\t0\t0\t0", "Grove\tLand\t0\tG\t0\t0\t0", "",
+      "Twin\tCreature\t1RG\t0\t3\t3\tRG", "Forest\tLand\t0\tG\t0\t0\t0",
+      "Taiga\tLand\t0\tGR\t0\t0\t0", "Bear\tCreature\t1GG\t0\t3\t3\tG"])
+
+/-- Decks that can cast nothing, so their games run long with the lands piling up: a card file
+and the two decks. It guards the winners of such games. -/
+def stuck : String × String × String :=
+  ("\n".intercalate [header, "L0\tLand\t0\tB\t0\t0\t0", "Barrens\tLand\t0\t0\t0\t0\t0",
+      "C1\tCreature\tG\t0\t1\t3\tRG", "C0\tCreature\tW\t0\t4\t4\tW"] ++ "\n",
+    "C1=25,L0=35,Barrens=11", "L0=13,C1=16,C0=11,Barrens=2")
 
 /-- Runs each vector. -/
 def checked (all : List (List String × String)) :
@@ -90,12 +128,35 @@ def main (args : List String) : IO UInt32 := do
   let shuffleHelp ← mtg ["shuffle", "--help"]
   let largest ← mtg (shuffle "10000" "0" "0")
   let playHelp ← mtg ["play", "--help"]
-  let emptyDecks ← mtg (play "0=0,20=0" "0=0" "0" "3")
-  let largestDecks ← mtg (play "20=1,0=9999" "0=10000" "0" "2")
-  let mostGames ← mtg (play "1=1" "0=1" "0" "100000")
+  let cards := (← vectorsPath "cards.tsv").toString
+  let emptyDecks ← mtg (play cards "Kite=0,Ogre=0" "Kite=0" "0" "3")
+  let largestDecks ← mtg (play cards "Ogre=1,Mountain=9999" "Forest=10000" "0" "2")
+  let mostGames ← mtg (play cards "Kite=1" "Mountain=1" "0" "100000")
   let shuffled ← checked (← vectors "shuffle.txt" shuffleVector)
-  let played ← checked (← vectors "play.txt" playVector)
-  let rejected ← rejections.mapM fun (input, problem) => return (input, problem, ← mtg input)
+  let played ← checked (← vectors "play.txt" (playVector cards))
+  let rejected ← (rejections ++ playRejections cards).mapM fun (input, problem) =>
+    return (input, problem, ← mtg input)
+  let (refused, rewritten, long) ← IO.FS.withTempDir fun directory => do
+    let run (name : String) (contents : ByteArray) (deck : String) := do
+      let path := directory / name
+      IO.FS.writeBinFile path contents
+      return (path.toString, ← mtg (play path.toString deck deck "7" "40"))
+    let binary ← run "binary" ⟨#[0xff, 0xfe]⟩ "A=1"
+    let missing := (directory / "missing").toString
+    let unread ← mtg (play missing "A=1" "A=1" "0" "1")
+    let broken ← refusedFiles.zipIdx.mapM fun (contents, number) => do
+      let (path, output) ← run s!"refused{number}" contents.toUTF8 "A=1"
+      return (contents, s!"The card file `{path}` is refused.", output)
+    let deck := "Bear=8,Twin=8,Taiga=6,Forest=6,Grove=4,Mountain=8"
+    let (_, first) ← run "first" writtenTwice.1.toUTF8 deck
+    let (_, second) ← run "second" writtenTwice.2.toUTF8 deck
+    return ([("a missing file", s!"Cannot read the card file `{missing}`.", unread),
+      ("a file that is not text", s!"Cannot read the card file `{binary.1}`.", binary.2)]
+      ++ broken, (first, second),
+      ← do
+        let path := directory / "stuck"
+        IO.FS.writeFile path stuck.1
+        mtg (play path.toString stuck.2.1 stuck.2.2 "7381903310428506509" "8"))
   lspecMain (do
     describe "mtg --version" do
       itBool "exits 0" (version.exitCode == 0)
@@ -121,8 +182,15 @@ def main (args : List String) : IO UInt32 := do
       itBool "are accepted" (largestDecks.exitCode == 0 && largestDecks.stdout.length == 3)
     describe "100000 games" do
       itBool "are played" (mostGames.exitCode == 0 && mostGames.stdout.length == 100001)
-    for (input, problem, output) in rejected do
-      describe s!"mtg {input}" do
+    describe "decks that can cast nothing" do
+      itBool "play the same games" (long.stdout == "AAAAAAAA\n")
+    describe "a card file with its rows and colour letters reordered" do
+      itBool "plays the same games"
+        (rewritten.1.exitCode == 0 && rewritten.1.stdout == rewritten.2.stdout)
+    for (input, problem, output) in
+        rejected.map (fun (input, problem, output) => (s!"mtg {input}", problem, output))
+          ++ refused do
+      describe input do
         itBool "exits 2" (output.exitCode == 2)
         itBool "prints nothing on standard output" output.stdout.isEmpty
         itBool "names the problem" (output.stderr.contains problem)

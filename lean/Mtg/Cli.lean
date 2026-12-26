@@ -25,7 +25,15 @@ def runLine (line : Parsed → Except String String) (parsed : Parsed) : IO UInt
 
 def runShuffle : Parsed → IO UInt32 := runLine shuffledLine
 
-def runPlay : Parsed → IO UInt32 := runLine playedLine
+/-- Reads the card file, then plays. A file that cannot be read is a bad value like any
+other. -/
+def runPlay (parsed : Parsed) : IO UInt32 := do
+  match required parsed "cards" String with
+  | .error problem => reject parsed.help problem
+  | .ok path =>
+    match ← (IO.FS.readFile path).toBaseIO with
+    | .ok file => runLine (playedLine path file) parsed
+    | .error _ => reject parsed.help s!"Cannot read the card file `{path}`."
 
 def shuffleCommand : Cmd := `[Cli|
   shuffle VIA runShuffle;
@@ -43,9 +51,10 @@ def playCommand : Cmd := `[Cli|
   "Plays sampled games and prints the winner of each, A or B."
 
   FLAGS:
-    "deck-a" : Deck; "(required) Deck A as comma-separated power=count entries, at most \
-      10000 cards in all. Power 0 is a blank."
-    "deck-b" : Deck; "(required) Deck B, written as deck A is."
+    cards : String; "(required) The card file, tab-separated."
+    "deck-a" : String; "(required) Deck A as comma-separated name=count entries, at most \
+      10000 cards in all."
+    "deck-b" : String; "(required) Deck B, written as deck A is."
     seed : UInt64; "(required) The seed, from 0 to 2^64 - 1."
     games : Games; "(required) How many games to play, from 1 to 100000."
 ]

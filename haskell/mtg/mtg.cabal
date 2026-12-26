@@ -14,10 +14,16 @@ library
   hs-source-dirs:  src
   -- Safe Haskell does not allow this part of GHC2024.
   default-extensions: NoGeneralizedNewtypeDeriving
-  exposed-modules: Mtg.Game
+  exposed-modules:
+    Mtg.Card
+    Mtg.Game
+    Mtg.Sample
+    Mtg.Strategy
+
   build-depends:
     , containers     ^>=0.7
     , seeded-shuffle
+    , text           ^>=2.1
     , turn-game
 
 executable mtg
@@ -25,6 +31,7 @@ executable mtg
   hs-source-dirs: app
   main-is:        Main.hs
   build-depends:
+    , bytestring           ^>=0.12
     , mtg
     , optparse-applicative ^>=0.19
     , seeded-shuffle
@@ -47,6 +54,7 @@ test-suite mtg-test
     Statements
 
   build-depends:
+    , bytestring     ^>=0.12
     , containers     ^>=0.7
     , directory      ^>=1.3
     , hspec          ^>=2.11

@@ -20,6 +20,10 @@ the coordinating agent had to correct course.
 | 4 | Haskell | 114k | 12 | 0 | 0 | 346 | 738 | 0 |
 | 4 | C++ | 134k | 21 | 0 | 0 | 510 | 1322 | 0 |
 | 1–4 | Rust + Verus | 84k | 69 | 0 | 0 | 2632 | 330 | 0 |
+| 5 | Lean | 248k | 38 | 0 | 0 | 2817 | 534 | 0 |
+| 5 | Haskell | 239k | 49 | 0 | 0 | 770 | 1769 | 0 |
+| 5 | C++ | 346k | 67 | 0 | 0 | 1255 | 2602 | 0 |
+| 5 | Rust + Verus | 190k | 147 | 0 | 0 | 9562 | 472 | 0 |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so
@@ -46,3 +50,14 @@ minutes are rough.
   the other three had already tested, so tokens and minutes are not comparable.
   Its lines of code include specifications and proofs. It matched Dafny on
   24,696 games.
+- Milestone 5: the chapter was corrected twice while the agents were building
+  (payment and land drops, then lands that make no mana), so tokens and time
+  include that rework. Each version matched a reference model written from the
+  chapter on 18,000 games.
+- Milestone 5: review then changed the design (tapped permanents, hands as lists
+  of cards, a mana pool, seven phases). Tokens and minutes in the Lean, Haskell
+  and C++ rows are the first build; rebuilding took about a further 84, 76 and
+  122 minutes, and Lean needed a fix for a slow strategy. Rust + Verus was built
+  once, on the final design, so its tokens and minutes are not comparable.
+- Milestone 5 lines are the finished programs, counted by one script. For Lean at
+  milestone 4 that script gives 820 and 272, not the 988 and 203 recorded then.

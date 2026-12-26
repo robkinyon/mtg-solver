@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The latest finished milestone, whose guarantees have to be demonstrated.
-milestone=4
+milestone=5
 
 # Separate from dist-newstyle: this build is instrumented for coverage.
 build=dist-check

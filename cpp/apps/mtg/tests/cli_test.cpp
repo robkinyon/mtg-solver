@@ -1,7 +1,6 @@
 #include <rapidcheck.h>
 
 #include <algorithm>
-#include <array>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -9,15 +8,20 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <ios>
+#include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
+#include <mtg/strategy.hpp>
 #include <optional>
 #include <ranges>
 #include <reproc++/drain.hpp>
 #include <reproc++/reproc.hpp>
 #include <reproc++/run.hpp>
 #include <seeded_shuffle/shuffle.hpp>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -56,13 +60,34 @@ Result run_shuffle(const std::string& cards, const std::string& seed, const std:
     return run_mtg({"shuffle", "--cards", cards, "--seed", seed, "--stream", stream});
 }
 
+// The card file of the shared vectors.
+std::string shared_cards() { return std::string{MTG_VECTORS} + "/cards.tsv"; }
+
 Result run_play(const std::string& deck_a, const std::string& deck_b, const std::string& seed,
-                const std::string& games) {
-    return run_mtg(
-        {"play", "--deck-a", deck_a, "--deck-b", deck_b, "--seed", seed, "--games", games});
+                const std::string& games, const std::string& cards = shared_cards()) {
+    return run_mtg({
+        "play",
+        "--cards",
+        cards,
+        "--deck-a",
+        deck_a,
+        "--deck-b",
+        deck_b,
+        "--seed",
+        seed,
+        "--games",
+        games,
+    });
 }
 
-// The entries of a deck, each as power=count.
+mtg::Catalog shared_catalog() {
+    std::ifstream file{shared_cards(), std::ios::binary};
+    std::string text(std::filesystem::file_size(shared_cards()), '\0');
+    file.read(text.data(), static_cast<std::streamsize>(text.size()));
+    return mtg::read_catalog(text);
+}
+
+// The entries of a deck, each as name=count.
 using Entries = std::vector<std::string>;
 
 std::string written(const Entries& entries) {
@@ -115,9 +140,13 @@ std::optional<std::size_t> digits(std::string_view text) {
     return text.empty() ? std::nullopt : std::optional{value};
 }
 
-// Whether the specification allows this as a deck, worked out apart from the program.
-bool is_power_deck(const std::string& text) {
-    std::array<bool, mtg::strongest + 1> seen{};
+// Whether the specification allows this as a deck of the shared cards, worked out
+// apart from the program.
+bool is_named_deck(const std::string& text) {
+    std::set<std::string_view> names{
+        "Jackal", "Goblin Raider", "Ogre",   "Bears", "Tusker", "Titan",
+        "Kite",   "Mountain",      "Forest", "Taiga", "Pillar",
+    };
     std::size_t total = 0;
     for (const auto part : std::views::split(text + ",", ',')) {
         const std::string_view entry{part};
@@ -129,9 +158,9 @@ bool is_power_deck(const std::string& text) {
         if (equals == std::string_view::npos) {
             return false;
         }
-        const auto power = digits(entry.substr(0, equals));
         const auto copies = digits(entry.substr(equals + 1));
-        if (!power || !copies || *power > mtg::strongest || std::exchange(seen.at(*power), true)) {
+        // Erased, so that a name listed again is not found.
+        if (!copies || names.erase(entry.substr(0, equals)) == 0) {
             return false;
         }
         total += *copies;
@@ -242,17 +271,20 @@ TEST_CASE("SAMPLE-1: the program reproduces the shared games") {
 
 TEST_CASE("SAMPLE-1: the program prints the winner of each game of any decks") {
     CHECK(rc::check([] {
-        const Entries deck_a = *generators::any_entries();
-        const Entries deck_b = *generators::any_entries();
+        const mtg::Catalog catalog = shared_catalog();
+        const Entries deck_a = *generators::any_entries(catalog);
+        const Entries deck_b = *generators::any_entries(catalog);
         const auto seed = *rc::gen::arbitrary<std::uint64_t>();
         const auto games = *rc::gen::inRange<std::uint64_t>(1, 50);
 
+        const mtg::Matchup matchup{
+            .catalog = catalog,
+            .decks = {mtg::read_deck(catalog, written(deck_a)),
+                      mtg::read_deck(catalog, written(deck_b))},
+        };
         std::string winners;
         for (std::uint64_t game = 0; game < games; ++game) {
-            winners += mtg::game({mtg::read_deck(written(deck_a)), mtg::read_deck(written(deck_b))},
-                                 seed, game) == mtg::Player::a
-                           ? 'A'
-                           : 'B';
+            winners += mtg::game(matchup, seed, game) == mtg::Player::a ? 'A' : 'B';
         }
 
         const Result result =
@@ -265,12 +297,14 @@ TEST_CASE("SAMPLE-1: the program prints the winner of each game of any decks") {
 
 TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
     CHECK(rc::check([] {
-        const auto character = rc::gen::elementOf(std::string{"0123456789,,==-+x .[]{}%\"'"});
-        const auto entry =
-            rc::gen::map(rc::gen::pair(rc::gen::inRange(0, 25), rc::gen::inRange(0, 6000)),
-                         [](std::pair<int, int> both) {
-                             return std::to_string(both.first) + "=" + std::to_string(both.second);
-                         });
+        const auto character = rc::gen::elementOf(std::string{"Kite0123456789,,==-+x .[]{}%\"'"});
+        const auto entry = rc::gen::map(
+            rc::gen::pair(rc::gen::element<std::string>("Kite", "Mountain", "Goblin Raider",
+                                                        "Titan", "kite", ""),
+                          rc::gen::inRange(0, 6000)),
+            [](const std::pair<std::string, int>& both) {
+                return both.first + "=" + std::to_string(both.second);
+            });
         // Mostly lists that are nearly or wholly right, and some text of any shape.
         const auto text = *rc::gen::oneOf(
             rc::gen::container<std::string>(character),
@@ -281,8 +315,8 @@ TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
 
         const bool first = *rc::gen::arbitrary<bool>();
         const Result result =
-            first ? run_play(text, "0=1", "1", "2") : run_play("0=1", text, "1", "2");
-        if (is_power_deck(text)) {
+            first ? run_play(text, "Kite=1", "1", "2") : run_play("Kite=1", text, "1", "2");
+        if (is_named_deck(text)) {
             RC_ASSERT(result.status == 0);
             RC_ASSERT(result.err.empty());
         } else {
@@ -294,12 +328,24 @@ TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
 }
 
 TEST_CASE("play takes 10000 cards a deck and 100000 games") {
-    const Result cards = run_play("20=9999,0=1", "1=10000", "0", "1");
+    // Free creatures end the game soon: a long one, with hands in the thousands,
+    // takes too long in the slower builds.
+    const Result cards = run_play("Jackal=9999,Forest=1", "Kite=10000", "0", "1");
     CHECK(cards.status == 0);
     CHECK(cards.out.size() == 2);
-    const Result games = run_play("0=0", "0=0", "0", "100000");
+    const Result games = run_play("Kite=0", "Kite=0", "0", "100000");
     CHECK(games.status == 0);
     CHECK(games.out.size() == 100001);
+}
+
+TEST_CASE("a card file that cannot be read or is refused is a bad value") {
+    const std::string path = GENERATE(
+        values<std::string>({"/no/such/file", "/", std::string{MTG_VECTORS} + "/play.txt"}));
+    CAPTURE(path);
+    const Result result = run_play("Kite=1", "Kite=1", "1", "1", path);
+    CHECK(result.status == 2);
+    CHECK(result.out.empty());
+    CHECK_THAT(result.err, ContainsSubstring("--cards"));
 }
 
 TEST_CASE("a bad play command names the problem") {
@@ -310,38 +356,49 @@ TEST_CASE("a bad play command names the problem") {
     const auto play = [](const std::string& deck_a, const std::string& deck_b,
                          const std::string& games) {
         return std::vector<std::string>{
-            "play", "--deck-a", deck_a, "--deck-b", deck_b, "--seed", "1", "--games", games,
+            "play",   "--cards", shared_cards(), "--deck-a", deck_a, "--deck-b", deck_b,
+            "--seed", "1",       "--games",      games,
         };
     };
-    const std::vector<std::string> good = play("1=1", "1=1", "1");
+    const std::vector<std::string> good = play("Kite=1", "Kite=1", "1");
     const auto with = [&good](const std::vector<std::string>& more) {
         std::vector<std::string> arguments = good;
         arguments.insert(arguments.end(), more.begin(), more.end());
         return arguments;
     };
+    // The good command without an option and its value.
+    const auto without = [&good](const std::string& option) {
+        std::vector<std::string> arguments = good;
+        const auto found = std::ranges::find(arguments, option);
+        arguments.erase(found, found + 2);
+        return arguments;
+    };
     const auto [arguments, problem] = GENERATE_COPY(values<Case>({
-        {{"play", "--deck-b", "1=1", "--seed", "1", "--games", "1"}, "--deck-a"},
-        {{"play", "--deck-a", "1=1", "--seed", "1", "--games", "1"}, "--deck-b"},
-        {{"play", "--deck-a", "1=1", "--deck-b", "1=1", "--games", "1"}, "--seed"},
-        {{"play", "--deck-a", "1=1", "--deck-b", "1=1", "--seed", "1"}, "--games"},
-        {with({"--deck-a", "1=1"}), "--deck-a"},
+        {without("--cards"), "--cards"},
+        {without("--deck-a"), "--deck-a"},
+        {without("--deck-b"), "--deck-b"},
+        {without("--seed"), "--seed"},
+        {without("--games"), "--games"},
+        {with({"--cards", shared_cards()}), "--cards"},
+        {with({"--deck-a", "Kite=1"}), "--deck-a"},
         {with({"--games", "1"}), "--games"},
         {with({"--stream", "1"}), "--stream"},
         {with({"shuffle"}), "shuffle"},
         {with({"play"}), "play"},
-        {play("", "1=1", "1"), "--deck-a"},
-        {play("1=1", "3", "1"), "--deck-b"},
-        {play("1=1,", "1=1", "1"), "--deck-a"},
-        {play("=1", "1=1", "1"), "--deck-a"},
-        {play("1=", "1=1", "1"), "--deck-a"},
-        {play("1=1=1", "1=1", "1"), "--deck-a"},
-        {play("21=1", "1=1", "1"), "--deck-a"},
-        {play("3=1,03=1", "1=1", "1"), "--deck-a"},
-        {play("1=5000,2=5001", "1=1", "1"), "--deck-a"},
-        {play("1=1", "1=1", "0"), "--games"},
-        {play("1=1", "1=1", "100001"), "--games"},
-        {play("1=1", "1=1", "+1"), "--games"},
+        {play("", "Kite=1", "1"), "--deck-a"},
+        {play("Kite=1", "3", "1"), "--deck-b"},
+        {play("Kite=1,", "Kite=1", "1"), "--deck-a"},
+        {play("=1", "Kite=1", "1"), "--deck-a"},
+        {play("Kite=", "Kite=1", "1"), "--deck-a"},
+        {play("Kite=1=1", "Kite=1", "1"), "--deck-a"},
+        {play("Roc=1", "Kite=1", "1"), "--deck-a"},
+        {play("Kite=1,Kite=1", "Kite=1", "1"), "--deck-a"},
+        {play("Kite=5000,Ogre=5001", "Kite=1", "1"), "--deck-a"},
+        {play("Kite=1", "Kite=1", "0"), "--games"},
+        {play("Kite=1", "Kite=1", "100001"), "--games"},
+        {play("Kite=1", "Kite=1", "+1"), "--games"},
         {{"play", "--games", "0", "--help"}, "--games"},
+        {{"play", "--cards", "/no/such/file", "--help"}, "--cards"},
         {{"--version", "play", "--deck-a", "x"}, "--deck-a"},
     }));
     CAPTURE(arguments);
@@ -351,6 +408,13 @@ TEST_CASE("a bad play command names the problem") {
     CHECK(result.out.empty());
     CHECK_THAT(result.err, ContainsSubstring(problem));
     CHECK_THAT(result.err, ContainsSubstring("[OPTIONS]"));
+}
+
+TEST_CASE("help does not need a card file for the decks it is given") {
+    const Result result = run_mtg({"play", "--deck-a", "Roc=1", "--help"});
+    CHECK(result.status == 0);
+    CHECK_THAT(result.out, ContainsSubstring("--cards"));
+    CHECK(result.err.empty());
 }
 
 TEST_CASE("the version option prints the version") {

@@ -1,7 +1,8 @@
 # mtg, the Lean version
 
 Estimates Magic: The Gathering matchups by playing sampled games. So far it
-shuffles decks and plays games between decks of creatures that cost nothing. The specification is in `spec/`.
+shuffles decks and plays games between decks of lands and creatures. The
+specification is in `spec/`.
 
 You need [elan](https://github.com/leanprover/elan), which installs the Lean
 version named in `lean-toolchain`, and for coverage `gcc` with `gcov`, on x86-64
@@ -11,7 +12,8 @@ Linux.
 lake build                     # build .lake/build/bin/mtg
 lake exe mtg --help            # run it
 lake exe mtg shuffle --cards 3,2,2 --seed 42 --stream 7
-lake exe mtg play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 40
+lake exe mtg play --cards spec/vectors/cards.tsv --deck-a "Jackal=20,Mountain=20" \
+  --deck-b "Bears=18,Forest=22" --seed 42 --games 40
 lake test                      # build and test it
 (cd packages/seeded-shuffle && lake test)   # test a package alone
 (cd packages/turn-game && lake test)
@@ -20,11 +22,13 @@ lake test                      # build and test it
 
 ## Layout
 
-`Main.lean` and `Mtg/` are the program. What a person reviews: the decks
-(`Deck.lean`), the moves (`Turn.lean`), a game (`Game.lean`), the statements of
+`Main.lean` and `Mtg/` are the program. What a person reviews: the cards and
+their file (`Cards.lean`), the decks (`Deck.lean`), the rules (`Turn.lean`), the
+strategy's choice among the legal moves (`Strategy.lean`), a game
+(`Game.lean`), the statements of
 the clauses of `spec/goals.md` (`Spec.lean`) and the turn-game layer
-(`packages/turn-game/TurnGame.lean`). The proofs are in `Guarantees.lean` and
-`TurnLemmas.lean`. Code meant for other projects goes in a
+(`packages/turn-game/TurnGame.lean`). The proofs are in `Guarantees.lean`,
+`Payment.lean` and `TurnLemmas.lean`. Code meant for other projects goes in a
 Lake package of its own under `packages/<name>/`, which the program requires by
 path:
 
@@ -47,7 +51,7 @@ The guarantees of `spec/guarantees.md` are named where they are shown.
 | SHUFFLE-2 | by the type of `shuffle`: a Lean function depends only on its arguments |
 | SHUFFLE-3 | proved: `every_ordering_once`, `shuffle_eq_swapAll` and `accept_unbiased` |
 | SHUFFLE-4 | proved: `shuffle_map` |
-| DECK-1, GAME-1 to 3, SAMPLE-1, PLAY-1 to 3 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
+| DECK-1 and 2, GAME-1 to 3, SAMPLE-1, PLAY-1 to 3, CARDS-1 to 3, MANA-1 to 4, TURN-1 to 7 | proved clause by clause: each clause `X-n.m` of `spec/goals.md` is `Spec.X_n_m`, proved by `x_n_m` in `Guarantees.lean` |
 
 The proofs cover the program's own code and packages, not the dependencies.
 
@@ -85,8 +89,9 @@ Left out of the measurement:
 
 - `Tests.lean` and `scripts/`: they do the checking and are not part of the
   program;
-- copies of library functions, match splitters and the eliminators of inductive
-  types: the compiler makes them, and they have no source of ours.
+- copies of library functions, match splitters, the eliminators of inductive
+  types and the wrappers `deriving DecidableEq` adds: the compiler makes them,
+  and they have no source of ours.
 
 ## Dependencies
 

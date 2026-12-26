@@ -13,7 +13,7 @@ for tool in clang-format clang-tidy cmake gcovr ninja; do
 done
 
 # The latest finished milestone. A test must name each guarantee up to it.
-milestone=4
+milestone=5
 guarantees=spec/guarantees.md
 [ -f "$guarantees" ] || guarantees=../spec/guarantees.md
 # Its table rows read "| ID | milestone | guarantee |".
@@ -94,6 +94,7 @@ clang-tidy -p build/release --quiet \
     --extra-arg=-Wno-deprecated-declarations \
     "${sources[@]}"
 
-# A line of a template counts as run if any instance of it runs.
+# A line of a template counts as run if any instance of it runs. A line with only a
+# brace is not counted: g++ puts the clean-up after an exception on it.
 gcovr --root . --filter '(apps|packages)/.*/(src|include)/' --merge-lines --fail-under-line 100 \
-    --print-summary build/coverage
+    --exclude-noncode-lines --print-summary build/coverage

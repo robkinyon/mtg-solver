@@ -29,18 +29,22 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | CARDS-2 | 5 | The order of the catalog's rows changes nothing. |
 | CARDS-3 | 5 | The order a card's colors are written in changes nothing. |
 | DECK-2 | 5 | The opening hand and the cards left add up to the deck, card by card. |
-| MANA-1 | 5 | Paying a cost spends exactly its total, and only mana that was there. |
-| MANA-2 | 5 | Tapping sources to fund a cost leaves the total mana available unchanged. |
+| MANA-1 | 5 | Casting spends exactly the cost's total, and only mana that was in the pool. |
+| MANA-2 | 5 | Mana and lands a payment does not use stay as they were. |
+| MANA-3 | 5 | A mana pool does not carry over from one phase to the next. |
+| MANA-4 | 5 | Mana is made only by paying an ability's cost. |
 | TURN-1 | 5 | A turn advances the turn number by exactly one. |
 | TURN-2 | 5 | Nothing raises a life total. |
 | TURN-3 | 5 | Playing cards never adds a card to the hand; only draws and returns do. |
-| TURN-4 | 5 | A player makes at most one land play a turn. |
+| TURN-4 | 5 | A player plays no more lands in a turn than their allowance. |
 | TURN-5 | 5 | Every action uses something up, so a phase ends. |
 | TURN-6 | 5 | A card is played only if it is held, affordable and legal in that phase. |
+| TURN-7 | 5 | Each phase of a turn allows only what belongs to it. |
 | COMBAT-1 | 6 | A creature that has blocked is not available to block again in that combat. |
 | COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
 | SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |
 | SPELL-2 | 6 | A chosen target is on the battlefield. |
+| HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
 | SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |
