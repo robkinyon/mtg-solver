@@ -54,6 +54,9 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | LAND-1 | 7 | A permanent that entered tapped makes no mana before it untaps. |
 | SHUFFLE-5 | 7 | A shuffle during a game depends only on the cards left, the seed, the game, the player and how many such shuffles came before. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
+| STRAT-1 | 8 | Whatever a strategy file says, every move made is legal. |
+| STRAT-2 | 8 | The order of a strategy file's lines, and of the names in its lists, changes nothing. |
+| STRAT-3 | 8 | A strategy file that is refused stops the run before any game. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
 | SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |
 | PARALLEL-1 | 9 | Running in parallel gives the same results, in the same order, as running one at a time. |
