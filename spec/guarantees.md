@@ -42,8 +42,12 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | TURN-7 | 5 | Each phase of a turn allows only what belongs to it. |
 | COMBAT-1 | 6 | A creature that has blocked is not available to block again in that combat. |
 | COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
+| COMBAT-3 | 6 | A creature with toughness 0 or damage at least its toughness leaves the battlefield before any player moves again. |
 | SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |
-| SPELL-2 | 6 | A chosen target is on the battlefield. |
+| SPELL-2 | 6 | A chosen target is on the battlefield or is a player. |
+| SPELL-3 | 6 | The stack resolves last in, first out, and only after both players pass one after the other. |
+| SPELL-4 | 6 | A spell or ability whose target is no longer legal changes nothing but its own place. |
+| DECK-3 | 6 | Every card of a deck is in exactly one place: library, hand, stack, battlefield or graveyard. |
 | HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
