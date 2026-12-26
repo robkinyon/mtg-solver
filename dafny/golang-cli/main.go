@@ -323,7 +323,7 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 				}
 			}
 		}
-		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf())
+		players = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf())
 		later := slices.Clone(policies)
 		for seat, option := range []string{"--sideboarded-strategy-a", "--sideboarded-strategy-b"} {
 			if path := paths[option]; path != "" {
@@ -332,13 +332,13 @@ func run(arguments []string, stdout, stderr io.Writer) error {
 				}
 			}
 		}
-		sideboarded = MatchPlay.Companion_Seats_.Create_Seats_(later[0], later[1], dafny.SeqOf(), dafny.SeqOf())
+		sideboarded = MatchPlay.Companion_Seats_.Create_Seats_(later[0], later[1], dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf())
 		if path := paths["--compare-strategy"]; path != "" {
 			if policies[0], err = loadStrategy(path); err != nil {
 				return err
 			}
 		}
-		variant = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf())
+		variant = MatchPlay.Companion_Seats_.Create_Seats_(policies[0], policies[1], dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf())
 		if lookaheadSpecified {
 			players = MatchPlay.Companion_Default___.WithLookahead(players, lookahead)
 			variant = MatchPlay.Companion_Default___.WithLookahead(variant, lookahead)

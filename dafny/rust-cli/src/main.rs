@@ -325,6 +325,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         b: seat_b.clone(),
         aList: Sequence::from_array_owned(Vec::new()),
         bList: Sequence::from_array_owned(Vec::new()),
+        aOwn: Sequence::from_array_owned(Vec::new()),
+        bOwn: Sequence::from_array_owned(Vec::new()),
     });
     let later_policy = |option, own| -> Result<Rc<dafny_generated::TurnEngine::Strategy>, String> {
         match paths.get(option) {
@@ -337,12 +339,16 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         b: later_policy("--sideboarded-strategy-b", &seat_b)?,
         aList: Sequence::from_array_owned(Vec::new()),
         bList: Sequence::from_array_owned(Vec::new()),
+        aOwn: Sequence::from_array_owned(Vec::new()),
+        bOwn: Sequence::from_array_owned(Vec::new()),
     });
     let mut players = Rc::new(MatchPlay::Seats::Seats {
         a: seat_a,
         b: seat_b,
         aList: Sequence::from_array_owned(Vec::new()),
         bList: Sequence::from_array_owned(Vec::new()),
+        aOwn: Sequence::from_array_owned(Vec::new()),
+        bOwn: Sequence::from_array_owned(Vec::new()),
     });
     let cards =
         CardCatalog::_default::BuildCatalog(&Sequence::from_array_owned(active_definitions));

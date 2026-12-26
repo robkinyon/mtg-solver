@@ -1115,12 +1115,12 @@
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Turn 5: 32.80%",
-      "Turn 6: 57.79%",
-      "Exhausted: 9.40%"
+      "Turn 6: 57.83%",
+      "Exhausted: 9.36%"
     ],
     "exact_counts": {
       "deals": "95040",
-      "exhausted": "8936",
+      "exhausted": "8900",
       "turns": [
         "0",
         "0",
@@ -1128,7 +1128,7 @@
         "0",
         "0",
         "31176",
-        "54928",
+        "54964",
         "0",
         "0",
         "0",
@@ -1152,12 +1152,12 @@
       "Opening draw: 7; opponent life: 20",
       "Complete deals processed: 9.50e+4",
       "Turn 5: 49.42%",
-      "Turn 6: 45.61%",
-      "Exhausted: 4.97%"
+      "Turn 6: 45.63%",
+      "Exhausted: 4.95%"
     ],
     "exact_counts": {
       "deals": "95040",
-      "exhausted": "4720",
+      "exhausted": "4708",
       "turns": [
         "0",
         "0",
@@ -1165,7 +1165,7 @@
         "0",
         "0",
         "46968",
-        "43352",
+        "43364",
         "0",
         "0",
         "0",

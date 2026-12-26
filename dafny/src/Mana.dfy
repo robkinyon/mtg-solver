@@ -120,20 +120,6 @@ module Mana {
     else if pool.green < required.green then Green else Colorless
   }
 
-  // Prefer fixed-color sources, retaining flexible lands for later spells.
-  function FindSource(sources: seq<TapSource>, color: Color, anyColor: bool, fixed: bool, i: nat): (found: nat)
-    requires i <= |sources|
-    ensures found <= |sources|
-    ensures found < |sources| ==> (sources[found].copies > 0 && |sources[found].colors| > 0 &&
-      (anyColor || color in sources[found].colors))
-    decreases |sources| - i
-  {
-    if i == |sources| then i else
-      if sources[i].copies > 0 && |sources[i].colors| > 0 && (!fixed || |sources[i].colors| == 1) &&
-        (anyColor || color in sources[i].colors) then i
-      else FindSource(sources, color, anyColor, fixed, i + 1)
-  }
-
   function SpendSource(sources: seq<TapSource>, i: nat): (remaining: seq<TapSource>)
     requires i < |sources| && sources[i].copies > 0
     ensures SourceCount(remaining) + 1 == SourceCount(sources)
@@ -144,22 +130,38 @@ module Mana {
     else [sources[0]] + SpendSource(sources[1..], i-1)
   }
 
-  // Tap only enough sources to pay for a spell.
-  function {:isolate_assertions} FundCost(pool: ManaPool, sources: seq<TapSource>, cost: ManaCost): (payment: Payment)
+  // Tap only enough sources to pay for a spell, leaving `held` still payable.
+  function FundCost(pool: ManaPool, sources: seq<TapSource>, cost: ManaCost, held: ManaCost := EmptyCost): (payment: Payment)
     ensures payment.ok ==> CanPay(payment.pool, cost)
     ensures AvailableMana(payment.pool, payment.sources) == AvailableMana(pool, sources)
-    decreases SourceCount(sources)
+    decreases SourceCount(sources), held != EmptyCost, 2
   {
-    if CanPay(pool, cost) then Payment(true, pool, sources) else
+    if CanPay(pool, cost) then
+      Payment(held == EmptyCost || FundCost(PayMana(pool, cost), sources, held).ok, pool, sources)
+    else if AvailableMana(pool, sources) < TotalCost(cost) + TotalCost(held) then Payment(false, pool, sources)
+    else TapFor(pool, sources, cost, held, true, 0)
+  }
+
+  // Try each source that makes the mana wanted until one lets the rest be paid.
+  // Fixed-color sources go first, retaining flexible ones for later spells.
+  function TapFor(pool: ManaPool, sources: seq<TapSource>, cost: ManaCost, held: ManaCost, fixed: bool, i: nat): (payment: Payment)
+    requires i <= |sources|
+    ensures payment.ok ==> CanPay(payment.pool, cost)
+    ensures AvailableMana(payment.pool, payment.sources) == AvailableMana(pool, sources)
+    decreases SourceCount(sources), held != EmptyCost, if fixed then 1 else 0, |sources| - i
+  {
+    if i == |sources| then
+      if fixed then TapFor(pool, sources, cost, held, false, 0) else Payment(false, pool, sources)
+    else
       var generic := Covers(pool, cost.colored);
       var color := MissingColor(pool, cost.colored);
-      var fixed := FindSource(sources, color, generic, true, 0);
-      var i := if fixed < |sources| then fixed else FindSource(sources, color, generic, false, 0);
-      if i == |sources| then Payment(false, pool, sources) else
-        var selected := if generic then sources[i].colors[0] else color;
-        var charged := AddMana(pool, ManaOf(selected, 1));
+      var source := sources[i];
+      if source.copies > 0 && |source.colors| > 0 && (|source.colors| == 1) == fixed && (generic || color in source.colors) then
+        var charged := AddMana(pool, ManaOf(if generic then source.colors[0] else color, 1));
         assert TotalMana(charged) == TotalMana(pool) + 1;
-        FundCost(charged, SpendSource(sources, i), cost)
+        var paid := FundCost(charged, SpendSource(sources, i), cost, held);
+        if paid.ok then paid else TapFor(pool, sources, cost, held, fixed, i + 1)
+      else TapFor(pool, sources, cost, held, fixed, i + 1)
   }
 
   function AddSource(sources: seq<TapSource>, index: nat, colors: seq<Color>): seq<TapSource>

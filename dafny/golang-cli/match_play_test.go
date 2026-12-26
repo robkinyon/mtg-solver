@@ -18,7 +18,7 @@ import (
 // Both players take the default strategy without forecasts.
 func defaultSeats() MatchPlay.Seats {
 	return MatchPlay.Companion_Default___.WithLookahead(
-		MatchPlay.Companion_Seats_.Create_Seats_(defaultStrategy(), defaultStrategy(), dafny.SeqOf(), dafny.SeqOf()), dafny.Zero)
+		MatchPlay.Companion_Seats_.Create_Seats_(defaultStrategy(), defaultStrategy(), dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf(), dafny.SeqOf()), dafny.Zero)
 }
 
 func fight(ready, attacking, defending, tapped, cards dafny.Sequence) MatchCombat.CombatResult {
@@ -607,7 +607,7 @@ func TestDrawnCopyLeavesGraveyardCopyRecurring(t *testing.T) {
 		return testPlayer(counts(0, 0), permanents, library, dafny.IntOfInt(20), dafny.One, counts(0, 0), dafny.Zero)
 	}
 	// Of two Revenants one is in the library, so the other is in the graveyard.
-	seats := MatchPlay.Companion_Seats_.Create_Seats_(defaultStrategy(), defaultStrategy(), counts(5, 2), counts(5, 0))
+	seats := MatchPlay.Companion_Seats_.Create_Seats_(defaultStrategy(), defaultStrategy(), counts(5, 2), counts(5, 0), dafny.SeqOf(), dafny.SeqOf())
 	a, b := player(counts(5, 0), counts(0, 1)), player(counts(0, 0), counts(5, 0))
 	start := MatchPlay.Companion_MatchState_.Create_MatchState_(a, b, MatchPlay.Companion_Side_.Create_A_(), false, dafny.Zero, dafny.Zero)
 	step := MatchPlay.Companion_Default___.TakeMatchTurn(start, cards, seats, dafny.IntOfInt(revenant))

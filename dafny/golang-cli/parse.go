@@ -479,7 +479,7 @@ func parseStrategy(text string) (TurnEngine.Strategy, error) {
 		flags["conserve_sacrifice_mana"], styles["attack"], styles["block"], flags["pump_combat"],
 		flags["prefer_strongest_target"], flags["redirect_damage"], flags["defensive_replies"],
 		numbers["go_face_at_life"], numbers["kill_min_power"], payLife,
-		numbers["cycle_lands_above"]), nil
+		numbers["cycle_lands_above"], dafny.SeqOf()), nil
 }
 
 // Say in plain language what a player with this strategy does, one setting a line.

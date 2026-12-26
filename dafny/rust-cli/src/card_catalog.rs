@@ -527,6 +527,7 @@ pub fn parse_strategy(content: &str) -> Result<Rc<Strategy>, String> {
         killMinPower: numbers["kill_min_power"].clone(),
         cycleLandsAbove: numbers["cycle_lands_above"].clone(),
         payLife: pay_life,
+        own: Sequence::from_array_owned(Vec::new()),
     }))
 }
 
