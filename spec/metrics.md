@@ -19,6 +19,7 @@ the coordinating agent had to correct course.
 | 4 | Lean | 115k | 15 | 0 | 0 | 988 | 203 | 0 |
 | 4 | Haskell | 114k | 12 | 0 | 0 | 346 | 738 | 0 |
 | 4 | C++ | 134k | 21 | 0 | 0 | 510 | 1322 | 0 |
+| 1–4 | Rust + Verus | 84k | 69 | 0 | 0 | 2632 | 330 | 0 |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so
@@ -41,3 +42,7 @@ minutes are rough.
 - Milestone 4: each version matched Dafny on 24,696 games. One agent per
   language wrote the code, the statements and the proofs or checks, so these rows
   are comparable.
+- Rust + Verus, milestones 1 to 4: built afterwards by one agent, from chapters
+  the other three had already tested, so tokens and minutes are not comparable.
+  Its lines of code include specifications and proofs. It matched Dafny on
+  24,696 games.
