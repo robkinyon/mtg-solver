@@ -66,5 +66,8 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | TRIG-1 | not covered | |
 | LAND-1 | not covered | |
 | SHUFFLE-5 | not covered | |
+| STRAT-1 | not covered | |
+| STRAT-2 | not covered | |
+| STRAT-3 | not covered | |
 
 Every result also relies on the two assumed modules, `Shuffle` and `ParallelMap`.
