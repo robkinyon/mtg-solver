@@ -67,5 +67,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | BOUNDS-2 | 9 | More confidence never narrows the error bars. |
 | LIMIT-1 | 9 | A request beyond the stated limits is refused before any game is played. |
 | LIMIT-2 | 9 | A run stops with an error rather than use more memory than it was given. |
+| PERF-1 | 10 | Every version gives the same winners on the benchmarks, on any number of threads. |
+| PERF-2 | 10 | A 60-card match is estimated within a point at 95% confidence in ten minutes and 2 GB on the reference machine. |
 | EXACT-1 | — | The wins counted from a state are defined by the rules alone, over every order of both libraries. |
 | EXACT-2 | — | An exact solver reports those wins, or true bounds on them when it runs out of room. |

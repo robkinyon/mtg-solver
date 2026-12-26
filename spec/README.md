@@ -24,7 +24,7 @@ milestone has a chapter here, merged before the work starts.
 | 7 | Card mechanics, in three parts | [07-mechanics.md](07-mechanics.md) |
 | 8 | Strategy files and lookahead | [08-strategies-lookahead.md](08-strategies-lookahead.md) |
 | 9 | Parallel runs, error bars and the full command line | [09-runs-errorbars-cli.md](09-runs-errorbars-cli.md) |
-| 10 | Performance | |
+| 10 | Performance | [10-performance.md](10-performance.md) |
 
 Seeded games must come out the same in every version and in the Dafny solver,
 which serves as the check until it is retired. Fixes to the game rules come
