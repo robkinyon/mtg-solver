@@ -29,7 +29,7 @@ for file in $sources; do
             marked = 0
         }
         inside || /^[[:space:]]*(\/\/.*)?$/ || /^(pub )?(use|mod) [^{}]*(\{[^{}]*\})?;$/ { next }
-        /^#!?\[allow\([a-z_]+\)\]$/ || $0 == mark { next }
+        /^#!?\[(allow\([a-z_]+\)|cfg\(verus_only\))\]$/ || $0 == mark { next }
         { print file ":" NR ": code outside verus!: " $0 > "/dev/stderr"; failed = 1 }
         END { exit failed }' "$file"
 done

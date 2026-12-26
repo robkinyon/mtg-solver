@@ -328,6 +328,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "proptest",
+ "seeded-shuffle",
  "vstd",
 ]
 
@@ -498,6 +499,14 @@ dependencies = [
  "quick-error",
  "tempfile",
  "wait-timeout",
+]
+
+[[package]]
+name = "seeded-shuffle"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "vstd",
 ]
 
 [[package]]

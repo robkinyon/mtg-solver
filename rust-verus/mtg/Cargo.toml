@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 clap.workspace = true
+seeded-shuffle.workspace = true
 vstd.workspace = true
 
 [dev-dependencies]
