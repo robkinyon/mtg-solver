@@ -135,6 +135,7 @@ The game's rules, which sampling and exact solving both rest on.
 | PLAY-2.1 | 4 | In the creature game, every legal move that does not end it lowers the count. | proved | none |
 | PLAY-2.2 | 4 | Making the chosen moves from any state reaches a winner, the one reported. | proved | none |
 | PLAY-3.1 | 4 | What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds other cards. | proved | none |
+| PLAY-3.2 | 5 | Two games that agree on what a player knows give the same choice, whatever the opponent's deck and hand and the order of either library. | proved | proved |
 | CARDS-1.1 | 5 | A card file that is accepted gives cards with non-empty names, no two alike. | proved | proved |
 | CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
 | CARDS-3.1 | 5 | Reordering the colour letters in a line changes nothing read from it. | proved | proved |
@@ -147,7 +148,6 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-2.1 | 5 | No move raises a life total. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
 | TURN-4.1 | 5 | After a land is played, no land play is legal until the turn ends. | proved | proved |
-| TURN-4.2 | 5 | Which land the strategy plays, if any, depends on no card that is only in the opponent's deck. | proved | proved |
 | TURN-5.1 | 5 | Every play takes a card from the mover's hand. | proved | proved |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
 | TURN-6.2 | 5 | A creature held may be cast with exactly the sets of untapped lands that pay its cost. | proved | proved |

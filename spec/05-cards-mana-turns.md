@@ -111,10 +111,13 @@ After the attack:
    paid, for this creature and the other chosen ones, payable.
 4. End the turn.
 
-The strategy knows its own deck's list. A player still sees only what
+### What a player knows
+
+A player knows the card file, their own deck's list and what they can see: what
 [milestone 4](04-turn-game.md) says, plus the turn number, each battlefield's
-cards, which of their own lands are untapped, and whether they have played a
-land this turn.
+cards, which lands on either side are untapped, and whether they have played a
+land this turn. Their choices depend on nothing else: not the opponent's deck or
+hand, nor the order of either library.
 
 A strategy may also **hold** a cost back for cards it means to cast later,
 including on the opponent's turn: it then chooses creatures and pays for them as
