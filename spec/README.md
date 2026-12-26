@@ -1,10 +1,11 @@
 # Specification
 
-One solver, built three times from the same words: in Lean, Haskell and C++.
+One solver, built several times from the same words: in Lean, Haskell, C++ and
+Rust with Verus.
 It estimates Magic: The Gathering matchups by playing sampled games. It does not
 solve games exactly.
 
-The point of building it three times is to learn how much each language helps or
+The point of building it more than once is to learn how much each language helps or
 hinders an agent turning a specification into correct, fast code.
 
 ## Milestones
@@ -32,7 +33,7 @@ after all three reach that point.
 ## Guarantees
 
 [guarantees.md](guarantees.md) lists what every version has to demonstrate, each
-with an ID such as `SHUFFLE-1`. Lean proves each one. Haskell and C++ test it; C++
+with an ID such as `SHUFFLE-1`. Lean and Rust with Verus prove each one. Haskell and C++ test it; C++
 has no proofs. Every version names the ID where it does so, and its checks fail
 if an ID from a finished milestone is missing.
 
