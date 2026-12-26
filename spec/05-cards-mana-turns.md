@@ -99,8 +99,8 @@ A turn, for the player taking it, is these phases in order:
 2. **Upkeep.**
 3. **Draw.** Draw first, except on the game's first turn, as before.
 4. **First main.**
-5. **Combat.** First attack, as before, with the creatures this player has had
-   since the turn began. An attacking creature becomes tapped.
+5. **Combat.** First attack, as before, with the untapped creatures this player
+   has had since the turn began. An attacking creature becomes tapped.
 6. **Second main.**
 7. **End.**
 
@@ -122,6 +122,10 @@ takes it.
 - **Pass**, always.
 
 A move on a permanent names that permanent by its place on the battlefield.
+
+Every ability a card file can give includes tapping, which is why a turn must
+end. An ability that costs nothing that runs out could be used forever; nothing
+yet says what happens then.
 
 ### Paying a cost
 

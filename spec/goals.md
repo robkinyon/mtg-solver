@@ -147,7 +147,7 @@ The game's rules, which sampling and exact solving both rest on.
 | DECK-2.1 | 5 | At the deal, each player's hand and library together hold each card as often as their deck. | proved | proved |
 | MANA-1.1 | 5 | A legal cast spends from the pool as much mana as the cost's total. | proved | proved |
 | MANA-1.2 | 5 | Each colour letter of the cost is paid with its own mana of that colour from the pool. | proved | proved |
-| MANA-1.3 | 5 | Every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
+| MANA-1.3 | 5 | Starting from an empty pool, every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
 | MANA-2.1 | 5 | The mana a cast does not spend stays in the pool, and a cast taps nothing. | proved | proved |
 | MANA-3.1 | 5 | The pool is empty after the phase changes. | proved | proved |
 | MANA-4.1 | 5 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and adds its effect, and changes nothing else. | proved | proved |
@@ -157,10 +157,10 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
 | TURN-5.1 | 5 | With cards from a card file, every move but a pass takes a card from the mover's hand or taps an untapped permanent. | proved | proved |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
-| TURN-6.2 | 5 | A creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
+| TURN-6.2 | 5 | In a main phase, a creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
 | TURN-7.1 | 5 | A turn goes through untap, upkeep, draw, first main, combat, second main and end, in that order, and no move is made in untap. | proved | none |
 | TURN-7.2 | 5 | Lands are played and creatures cast only in a main phase. | proved | none |
-| TURN-7.3 | 5 | A creature attacks only if its player has had it since the turn began. | proved | none |
+| TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. | proved | none |
 
 ### Sampling
 
