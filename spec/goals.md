@@ -160,7 +160,7 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block. | proved | none |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
 | TURN-6.2 | 6 | In a main phase of their own turn, with the stack empty, a player with priority may cast a creature held exactly when the pool can pay its cost, with each way of paying it. | proved | none |
-| TURN-7.1 | 6 | A turn goes through its steps and phases in order, skipping declare blockers and combat damage only when nothing attacks, and no player has priority in untap or cleanup. | proved | none |
+| TURN-7.1 | 6 | A turn goes through its steps and phases in order, skipping declare blockers and combat damage only when no creature was declared as an attacker, and no player has priority in untap or cleanup. | proved | none |
 | TURN-7.2 | 6 | Lands are played and creatures cast only in a main phase of their player's turn with the stack empty. | proved | none |
 | TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. | proved | none |
 | COMBAT-1.1 | 6 | A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker. | proved | none |

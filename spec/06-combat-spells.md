@@ -85,7 +85,8 @@ cost must include `tap` or `sacrifice`, so that a turn ends. One whose effect is
 The order of the cards, of a card's abilities, of the items in a cost and of the
 keys changes nothing. Effects happen in the order written. Where abilities must
 be put in order, they are compared by their cost items and then their effects,
-in the order of the two tables above, smaller numbers and earlier letters first.
+in the order of the two tables above, smaller numbers first and colour letters in
+the order `W`, `U`, `B`, `R`, `G`.
 
 The file is refused if it is not TOML, or has an unknown key, a key its type does
 not allow, a missing key or a value out of range.
@@ -174,7 +175,9 @@ Nothing in this milestone can make both players lose at once.
     (514.1). Then all marked damage is removed and "until end of turn" bonuses
     end (514.2). No priority.
 
-Steps 7 and 8 are skipped when nothing attacks (506.1). Every mana pool empties
+Steps 7 and 8 are skipped when no creature was declared as an attacker (508.8).
+If every attacker has since left the battlefield, the steps still happen, and
+there is nothing to block. Every mana pool empties
 at the end of every step and phase (500.5).
 
 ### Declarations
