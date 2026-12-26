@@ -81,6 +81,37 @@ def card_limits(cards):
             "--seed", "0", "--games", "1", expected="B" if valid else None)
 
 
+def strategy(cards):
+    # A has its entire deck in hand. B has no attackers and enough draws
+    # to win if A misses its only opportunity to deal lethal damage.
+    if cards.suffix == ".tsv":
+        cards.write_text(
+            "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors\n"
+            "Small\tCreature\tR\t0\t1\t1\tR\n"
+            "Giant\tCreature\tR\t0\t20\t1\tR\n"
+            "Red\tCreature\tR\t0\t11\t1\tR\n"
+            "Green\tCreature\tG\t0\t9\t1\tG\n"
+            "Mountain\tLand\t0\tR\t0\t0\t0\n"
+            "Taiga\tLand\t0\tGR\t0\t0\t0\n")
+    else:
+        rows = []
+        for name, cost, power in (("Small", "R", 1), ("Giant", "R", 20),
+                                  ("Red", "R", 11), ("Green", "G", 9)):
+            rows.append(f'[[card]]\nname = "{name}"\ntype = "Creature"\n'
+                        f'mana_cost = "{cost}"\npower = {power}\ntoughness = 1\n')
+        for name, colours in (("Mountain", "R"), ("Taiga", "GR")):
+            rows.append(f'[[card]]\nname = "{name}"\ntype = "Land"\nmana_cost = "0"\n')
+            for colour in colours:
+                rows.append('[[card.ability]]\ncost = [{ tap = true }]\n'
+                            f'effect = [{{ add_mana = "{colour}" }}]\n')
+        cards.write_text("".join(rows))
+    # With one red mana, the 20-power creature must beat the 1-power one.
+    # With two lands, using Taiga for red would strand the green creature.
+    for deck in ("Small=1,Giant=1,Mountain=1", "Red=1,Green=1,Mountain=1,Taiga=1"):
+        run("play", "--cards", str(cards), "--deck-a", deck, "--deck-b", "Mountain=9",
+            "--seed", "0", "--games", "1", expected="A")
+
+
 if __name__ == "__main__":
     catalog = VECTORS / "cards.toml"
     if not catalog.exists():
@@ -92,3 +123,4 @@ if __name__ == "__main__":
         sparse_shuffles()
         games(catalog)
         card_limits(Path(directory) / catalog.name)
+        strategy(Path(directory) / catalog.name)

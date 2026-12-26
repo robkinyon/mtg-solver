@@ -517,7 +517,7 @@ turn_7_3 state =
     [ life (waiting next) == life (waiting state) | (move, next) <- afterMoves state, move /= Pass
     ]
     && (phase state /= FirstMain || case apply creatureGame Pass state of
-          Left winner -> damage >= before && winner == mover state
+          Left victor -> damage >= before && victor == mover state
           Right next ->
             damage < before && mover next == mover state
               && life (waiting next) == before - damage

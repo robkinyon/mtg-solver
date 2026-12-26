@@ -512,6 +512,85 @@ inline bool MANA_1_2(const Creatures& rules, const State& state, const Move& mov
                                        *spent, std::less_equal{});
 }
 
+// Whether each of the colours wanted can be given its own of the lands, one that
+// makes it: tries every way of giving them out.
+// NOLINTNEXTLINE(misc-no-recursion)
+inline bool each_gets_a_land(const mtg::Catalog& catalog, Cards lands,
+                             std::span<const mtg::Colours> wanted) {
+    if (wanted.empty()) {
+        return true;
+    }
+    for (Card card = 0; card < catalog.size(); ++card) {
+        if (lands.at(card) > 0 && (mtg::makes(catalog.at(card)) & wanted.front()) != 0) {
+            --lands.at(card);
+            if (each_gets_a_land(catalog, lands, wanted.subspan(1))) {
+                return true;
+            }
+            ++lands.at(card);
+        }
+    }
+    return false;
+}
+
+// The colour of each colour letter of a cost.
+inline std::vector<mtg::Colours> letters_of(const mtg::Mana& cost) {
+    std::vector<mtg::Colours> wanted;
+    for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
+        wanted.insert(wanted.end(), cost.coloured.at(index), mtg::colour(index));
+    }
+    return wanted;
+}
+
+// The lands of a side that are untapped, or that are tapped, as how many of each
+// card.
+inline Cards lands_of(const mtg::Catalog& catalog, const Side& side, bool tapped) {
+    Cards lands(catalog.size());
+    for (const mtg::Permanent& permanent : side.battlefield) {
+        if (catalog.at(permanent.card).land && permanent.tapped == tapped) {
+            ++lands.at(permanent.card);
+        }
+    }
+    return lands;
+}
+
+// Chapter 5's choosing and paying worked the plain way: the creature cards and
+// lands one by one, and every way of paying tried.
+inline std::pair<std::vector<Card>, std::vector<mtg::Colours>> plain_plan(
+    const mtg::Catalog& catalog, const Cards& hand, Cards untapped) {
+    // The mana a card's cost wants, its colour letters first.
+    const auto mana = [&](Card card) {
+        const mtg::Mana cost = mtg::mana_of(catalog.at(card).cost);
+        std::vector<mtg::Colours> wanted = letters_of(cost);
+        wanted.insert(wanted.end(), cost.generic, mtg::any_colour);
+        return wanted;
+    };
+    std::vector<Card> creatures;
+    for (const Card card : mtg::in_card_order(hand)) {
+        if (!catalog.at(card).land) {
+            creatures.push_back(card);
+        }
+    }
+    std::ranges::stable_sort(creatures, [&](Card first, Card second) {
+        const mtg::CardInfo& one = catalog.at(first);
+        const mtg::CardInfo& other = catalog.at(second);
+        return one.power != other.power
+                   ? one.power > other.power
+                   : mtg::total(mtg::mana_of(one.cost)) < mtg::total(mtg::mana_of(other.cost));
+    });
+    std::vector<Card> chosen;
+    std::vector<mtg::Colours> due;  // of all the chosen, the first one's at the front
+    for (const Card card : creatures) {
+        std::vector<mtg::Colours> with = due;
+        const std::vector<mtg::Colours> more = mana(card);
+        with.insert(with.end(), more.begin(), more.end());
+        if (each_gets_a_land(catalog, untapped, with)) {
+            due = with;
+            chosen.push_back(card);
+        }
+    }
+    return {chosen, due};
+}
+
 // Starting from an empty pool, every creature the strategy chooses is cast: no
 // mana it makes for one leaves a later one unpayable. The strategy plays out a main phase, choosing
 // once any land is down.
@@ -525,7 +604,10 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
         state = std::get<State>(rules.apply(state, move));
         move = choice(matchup, state);
     }
-    const std::vector<Card> chosen = mtg::chosen_creatures(matchup.catalog, rules.view(state));
+    const auto& own = mover(state);
+    const auto& catalog = matchup.catalog;
+    const auto chosen =
+        plain_plan(catalog, counted(own.hand, catalog.size()), lands_of(catalog, own, false)).first;
     std::vector<Card> cast;
     while (!passes(move)) {
         if (const auto* spell = std::get_if<Cast>(&move)) {

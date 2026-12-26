@@ -902,7 +902,10 @@ pub proof fn mana_1_3()
     assert forall|s: State|
         playable(s) && s.phase is SecondMain && s.me.pool == no_mana() && !(choice(
             view(s),
-        ) is PlayLand) implies #[trigger] cast_by(s) == plan(view(s)) by {
+        ) is PlayLand) implies #[trigger] cast_by(s) == walk(
+            s.cards, untapped_lands(s.cards, s.me.battlefield), no_mana(),
+            candidates(s.cards, s.me.hand), Seq::empty(),
+        ) by {
         lemma_casts_plan(s);
     }
 }

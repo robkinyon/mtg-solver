@@ -420,7 +420,10 @@ pub open spec fn MANA_1_3() -> bool {
     forall|s: State|
         playable(s) && s.phase is SecondMain && s.me.pool == no_mana() && !(choice(
             view(s),
-        ) is PlayLand) ==> #[trigger] cast_by(s) == plan(view(s))
+        ) is PlayLand) ==> #[trigger] cast_by(s) == walk(
+            s.cards, untapped_lands(s.cards, s.me.battlefield), no_mana(),
+            candidates(s.cards, s.me.hand), Seq::empty(),
+        )
 }
 
 /// MANA-2.1: the mana a cast does not spend stays in the pool, and a cast taps

@@ -1308,6 +1308,7 @@ Why: the strategy chooses creatures by what can be paid together, so making mana
 that. -/
 theorem mana_1_3 : Spec.MANA_1_3 := by
   intro own state unique drained noLand
+  rw [← chosen_eq]
   have start : landMove own state.view state.moves = none := by
     cases land : landMove own state.view state.moves with
     | none => rfl
@@ -1494,5 +1495,6 @@ theorem turn_7_3 : Spec.TURN_7_3 := by
   refine ⟨fun state first => ?_, fun _ => rfl⟩
   simp only [State.apply, State.pass, first, State.combatStep, State.enter, Player.attack,
     Player.attacked, Permanent.attacks, Nat.sub_eq_zero_iff_le]
+  rfl
 
 end Mtg

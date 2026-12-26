@@ -241,7 +241,9 @@ def MANA_1_3 : Prop :=
       first = second) →
     state.me.pool = [] →
     (∀ land, creatureGame.choice (fun _ => strategy own) state ≠ .land land) →
-      Casts own state (chosen state.view)
+      let mana := state.view.pool.map ([·]) ++ sources (untappedLands state.view)
+      let queue := (looked state.view).mergeSort castsFirst
+      Casts own state (pick mana [] queue)
 
 def MANA_2_1 : Prop :=
   ∀ (state next : State) (card : Card) (spent : List Color), .cast card spent ∈ state.moves →
