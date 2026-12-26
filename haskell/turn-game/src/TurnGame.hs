@@ -17,6 +17,7 @@ import Numeric.Natural (Natural)
 
 -- | One of the two players.
 data Side = A | B
+  deriving (Eq)
 
 other :: Side -> Side
 other A = B

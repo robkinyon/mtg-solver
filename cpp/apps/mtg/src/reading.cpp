@@ -1,29 +1,28 @@
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <mtg/cards.hpp>
 #include <mtg/reading.hpp>
-#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <toml++/toml.hpp>
+#include <utility>
 #include <vector>
 
 namespace mtg {
 namespace {
 
 constexpr std::size_t most_cards = 10000;
-constexpr std::size_t strongest = 20;  // the most power or toughness
+constexpr std::int64_t largest = 20;  // of power, toughness, damage, a bonus or mana added
 // The specification sets no limit; this keeps any sum of costs within 64 bits.
 constexpr std::uint64_t most_generic = std::numeric_limits<std::uint32_t>::max();
-constexpr std::string_view header = "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors";
-constexpr std::size_t fields = 7;
 
 // Calls act with each comma-separated entry of the text, one at least.
 void for_each_entry(std::string_view text, std::invocable<std::string_view> auto act) {
@@ -55,14 +54,8 @@ std::size_t read_letter(char letter) {
     return index;
 }
 
-// Colour letters, or 0 for none.
+// Colour letters, perhaps none.
 Colours read_colours(std::string_view text) {
-    if (text == "0") {
-        return 0;
-    }
-    if (text.empty()) {
-        throw std::invalid_argument{"colours are letters or 0"};
-    }
     Colours colours = 0;
     for (const char letter : text) {
         colours |= colour(read_letter(letter));
@@ -89,59 +82,208 @@ Mana read_mana(std::string_view text) {
     return cost;
 }
 
-std::size_t read_strength(std::string_view text) {
-    const std::uint64_t value = read_number(text);
-    if (value > strongest) {
-        throw std::invalid_argument{"power and toughness are at most " + std::to_string(strongest)};
-    }
-    return value;
-}
-
-// A land's abilities, one for each colour, in the order of the colour letters.
-std::vector<Ability> tapping_for(Colours colours) {
-    std::vector<Ability> abilities;
-    for (std::size_t index = 0; index < colour_letters.size(); ++index) {
-        if ((colours & colour(index)) != 0) {
-            abilities.push_back({.cost = {TapThis{}}, .effect = {.colour = index}});
+// Refuses a table with a key other than these.
+void allow(const toml::table& table, std::initializer_list<std::string_view> keys) {
+    for (const auto& [key, value] : table) {
+        if (!std::ranges::contains(keys, key.str())) {
+            throw std::invalid_argument{"the key '" + std::string{key.str()} + "' is not allowed"};
         }
     }
-    return abilities;
 }
 
-CardInfo read_card(std::string_view line) {
-    const auto parts = std::views::split(line, '\t') |
-                       std::views::transform([](auto part) { return std::string_view{part}; }) |
-                       std::ranges::to<std::vector>();
-    std::array<std::string_view, fields> field;
-    if (parts.size() != fields) {
-        throw std::invalid_argument{"a card has " + std::to_string(fields) + " fields"};
+const toml::node& required(const toml::table& table, std::string_view key) {
+    const toml::node* node = table.get(key);
+    if (node == nullptr) {
+        throw std::invalid_argument{"the key '" + std::string{key} + "' is missing"};
     }
-    std::ranges::copy(parts, field.begin());
-    const auto [name, type, cost, tap_mana, power, toughness, colours] = field;
-    if (name.empty() || name.find_first_of(",=") != std::string_view::npos) {
+    return *node;
+}
+
+std::string_view text_of(const toml::node& node) {
+    const auto* text = node.as_string();
+    if (text == nullptr) {
+        throw std::invalid_argument{"a value that should be a string is not"};
+    }
+    return text->get();
+}
+
+std::size_t number_of(const toml::node& node, std::int64_t least) {
+    const auto* number = node.as_integer();
+    if (number == nullptr || number->get() < least || number->get() > largest) {
+        throw std::invalid_argument{"a number is an integer from " + std::to_string(least) +
+                                    " to " + std::to_string(largest)};
+    }
+    return static_cast<std::size_t>(number->get());
+}
+
+const toml::table& table_of(const toml::node& node) {
+    const toml::table* table = node.as_table();
+    if (table == nullptr) {
+        throw std::invalid_argument{"a value that should be a table is not"};
+    }
+    return *table;
+}
+
+// The tables of an array of them.
+std::vector<const toml::table*> tables_of(const toml::node& node) {
+    const toml::array* array = node.as_array();
+    if (array == nullptr) {
+        throw std::invalid_argument{"a value that should be an array is not"};
+    }
+    std::vector<const toml::table*> tables;
+    for (const toml::node& item : *array) {
+        tables.push_back(&table_of(item));
+    }
+    return tables;
+}
+
+void require_true(const toml::node& node) {
+    if (node.value_exact<bool>() != true) {
+        throw std::invalid_argument{"a value that should be true is not"};
+    }
+}
+
+CostPart read_cost_part(const toml::table& table) {
+    if (table.size() != 1) {
+        throw std::invalid_argument{"a cost is one of mana, tap and sacrifice"};
+    }
+    allow(table, {"mana", "tap", "sacrifice"});
+    const auto [key, value] = *table.begin();
+    if (key.str() == "mana") {
+        return read_mana(text_of(value));
+    }
+    require_true(value);
+    if (key.str() == "tap") {
+        return TapThis{};
+    }
+    return SacrificeThis{};
+}
+
+void require_target(const toml::table& table, std::string_view target) {
+    if (text_of(required(table, "target")) != target) {
+        throw std::invalid_argument{"the target here is '" + std::string{target} + "'"};
+    }
+}
+
+Effect read_effect(const toml::table& table) {
+    if (const toml::node* mana = table.get("add_mana")) {
+        allow(table, {"add_mana"});
+        const std::string_view text = text_of(*mana);
+        if (text.empty() || std::cmp_greater(text.size(), largest)) {
+            throw std::invalid_argument{"from 1 to " + std::to_string(largest) + " mana is added"};
+        }
+        AddMana added;
+        for (const char letter : text) {
+            added.colours.push_back(read_letter(letter));
+        }
+        std::ranges::sort(added.colours);
+        return added;
+    }
+    if (const toml::node* damage = table.get("damage")) {
+        allow(table, {"damage", "target"});
+        require_target(table, "any");
+        return Damage{number_of(*damage, 1)};
+    }
+    if (const toml::node* pump = table.get("pump")) {
+        allow(table, {"pump", "target"});
+        require_target(table, "creature");
+        const toml::array* bonus = pump->as_array();
+        if (bonus == nullptr || bonus->size() != 2) {
+            throw std::invalid_argument{"a pump is [power, toughness]"};
+        }
+        return Pump{
+            .power = number_of(*bonus->get(0), 0),
+            .toughness = number_of(*bonus->get(1), 0),
+        };
+    }
+    allow(table, {"destroy", "target", "nonblack"});
+    require_true(required(table, "destroy"));
+    require_target(table, "creature");
+    Destroy destroy;
+    if (const toml::node* nonblack = table.get("nonblack")) {
+        const auto value = nonblack->value_exact<bool>();
+        if (!value) {
+            throw std::invalid_argument{"nonblack is true or false"};
+        }
+        destroy.nonblack = *value;
+    }
+    return destroy;
+}
+
+// The one effect of an array of them.
+Effect read_only_effect(const toml::node& node) {
+    const auto effects = tables_of(node);
+    if (effects.size() != 1) {
+        throw std::invalid_argument{"there is exactly one effect"};
+    }
+    return read_effect(*effects.front());
+}
+
+Ability read_ability(const toml::table& table) {
+    allow(table, {"cost", "effect"});
+    Ability ability{.cost = {}, .effect = read_only_effect(required(table, "effect"))};
+    for (const toml::table* part : tables_of(required(table, "cost"))) {
+        ability.cost.push_back(read_cost_part(*part));
+    }
+    std::ranges::sort(ability.cost);
+    // So that a turn ends; no cost is empty either.
+    if (!std::ranges::contains(ability.cost, CostPart{TapThis{}}) &&
+        !std::ranges::contains(ability.cost, CostPart{SacrificeThis{}})) {
+        throw std::invalid_argument{"a cost includes tap or sacrifice"};
+    }
+    return ability;
+}
+
+CardType read_type(std::string_view text) {
+    if (text == "Land") {
+        return CardType::land;
+    }
+    if (text == "Creature") {
+        return CardType::creature;
+    }
+    if (text == "Instant") {
+        return CardType::instant;
+    }
+    throw std::invalid_argument{"a type is Land, Creature or Instant"};
+}
+
+CardInfo read_card(const toml::table& table) {
+    CardInfo card{
+        .name = std::string{text_of(required(table, "name"))},
+        .type = read_type(text_of(required(table, "type"))),
+        .cost = read_mana(text_of(required(table, "mana_cost"))),
+    };
+    if (card.name.empty() || card.name.find_first_of(",=") != std::string::npos) {
         throw std::invalid_argument{"a name is not empty and holds no ',' or '='"};
     }
-    if (type != "Land" && type != "Creature") {
-        throw std::invalid_argument{"a type is Land or Creature"};
+    if (const toml::node* colors = table.get("colors")) {
+        card.colours = read_colours(text_of(*colors));
+    } else {
+        for (std::size_t index = 0; index < card.cost.coloured.size(); ++index) {
+            if (card.cost.coloured.at(index) > 0) {
+                card.colours |= colour(index);
+            }
+        }
     }
-    const bool land = type == "Land";
-    const Mana mana = read_mana(cost);
-    const Colours made = read_colours(tap_mana);
-    CardInfo card{
-        .name = std::string{name},
-        .land = land,
-        .cost = land ? Cost{} : Cost{mana},
-        .abilities = land ? tapping_for(made) : std::vector<Ability>{},
-        .power = read_strength(power),
-        .toughness = read_strength(toughness),
-        .colours = read_colours(colours),
-    };
-    if (land && (mana != Mana{} || card.power != 0 || card.toughness != 0)) {
-        throw std::invalid_argument{"a land's cost, power, toughness are 0"};
+    if (is_land(card)) {
+        allow(table, {"name", "type", "mana_cost", "colors", "ability"});
+        if (card.cost != Mana{}) {
+            throw std::invalid_argument{"a land's cost is 0"};
+        }
+    } else if (is_creature(card)) {
+        allow(table, {"name", "type", "mana_cost", "colors", "ability", "power", "toughness"});
+        card.power = number_of(required(table, "power"), 0);
+        card.toughness = number_of(required(table, "toughness"), 0);
+    } else {
+        allow(table, {"name", "type", "mana_cost", "colors", "effect"});
+        card.effect = read_only_effect(required(table, "effect"));
     }
-    if (!land && tap_mana != "0") {
-        throw std::invalid_argument{"a creature's tap_mana is 0"};
+    if (const toml::node* abilities = table.get("ability")) {
+        for (const toml::table* ability : tables_of(*abilities)) {
+            card.abilities.push_back(read_ability(*ability));
+        }
     }
+    std::ranges::sort(card.abilities);
     return card;
 }
 
@@ -169,34 +311,29 @@ std::vector<std::size_t> read_counts(std::string_view counts) {
 }
 
 Catalog read_catalog(std::string_view file) {
-    Catalog catalog;
-    std::set<std::string_view> names;
-    std::size_t line_number = 0;
-    for (const auto part : std::views::split(file, '\n')) {
-        const std::string_view line{part};
-        ++line_number;
-        if (line_number > 1 && line.empty()) {
-            continue;
-        }
-        try {
-            if (line_number == 1) {
-                if (line != header) {
-                    throw std::invalid_argument{"not the header of a card file"};
-                }
-                continue;
-            }
-            catalog.push_back(read_card(line));
-            // The view of the line, not the catalog's copy, which moves.
-            if (!names.insert(line.substr(0, line.find('\t'))).second) {
-                throw std::invalid_argument{"a name used before"};
-            }
-        } catch (const std::invalid_argument& error) {
-            throw std::invalid_argument{"line " + std::to_string(line_number) + ": " +
-                                        error.what()};
-        }
+    toml::table parsed;
+    try {
+        parsed = toml::parse(file);
+    } catch (const toml::parse_error& error) {
+        throw std::invalid_argument{"line " + std::to_string(error.source().begin.line) + ": " +
+                                    std::string{error.description()}};
     }
-    if (line_number == 0) {
-        throw std::invalid_argument{"an empty file has no header"};
+    allow(parsed, {"card"});
+    Catalog catalog;
+    std::set<std::string> names;
+    if (const toml::node* cards = parsed.get("card")) {
+        for (const toml::table* card : tables_of(*cards)) {
+            try {
+                catalog.push_back(read_card(*card));
+                if (!names.insert(catalog.back().name).second) {
+                    throw std::invalid_argument{"a name used before"};
+                }
+            } catch (const std::invalid_argument& error) {
+                throw std::invalid_argument{"the card at line " +
+                                            std::to_string(card->source().begin.line) + ": " +
+                                            error.what()};
+            }
+        }
     }
     std::ranges::sort(catalog, comes_before);
     return catalog;

@@ -13,8 +13,10 @@ pub proof fn lemma_move_lowers<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Mo
         G::inv(s),
     ensures
         G::legal(s, chosen::<G, A, B>(s, a, b)),
-        G::after(s, chosen::<G, A, B>(s, a, b)) matches Step::Next(t) ==> G::inv(t) && G::count(t)
-            < G::count(s),
+        G::after(s, chosen::<G, A, B>(s, a, b)) matches Step::Next(t) ==> G::inv(t) && lower(
+            G::count(t),
+            G::count(s),
+        ),
 {
     a.lemma_choice(s);
     b.lemma_choice(s);
@@ -28,7 +30,7 @@ pub proof fn lemma_reaches_winner<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G:
         G::inv(s),
     ensures
         reaches::<G, A, B>(s, a, b, winner::<G, A, B>(s, a, b)),
-    decreases G::count(s),
+    decreases G::count(s).0, G::count(s).1,
 {
     lemma_move_lowers::<G, A, B>(s, a, b);
     reveal_with_fuel(played, 2);

@@ -58,5 +58,9 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | BOUNDS-2 | not covered | |
 | EXACT-1 | proved | `ExactGuarantees.EXACT_1_1` `ExactGuarantees.EXACT_1_6` |
 | EXACT-2 | proved | `ExactGuarantees.EXACT_2_1` `ExactGuarantees.EXACT_2_2` |
+| COMBAT-3 | not covered | |
+| SPELL-3 | not covered | |
+| SPELL-4 | not covered | |
+| DECK-3 | not covered | |
 
 Every result also relies on the two assumed modules, `Shuffle` and `ParallelMap`.

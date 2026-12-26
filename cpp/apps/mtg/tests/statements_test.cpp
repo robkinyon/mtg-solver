@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,7 +20,7 @@ using generators::any_abilities;
 using generators::any_cards;
 using generators::any_cast;
 using generators::any_catalog;
-using generators::any_doubtful_lines;
+using generators::any_doubtful_nodes;
 using generators::any_entries;
 using generators::any_hand;
 using generators::any_library;
@@ -36,7 +37,9 @@ using generators::rules_of;
 using generators::state_of;
 using mtg::Card;
 using mtg::Cards;
+using mtg::Rules;
 using mtg::Side;
+using statements::Node;
 
 // The numbers here are sizes of the runs to try.
 // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
@@ -81,8 +84,8 @@ TEST_CASE("GAME_1_2") {
         const mtg::Catalog catalog = *any_catalog();
         const std::vector<Card> library_a = *any_library(catalog.size());
         const std::vector<Card> library_b = *any_library(catalog.size());
-        RC_ASSERT(statements::GAME_1_2(mtg::Creatures{catalog}, {library_a, library_b},
-                                       *any_player(), *any_strategies()));
+        RC_ASSERT(statements::GAME_1_2(Rules{catalog}, {library_a, library_b}, *any_player(),
+                                       *any_strategies()));
     }));
 }
 
@@ -93,8 +96,8 @@ TEST_CASE("GAME_1_3") {
         const mtg::Catalog catalog = *any_catalog();
         const std::vector<Card> library_a = *any_library(catalog.size());
         const std::vector<Card> library_b = *any_library(catalog.size());
-        RC_ASSERT(statements::GAME_1_3(mtg::Creatures{catalog}, {library_a, library_b},
-                                       *any_player(), *any_strategies()));
+        RC_ASSERT(statements::GAME_1_3(Rules{catalog}, {library_a, library_b}, *any_player(),
+                                       *any_strategies()));
     }));
 }
 
@@ -114,6 +117,8 @@ TEST_CASE("GAME_2_1") {
     CHECK(rc::check([] {
         Position position = *any_position();
         position.rest.phase = mtg::Phase::upkeep;
+        position.rest.awaits = mtg::Awaits::priority;
+        position.rest.priority = position.rest.active;
         position.rest.turn += 1;
         position.libraries.at(std::to_underlying(position.rest.active)).clear();
         RC_ASSERT(statements::GAME_2_1(rules_of(position), state_of(position)));
@@ -137,8 +142,6 @@ TEST_CASE("GAME_3_2") {
         const Position position = *any_position();
         // Another state of the same matchup.
         Position between = position;
-        const Position other = *any_position();
-        between.rest.active = other.rest.active;
         between.libraries = {*any_library(position.matchup.catalog.size()),
                              *any_library(position.matchup.catalog.size())};
         RC_ASSERT(statements::GAME_3_2(position.matchup, state_of(position), state_of(between)));
@@ -182,7 +185,8 @@ TEST_CASE("PLAY_3_1") {
         const Position position = *any_position();
         const std::vector<Card> library_a = any_order_of(position.libraries.at(0));
         const std::vector<Card> library_b = any_order_of(position.libraries.at(1));
-        const std::size_t other_player = 1 - static_cast<std::size_t>(position.rest.active);
+        const std::size_t other_player =
+            1 - static_cast<std::size_t>(statements::to_move(state_of(position)));
         const mtg::Hand held = *any_hand(position.matchup.catalog.size(),
                                          position.rest.sides.at(other_player).hand.size());
         RC_ASSERT(statements::PLAY_3_1(rules_of(position), state_of(position),
@@ -197,7 +201,7 @@ TEST_CASE("PLAY_3_1") {
 TEST_CASE("PLAY_3_2") {
     CHECK(rc::check([] {
         Position position = *any_position();
-        const auto mover = static_cast<std::size_t>(position.rest.active);
+        const auto mover = static_cast<std::size_t>(statements::to_move(state_of(position)));
         const std::size_t other_player = 1 - mover;
         const std::size_t kinds = position.matchup.catalog.size();
         // Only a deck can make a land wanted when no creature is held, so often
@@ -205,6 +209,8 @@ TEST_CASE("PLAY_3_2") {
         if (*rc::gen::arbitrary<bool>()) {
             Side& own = position.rest.sides.at(mover);
             position.rest.phase = mtg::Phase::second_main;
+            position.rest.awaits = mtg::Awaits::priority;
+            position.rest.priority = static_cast<mtg::Player>(mover);
             own.pool = {};
             own.lands_played = 0;
             own.land_allowance = 1;
@@ -213,7 +219,7 @@ TEST_CASE("PLAY_3_2") {
                 permanent.since_turn_began = true;
             }
             std::erase_if(own.hand, [&](const mtg::HandCard& card) {
-                return !position.matchup.catalog.at(std::get<Card>(card)).land;
+                return !mtg::is_land(position.matchup.catalog.at(std::get<Card>(card)));
             });
         }
         Position other = position;
@@ -238,17 +244,21 @@ TEST_CASE("PLAY_3_2") {
 // Why: CARDS-1 says card names are non-empty and unique, and a deck names its cards.
 TEST_CASE("CARDS_1_1") {
     CHECK(rc::check(
-        [] { RC_ASSERT(statements::CARDS_1_1(statements::card_file(*any_doubtful_lines()))); }));
+        [] { RC_ASSERT(statements::CARDS_1_1(statements::card_file(*any_doubtful_nodes()))); }));
 }
 
-// Spec: CARDS-2.1 "Reordering a card file's rows changes nothing: the same cards in the same
-// order, or a refusal."
-// Why: CARDS-2 says the order of the catalog's rows changes nothing; decks are listed for
-// shuffling in card order.
+// Spec: CARDS-2.1 "Reordering a card file's cards, a card's abilities, a cost's items or any keys
+// changes nothing: the same cards in the same order, or a refusal."
+// Why: CARDS-2 says the order of the catalog's rows changes nothing; decks are listed for shuffling
+// in card order.
 TEST_CASE("CARDS_2_1") {
     CHECK(rc::check([] {
-        const std::vector<std::string> lines = *any_doubtful_lines();
-        RC_ASSERT(statements::CARDS_2_1(lines, any_order_of(lines)));
+        const std::vector<Node> cards = *any_doubtful_nodes();
+        std::vector<Node> reordered = any_order_of(cards);
+        for (Node& card : reordered) {
+            card = generators::reordered(card);
+        }
+        RC_ASSERT(statements::CARDS_2_1(cards, reordered));
     }));
 }
 
@@ -256,8 +266,8 @@ TEST_CASE("CARDS_2_1") {
 // Why: CARDS-3 says the order a card's colors are written in changes nothing.
 TEST_CASE("CARDS_3_1") {
     CHECK(rc::check([] {
-        const std::vector<std::string> lines = *any_doubtful_lines();
-        RC_ASSERT(statements::CARDS_3_1(lines, relettered(lines)));
+        const std::vector<Node> cards = *any_doubtful_nodes();
+        RC_ASSERT(statements::CARDS_3_1(cards, relettered(cards)));
     }));
 }
 
@@ -302,10 +312,22 @@ TEST_CASE("MANA_1_2") {
 TEST_CASE("MANA_1_3") {
     CHECK(rc::check([] {
         Position position = *any_position();
-        // Casting starts in the second main phase with an empty pool.
-        position.rest.phase = mtg::Phase::second_main;
-        position.rest.sides.at(static_cast<std::size_t>(position.rest.active)).pool = {};
-        RC_ASSERT(statements::MANA_1_3(position.matchup, state_of(position)));
+        generators::about_to_cast(position);
+        // Nothing that would spend the mana on anything but creatures and more
+        // mana.
+        for (mtg::CardInfo& card : position.matchup.catalog) {
+            std::erase_if(card.abilities, [](const mtg::Ability& ability) {
+                return !statements::adds_mana(ability.effect);
+            });
+        }
+        for (Side& side : position.rest.sides) {
+            std::erase_if(side.hand, [&](const mtg::HandCard& card) {
+                const auto& effect = position.matchup.catalog.at(std::get<Card>(card)).effect;
+                return effect && !statements::adds_mana(*effect);
+            });
+        }
+        const mtg::State state = state_of(position);
+        RC_ASSERT(statements::MANA_1_3(position.matchup, state));
     }));
 }
 
@@ -319,31 +341,33 @@ TEST_CASE("MANA_2_1") {
     }));
 }
 
-// Spec: MANA-3.1 "The pool is empty after the phase changes."
+// Spec: MANA-3.1 "The pool is empty after a step or phase ends."
 // Why: MANA-3 says a mana pool does not carry over from one phase to the next.
 TEST_CASE("MANA_3_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
-        RC_ASSERT(statements::MANA_3_1(rules_of(position), state_of(position), mtg::Pass{}));
+        RC_ASSERT(statements::MANA_3_1(rules_of(position), state_of(position), any_move(position)));
     }));
 }
 
 // Spec: MANA-4.1 "An ability is legal only when every part of its cost can be paid; activating it
-// pays exactly those parts and adds its effect, and changes nothing else."
+// pays exactly those parts and, for a mana ability, adds its mana, changing nothing else; another
+// goes on the stack."
 // Why: MANA-4 says mana is made only by paying an ability's cost.
 TEST_CASE("MANA_4_1") {
     CHECK(rc::check([] {
         Position position = *any_position();
-        // Abilities no card file can give yet: the rules read the whole cost list.
+        // Abilities no card file can give: the rules read the whole cost list.
         if (*rc::gen::arbitrary<bool>()) {
             position.matchup.catalog = *any_abilities(position.matchup.catalog);
+            position.rest.stack.clear();
         }
         RC_ASSERT(statements::MANA_4_1(rules_of(position), state_of(position)));
     }));
 }
 
-// Spec: TURN-1.1 "Passing in the end phase, when the game goes on, raises the turn number by one;
-// no other move changes it."
+// Spec: TURN-1.1 "The end of a cleanup, when the game goes on, raises the turn number by one; no
+// move that does not end it changes it."
 // Why: TURN-1 says a turn advances the turn number by exactly one.
 TEST_CASE("TURN_1_1") {
     CHECK(rc::check([] {
@@ -381,14 +405,13 @@ TEST_CASE("TURN_4_1") {
     }));
 }
 
-// Spec: TURN-5.1 "With cards from a card file, every move but a pass takes a card from the mover's
-// hand or taps an untapped permanent."
+// Spec: TURN-5.1 "With cards from a card file, every move but a pass or done takes a card from a
+// hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block."
 // Why: TURN-5 says every action uses something up, so a phase cannot go on for ever.
 TEST_CASE("TURN_5_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
-        const mtg::Move move = any_move(position);
-        RC_ASSERT(statements::TURN_5_1(rules_of(position), state_of(position), move));
+        RC_ASSERT(statements::TURN_5_1(rules_of(position), state_of(position), any_move(position)));
     }));
 }
 
@@ -401,10 +424,10 @@ TEST_CASE("TURN_6_1") {
     }));
 }
 
-// Spec: TURN-6.2 "In a main phase, a creature held may be cast exactly when the pool can pay its
-// cost, with each way of paying it."
-// Why: TURN-6 says a card is played only if it is affordable and legal: mana that does not pay
-// must not cast it, and each way that does must be there to choose.
+// Spec: TURN-6.2 "In a main phase of their own turn, with the stack empty, a player with priority
+// may cast a creature held exactly when the pool can pay its cost, with each way of paying it."
+// Why: TURN-6 says a card is played only if it is affordable and legal: mana that does not pay must
+// not cast it, and each way that does must be there to choose.
 TEST_CASE("TURN_6_2") {
     CHECK(rc::check([] {
         const Position position = *any_position();
@@ -412,8 +435,8 @@ TEST_CASE("TURN_6_2") {
     }));
 }
 
-// Spec: TURN-7.1 "A turn goes through untap, upkeep, draw, first main, combat, second main and
-// end, in that order, and no move is made in untap."
+// Spec: TURN-7.1 "A turn goes through its steps and phases in order, skipping declare blockers and
+// combat damage only when nothing attacks, and no player has priority in untap or cleanup."
 // Why: TURN-7 says each phase of a turn allows only what belongs to it, which needs the phases.
 TEST_CASE("TURN_7_1") {
     CHECK(rc::check([] {
@@ -422,7 +445,8 @@ TEST_CASE("TURN_7_1") {
     }));
 }
 
-// Spec: TURN-7.2 "Lands are played and creatures cast only in a main phase."
+// Spec: TURN-7.2 "Lands are played and creatures cast only in a main phase of their player's turn
+// with the stack empty."
 // Why: TURN-7 says each phase of a turn allows only what belongs to it.
 TEST_CASE("TURN_7_2") {
     CHECK(rc::check([] {
@@ -432,13 +456,135 @@ TEST_CASE("TURN_7_2") {
 }
 
 // Spec: TURN-7.3 "A creature attacks only if it is untapped and its player has had it since the
-// turn began."
-// Why: TURN-7 gives combat only the attackers that belong to it.
+// turn began." Why: TURN-7 gives combat only the attackers that belong to it.
 TEST_CASE("TURN_7_3") {
     CHECK(rc::check([] {
-        Position position = *any_position();
-        position.rest.phase = mtg::Phase::first_main;
+        const Position position = *any_position();
         RC_ASSERT(statements::TURN_7_3(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: COMBAT-1.1 "A block is legal only for an untapped creature of the defending player that
+// blocks nothing yet, against an attacker."
+// Why: COMBAT-1 says a creature that has blocked is not available to block again in that combat.
+TEST_CASE("COMBAT_1_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::COMBAT_1_1(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: COMBAT-2.1 "A move that takes a creature from the battlefield adds no permanent."
+// Why: COMBAT-2 says removing a creature never increases what is on the battlefield.
+TEST_CASE("COMBAT_2_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(
+            statements::COMBAT_2_1(rules_of(position), state_of(position), any_move(position)));
+    }));
+}
+
+// Spec: COMBAT-3.1 "In every state where a player has priority, every creature has toughness above
+// its marked damage."
+// Why: COMBAT-3 says a creature with no toughness left over its damage leaves before any player
+// moves again.
+TEST_CASE("COMBAT_3_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        const Rules rules = rules_of(position);
+        const auto after = statements::next(rules, state_of(position), any_move(position));
+        RC_PRE(after.has_value());
+        RC_ASSERT(statements::COMBAT_3_1(position.matchup.catalog, *after));
+    }));
+}
+
+// Spec: SPELL-1.1 "Resolving an object on the stack leaves the turn number and the phase as they
+// were."
+// Why: SPELL-1 says resolving spells never changes the turn or the phase.
+TEST_CASE("SPELL_1_1") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        generators::about_to_resolve(position);
+        RC_ASSERT(statements::SPELL_1_1(rules_of(position), state_of(position), mtg::Pass{}));
+    }));
+}
+
+// Spec: SPELL-2.1 "A legal cast or activation with a target names a player or a permanent on the
+// battlefield."
+// Why: SPELL-2 says a chosen target is on the battlefield or is a player.
+TEST_CASE("SPELL_2_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::SPELL_2_1(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: SPELL-3.1 "The object that resolves is the last one put on the stack."
+// Why: SPELL-3 says the stack resolves last in, first out.
+TEST_CASE("SPELL_3_1") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        if (*rc::gen::arbitrary<bool>()) {
+            generators::about_to_resolve(position);
+        }
+        RC_ASSERT(
+            statements::SPELL_3_1(rules_of(position), state_of(position), any_move(position)));
+    }));
+}
+
+// Spec: SPELL-3.2 "An object resolves only on the second of two passes in a row, by different
+// players."
+// Why: SPELL-3 says the stack resolves only after both players pass one after the other.
+TEST_CASE("SPELL_3_2") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::SPELL_3_2(rules_of(position), state_of(position), *any_strategies()));
+    }));
+}
+
+// Spec: SPELL-4.1 "Resolving with an illegal target changes only the stack and, for a spell, its
+// owner's graveyard."
+// Why: SPELL-4 says such a spell or ability changes nothing but its own place.
+TEST_CASE("SPELL_4_1") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        generators::about_to_resolve(position);
+        generators::lose_target(position);
+        RC_ASSERT(statements::SPELL_4_1(rules_of(position), state_of(position)));
+    }));
+}
+
+// Spec: DECK-3.1 "In every state reached from the deal, each player's library, hand, spells on the
+// stack, permanents and graveyard together hold each card as often as their deck."
+// Why: DECK-3 says every card of a deck is in exactly one place.
+TEST_CASE("DECK_3_1") {
+    CHECK(rc::check([] {
+        const mtg::Matchup matchup = *any_matchup();
+        const std::vector<Card> library_a = *any_library(matchup.catalog.size(), 10);
+        const std::vector<Card> library_b = *any_library(matchup.catalog.size(), 10);
+        RC_ASSERT(statements::DECK_3_1(matchup, {library_a, library_b}, *any_player(),
+                                       *any_strategies()));
+    }));
+}
+
+// Spec: HOLD-1.1 "If a held cost can be paid before the strategy casts or activates, it can be paid
+// after."
+// Why: HOLD-1 says a strategy that holds a spell for the opponent's turn can still cast it then.
+TEST_CASE("HOLD_1_1") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        // Mostly a player about to spend mana that could pay the held cost.
+        if (generators::between(0, 3) != 0) {
+            generators::about_to_cast(position);
+        }
+        mtg::Mana held;
+        held.generic = static_cast<std::size_t>(generators::between(0, 1));
+        held.coloured.at(static_cast<std::size_t>(generators::between(3, 4))) =
+            static_cast<std::size_t>(generators::between(0, 2));
+        const mtg::State state = state_of(position);
+        RC_PRE(
+            statements::sources_can_pay(position.matchup.catalog, statements::acting(state), held));
+        RC_ASSERT(statements::HOLD_1_1(position.matchup, state, held));
     }));
 }
 

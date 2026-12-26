@@ -54,8 +54,8 @@ pub fn list<C: Copy>(runs: &[(C, usize)]) -> (cards: Vec<C>)
 }
 
 /// Each entry's name and count, as [`crate::deck`] speaks of them.
-pub open spec fn entries_of(entries: Seq<(Vec<u8>, usize)>) -> Seq<(Seq<u8>, nat)> {
-    entries.map_values(|entry: (Vec<u8>, usize)| (entry.0@, entry.1 as nat))
+pub open spec fn entries_of(entries: Seq<(Vec<char>, usize)>) -> Seq<(Seq<char>, nat)> {
+    entries.map_values(|entry: (Vec<char>, usize)| (entry.0@, entry.1 as nat))
 }
 
 /// How many copies a deck holds of each card of the file.
@@ -79,7 +79,7 @@ impl Deck {
 
     /// The deck that `entries`, each a name and a count, make of the cards of a
     /// file.
-    pub fn new(cards: &[Card], entries: &[(Vec<u8>, usize)]) -> (deck: Option<Deck>)
+    pub fn new(cards: &[Card], entries: &[(Vec<char>, usize)]) -> (deck: Option<Deck>)
         requires
             faces_of(cards@).map_values(|c: Face| c.name).no_duplicates(),
         ensures
@@ -356,12 +356,12 @@ pub proof fn lemma_listing_from<C>(runs: Seq<(C, nat)>, i: int)
 
 // Spec: DECK-1, a deck holds what its entries say.
 // Why: the code reads the entries one at a time.
-pub proof fn lemma_next_entry(entries: Seq<(Seq<u8>, nat)>, i: int)
+pub proof fn lemma_next_entry(entries: Seq<(Seq<char>, nat)>, i: int)
     requires
         0 <= i < entries.len(),
     ensures
         size(entries.take(i + 1)) == size(entries.take(i)) + entries[i].1,
-        forall|name: Seq<u8>| #[trigger]
+        forall|name: Seq<char>| #[trigger]
             copies(entries.take(i + 1), name) == copies(entries.take(i), name) + if entries[i].0
                 == name {
                 entries[i].1
@@ -374,7 +374,7 @@ pub proof fn lemma_next_entry(entries: Seq<(Seq<u8>, nat)>, i: int)
 
 // Spec: SAFE-1, no count goes wrong.
 // Why: a name not yet listed has no copies.
-proof fn lemma_absent(entries: Seq<(Seq<u8>, nat)>, name: Seq<u8>)
+proof fn lemma_absent(entries: Seq<(Seq<char>, nat)>, name: Seq<char>)
     requires
         forall|j: int| 0 <= j < entries.len() ==> (#[trigger] entries[j]).0 != name,
     ensures
@@ -393,7 +393,7 @@ proof fn lemma_absent(entries: Seq<(Seq<u8>, nat)>, name: Seq<u8>)
 
 // Spec: DECK-1, a deck holds what its entries say.
 // Why: entries refused partway are too many as a whole.
-proof fn lemma_size_prefix(entries: Seq<(Seq<u8>, nat)>, k: int)
+proof fn lemma_size_prefix(entries: Seq<(Seq<char>, nat)>, k: int)
     requires
         0 <= k <= entries.len(),
     ensures

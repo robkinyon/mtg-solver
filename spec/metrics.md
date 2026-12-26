@@ -24,6 +24,10 @@ the coordinating agent had to correct course.
 | 5 | Haskell | 239k | 49 | 0 | 0 | 770 | 1769 | 0 |
 | 5 | C++ | 346k | 67 | 0 | 0 | 1255 | 2602 | 0 |
 | 5 | Rust + Verus | 190k | 147 | 0 | 0 | 9562 | 472 | 0 |
+| 6 | Lean | 244k | 128 | 0 | 2 | 7328 | 821 | 0 |
+| 6 | Haskell | 137k | 185 | 0 | 1 | 1358 | 2680 | 0 |
+| 6 | C++ | 155k | 187 | 0 | 1 | 2089 | 4162 | 0 |
+| 6 | Rust + Verus | 153k | 197 | 1 | 1 | 20637 | 850 | 0 |
 
 Lines are non-blank and not comments, in the program and its tests; build and
 check files are not counted. The three built on one laptop at the same time, so
@@ -61,3 +65,11 @@ minutes are rough.
   once, on the final design, so its tokens and minutes are not comparable.
 - Milestone 5 lines are the finished programs, counted by one script. For Lean at
   milestone 4 that script gives 820 and 272, not the 988 and 203 recorded then.
+- Milestone 6: tokens are the largest context one builder reported, minutes the
+  total of its runs. Rust + Verus lost the time of one run to a usage limit, so
+  its minutes are low. Each version matched the reference model on 18,000 games.
+  An intervention is a correction to the coordinating agent's reading of the
+  chapter or to the version's behaviour.
+- Milestone 6: the comparisons did not catch three versions skipping the
+  declare-blockers step when every attacker had left (508.8), because it rarely
+  changes a winner.

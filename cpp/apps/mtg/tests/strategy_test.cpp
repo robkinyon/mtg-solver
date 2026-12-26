@@ -1,17 +1,17 @@
-// The strategy of chapter 5, a case for each thing it says.
+// The strategy of chapters 5 and 6, a case for each thing they say.
 #include <algorithm>
-#include <array>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
-#include <functional>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
+#include <mtg/strategy.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -19,138 +19,509 @@
 
 namespace {
 
-// The card the program plays first and the lands it taps for it, as in
-// "Ogre: Mountain 3", or "" if it passes to the end of the turn. It starts at the
-// first main phase with the
-// lands and creatures out and the hand; of those out, the spent are lands tapped
-// and creatures cast in the phase. Its deck holds the hand and the cards unseen;
-// the opponent's holds theirs.
-std::string choice(const std::string& out, const std::string& spent, const std::string& hand,
-                   const std::string& unseen, const std::string& theirs) {
-    const mtg::Catalog catalog = mtg::read_catalog(statements::card_file({
-        "Mountain\tLand\t0\tR\t0\t0\t0",
-        "Forest\tLand\t0\tG\t0\t0\t0",
-        "Taiga\tLand\t0\tRG\t0\t0\t0",
-        "Plains\tLand\t0\tW\t0\t0\t0",
-        "Plateau\tLand\t0\tRW\t0\t0\t0",
-        "Kite\tCreature\t0\t0\t1\t1\t0",
-        "Jackal\tCreature\tR\t0\t2\t1\tR",
-        "Raider\tCreature\t1R\t0\t3\t2\tR",
-        "Bears\tCreature\t1G\t0\t2\t2\tG",
-        "Cub\tCreature\tG\t0\t2\t2\tG",
-        "Ogre\tCreature\t2R\t0\t4\t4\tR",
-        "Brute\tCreature\t3\t0\t4\t4\t0",
-        "Angel\tCreature\tWW\t0\t4\t4\tW",
-        "Barrens\tLand\t0\t0\t0\t0\t0",
-    }));
-    const auto deck = [&](const std::string& entries) {
-        return entries.empty() ? mtg::Cards(catalog.size()) : mtg::read_deck(catalog, entries);
-    };
-    mtg::Cards own = deck(hand);
-    std::ranges::transform(own, deck(unseen), own.begin(), std::plus{});
-    const mtg::Matchup matchup{.catalog = catalog, .decks = {own, deck(theirs)}};
-    const mtg::Creatures rules{matchup.catalog};
-    mtg::State state = mtg::Creatures::deal({}, mtg::Player::a);
-    mtg::Side& side = state.sides.at(0);
-    state.phase = mtg::Phase::first_main;
-    mtg::Cards spending = deck(spent);
-    for (const mtg::Card card : mtg::in_card_order(deck(out))) {
-        const bool now = spending.at(card) > 0;
-        if (now) {
-            --spending.at(card);
-        }
-        const bool land = catalog.at(card).land;
-        side.battlefield.push_back(
-            {.card = card, .tapped = now && land, .since_turn_began = !now || land});
-    }
-    for (const mtg::Card card : mtg::in_card_order(deck(hand))) {
-        side.hand.emplace_back(card);
-    }
-    const mtg::Battlefield before = side.battlefield;
-    mtg::Move move = statements::choice(matchup, state);
-    while (std::holds_alternative<mtg::Activate>(move) ||
-           (statements::passes(move) && state.phase != mtg::Phase::end)) {
-        state = std::get<mtg::State>(rules.apply(state, move));
-        move = statements::choice(matchup, state);
-    }
-    const std::optional<mtg::Card> card = statements::played(move);
-    if (!card) {
-        return "";
-    }
-    mtg::Cards made(catalog.size());  // the lands tapped for it
-    for (std::size_t place = 0; place < before.size(); ++place) {
-        const mtg::Permanent& now = state.sides.at(0).battlefield.at(place);
-        if (catalog.at(now.card).land && now.tapped && !before.at(place).tapped) {
-            ++made.at(now.card);
-        }
-    }
-    std::string result = catalog.at(*card).name;
-    std::string_view separator = ": ";
-    for (std::size_t land = 0; land < made.size(); ++land) {
-        if (made.at(land) > 0) {
-            result.append(separator).append(catalog.at(land).name);
-            result.append(" ").append(std::to_string(made.at(land)));
-            separator = ", ";
-        }
-    }
-    return result;
+// Lands are named for the mana they make, "Barrens" makes none.
+constexpr std::string_view card_file = R"(
+[[card]]
+name = "Mountain"
+type = "Land"
+mana_cost = "0"
+ability = [{cost = [{tap = true}], effect = [{add_mana = "R"}]}]
+[[card]]
+name = "Forest"
+type = "Land"
+mana_cost = "0"
+ability = [{cost = [{tap = true}], effect = [{add_mana = "G"}]}]
+[[card]]
+name = "Swamp"
+type = "Land"
+mana_cost = "0"
+ability = [{cost = [{tap = true}], effect = [{add_mana = "B"}]}]
+[[card]]
+name = "Taiga"
+type = "Land"
+mana_cost = "0"
+ability = [{cost = [{tap = true}], effect = [{add_mana = "R"}]}, {cost = [{tap = true}], effect = [{add_mana = "G"}]}]
+[[card]]
+name = "Grove"
+type = "Land"
+mana_cost = "0"
+ability = [{cost = [{tap = true}], effect = [{add_mana = "GG"}]}]
+[[card]]
+name = "Barrens"
+type = "Land"
+mana_cost = "0"
+[[card]]
+name = "Kite"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+[[card]]
+name = "Jackal"
+type = "Creature"
+mana_cost = "R"
+power = 2
+toughness = 1
+[[card]]
+name = "Raider"
+type = "Creature"
+mana_cost = "1R"
+power = 3
+toughness = 2
+[[card]]
+name = "Bears"
+type = "Creature"
+mana_cost = "1G"
+power = 2
+toughness = 2
+[[card]]
+name = "Cub"
+type = "Creature"
+mana_cost = "G"
+power = 2
+toughness = 2
+[[card]]
+name = "Ogre"
+type = "Creature"
+mana_cost = "2R"
+power = 4
+toughness = 4
+[[card]]
+name = "Shade"
+type = "Creature"
+mana_cost = "1B"
+power = 5
+toughness = 5
+[[card]]
+name = "Fanatic"
+type = "Creature"
+mana_cost = "R"
+power = 1
+toughness = 1
+ability = [{cost = [{sacrifice = true}], effect = [{damage = 1, target = "any"}]}]
+[[card]]
+name = "Elves"
+type = "Creature"
+mana_cost = "G"
+power = 1
+toughness = 1
+ability = [{cost = [{tap = true}], effect = [{add_mana = "G"}]}]
+[[card]]
+name = "Rite"
+type = "Instant"
+mana_cost = "B"
+effect = [{add_mana = "BBB"}]
+[[card]]
+name = "Bolt"
+type = "Instant"
+mana_cost = "R"
+effect = [{damage = 3, target = "any"}]
+[[card]]
+name = "Growth"
+type = "Instant"
+mana_cost = "G"
+effect = [{pump = [3, 3], target = "creature"}]
+[[card]]
+name = "Terror"
+type = "Instant"
+mana_cost = "1B"
+effect = [{destroy = true, target = "creature", nonblack = true}]
+)";
+
+// What is out is named, and may be marked: "*" tapped, "+" new this turn, "!"
+// attacking, "-" one damage.
+// Each case gives only what its board has, and the initializers let it.
+// NOLINTBEGIN(readability-redundant-member-init)
+struct Board {
+    std::vector<std::string> own{};
+    std::vector<std::string> theirs{};
+    std::vector<std::string> hand{};
+    mtg::Phase phase = mtg::Phase::second_main;
+    mtg::Awaits awaits = mtg::Awaits::priority;
+    bool own_turn = true;
+    std::string stacked{};  // a spell of the opponent's, or of one's own after "own "
+    std::size_t their_life = mtg::starting_life;
+    std::size_t lands_played = 0;
+    mtg::Mana held{};
+};
+// NOLINTEND(readability-redundant-member-init)
+
+mtg::Card card_named(const mtg::Catalog& catalog, std::string_view name) {
+    const auto found = std::ranges::find(catalog, name, &mtg::CardInfo::name);
+    REQUIRE(found != catalog.end());
+    return static_cast<mtg::Card>(found - catalog.begin());
 }
+
+void put_out(const mtg::Catalog& catalog, mtg::State& state, mtg::Player player,
+             const std::vector<std::string>& names) {
+    for (std::string name : names) {
+        mtg::Permanent permanent{.number = state.next_number++, .card = 0};
+        permanent.since_turn_began = true;
+        while (std::string_view{"*+!-"}.contains(name.back())) {
+            const char mark = name.back();
+            name.pop_back();
+            permanent.tapped = permanent.tapped || mark == '*' || mark == '!';
+            permanent.since_turn_began = permanent.since_turn_began && mark != '+';
+            permanent.attacking = permanent.attacking || mark == '!';
+            permanent.damage += mark == '-' ? 1U : 0U;
+        }
+        permanent.card = card_named(catalog, name);
+        state.sides.at(std::to_underlying(player)).battlefield.push_back(permanent);
+    }
+}
+
+// The move as words: what it uses, and after ">" what it aims at or blocks.
+struct Words {
+    // Both outlive the words, which are made for one move.
+    // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
+    const mtg::Catalog& catalog;
+    const mtg::State& state;
+    // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
+
+    [[nodiscard]] std::string name(std::size_t number) const {
+        for (const auto& [player, permanent] : statements::permanents(state)) {
+            if (permanent.number == number) {
+                return catalog.at(permanent.card).name;
+            }
+        }
+        return "?";
+    }
+    [[nodiscard]] std::string at(const std::optional<mtg::Target>& target) const {
+        if (!target) {
+            return "";
+        }
+        if (const auto* player = std::get_if<mtg::Player>(&*target)) {
+            return *player == mtg::Player::a ? " > me" : " > them";
+        }
+        return " > " + name(std::get<std::size_t>(*target));
+    }
+
+    std::string operator()(const mtg::Pass& /*move*/) const { return "pass"; }
+    std::string operator()(const mtg::PlayLand& land) const {
+        return "play " + catalog.at(land.card).name;
+    }
+    std::string operator()(const mtg::Activate& ability) const {
+        return "use " + name(ability.number) + at(ability.target);
+    }
+    std::string operator()(const mtg::Cast& spell) const {
+        return "cast " + catalog.at(spell.card).name + at(spell.target);
+    }
+    std::string operator()(const mtg::Attack& attack) const {
+        return "attack " + name(attack.number);
+    }
+    std::string operator()(const mtg::Block& block) const {
+        return "block " + name(block.blocker) + " > " + name(block.attacker);
+    }
+    std::string operator()(const mtg::Assign& point) const {
+        return "damage " + name(point.blocker);
+    }
+    std::string operator()(const mtg::Discard& discard) const {
+        return "discard " + catalog.at(discard.card).name;
+    }
+    std::string operator()(const mtg::Done& /*move*/) const { return "done"; }
+};
+
+mtg::State state_of(const mtg::Catalog& catalog, const Board& board) {
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = board.phase;
+    state.awaits = board.awaits;
+    state.active = board.own_turn ? mtg::Player::a : mtg::Player::b;
+    state.priority = mtg::Player::a;
+    put_out(catalog, state, mtg::Player::a, board.own);
+    put_out(catalog, state, mtg::Player::b, board.theirs);
+    mtg::Side& side = state.sides.at(0);
+    for (const std::string& name : board.hand) {
+        side.hand.emplace_back(card_named(catalog, name));
+    }
+    state.sides.at(1).life = board.their_life;
+    side.lands_played = board.lands_played;
+    if (!board.stacked.empty()) {
+        const bool own = board.stacked.starts_with("own ");
+        state.stack.push_back({
+            .controller = own ? mtg::Player::a : mtg::Player::b,
+            .card = card_named(catalog, std::string_view{board.stacked}.substr(own ? 4 : 0)),
+        });
+    }
+    return state;
+}
+
+// What player A, whose program holds what the board says, does on the board,
+// after tapping the sources it pays with: they are listed after the move, as in
+// "cast Ogre (Mountain Mountain Mountain)". The deck is what is out and held.
+std::string choice(const Board& board) {
+    const mtg::Catalog catalog = mtg::read_catalog(card_file);
+    const mtg::Rules rules{catalog};
+    mtg::State state = state_of(catalog, board);
+    const mtg::Side& side = state.sides.at(0);
+    mtg::Cards deck(catalog.size());
+    for (const mtg::Permanent& permanent : side.battlefield) {
+        ++deck.at(permanent.card);
+    }
+    for (const mtg::HandCard& card : side.hand) {
+        ++deck.at(std::get<mtg::Card>(card));
+    }
+    const mtg::Program program{catalog, deck, board.held};
+
+    std::string lands;
+    for (;;) {
+        const std::vector<mtg::Move> moves = rules.legal_moves(state);
+        const mtg::Move move = moves.at(program(rules.view(state), moves));
+        const std::string said = std::visit(Words{.catalog = catalog, .state = state}, move);
+        const auto* ability = std::get_if<mtg::Activate>(&move);
+        if (ability == nullptr || ability->target) {
+            return lands.empty() ? said : said + " (" + lands.substr(1) + ")";
+        }
+        lands += " " + Words{.catalog = catalog, .state = state}.name(ability->number);
+        state = std::get<mtg::State>(rules.apply(state, move));
+    }
+}
+
+struct Case {
+    std::string_view says;
+    Board board;
+    std::string expected;
+};
+
+mtg::Mana red() { return {.generic = 0, .coloured = {0, 0, 0, 1, 0}}; }
 
 }  // namespace
 
-TEST_CASE("the program plays as chapter 5 says") {
-    struct Case {
-        std::string_view says;
-        std::string out;
-        std::string spent;
-        std::string hand;
-        std::string unseen;  // in its own deck
-        std::string theirs;  // the opponent's deck
-        std::string expected;
-    };
-    const auto [says, out, spent, hand, unseen, theirs, expected] = GENERATE(values<Case>({
-        {"a land is played before a creature that could be cast", "", "",
-         "Mountain=1,Kite=1,Ogre=1", "", "", "Mountain"},
-        {"a land is wanted while a creature of its own deck could not be paid for", "Mountain=1",
-         "", "Mountain=1,Jackal=1", "Ogre=1", "", "Mountain"},
-        {"a card with no copies is not in the deck", "Mountain=1", "", "Mountain=1,Jackal=1",
-         "Ogre=0", "", "Jackal: Mountain 1"},
-        {"and one in hand counts too", "Mountain=1", "", "Mountain=1,Jackal=1,Ogre=1", "", "",
-         "Mountain"},
-        {"but not one only the opponent has", "Mountain=1", "", "Mountain=1,Jackal=1", "", "Ogre=1",
-         "Jackal: Mountain 1"},
-        {"a land is wanted while those held could not all be paid for at once", "Mountain=1", "",
-         "Mountain=1,Jackal=2", "", "", "Mountain"},
-        {"no land is played once a creature is cast in the phase", "Mountain=1,Jackal=1",
-         "Mountain=1,Jackal=1", "Mountain=1,Ogre=1", "", "", ""},
-        {"a land with no mana ability is not played", "", "", "Barrens=1,Ogre=1", "", "", ""},
-        {"mana made for a generic cost is not counted for another's letter", "Forest=2,Mountain=3",
-         "", "Ogre=1,Bears=1", "", "", "Ogre: Forest 1, Mountain 2"},
-        {"the best land lets the most creatures be cast", "", "", "Mountain=1,Forest=1,Jackal=1",
-         "", "", "Mountain"},
-        {"or else makes the most colour letters held", "", "",
-         "Plains=1,Forest=1,Ogre=1,Bears=1,Cub=1", "", "", "Forest"},
-        {"a land that makes two colours matches both", "", "", "Mountain=1,Taiga=1,Jackal=1,Cub=1",
-         "", "", "Taiga"},
-        {"ties between lands go to the earlier in card order", "", "",
-         "Mountain=1,Forest=1,Jackal=1,Cub=1", "", "", "Forest"},
-        {"the creature with the highest power is chosen", "Mountain=3", "", "Jackal=1,Ogre=1", "",
-         "", "Ogre: Mountain 3"},
-        {"among those, the cheapest", "Mountain=1,Forest=1", "", "Jackal=1,Bears=1", "", "",
-         "Jackal: Mountain 1"},
-        {"among those, the earliest in card order", "Mountain=3", "", "Ogre=1,Brute=1", "", "",
-         "Ogre: Mountain 3"},
-        {"one that cannot be paid for is passed over", "Mountain=1", "", "Ogre=1,Jackal=1", "", "",
-         "Jackal: Mountain 1"},
-        {"one that cannot be paid for with those chosen is passed over", "Mountain=2", "",
-         "Raider=1,Jackal=1,Kite=1", "", "", "Raider: Mountain 2"},
-        {"generic mana leaves the colour a later one needs", "Forest=1,Mountain=2", "",
-         "Raider=1,Cub=1", "", "", "Raider: Mountain 2"},
-        {"a colour is paid by the first land that leaves the rest payable",
-         "Plains=1,Taiga=1,Plateau=1", "", "Raider=1,Cub=1", "", "", "Raider: Plains 1, Plateau 1"},
-        {"a creature that costs nothing taps nothing", "", "", "Kite=1", "", "", "Kite"},
-        {"with nothing to cast the turn ends", "Mountain=1", "", "Angel=1", "", "", ""},
+TEST_CASE("the program casts creatures and plays lands as chapter 6 says") {
+    const auto [says, board, expected] = GENERATE(values<Case>({
+        {"the ordinary land drop comes after the creatures",
+         {.hand = {"Mountain", "Kite", "Ogre"}},
+         "cast Kite"},
+        {"and waits for the second main",
+         {.hand = {"Mountain", "Ogre"}, .phase = mtg::Phase::first_main},
+         "pass"},
+        {"a land is played for the creature that needs it",
+         {.hand = {"Mountain", "Forest", "Cub"}},
+         "play Forest"},
+        {"a mana creature pays like any source",
+         {.own = {"Forest", "Elves"}, .hand = {"Bears"}},
+         "cast Bears (Elves Forest)"},
+        {"but not one that is new this turn",
+         {.own = {"Forest", "Elves+"}, .hand = {"Bears"}, .lands_played = 1},
+         "pass"},
+        {"one ability may add all a cost needs",
+         {.own = {"Grove"}, .hand = {"Bears"}},
+         "cast Bears (Grove)"},
+        {"a mana spell is cast for a creature that does not count without it",
+         {.own = {"Swamp"}, .hand = {"Rite", "Shade"}},
+         "cast Rite (Swamp)"},
+        {"and not for one that does",
+         {.own = {"Swamp", "Swamp"}, .hand = {"Rite", "Shade"}},
+         "cast Shade (Swamp Swamp)"},
+        {"nor on the opponent's turn",
+         {.own = {"Swamp"}, .hand = {"Rite", "Shade"}, .own_turn = false, .lands_played = 1},
+         "pass"},
+        {"a land is played before attacking for a pump",
+         {.own = {"Jackal"}, .hand = {"Forest", "Growth"}, .phase = mtg::Phase::first_main},
+         "play Forest"},
+        {"but not with no creature that can attack",
+         {.own = {"Jackal+"}, .hand = {"Forest", "Growth"}, .phase = mtg::Phase::first_main},
+         "pass"},
+        {"no land is wanted once all can be paid for",
+         {.own = {"Mountain"}, .hand = {"Mountain", "Jackal"}},
+         "cast Jackal (Mountain)"},
+        {"a land that becomes wanted once mana is spent is played then",
+         {.own = {"Mountain*"}, .hand = {"Mountain", "Jackal"}},
+         "play Mountain"},
+        {"a land is wanted while those held could not all be paid for at once",
+         {.own = {"Mountain"}, .hand = {"Mountain", "Jackal", "Jackal"}},
+         "play Mountain"},
+        {"a land with no mana ability is not played", {.hand = {"Barrens", "Ogre"}}, "pass"},
+        {"the best land lets the most creatures be cast",
+         {.hand = {"Mountain", "Forest", "Jackal"}},
+         "play Mountain"},
+        {"a land that makes two colours matches both",
+         {.hand = {"Mountain", "Taiga", "Jackal", "Cub"}},
+         "play Taiga"},
+        {"a land is wanted for an instant in the deck",
+         {.own = {"Mountain"}, .hand = {"Forest", "Growth"}},
+         "play Forest"},
+        {"the best land counts the instants held",
+         {.hand = {"Forest", "Mountain", "Bolt"}},
+         "play Mountain"},
+        {"creatures wait for the second main",
+         {.own = {"Mountain"}, .hand = {"Jackal"}, .phase = mtg::Phase::first_main},
+         "pass"},
+        {"the creature with the highest power is chosen",
+         {.own = {"Mountain", "Mountain", "Mountain"}, .hand = {"Jackal", "Ogre"}},
+         "cast Ogre (Mountain Mountain Mountain)"},
+        {"mana made for a generic cost is not counted for another's letter",
+         {.own = {"Forest", "Forest", "Mountain", "Mountain", "Mountain"},
+          .hand = {"Ogre", "Bears"}},
+         "cast Ogre (Mountain Forest Mountain)"},
+        {"one that cannot be paid for is passed over",
+         {.own = {"Mountain"}, .hand = {"Ogre", "Jackal"}},
+         "cast Jackal (Mountain)"},
+        {"a held cost stays payable",
+         {.own = {"Mountain"}, .hand = {"Jackal"}, .held = red()},
+         "pass"},
+        {"and what it leaves over is still used",
+         {.own = {"Mountain", "Forest"}, .hand = {"Cub"}, .held = red()},
+         "cast Cub (Forest)"},
     }));
     CAPTURE(says);
-    CHECK(choice(out, spent, hand, unseen, theirs) == expected);
+    CHECK(choice(board) == expected);
+}
+
+TEST_CASE("the program finishes, answers and clears blockers as chapter 6 says") {
+    const auto [says, board, expected] = GENERATE(values<Case>({
+        {"damage that takes the opponent's life to 0 is used at once",
+         {.own = {"Mountain"}, .hand = {"Bolt"}, .phase = mtg::Phase::upkeep, .their_life = 3},
+         "cast Bolt > them (Mountain)"},
+        {"an ability finishes too", {.own = {"Fanatic"}, .their_life = 1}, "use Fanatic > them"},
+        {"an instant finishes before an ability",
+         {.own = {"Fanatic", "Mountain"}, .hand = {"Bolt"}, .their_life = 1},
+         "cast Bolt > them (Mountain)"},
+        {"a spell that cannot be paid for is skipped",
+         {.own = {"Fanatic"}, .hand = {"Bolt"}, .their_life = 1},
+         "use Fanatic > them"},
+        {"an attacker the instant can kill is answered, the strongest first",
+         {.own = {"Mountain"},
+          .theirs = {"Ogre!", "Raider!", "Jackal!"},
+          .hand = {"Bolt"},
+          .phase = mtg::Phase::declare_attackers,
+          .own_turn = false},
+         "cast Bolt > Raider (Mountain)"},
+        {"damage marked counts towards a kill",
+         {.own = {"Mountain"},
+          .theirs = {"Ogre!-", "Raider!"},
+          .hand = {"Bolt"},
+          .phase = mtg::Phase::declare_attackers,
+          .own_turn = false},
+         "cast Bolt > Ogre (Mountain)"},
+        {"a spell on the stack is answered",
+         {.own = {"Mountain"},
+          .theirs = {"Jackal"},
+          .hand = {"Bolt"},
+          .own_turn = false,
+          .stacked = "Bolt"},
+         "cast Bolt > Jackal (Mountain)"},
+        {"nothing is answered with the stack empty and no attack",
+         {.own = {"Mountain"},
+          .theirs = {"Jackal"},
+          .hand = {"Bolt"},
+          .phase = mtg::Phase::first_main,
+          .own_turn = false},
+         "pass"},
+        {"an ability answers when no instant can",
+         {.own = {"Fanatic"},
+          .theirs = {"Kite!"},
+          .phase = mtg::Phase::declare_attackers,
+          .own_turn = false},
+         "use Fanatic > Kite"},
+        {"destroying spares a black creature that may not be destroyed",
+         {.own = {"Swamp", "Swamp"},
+          .theirs = {"Shade!", "Jackal!"},
+          .hand = {"Terror"},
+          .phase = mtg::Phase::declare_attackers,
+          .own_turn = false},
+         "cast Terror > Jackal (Swamp Swamp)"},
+        {"a blocker is cleared before attacking",
+         {.own = {"Mountain", "Ogre"},
+          .theirs = {"Jackal"},
+          .hand = {"Bolt"},
+          .phase = mtg::Phase::first_main},
+         "cast Bolt > Jackal (Mountain)"},
+        {"no blocker is cleared without a creature that can attack",
+         {.own = {"Mountain", "Ogre+"},
+          .theirs = {"Jackal"},
+          .hand = {"Bolt"},
+          .phase = mtg::Phase::first_main},
+         "pass"},
+        {"nor when the opponent has no untapped creature",
+         {.own = {"Mountain", "Ogre"},
+          .theirs = {"Jackal*"},
+          .hand = {"Bolt"},
+          .phase = mtg::Phase::first_main},
+         "pass"},
+        {"with its own spell on top it passes",
+         {.own = {"Mountain"}, .hand = {"Bolt"}, .stacked = "own Bolt", .their_life = 3},
+         "pass"},
+    }));
+    CAPTURE(says);
+    CHECK(choice(board) == expected);
+}
+
+TEST_CASE("the program pumps, burns, attacks, blocks and discards as chapter 6 says") {
+    const auto [says, board, expected] = GENERATE(values<Case>({
+        {"on its own turn it pumps its first attacker in card order",
+         {.own = {"Forest", "Ogre!", "Raider!"},
+          .hand = {"Growth"},
+          .phase = mtg::Phase::declare_blockers},
+         "cast Growth > Ogre (Forest)"},
+        {"no pump outside the declare blockers step",
+         {.own = {"Forest", "Ogre!"}, .hand = {"Growth"}, .phase = mtg::Phase::end_of_combat},
+         "pass"},
+        {"in the second main it burns the strongest creature it can kill",
+         {.own = {"Mountain"}, .theirs = {"Ogre", "Jackal", "Raider"}, .hand = {"Bolt"}},
+         "cast Bolt > Raider (Mountain)"},
+        {"or else the opponent",
+         {.own = {"Mountain"}, .theirs = {"Ogre"}, .hand = {"Bolt"}},
+         "cast Bolt > them (Mountain)"},
+        {"burn is used in the opponent's second main too",
+         {.own = {"Mountain"}, .hand = {"Bolt"}, .own_turn = false},
+         "cast Bolt > them (Mountain)"},
+        {"but no creature is cast there",
+         {.own = {"Mountain"}, .hand = {"Jackal"}, .own_turn = false, .lands_played = 1},
+         "pass"},
+        {"creatures come before burn",
+         {.own = {"Mountain"}, .hand = {"Bolt", "Jackal"}, .lands_played = 1},
+         "cast Jackal (Mountain)"},
+        {"every creature that may attack does",
+         {.own = {"Jackal*", "Ogre+", "Raider"},
+          .phase = mtg::Phase::declare_attackers,
+          .awaits = mtg::Awaits::attackers},
+         "attack Raider"},
+        {"with none left the declaration is done",
+         {.own = {"Ogre+"},
+          .phase = mtg::Phase::declare_attackers,
+          .awaits = mtg::Awaits::attackers},
+         "done"},
+        {"attackers and blockers are paired in card order",
+         {.own = {"Kite", "Ogre"},
+          .theirs = {"Jackal!", "Raider!"},
+          .phase = mtg::Phase::declare_blockers,
+          .awaits = mtg::Awaits::blockers,
+          .own_turn = false},
+         "block Ogre > Raider"},
+        {"with no blocker left the declaration is done",
+         {.own = {"Kite*"},
+          .theirs = {"Jackal!"},
+          .phase = mtg::Phase::declare_blockers,
+          .awaits = mtg::Awaits::blockers,
+          .own_turn = false},
+         "done"},
+        {"the last card in card order is discarded",
+         {.hand = {"Ogre", "Kite", "Jackal", "Ogre", "Ogre", "Ogre", "Ogre", "Ogre"},
+          .phase = mtg::Phase::cleanup,
+          .awaits = mtg::Awaits::discard},
+         "discard Kite"},
+    }));
+    CAPTURE(says);
+    CHECK(choice(board) == expected);
+}
+
+// Its own blocks leave nothing to divide, but another's may.
+TEST_CASE("the program divides damage among blockers it did not choose") {
+    const mtg::Catalog catalog = mtg::read_catalog(card_file);
+    const mtg::Rules rules{catalog};
+    mtg::State state = state_of(catalog, {
+                                             .own = {"Ogre!"},
+                                             .theirs = {"Jackal", "Raider"},
+                                             .phase = mtg::Phase::combat_damage,
+                                             .awaits = mtg::Awaits::damage,
+                                         });
+    mtg::Permanent& attacker = state.sides.at(0).battlefield.front();
+    attacker.blocked = true;
+    for (mtg::Permanent& blocker : state.sides.at(1).battlefield) {
+        blocker.blocking = attacker.number;
+    }
+    const std::vector<mtg::Move> moves = rules.legal_moves(state);
+    const mtg::Program program{catalog, mtg::Cards(catalog.size())};
+    CHECK(std::holds_alternative<mtg::Assign>(moves.at(program(rules.view(state), moves))));
 }

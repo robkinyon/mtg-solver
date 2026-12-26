@@ -1,5 +1,5 @@
-// The rules: two players with lands and creatures that are never blocked, as a
-// turn game. What the program chooses to do is in strategy.hpp.
+// The rules of chapter 6, as a turn game: which moves are legal and what they do.
+// What the program chooses to do is in strategy.hpp.
 #ifndef MTG_GAME_HPP
 #define MTG_GAME_HPP
 
@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
+#include <optional>
 #include <span>
 #include <turn_game/game.hpp>
 #include <variant>
@@ -22,6 +23,7 @@ std::vector<Card> in_card_order(const Cards& cards);
 
 inline constexpr std::size_t starting_life = 20;
 inline constexpr std::size_t opening_hand = 7;
+inline constexpr std::size_t most_held = 7;  // cards in hand after a cleanup
 
 // The cards left to draw, front first. Whoever makes one keeps the cards alive.
 using Library = std::span<const Card>;
@@ -36,12 +38,28 @@ using Hand = std::vector<HandCard>;
 
 // One thing on a battlefield.
 struct Permanent {
+    std::size_t number = 0;  // no other permanent of the game has had it
     Card card = 0;
     bool tapped = false;
     bool since_turn_began = false;  // its controller has had it since their turn began
+    std::size_t damage = 0;         // marked on it
+    std::size_t power_bonus = 0;    // until end of turn, as is the next
+    std::size_t toughness_bonus = 0;
+    bool attacking = false;
+    bool blocked = false;                                // as an attacker: it stays blocked
+    std::optional<std::size_t> blocking = std::nullopt;  // the number of the attacker
+    std::size_t assigned = 0;                            // combat damage its attacker has given it
 
     friend bool operator==(const Permanent&, const Permanent&) = default;
 };
+
+inline std::size_t power_of(const Catalog& catalog, const Permanent& permanent) {
+    return catalog.at(permanent.card).power + permanent.power_bonus;
+}
+
+inline std::size_t toughness_of(const Catalog& catalog, const Permanent& permanent) {
+    return catalog.at(permanent.card).toughness + permanent.toughness_bonus;
+}
 
 using Battlefield = std::vector<Permanent>;
 
@@ -54,6 +72,7 @@ struct Side {
     Library library;
     Hand hand;  // every card of it known
     Battlefield battlefield;
+    std::vector<Card> graveyard;  // in the order cards arrived
     ManaPool pool{};
     std::size_t land_allowance = 1;  // how many lands they may play in a turn
     std::size_t lands_played = 0;    // this turn
@@ -63,23 +82,58 @@ struct Side {
 // library is empty.
 Side draw(Side side);
 
-// The phases of a turn, in order.
-enum class Phase : std::uint8_t { untap, upkeep, draw, first_main, combat, second_main, end };
+// The steps and phases of a turn, in order. No player has priority in untap or
+// cleanup.
+enum class Phase : std::uint8_t {
+    untap,
+    upkeep,
+    draw,
+    first_main,
+    beginning_of_combat,
+    declare_attackers,
+    declare_blockers,
+    combat_damage,
+    end_of_combat,
+    second_main,
+    end,
+    cleanup,
+};
 
 constexpr bool is_main(Phase phase) {
     return phase == Phase::first_main || phase == Phase::second_main;
 }
 
-// A game between moves, of the turn of the player to move. No moves are made in
-// the untap phase.
-struct State {
-    std::array<Side, 2> sides;  // A's, then B's
-    Player active = Player::a;
-    std::size_t turn = 1;
-    Phase phase = Phase::upkeep;
+// The kind of move the game waits for: one with priority, or one of a
+// declaration, of dividing combat damage or of discarding.
+enum class Awaits : std::uint8_t { priority, attackers, blockers, damage, discard };
+
+// A player, or the number of a permanent.
+using Target = std::variant<Player, std::size_t>;
+
+// A spell or ability waiting to resolve.
+struct StackObject {
+    Player controller = Player::a;                      // who is also the owner of a spell
+    Card card = 0;                                      // the spell, or the source of the ability
+    std::optional<std::size_t> ability = std::nullopt;  // among its card's; none for a spell
+    std::optional<Target> target = std::nullopt;
+
+    friend bool operator==(const StackObject&, const StackObject&) = default;
 };
 
-// Going on to the next phase, or from the end phase to the next turn.
+// A game between moves.
+struct State {
+    std::array<Side, 2> sides;  // A's, then B's
+    Player active = Player::a;  // whose turn it is
+    std::size_t turn = 1;
+    Phase phase = Phase::upkeep;
+    Awaits awaits = Awaits::priority;
+    Player priority = Player::a;     // who has it, when one is awaited
+    bool passed = false;             // the other player has just passed
+    bool attacked = false;           // a creature was declared as an attacker this combat
+    std::vector<StackObject> stack;  // the last put there is at the back
+    std::size_t next_number = 0;     // for the next permanent
+};
+
 struct Pass {
     friend bool operator==(const Pass&, const Pass&) = default;
 };
@@ -92,28 +146,63 @@ struct PlayLand {
 
 // Activating an ability of one of the mover's permanents.
 struct Activate {
-    std::size_t place = 0;    // of the permanent on the battlefield
+    std::size_t number = 0;   // of the permanent
     std::size_t ability = 0;  // among its card's
     ManaPool mana{};          // taken from the pool to pay for it
+    std::optional<Target> target = std::nullopt;
 
     friend bool operator==(const Activate&, const Activate&) = default;
 };
 
-// A card other than a land that has been cast: it becomes a permanent only when
-// it resolves.
-struct Spell {
-    Card card;
-};
-
-// Casting a creature card, with the mana taken from the pool to pay for it.
+// Casting a creature or instant card, with the mana taken from the pool.
 struct Cast {
     Card card = 0;
     ManaPool mana{};
+    std::optional<Target> target = std::nullopt;
 
     friend bool operator==(const Cast&, const Cast&) = default;
 };
 
-using Move = std::variant<Pass, PlayLand, Activate, Cast>;
+struct Attack {
+    std::size_t number = 0;
+
+    friend bool operator==(const Attack&, const Attack&) = default;
+};
+
+struct Block {
+    std::size_t blocker = 0;
+    std::size_t attacker = 0;
+
+    friend bool operator==(const Block&, const Block&) = default;
+};
+
+// One point of an attacker's combat damage to one of its blockers.
+struct Assign {
+    std::size_t blocker = 0;
+
+    friend bool operator==(const Assign&, const Assign&) = default;
+};
+
+struct Discard {
+    Card card = 0;
+
+    friend bool operator==(const Discard&, const Discard&) = default;
+};
+
+// The end of a declaration.
+struct Done {
+    friend bool operator==(const Done&, const Done&) = default;
+};
+
+using Move = std::variant<Pass, PlayLand, Activate, Cast, Attack, Block, Assign, Discard, Done>;
+
+// Whether the parts of a cost other than mana can be paid with the permanent: a
+// creature taps only if its player has had it since their turn began (302.6).
+bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost);
+
+// Whether the effect may aim at a permanent of the card. An effect that adds mana
+// aims at nothing; every other can aim at some creature.
+bool may_target(const CardInfo& card, const Effect& effect);
 
 // What the player to move sees of one side.
 struct Seen {
@@ -121,16 +210,21 @@ struct Seen {
     std::size_t library;  // how many cards
     Hand hand;            // the opponent's cards are unknown
     Battlefield battlefield;
+    std::vector<Card> graveyard;
     ManaPool pool;
 
     friend bool operator==(const Seen&, const Seen&) = default;
 };
 
 struct View {
+    Player player = Player::a;  // the one who sees this
     Seen own;
     Seen theirs;
+    Player active = Player::a;
     std::size_t turn = 1;
     Phase phase = Phase::upkeep;
+    Awaits awaits = Awaits::priority;
+    std::vector<StackObject> stack;
     std::size_t land_allowance = 1;  // their own, as is the count of lands played
     std::size_t lands_played = 0;
 
@@ -139,19 +233,18 @@ struct View {
 
 // The rules, as turn_game takes them, over the cards of a catalog. The catalog
 // must outlive them.
-class Creatures {
+class Rules {
    public:
     using State = mtg::State;
     using Move = mtg::Move;
     using View = mtg::View;
 
-    explicit Creatures(const Catalog& catalog) : catalog_{&catalog} {}
+    explicit Rules(const Catalog& catalog) : catalog_{&catalog} {}
     [[nodiscard]] const Catalog& catalog() const { return *catalog_; }
 
-    static Player to_move(const State& state) { return state.active; }
+    static Player to_move(const State& state);
     [[nodiscard]] std::vector<Move> legal_moves(const State& state) const;
-    // Passing may draw, attack or begin the opponent's turn: a player who cannot
-    // draw loses. Throws std::logic_error on a move that is not legal.
+    // A move may end the game. Throws std::logic_error on one that is not legal.
     [[nodiscard]] turn_game::Outcome<State> apply(State state, const Move& move) const;
     // Called as the game interface has it, though it needs no catalog.
     // NOLINTNEXTLINE(readability-convert-member-functions-to-static)

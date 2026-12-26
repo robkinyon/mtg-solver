@@ -9,11 +9,12 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word64)
 import Checks (checks)
+import Document (Toml (..), render)
 import GameSpec (gameSpec)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
-import Generators (cardText, lineOf, matchups)
+import Generators (cardTable, matchups)
 import Instances ()
-import Mtg.Card (Catalog, catalogCards, deck, header)
+import Mtg.Card (Catalog, catalogCards, deck)
 import Mtg.Sample (run)
 import SeededShuffle (shuffle)
 import System.Directory (doesDirectoryExist, getTemporaryDirectory, removeFile)
@@ -32,7 +33,7 @@ mtg args = readProcessWithExitCode "mtg" args ""
 withBytes :: String -> (FilePath -> IO a) -> IO a
 withBytes bytes action = do
   directory <- getTemporaryDirectory
-  bracket (openTempFile directory "cards.tsv") (removeFile . fst) $ \(path, handle) -> do
+  bracket (openTempFile directory "cards.toml") (removeFile . fst) $ \(path, handle) -> do
     hSetBinaryMode handle True
     hPutStr handle bytes
     hClose handle
@@ -50,7 +51,7 @@ main = do
   -- spec/ is beside the project in CI, and inside it otherwise.
   inside <- doesDirectoryExist "../spec"
   let spec' = if inside then "../spec" else "../../spec"
-      cardFile = spec' <> "/vectors/cards.tsv"
+      cardFile = spec' <> "/vectors/cards.toml"
       vectors name = do
         text <- readFile (spec' <> "/vectors/" <> name)
         pure [line | line <- lines text, take 1 line /= "#"]
@@ -143,11 +144,11 @@ main = do
                         === Right result
 
       it "takes 10000 cards and seeds up to 2^64 - 1" $
-        mtg (playArgs cardFile "Ogre=4000,Mountain=6000" "Mountain=10000" "18446744073709551615" "2")
+        mtg (playArgs cardFile "Test Ogre=4000,Mountain=6000" "Mountain=10000" "18446744073709551615" "2")
           `shouldReturn` (ExitSuccess, "AA\n", "")
 
       it "takes a name that is not ASCII, in any locale" $
-        withBytes (bytesOf (cardText [Text.pack "\198ther\tLand\t0\tR\t0\t0\t0"])) $ \file -> do
+        withBytes (bytesOf (render [T [("name", S "\198ther"), ("type", S "Land"), ("mana_cost", S "0")]])) $ \file -> do
           environment <- getEnvironment
           let inC args =
                 readCreateProcessWithExitCode
@@ -162,11 +163,11 @@ main = do
         rejects (playArgs "no-such-file" "a=1" "a=1" "1" "1") "option --cards: no-such-file"
 
       it "rejects a card file that is refused" $
-        withBytes "name\n" $ \file ->
-          rejects (playArgs file "a=1" "a=1" "1" "1") "option --cards: the first line is not the header"
+        withBytes "name = 1\n" $ \file ->
+          rejects (playArgs file "a=1" "a=1" "1" "1") "option --cards: the key \"name\" is not allowed"
 
       it "rejects a card file that is not UTF-8" $
-        withBytes (bytesOf header <> "\n\255") $ \file ->
+        withBytes "# \255\n" $ \file ->
           rejects (playArgs file "a=1" "a=1" "1" "1") "option --cards: the file is not UTF-8"
 
       forM_ (badPlays (playArgs cardFile)) $ \(args, problem) ->
@@ -189,15 +190,15 @@ main = do
     entries list = intercalate "," [Text.unpack name <> "=" <> show count | (name, count) <- list]
 
     fileOf :: Catalog -> Text.Text
-    fileOf catalog = cardText (map lineOf (catalogCards catalog))
+    fileOf catalog = render (map cardTable (catalogCards catalog))
 
     badPlays play =
-      let good = play "Ogre=1" "Ogre=1" "1" "1"
+      let good = play "Test Ogre=1" "Test Ogre=1" "1" "1"
           without flag = case break (== flag) good of
             (earlier, _ : _ : rest) -> earlier <> rest
             _ -> good
-          deckA text = play text "Ogre=1" "1" "1"
-          deckB text = play "Ogre=1" text "1" "1"
+          deckA text = play text "Test Ogre=1" "1" "1"
+          deckB text = play "Test Ogre=1" text "1" "1"
           entriesA = "option --deck-a: not name=count entries"
           games = "option --games: not a number from 1 to 100000"
        in [ (without "--cards", "Missing: --cards FILE")
@@ -209,21 +210,21 @@ main = do
           , (good <> ["extra"], "Invalid argument `extra'")
           , (deckA "", entriesA)
           , (deckB "", "option --deck-b: not name=count entries")
-          , (deckA "Ogre", entriesA)
-          , (deckA "Ogre=", entriesA)
-          , (deckA "Ogre=1=1", entriesA)
-          , (deckA "Ogre=1,", entriesA)
-          , (deckA "Ogre=-1", entriesA)
+          , (deckA "Test Ogre", entriesA)
+          , (deckA "Test Ogre=", entriesA)
+          , (deckA "Test Ogre=1=1", entriesA)
+          , (deckA "Test Ogre=1,", entriesA)
+          , (deckA "Test Ogre=-1", entriesA)
           , (deckA "=1", "option --deck-a: no card is named \"\"")
           , (deckA "Orge=1", "option --deck-a: no card is named \"Orge\"")
-          , (deckA "Ogre=1,Ogre=0", "option --deck-a: a name appears twice")
-          , (deckB "Ogre=10000,Bears=1", "option --deck-b: counts total more than 10000")
-          , (deckA "Ogre=18446744073709551617", "option --deck-a: counts total more than 10000")
-          , (play "Ogre=1" "Ogre=1" "-1" "1", "option --seed: not a number")
-          , (play "Ogre=1" "Ogre=1" "1" "0", games)
-          , (play "Ogre=1" "Ogre=1" "1" "100001", games)
-          , (play "Ogre=1" "Ogre=1" "1" "1e3", games)
-          , (play "Ogre=1" "Ogre=1" "1" "18446744073709551617", games)
+          , (deckA "Test Ogre=1,Test Ogre=0", "option --deck-a: a name appears twice")
+          , (deckB "Test Ogre=10000,Grizzly Bears=1", "option --deck-b: counts total more than 10000")
+          , (deckA "Test Ogre=18446744073709551617", "option --deck-a: counts total more than 10000")
+          , (play "Test Ogre=1" "Test Ogre=1" "-1" "1", "option --seed: not a number")
+          , (play "Test Ogre=1" "Test Ogre=1" "1" "0", games)
+          , (play "Test Ogre=1" "Test Ogre=1" "1" "100001", games)
+          , (play "Test Ogre=1" "Test Ogre=1" "1" "1e3", games)
+          , (play "Test Ogre=1" "Test Ogre=1" "1" "18446744073709551617", games)
           ]
 
     -- Up to 8 cards, each with up to 8 copies.

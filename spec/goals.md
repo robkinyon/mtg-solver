@@ -16,6 +16,8 @@ People review goals, guarantees, clauses and statements. The checker reviews
 proofs. A guarantee holds when all its clauses do and the clauses are judged to
 cover it.
 
+A clause of an unfinished milestone reads *to do*.
+
 Each clause has a kind:
 
 - **proved**: a checker accepts a proof of the statement.
@@ -142,25 +144,35 @@ The game's rules, which sampling and exact solving both rest on.
 | PLAY-3.1 | 4 | What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds as many other cards. | proved | none |
 | PLAY-3.2 | 5 | Two games that agree on what a player knows give the same choice, whatever the opponent's deck and hand and the order of either library. | proved | proved |
 | CARDS-1.1 | 5 | A card file that is accepted gives cards with non-empty names, no two alike. | proved | proved |
-| CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
+| CARDS-2.1 | 6 | Reordering a card file's cards, a card's abilities, a cost's items or any keys changes nothing: the same cards in the same order, or a refusal. | proved | none |
 | CARDS-3.1 | 5 | Reordering the colour letters in a line changes nothing read from it. | proved | proved |
 | DECK-2.1 | 5 | At the deal, each player's hand and library together hold each card as often as their deck. | proved | proved |
 | MANA-1.1 | 5 | A legal cast spends from the pool as much mana as the cost's total. | proved | proved |
 | MANA-1.2 | 5 | Each colour letter of the cost is paid with its own mana of that colour from the pool. | proved | proved |
 | MANA-1.3 | 5 | Starting from an empty pool, every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
 | MANA-2.1 | 5 | The mana a cast does not spend stays in the pool, and a cast taps nothing. | proved | proved |
-| MANA-3.1 | 5 | The pool is empty after the phase changes. | proved | proved |
-| MANA-4.1 | 5 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and adds its effect, and changes nothing else. | proved | proved |
-| TURN-1.1 | 5 | Passing in the end phase, when the game goes on, raises the turn number by one; no other move changes it. | proved | proved |
+| MANA-3.1 | 6 | The pool is empty after a step or phase ends. | proved | none |
+| MANA-4.1 | 6 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and, for a mana ability, adds its mana, changing nothing else; another goes on the stack. | proved | none |
+| TURN-1.1 | 6 | The end of a cleanup, when the game goes on, raises the turn number by one; no move that does not end it changes it. | proved | none |
 | TURN-2.1 | 5 | No move raises a life total. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
 | TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
-| TURN-5.1 | 5 | With cards from a card file, every move but a pass takes a card from the mover's hand or taps an untapped permanent. | proved | proved |
+| TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block. | proved | none |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
-| TURN-6.2 | 5 | In a main phase, a creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
-| TURN-7.1 | 5 | A turn goes through untap, upkeep, draw, first main, combat, second main and end, in that order, and no move is made in untap. | proved | none |
-| TURN-7.2 | 5 | Lands are played and creatures cast only in a main phase. | proved | none |
+| TURN-6.2 | 6 | In a main phase of their own turn, with the stack empty, a player with priority may cast a creature held exactly when the pool can pay its cost, with each way of paying it. | proved | none |
+| TURN-7.1 | 6 | A turn goes through its steps and phases in order, skipping declare blockers and combat damage only when no creature was declared as an attacker, and no player has priority in untap or cleanup. | proved | none |
+| TURN-7.2 | 6 | Lands are played and creatures cast only in a main phase of their player's turn with the stack empty. | proved | none |
 | TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. | proved | none |
+| COMBAT-1.1 | 6 | A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker. | proved | none |
+| COMBAT-2.1 | 6 | A move that takes a creature from the battlefield adds no permanent. | proved | none |
+| COMBAT-3.1 | 6 | In every state where a player has priority, every creature has toughness above its marked damage. | proved | none |
+| SPELL-1.1 | 6 | Resolving an object on the stack leaves the turn number and the phase as they were. | proved | none |
+| SPELL-2.1 | 6 | A legal cast or activation with a target names a player or a permanent on the battlefield. | proved | none |
+| SPELL-3.1 | 6 | The object that resolves is the last one put on the stack. | proved | none |
+| SPELL-3.2 | 6 | An object resolves only on the second of two passes in a row, by different players. | proved | none |
+| SPELL-4.1 | 6 | Resolving with an illegal target changes only the stack and, for a spell, its owner's graveyard. | proved | none |
+| DECK-3.1 | 6 | In every state reached from the deal, each player's library, hand, spells on the stack, permanents and graveyard together hold each card as often as their deck. | proved | none |
+| HOLD-1.1 | 6 | If a held cost can be paid before the strategy casts or activates, it can be paid after. | proved | none |
 
 ### Sampling
 

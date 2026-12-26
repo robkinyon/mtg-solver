@@ -4,9 +4,11 @@
 
 #include <array>
 #include <bit>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -38,34 +40,98 @@ inline std::size_t letters(const Mana& mana) {
 
 inline std::size_t total(const Mana& mana) { return mana.generic + letters(mana); }
 
+// Adds copies of a cost to a sum of costs.
+inline void add(Mana& sum, const Mana& cost, std::size_t copies = 1) {
+    sum.generic += copies * cost.generic;
+    for (std::size_t index = 0; index < sum.coloured.size(); ++index) {
+        sum.coloured.at(index) += copies * cost.coloured.at(index);
+    }
+}
+
+// The colour of each colour letter of a cost, earlier ones first.
+inline std::vector<std::size_t> letter_colours(const Mana& mana) {
+    std::vector<std::size_t> result;
+    for (std::size_t index = 0; index < mana.coloured.size(); ++index) {
+        result.insert(result.end(), mana.coloured.at(index), index);
+    }
+    return result;
+}
+
+// The order of amounts where abilities are put in order: smaller numbers first,
+// then the letters, earlier ones first.
+inline std::strong_ordering operator<=>(const Mana& first, const Mana& second) {
+    return std::tuple{first.generic, letter_colours(first)} <=>
+           std::tuple{second.generic, letter_colours(second)};
+}
+
 // Tapping the permanent that has the cost.
 struct TapThis {
-    friend bool operator==(const TapThis&, const TapThis&) = default;
+    friend auto operator<=>(const TapThis&, const TapThis&) = default;
 };
 
-// A cost is a list of things that must all be paid.
-using CostPart = std::variant<Mana, TapThis>;
+// Putting that permanent into its owner's graveyard.
+struct SacrificeThis {
+    friend auto operator<=>(const SacrificeThis&, const SacrificeThis&) = default;
+};
+
+// A cost is a list of things that must all be paid. The kinds are listed in the
+// order abilities are compared by, as are those of effects.
+using CostPart = std::variant<Mana, TapThis, SacrificeThis>;
 using Cost = std::vector<CostPart>;
 
-// The effect of adding one mana to its controller's pool.
+// Adding mana to its controller's pool: the place in colour_letters of each mana
+// added, in order.
 struct AddMana {
-    std::size_t colour = 0;  // its place in colour_letters
+    std::vector<std::size_t> colours;
 
-    friend bool operator==(const AddMana&, const AddMana&) = default;
+    friend auto operator<=>(const AddMana&, const AddMana&) = default;
 };
+
+// Damage to a player or creature.
+struct Damage {
+    std::size_t amount = 0;
+
+    friend auto operator<=>(const Damage&, const Damage&) = default;
+};
+
+// A bonus to a creature until end of turn.
+struct Pump {
+    std::size_t power = 0;
+    std::size_t toughness = 0;
+
+    friend auto operator<=>(const Pump&, const Pump&) = default;
+};
+
+// Destroying a creature.
+struct Destroy {
+    bool nonblack = false;  // black creatures are spared
+
+    friend auto operator<=>(const Destroy&, const Destroy&) = default;
+};
+
+using Effect = std::variant<AddMana, Damage, Pump, Destroy>;
 
 struct Ability {
-    Cost cost;
-    AddMana effect;
+    Cost cost;  // its parts in order
+    Effect effect;
 
-    friend bool operator==(const Ability&, const Ability&) = default;
+    friend auto operator<=>(const Ability&, const Ability&) = default;
 };
+
+inline bool is_mana_ability(const Ability& ability) {
+    return std::holds_alternative<AddMana>(ability.effect);
+}
+
+// In the order card order puts them.
+enum class CardType : std::uint8_t { land, creature, instant };
 
 struct CardInfo {
     std::string name;
-    bool land = false;  // or else a creature card
-    Cost cost;          // of casting it; a land has none
-    std::vector<Ability> abilities;
+    CardType type = CardType::creature;
+    Mana cost;                                    // of casting it; a land has none
+    std::optional<Effect> effect = std::nullopt;  // of an instant
+    // Left out of most cards, which g++ warns about without an initializer.
+    std::vector<Ability> abilities{};  // NOLINT(readability-redundant-member-init): in order
     std::size_t power = 0;
     std::size_t toughness = 0;
     Colours colours = 0;
@@ -73,25 +139,37 @@ struct CardInfo {
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };
 
+inline bool is_land(const CardInfo& card) { return card.type == CardType::land; }
+inline bool is_creature(const CardInfo& card) { return card.type == CardType::creature; }
+
 // All the mana among the parts of a cost.
 inline Mana mana_of(const Cost& cost) {
     Mana sum;
     for (const CostPart& part : cost) {
         if (const auto* mana = std::get_if<Mana>(&part)) {
-            sum.generic += mana->generic;
-            for (std::size_t index = 0; index < sum.coloured.size(); ++index) {
-                sum.coloured.at(index) += mana->coloured.at(index);
-            }
+            add(sum, *mana);
         }
     }
     return sum;
 }
 
-// The colours of mana the card's abilities make.
-inline Colours makes(const CardInfo& card) {
+// The colours of the mana an ability adds: none unless it is a mana ability.
+inline Colours makes(const Ability& ability) {
     Colours made = 0;
+    if (const auto* mana = std::get_if<AddMana>(&ability.effect)) {
+        for (const std::size_t index : mana->colours) {
+            made |= colour(index);
+        }
+    }
+    return made;
+}
+
+// The colours of mana the card makes: by its mana abilities and, for an instant,
+// its effect.
+inline Colours makes(const CardInfo& card) {
+    Colours made = card.effect ? makes(Ability{.cost = {}, .effect = *card.effect}) : Colours{0};
     for (const Ability& ability : card.abilities) {
-        made |= colour(ability.effect.colour);
+        made |= makes(ability);
     }
     return made;
 }
@@ -107,19 +185,12 @@ inline bool comes_before(const CardInfo& first, const CardInfo& second) {
         return result;
     };
     // Total cost, power and toughness go from high to low, so they are taken from
-    // the other card. The chapter's "lands before creatures" never decides: only
-    // lands make colours, so the colours made have already told them apart.
+    // the other card.
     const auto key = [&holds](const CardInfo& high, const CardInfo& low) {
-        const Mana cost = mana_of(low.cost);
         const Colours made = makes(low);
-        return std::tuple{total(mana_of(high.cost)),
-                          high.power,
-                          high.toughness,
-                          std::popcount(made),
-                          cost.generic,
-                          cost.coloured,
-                          holds(made),
-                          holds(low.colours),
+        return std::tuple{total(high.cost),          high.power,  high.toughness,
+                          std::popcount(made),       low.type,    low.cost.generic,
+                          low.cost.coloured,         holds(made), holds(low.colours),
                           std::string_view{low.name}};
     };
     return key(second, first) < key(first, second);

@@ -1,10 +1,15 @@
-/-! Cards as the card file writes them, and card order. Reviewed by a person. -/
+/-! Cards, the card file and card order. Reviewed by a person.
+
+The file is TOML. `Toml.lean` hands its text to the reader Lean ships and gives back `Data`, the
+plain tree this file reads cards from. -/
 
 namespace Mtg
 
 /-- A decimal number: digits alone, so no sign, spaces or separators. -/
 def decimal? (text : String) : Option Nat :=
   if text.all Char.isDigit then text.toNat? else none
+
+/-! ## Colours and mana -/
 
 inductive Color where
   | white
@@ -16,6 +21,14 @@ deriving DecidableEq
 
 /-- The colours in the order `W`, `U`, `B`, `R`, `G`. -/
 def Color.all : List Color := [.white, .blue, .black, .red, .green]
+
+/-- The place of a colour in `Color.all`. -/
+def Color.rank : Color → Nat
+  | .white => 0
+  | .blue => 1
+  | .black => 2
+  | .red => 3
+  | .green => 4
 
 def Color.ofLetter? : Char → Option Color
   | 'W' => some .white
@@ -36,11 +49,18 @@ def Color.set (colors : List Color) : List Color :=
 /-- An amount of mana. -/
 structure ManaCost where
   generic : Nat
-  /-- The colour letters, in the order of `Color.all`. -/
+  /-- The colour letters, in the order of `Color.all` where read from a file. -/
   colored : List Color
 deriving DecidableEq
 
 def ManaCost.total (cost : ManaCost) : Nat := cost.generic + cost.colored.length
+
+/-- No mana at all. -/
+def ManaCost.nothing : ManaCost := ⟨0, []⟩
+
+/-- Two costs paid together. -/
+def ManaCost.add (first second : ManaCost) : ManaCost :=
+  ⟨first.generic + second.generic, first.colored ++ second.colored⟩
 
 /-- `0`, or an optional number followed by colour letters. -/
 def ManaCost.parse? (text : String) : Option ManaCost := do
@@ -50,78 +70,131 @@ def ManaCost.parse? (text : String) : Option ManaCost := do
   let generic ← if number.isEmpty then some 0 else decimal? (String.ofList number)
   return ⟨generic, Color.sorted letters⟩
 
-/-- `0` for none, or colour letters. -/
-def colors? (text : String) : Option (List Color) :=
-  if text = "0" then some []
-  else do
-    guard (text ≠ "")
-    return Color.set (← text.toList.mapM Color.ofLetter?)
+/-- Colour letters, or none at all: a card's `colors`. -/
+def colors? (text : String) : Option (List Color) := do
+  return Color.set (← text.toList.mapM Color.ofLetter?)
 
-structure Card where
-  name : String
-  isLand : Bool
-  cost : ManaCost
-  /-- The colours of mana it can make, each once. -/
-  makes : List Color
-  power : Nat
-  toughness : Nat
-  /-- Its own colours, each once. -/
-  colors : List Color
-deriving DecidableEq
+/-- The most mana one ability may add, damage one effect may do, and power, toughness or bonus. -/
+def maxAmount : Nat := 20
 
-/-- The most power or toughness a card may have. -/
-def maxPower : Nat := 20
+/-- From 1 to `maxAmount` colour letters: the mana an ability adds. -/
+def mana? (text : String) : Option (List Color) := do
+  let letters ← text.toList.mapM Color.ofLetter?
+  guard (0 < letters.length ∧ letters.length ≤ maxAmount)
+  return Color.sorted letters
 
-/-- The card of one line's fields, if they keep every rule. -/
-def Card.ofFields? : List String → Option Card
-  | [name, type, cost, tapMana, power, toughness, colors] => do
-    let card : Card := ⟨name, type = "Land", ← ManaCost.parse? cost, ← colors? tapMana,
-      ← decimal? power, ← decimal? toughness, ← colors? colors⟩
-    guard (name ≠ "" ∧ ',' ∉ name.toList ∧ '=' ∉ name.toList)
-    guard (type = "Land" ∨ type = "Creature")
-    guard (card.power ≤ maxPower ∧ card.toughness ≤ maxPower)
-    guard (if card.isLand then
-        card.cost.total = 0 ∧ card.power = 0 ∧ card.toughness = 0
-      else tapMana = "0")
-    return card
-  | _ => none
-
-def Card.parse? (line : String) : Option Card :=
-  Card.ofFields? (line.splitOn "\t")
-
-/-! ## Costs and abilities -/
+/-! ## Costs, effects and abilities -/
 
 /-- One thing a cost asks for. Later cards add others. -/
 inductive Component where
   | mana (cost : ManaCost)
   /-- Tapping the permanent that has the cost. -/
   | tap
+  /-- Putting that permanent into its owner's graveyard. -/
+  | sacrifice
 deriving DecidableEq
 
 /-- Things that must all be paid. -/
 abbrev Cost := List Component
 
-structure Ability where
-  cost : Cost
-  /-- Its effect: one mana of this colour, added to its controller's pool. -/
-  adds : Color
+/-- The mana a cost asks for, all of it together. -/
+def Cost.mana : Cost → ManaCost
+  | [] => .nothing
+  | .mana mana :: rest => mana.add (Cost.mana rest)
+  | _ :: rest => Cost.mana rest
+
+/-- Whether paying the cost takes something from the permanent that has it. -/
+def Cost.uses (cost : Cost) : Bool := decide (.tap ∈ cost ∨ .sacrifice ∈ cost)
+
+inductive Effect where
+  | addMana (colors : List Color)
+  /-- To a player or a creature. -/
+  | damage (amount : Nat)
+  /-- +power/+toughness on a creature until end of turn. -/
+  | pump (power toughness : Nat)
+  /-- Destroy a creature; `nonblack` spares the black ones. -/
+  | destroy (nonblack : Bool)
 deriving DecidableEq
 
-/-- The card's mana abilities. The rules read any cost; what the card file can give is one for
-each colour in `tap_mana`, whose cost is tapping the permanent. -/
-def Card.abilities (card : Card) : List Ability := card.makes.map (⟨[.tap], ·⟩)
+structure Ability where
+  cost : Cost
+  effect : Effect
+  /-- So that a turn ends: every use takes a permanent's tap or the permanent itself. -/
+  spends : cost.uses = true
+deriving DecidableEq
 
-/-- What casting the card costs. -/
-def Card.castCost (card : Card) : Cost := [.mana card.cost]
+/-- The mana the effect adds. -/
+def Effect.adds : Effect → List Color
+  | .addMana colors => colors
+  | _ => []
+
+/-- One whose effect adds mana does not use the stack. -/
+def Ability.isMana (ability : Ability) : Bool := ability.effect matches .addMana _
+
+/-! The order of cost items and abilities: by cost items and then effects, in the order of the
+specification's tables, smaller numbers and earlier letters first. -/
+
+def Component.key : Component → List Nat
+  | .mana cost => 0 :: cost.generic :: cost.colored.map Color.rank
+  | .tap => [1]
+  | .sacrifice => [2]
+
+def Effect.key : Effect → List Nat
+  | .addMana colors => 0 :: colors.map Color.rank
+  | .damage amount => [1, amount]
+  | .pump power toughness => [2, power, toughness]
+  | .destroy nonblack => [3, if nonblack then 1 else 0]
+
+def Component.le (first second : Component) : Bool := decide (first.key ≤ second.key)
+
+def Ability.le (first second : Ability) : Bool :=
+  decide (first.cost.map Component.key < second.cost.map Component.key ∨
+    (first.cost.map Component.key = second.cost.map Component.key ∧
+      first.effect.key ≤ second.effect.key))
+
+/-! ## Cards -/
+
+inductive Kind where
+  | land
+  | creature
+  | instant
+deriving DecidableEq
+
+structure Card where
+  name : String
+  kind : Kind
+  cost : ManaCost
+  power : Nat
+  toughness : Nat
+  /-- Its own colours, each once. -/
+  colors : List Color
+  /-- A land's or creature's, in order. -/
+  abilities : List Ability
+  /-- What an instant does. -/
+  effect : Option Effect
+deriving DecidableEq
+
+def Card.isLand (card : Card) : Bool := card.kind matches .land
+
+def Card.isCreature (card : Card) : Bool := card.kind matches .creature
+
+/-- The colours of mana it can make, each once: those of its mana abilities and its effect. -/
+def Card.makes (card : Card) : List Color :=
+  Color.set (card.abilities.flatMap (·.effect.adds) ++ card.effect.elim [] Effect.adds)
 
 /-! ## Card order -/
 
 /-- What card order compares before the name, the smaller coming first. -/
 def Card.key (card : Card) : List Int :=
-  [-(card.cost.total : Int), -(card.power : Int), -(card.toughness : Int), card.makes.length,
-    if card.isLand then 0 else 1, card.cost.generic]
+  let makes := card.makes
+  [-(card.cost.total : Int), -(card.power : Int), -(card.toughness : Int), makes.length,
+    match card.kind with
+    | .land => 0
+    | .creature => 1
+    | .instant => 2,
+    card.cost.generic]
   ++ Color.all.map (fun color => (card.cost.colored.count color : Int))
-  ++ Color.all.map (fun color => if color ∈ card.makes then 1 else 0)
+  ++ Color.all.map (fun color => if color ∈ makes then 1 else 0)
   ++ Color.all.map (fun color => if color ∈ card.colors then 1 else 0)
 
 /-- Whether `first` comes no later than `second` in card order. A card is compared with itself
@@ -131,18 +204,153 @@ def Card.le (first second : Card) : Bool :=
 
 /-! ## The card file -/
 
-def header : String := "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors"
+/-- A TOML document's values. `other` stands for those no card has a use for. -/
+inductive Data where
+  | text (value : String)
+  | number (value : Int)
+  | flag (value : Bool)
+  | list (items : List Data)
+  | table (entries : List (String × Data))
+  | other
 
-/-- The cards of a file's lines, in card order; `none` if the file is refused. -/
-def Catalog.ofLines? : List String → Option (List Card)
-  | [] => none
-  | first :: rows => do
-    guard (first = header)
-    let cards ← (rows.filter (· ≠ "")).mapM Card.parse?
-    guard (cards.map (·.name)).Nodup
-    return cards.mergeSort Card.le
+/-- A table's entries, if no key is written twice and each is one of `keys`. -/
+def Data.entries? (keys : List String) : Data → Option (List (String × Data))
+  | .table entries =>
+    if (entries.map (·.1)).Nodup ∧ ∀ key ∈ entries.map (·.1), key ∈ keys then some entries
+    else none
+  | _ => none
 
-def Catalog.parse? (text : String) : Option (List Card) :=
-  Catalog.ofLines? (text.splitOn "\n")
+def Data.text? : Data → Option String
+  | .text value => some value
+  | _ => none
+
+def Data.list? : Data → Option (List Data)
+  | .list items => some items
+  | _ => none
+
+def Data.flag? : Data → Option Bool
+  | .flag value => some value
+  | _ => none
+
+/-- A whole number from 0 to `maxAmount`. -/
+def Data.amount? : Data → Option Nat
+  | .number value => if 0 ≤ value ∧ value ≤ maxAmount then some value.toNat else none
+  | _ => none
+
+/-- The value of `key`. -/
+def field? (entries : List (String × Data)) (key : String) : Option Data :=
+  (entries.find? (·.1 = key)).map (·.2)
+
+/-- The value of `key`, or `fallback` when the table has no such key. -/
+def fieldOr (entries : List (String × Data)) (key : String) (fallback : Data) : Data :=
+  (field? entries key).getD fallback
+
+/-- Whether the table has no key but these. -/
+@[noinline] def only (entries : List (String × Data)) (keys : List String) : Bool :=
+  entries.all fun entry => decide (entry.1 ∈ keys)
+
+/-- One item of a cost: a table of one key. -/
+def Component.ofData? (data : Data) : Option Component := do
+  let entries ← data.entries? ["mana", "tap", "sacrifice"]
+  guard (entries.length = 1)
+  if let some cost := field? entries "mana" then
+    return .mana (← cost.text? >>= ManaCost.parse?)
+  else if let some written := field? entries "tap" then
+    guard (written.flag? = some true)
+    return .tap
+  else
+    guard (field? entries "sacrifice" >>= Data.flag? = some true)
+    return .sacrifice
+
+/-- `target = "..."`. -/
+def target? (entries : List (String × Data)) (target : String) : Option Unit :=
+  guard (field? entries "target" >>= Data.text? = some target)
+
+def Effect.ofData? (data : Data) : Option Effect := do
+  let entries ← data.entries? ["add_mana", "damage", "pump", "destroy", "nonblack", "target"]
+  if let some added := field? entries "add_mana" then
+    guard (only entries ["add_mana"])
+    return .addMana (← added.text? >>= mana?)
+  else if let some amount := field? entries "damage" then
+    guard (only entries ["damage", "target"])
+    target? entries "any"
+    let amount ← amount.amount?
+    guard (0 < amount)
+    return .damage amount
+  else if let some bonus := field? entries "pump" then
+    guard (only entries ["pump", "target"])
+    target? entries "creature"
+    match ← bonus.list? with
+    | [power, toughness] => return .pump (← power.amount?) (← toughness.amount?)
+    | _ => none
+  else
+    guard (only entries ["destroy", "nonblack", "target"])
+    guard (field? entries "destroy" >>= Data.flag? = some true)
+    target? entries "creature"
+    return .destroy (← (fieldOr entries "nonblack" (.flag false)).flag?)
+
+/-- A list of exactly one effect. -/
+def oneEffect? (data : Data) : Option Effect := do
+  match ← data.list? with
+  | [effect] => Effect.ofData? effect
+  | _ => none
+
+def Ability.ofData? (data : Data) : Option Ability := do
+  let entries ← data.entries? ["cost", "effect"]
+  let items ← field? entries "cost" >>= Data.list?
+  let costs ← items.mapM Component.ofData?
+  let effect ← field? entries "effect" >>= oneEffect?
+  if spends : Cost.uses (costs.mergeSort Component.le) = true then
+    some ⟨costs.mergeSort Component.le, effect, spends⟩
+  else none
+
+/-- The keys a card of this type may have besides those every card may have. -/
+def Kind.keys : Kind → List String
+  | .land => ["ability"]
+  | .creature => ["power", "toughness", "ability"]
+  | .instant => ["effect"]
+
+def Kind.ofText? : String → Option Kind
+  | "Land" => some .land
+  | "Creature" => some .creature
+  | "Instant" => some .instant
+  | _ => none
+
+/-- The keys every card may have. -/
+def cardKeys : List String := ["name", "type", "mana_cost", "colors"]
+
+/-- One `[[card]]` table, if it keeps every rule. -/
+def Card.ofData? (data : Data) : Option Card := do
+  let entries ← data.entries? (cardKeys ++ ["power", "toughness", "ability", "effect"])
+  let name ← field? entries "name" >>= Data.text?
+  guard (name ≠ "" ∧ ',' ∉ name.toList ∧ '=' ∉ name.toList)
+  let kind ← field? entries "type" >>= Data.text? >>= Kind.ofText?
+  guard (only entries (cardKeys ++ kind.keys))
+  let cost ← field? entries "mana_cost" >>= Data.text? >>= ManaCost.parse?
+  guard (kind = .land → cost.total = 0)
+  let colors ← match field? entries "colors" with
+    | some written => written.text? >>= colors?
+    | none => some (Color.set cost.colored)
+  let items ← (fieldOr entries "ability" (.list [])).list?
+  let abilities ← items.mapM Ability.ofData?
+  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none⟩
+  match kind with
+  | .land => return card
+  | .creature =>
+    let power ← field? entries "power" >>= Data.amount?
+    let toughness ← field? entries "toughness" >>= Data.amount?
+    return { card with power, toughness }
+  | .instant =>
+    let effect ← field? entries "effect" >>= oneEffect?
+    return { card with effect := some effect }
+
+/-- The cards of a file, in card order; `none` if the file is refused. A file with no `card` key
+holds none. -/
+def Catalog.ofData? (data : Data) : Option (List Card) := do
+  let entries ← data.entries? ["card"]
+  let items ← (fieldOr entries "card" (.list [])).list?
+  let cards ← items.mapM Card.ofData?
+  guard (cards.map (·.name)).Nodup
+  return cards.mergeSort Card.le
 
 end Mtg

@@ -1,0 +1,287 @@
+//! Games set up by hand: what the command line cannot choose.
+
+use super::*;
+use crate::parse::parse;
+use turn_game::Strategy;
+
+/// A shared test vector. `spec/` is beside the project or inside it.
+fn vector(name: &str) -> String {
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let spec = ["spec", "../spec"]
+        .map(|directory| project.join(directory))
+        .into_iter()
+        .find(|directory| directory.is_dir())
+        .expect("spec/ not found");
+    std::fs::read_to_string(spec.join("vectors").join(name)).unwrap()
+}
+
+fn named(catalog: &Catalog, name: &str) -> usize {
+    catalog.cards.iter().position(|card| card.name.iter().copied().eq(name.chars())).unwrap()
+}
+
+/// A creature that has been on the battlefield since its controller's turn
+/// began.
+fn creature(catalog: &Catalog, number: usize, name: &str) -> Permanent<usize> {
+    Permanent {
+        number,
+        card: named(catalog, name),
+        tapped: false,
+        since_turn_began: true,
+        damage: 0,
+        bonus_power: 0,
+        bonus_toughness: 0,
+        combat: Combat::Idle,
+    }
+}
+
+fn catalog() -> Rc<Catalog> {
+    let cards = read_catalog(&parse(vector("cards.toml").as_bytes()).unwrap()).unwrap();
+    Rc::new(Catalog::new(cards))
+}
+
+/// Player A in a step where only a declaration is made, with these seats.
+fn table(phase: Phase, catalog: Rc<Catalog>, a: Seat, b: Seat) -> Table {
+    let next = a.battlefield.len() + b.battlefield.len();
+    Table {
+        catalog,
+        turn: 3,
+        phase,
+        active: Side::A,
+        priority: None,
+        passed: false,
+        attacked: false,
+        stack: Vec::new(),
+        next,
+        seats: vec![a, b],
+    }
+}
+
+/// What the program's strategy does, holding nothing.
+fn chosen(table: &Table) -> Action {
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    Greedy { generic: 0, pips: none }.choose(&Magic::see(table))
+}
+
+fn seat(hand: &[usize], battlefield: Vec<Permanent<usize>>) -> Seat {
+    Seat {
+        life: 20,
+        deck: Vec::new(),
+        hand: hand.iter().map(|&card| HandCard::Known(card)).collect(),
+        library: Vec::new(),
+        drawn: 0,
+        battlefield,
+        graveyard: Vec::new(),
+        pool: Five { w: 0, u: 0, b: 0, r: 0, g: 0 },
+        land_allowance: 1,
+        lands_played: 0,
+    }
+}
+
+fn after(table: Table, m: Action) -> Table {
+    let Step::Next(table) = Magic::apply(table, m) else { unreachable!("the game goes on") };
+    table
+}
+
+/// Player A in the declare attackers step, with a creature and a burn spell.
+fn declaring() -> (Table, usize) {
+    let catalog = catalog();
+    let bolt = named(&catalog, "Lightning Bolt");
+    let attacker = creature(&catalog, 0, "Test Kite");
+    let mut first = seat(&[bolt, bolt], vec![attacker]);
+    first.pool.r = 2;
+    let second = seat(&[], Vec::new());
+    (table(Phase::DeclareAttackers, catalog, first, second), bolt)
+}
+
+/// TURN-7.1, rule 508.8: a declared attacker that has left the battlefield still
+/// gets its turn its declare blockers step.
+#[test]
+fn blocks_follow_a_declared_attacker_that_has_left() {
+    let (table, bolt) = declaring();
+    let table = after(after(table, Action::Attack(0)), Action::Done);
+    let spend = Five { w: 0, u: 0, b: 0, r: 1, g: 0 };
+    let table = after(table, Action::Cast(bolt, spend, Some(Target::Creature(0))));
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.seats[0].battlefield.is_empty());
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(matches!(table.phase, Phase::DeclareBlockers));
+}
+
+/// TURN-7.1: with no attacker declared there is no declare blockers step.
+#[test]
+fn no_blocks_without_a_declared_attacker() {
+    let (table, _) = declaring();
+    let table = after(table, Action::Done);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(matches!(table.phase, Phase::EndCombat));
+}
+
+/// COMBAT-2 and COMBAT-3: an attacker with two blockers has its damage divided
+/// a point at a time, and none of it reaches the player.
+#[test]
+fn damage_is_divided_among_two_blockers() {
+    let catalog = catalog();
+    let titan = creature(&catalog, 0, "Test Titan");
+    let blockers = [1, 2, 3].map(|number| creature(&catalog, number, "Test Kite")).to_vec();
+    let power = catalog.cards[titan.card].power;
+    let a = seat(&[], vec![titan]);
+    let b = seat(&[], blockers);
+    let table = table(Phase::DeclareAttackers, catalog, a, b);
+    let table = after(after(table, Action::Attack(0)), Action::Done);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    let table = after(after(table, Action::Block(1, 0)), Action::Block(2, 0));
+    let table = after(table, Action::Done);
+    let mut table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.priority.is_none());
+    assert_eq!(table.to_give(99), 0);
+    let mut points = 0;
+    while table.priority.is_none() {
+        let m = chosen(&table);
+        assert!(matches!(m, Action::Assign(_)));
+        table = after(table, m);
+        points += 1;
+    }
+    assert!(points > 0 && points <= power);
+    assert_eq!(table.seats[1].life, 20);
+    // The strategy gives every point to the first of them, which dies alone.
+    assert_eq!(table.seats[1].battlefield.len(), 2);
+}
+
+/// SPELL-3: a spell whose target has gone by the time it resolves does nothing
+/// but go to the graveyard.
+#[test]
+fn a_spell_with_no_target_left_does_nothing() {
+    let (table, bolt) = declaring();
+    let spend = Five { w: 0, u: 0, b: 0, r: 1, g: 0 };
+    let table = after(after(table, Action::Attack(0)), Action::Done);
+    let cast = || Action::Cast(bolt, spend, Some(Target::Creature(0)));
+    let table = after(after(table, cast()), cast());
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.seats[0].battlefield.is_empty());
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.stack.is_empty());
+    assert_eq!(table.seats[0].graveyard.len(), 3);
+}
+
+/// SPELL-2: what a creature may not be the target of, on either side.
+#[test]
+fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
+    let catalog = catalog();
+    let mut black = creature(&catalog, 0, "Test Kite");
+    let cards = parse(
+        b"[[card]]\nname = \"Shade\"\ntype = \"Creature\"\nmana_cost = \"B\"\npower = 1\ntoughness = 1\n",
+    );
+    let shade = Rc::new(Catalog::new(read_catalog(&cards.unwrap()).unwrap()));
+    black.card = 0;
+    let mut other = black;
+    other.number = 1;
+    let a = seat(&[], vec![black]);
+    let b = seat(&[], vec![other]);
+    let table = table(Phase::DeclareAttackers, shade, a, b);
+    assert!(!table.still_legal(Deed::Destroy(false), Target::Player(Side::A)));
+    for number in 0..2 {
+        assert!(!table.still_legal(Deed::Destroy(true), Target::Creature(number)));
+        assert!(table.still_legal(Deed::Destroy(false), Target::Creature(number)));
+    }
+}
+
+/// PLAY-1: with nothing to declare or choose, the strategy passes.
+#[test]
+fn nothing_is_declared_outside_the_steps_that_declare() {
+    let (mut table, _) = declaring();
+    for phase in [Phase::Untap, Phase::CombatDamage] {
+        table.phase = phase;
+        assert!(matches!(chosen(&table), Action::Pass));
+    }
+}
+
+/// COMBAT-3: a blocker whose attacker has left deals no damage, and a creature
+/// that did not block deals none either.
+#[test]
+fn a_blocker_of_a_creature_that_has_left_does_nothing() {
+    let (mut table, bolt) = declaring();
+    let blockers = [1, 2].map(|number| creature(&table.catalog, number, "Test Kite"));
+    table.seats[1].battlefield = blockers.to_vec();
+    table.next = 3;
+    let table = after(after(table, Action::Attack(0)), Action::Done);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    let mut table = after(after(table, Action::Block(1, 0)), Action::Done);
+    // The pool emptied between the steps.
+    table.seats[0].pool.r = 1;
+    let spend = Five { w: 0, u: 0, b: 0, r: 1, g: 0 };
+    let table = after(table, Action::Cast(bolt, spend, Some(Target::Creature(0))));
+    let table = after(after(table, Action::Pass), Action::Pass);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(matches!(table.phase, Phase::CombatDamage));
+    assert_eq!(table.seats[1].battlefield.len(), 2);
+}
+
+/// HOLD-1: a creature whose cost, with what is held back, is beyond every land
+/// is not cast.
+#[test]
+fn nothing_is_cast_that_leaves_too_little_to_hold_back() {
+    let text = b"[[card]]\nname = \"Colossus\"\ntype = \"Creature\"\nmana_cost = \"10000\"\npower = 1\ntoughness = 1\n";
+    let cards = read_catalog(&parse(text).unwrap()).unwrap();
+    let mut first = seat(&[0], Vec::new());
+    first.deck = vec![1];
+    let catalog = Rc::new(Catalog::new(cards));
+    let mut table = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let holding = Greedy { generic: 5, pips: none };
+    assert!(matches!(holding.choose(&Magic::see(&table)), Action::Pass));
+}
+
+/// PLAY-2: a land that makes mana only by being sacrificed is not one that
+/// taps for it, and the land that does is played instead.
+#[test]
+fn a_land_that_must_be_sacrificed_counts_for_nothing_untapped() {
+    let land = |name: &str, cost: &str| {
+        format!(
+            "[[card]]\nname = \"{name}\"\ntype = \"Land\"\nmana_cost = \"0\"\n\
+             [[card.ability]]\ncost = [{{ {cost} = true }}]\neffect = [{{ add_mana = \"R\" }}]\n"
+        )
+    };
+    let creature = "[[card]]\nname = \"Test Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+                    power = 1\ntoughness = 1\n";
+    let text = land("Test Ember", "sacrifice") + &land("Test Hill", "tap") + creature;
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let held = [
+        named(&catalog, "Test Ember"),
+        named(&catalog, "Test Hill"),
+        named(&catalog, "Test Imp"),
+    ];
+    let first = seat(&held, Vec::new());
+    let second = seat(&[], Vec::new());
+    let mut table = table(Phase::SecondMain, catalog, first, second);
+    table.priority = Some(Side::A);
+    let m = chosen(&table);
+    assert!(matches!(m, Action::PlayLand(card) if card == held[1]));
+}
+
+/// The decks of the vector file, a deck of a column each.
+fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
+    deck.split(',')
+        .map(|entry| {
+            let (name, count) = entry.split_once('=').unwrap();
+            (name.chars().collect(), count.parse().unwrap())
+        })
+        .collect()
+}
+
+/// GAME-3: whole games through the rules and the strategy, as the program plays
+/// them, in the same build as the moves only a test makes.
+#[test]
+fn the_vector_games_finish() {
+    let document = parse(vector("cards.toml").as_bytes()).unwrap();
+    for line in vector("play.txt").lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('|').collect();
+        let (seed, games) = (fields[2].parse().unwrap(), fields[3].parse().unwrap());
+        let winners =
+            play_files(&document, &entries(fields[0]), &entries(fields[1]), seed, games);
+        assert_eq!(winners.ok().map(|winners| winners.len()), Some(games as usize));
+    }
+}
