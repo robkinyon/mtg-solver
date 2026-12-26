@@ -103,7 +103,8 @@ arrived. Nothing reads it yet.
 A permanent now also has a **number**, never used before in the game, given when
 it enters the battlefield, and the **damage** marked on it. Moves and targets
 name a permanent by its number, not by its place. A card that leaves the
-battlefield and returns is a new permanent (400.7).
+battlefield is no longer tapped, damaged, attacking or blocking, and one that
+returns is a new permanent (400.7).
 
 ## The stack and priority
 
@@ -222,10 +223,13 @@ when it is to be used and not before. Only lands' mana abilities whose one cost
 is tapping are used for mana.
 
 With priority, the strategy makes the first move below that it can. While its
-own spell or ability is on top of the stack it passes.
+own spell or ability is on top of the stack it passes. A spell or ability it
+cannot pay for is not a move it can make.
 
 1. **Finish.** Damage the opponent with a spell or ability that takes their life
-   to 0.
+   to 0: the first such instant held, in card order, or else the first such
+   ability, of the player's permanents in card order and then the one that
+   entered first.
 2. **Answer**, when the stack is not empty, or creatures of the opponent are
    attacking: take the first
    instant held, in card order, that destroys or can kill a creature of theirs,
@@ -234,7 +238,8 @@ own spell or ability is on top of the stack it passes.
 3. **Clear a blocker**, in the player's own first main, with the stack empty,
    when the player has a creature that can attack and the opponent an untapped
    creature: as in 2.
-4. **Land**, in a main phase, as in milestone 5.
+4. **Land**, in a main phase, as in milestone 5, except that every spell counts:
+   where that chapter says creature, read creature or instant.
 5. **Pump**, in the declare blockers step with the stack empty: on the player's own turn the target is
    their first attacker in card order, and otherwise their first blocker. Cast
    the first pump spell held on it.
@@ -263,5 +268,5 @@ pays for everything else only in ways that leave the held cost payable.
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with
   [vectors/cards.toml](vectors/cards.toml), is reproduced. These are recomputed for
-  this milestone's rules.
+  this milestone's rules, and between them use instants and abilities.
 - `check.sh` holds milestone 6.

@@ -120,3 +120,50 @@ name = "Test Terror"
 type = "Instant"
 mana_cost = "1B"
 effect = [{ destroy = true, target = "creature", nonblack = true }]
+
+[[card]]
+name = "Island"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "U" }]
+
+[[card]]
+name = "Swamp"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "B" }]
+
+[[card]]
+name = "Prodigal Sorcerer"
+type = "Creature"
+mana_cost = "2U"
+power = 1
+toughness = 1
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ damage = 1, target = "any" }]
+
+[[card]]
+name = "Test Sharpshooter"
+type = "Creature"
+mana_cost = "1R"
+power = 1
+toughness = 2
+
+[[card.ability]]
+cost = [{ mana = "R" }, { tap = true }]
+effect = [{ damage = 2, target = "any" }]
+
+[[card]]
+name = "Test Shade"
+type = "Creature"
+mana_cost = "1B"
+power = 2
+toughness = 2
