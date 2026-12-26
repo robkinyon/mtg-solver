@@ -14,22 +14,85 @@ This chapter replaces the turns, costs and strategy of
 
 ## The card file
 
-Four columns are added after `colors`:
+A [TOML](https://toml.io/en/v1.0.0) file replaces the tab-separated one of
+milestone 5. Each card is a `[[card]]` table. Every card states its `name`,
+`mana_cost` and `type`; what else it may state depends on its type. What a card
+does is written as **abilities**, each a list of costs and a list of effects, so
+that a new ability needs no new column.
 
-    damage	sacrifice_damage	pump	destroy_nonblack
+    [[card]]
+    name = "Mountain"
+    type = "Land"
+    mana_cost = "0"
 
-and `type` may also be `Instant`.
+    [[card.ability]]
+    cost = [{ tap = true }]
+    effect = [{ add_mana = "R" }]
 
-- `damage`: the card deals this much damage to any target (a player or a
-  creature). From 0 to 20.
-- `sacrifice_damage`: a creature with a number above 0 has the ability
-  "sacrifice this creature: deal this much damage to any target". From 0 to 20.
-- `pump`: target creature gets +N/+N until end of turn. From 0 to 20.
-- `destroy_nonblack`: `1` means "destroy target nonblack creature", else `0`.
+    [[card]]
+    name = "Mogg Fanatic"
+    type = "Creature"
+    mana_cost = "R"
+    power = 1
+    toughness = 1
 
-An instant has exactly one of `damage`, `pump` and `destroy_nonblack` above 0,
-power and toughness 0, and no `tap_mana`. No other card has any of those three.
-Only a creature may have `sacrifice_damage`.
+    [[card.ability]]
+    cost = [{ sacrifice = true }]
+    effect = [{ damage = 1, target = "any" }]
+
+    [[card]]
+    name = "Lightning Bolt"
+    type = "Instant"
+    mana_cost = "R"
+    effect = [{ damage = 3, target = "any" }]
+
+### Every card
+
+| Key | Value |
+|---|---|
+| `name` | non-empty, unique, holding no `,` or `=` |
+| `type` | `"Land"`, `"Creature"` or `"Instant"` |
+| `mana_cost` | `"0"`, or an optional number then colour letters, such as `"2"`, `"1R"`, `"GG"`; a land's is `"0"` |
+| `colors` | colour letters or `""`; optional, and by default the letters of `mana_cost` |
+
+### By type
+
+| Type | Keys |
+|---|---|
+| Land | any number of `[[card.ability]]` |
+| Creature | `power` and `toughness`, each 0 to 20; any number of `[[card.ability]]` |
+| Instant | `effect`: here exactly one effect, other than `add_mana` |
+
+### Costs and effects
+
+| Cost | Meaning |
+|---|---|
+| `{ mana = "1R" }` | pay that mana |
+| `{ tap = true }` | tap this permanent |
+| `{ sacrifice = true }` | put this permanent into its owner's graveyard |
+
+| Effect | Meaning |
+|---|---|
+| `{ add_mana = "R" }` | add one mana per letter, 1 to 20 letters |
+| `{ damage = N, target = "any" }` | N damage, 1 to 20, to a player or creature |
+| `{ pump = [P, T], target = "creature" }` | +P/+T until end of turn, each 0 to 20 |
+| `{ destroy = true, target = "creature", nonblack = true }` | destroy it; `nonblack` is optional and spares black creatures |
+
+An ability has a non-empty `cost` and exactly one effect in this milestone. Its
+cost must include `tap` or `sacrifice`, so that a turn ends. One whose effect is
+`add_mana` is a mana ability.
+
+The order of the cards, of a card's abilities, of the items in a cost and of the
+keys changes nothing. Effects happen in the order written. Where abilities must
+be put in order, they are compared by their cost items and then their effects,
+in the order of the two tables above, smaller numbers and earlier letters first.
+
+The file is refused if it is not TOML, or has an unknown key, a key its type does
+not allow, a missing key or a value out of range.
+
+[Card order](05-cards-mana-turns.md#card-order) stands, reading the colours a
+card makes from its mana abilities; its fifth rule becomes: lands, then
+creatures, then instants.
 
 ## Zones
 
@@ -66,11 +129,11 @@ Resolving:
 - A creature spell becomes a permanent, untapped, under its caster's control.
 - A spell or ability with a target that is no longer legal does nothing. A
   creature that has left the battlefield is not legal, nor is a black creature
-  for `destroy_nonblack` (608.2b).
-- `damage` and `sacrifice_damage`: a player loses that much life; a creature has
+  for a `nonblack` effect (608.2b).
+- `damage`: a player loses that much life; a creature has
   that much damage marked on it (120.3).
 - `pump`: the creature gets the bonus until end of turn.
-- `destroy_nonblack`: the creature goes to its owner's graveyard (701.8).
+- `destroy`: the creature goes to its owner's graveyard (701.8).
 - An instant spell then goes to its owner's graveyard. An ability ceases to
   exist.
 
@@ -155,7 +218,8 @@ spell or ability **can kill** a creature when its damage is at least the
 creature's toughness less the damage marked on it.
 
 Mana is chosen and lands tapped as in milestone 5, for a spell or ability
-when it is to be used and not before.
+when it is to be used and not before. Only lands' mana abilities whose one cost
+is tapping are used for mana.
 
 With priority, the strategy makes the first move below that it can. While its
 own spell or ability is on top of the stack it passes.
@@ -166,7 +230,7 @@ own spell or ability is on top of the stack it passes.
    attacking: take the first
    instant held, in card order, that destroys or can kill a creature of theirs,
    aimed at the strongest such creature. If none, the first of the player's
-   creatures, in card order, whose `sacrifice_damage` can kill one.
+   creatures, in card order, with a sacrifice ability whose damage can kill one.
 3. **Clear a blocker**, in the player's own first main, with the stack empty,
    when the player has a creature that can attack and the opponent an untapped
    creature: as in 2.
@@ -193,11 +257,11 @@ pays for everything else only in ways that leave the held cost payable.
 
 ## The command
 
-Unchanged.
+`--cards` names a TOML card file. The rest is unchanged.
 
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with
-  [vectors/cards.tsv](vectors/cards.tsv), is reproduced. These are recomputed for
+  [vectors/cards.toml](vectors/cards.toml), is reproduced. These are recomputed for
   this milestone's rules.
 - `check.sh` holds milestone 6.

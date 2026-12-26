@@ -144,7 +144,7 @@ The game's rules, which sampling and exact solving both rest on.
 | PLAY-3.1 | 4 | What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds as many other cards. | proved | none |
 | PLAY-3.2 | 5 | Two games that agree on what a player knows give the same choice, whatever the opponent's deck and hand and the order of either library. | proved | proved |
 | CARDS-1.1 | 5 | A card file that is accepted gives cards with non-empty names, no two alike. | proved | proved |
-| CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
+| CARDS-2.1 | 6 | Reordering a card file's cards, a card's abilities, a cost's items or any keys changes nothing: the same cards in the same order, or a refusal. | to do | to do |
 | CARDS-3.1 | 5 | Reordering the colour letters in a line changes nothing read from it. | proved | proved |
 | DECK-2.1 | 5 | At the deal, each player's hand and library together hold each card as often as their deck. | proved | proved |
 | MANA-1.1 | 5 | A legal cast spends from the pool as much mana as the cost's total. | proved | proved |
