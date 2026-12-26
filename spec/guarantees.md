@@ -65,5 +65,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | SIDE-3 | 9 | Letting the loser of each game choose to start gives the same match odds as giving each player a fixed number of games to start. |
 | BOUNDS-1 | 9 | Error bars lie between 0 and 1 and contain the observed rate. |
 | BOUNDS-2 | 9 | More confidence never narrows the error bars. |
+| LIMIT-1 | 9 | A request beyond the stated limits is refused before any game is played. |
+| LIMIT-2 | 9 | A run stops with an error rather than use more memory than it was given. |
 | EXACT-1 | — | The wins counted from a state are defined by the rules alone, over every order of both libraries. |
 | EXACT-2 | — | An exact solver reports those wins, or true bounds on them when it runs out of room. |

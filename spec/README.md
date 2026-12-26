@@ -23,7 +23,7 @@ milestone has a chapter here, merged before the work starts.
 | 6 | Combat and spells, including responses on the opponent's turn | [06-combat-spells.md](06-combat-spells.md) |
 | 7 | Card mechanics, in three parts | [07-mechanics.md](07-mechanics.md) |
 | 8 | Strategy files and lookahead | [08-strategies-lookahead.md](08-strategies-lookahead.md) |
-| 9 | Parallel runs, error bars and the full command line | |
+| 9 | Parallel runs, error bars and the full command line | [09-runs-errorbars-cli.md](09-runs-errorbars-cli.md) |
 | 10 | Performance | |
 
 Seeded games must come out the same in every version and in the Dafny solver,
