@@ -16,7 +16,7 @@ such files.
 
 ## `estimate`
 
-    mtg estimate --cards cards.tsv --deck-a a.txt --deck-b b.txt \
+    mtg estimate --cards cards.toml --deck-a a.txt --deck-b b.txt \
         --errorbar 1 --confidence 95 [--seed N] [--json]
 
 `--errorbar` is the half-width wanted, in percentage points, 0.01 to 50.
