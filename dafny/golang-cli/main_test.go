@@ -230,6 +230,34 @@ func TestLandWantedByOwnDeckOnly(t *testing.T) {
 	}
 }
 
+func TestLandWithoutManaDoesNotTakeTheDrop(t *testing.T) {
+	row := func(fields ...string) string { return strings.Join(fields, "\t") }
+	definitions, err := parseCatalog(strings.Join([]string{catalogHeader,
+		row("Barrens", "Land", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"),
+		row("Forest", "Land", "0", "G", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "basic"),
+		row("Bears", "Creature", "1G", "0", "0", "0", "0", "2", "2", "0", "0", "0", "0", "0", "G", "0"),
+	}, "\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := CardCatalog.Companion_Default___.BuildCatalog(definitions)
+	mana := Mana.Companion_Default___
+	// The catalog is in card order: the creature, then the land of fewer colors.
+	const barrens, forest = 1, 2
+	for _, held := range [][]uint{{0, 1, 1}, {0, 1, 0}} {
+		state := TurnEngine.Companion_GameState_.Create_GameState_(deckCounts(held), testCounts(t, cards), mana.EmptyMana(),
+			dafny.IntOfInt(20), dafny.One, dafny.Zero, TurnEngine.Companion_PlayPhase_.Create_LandPhase_(), dafny.SeqOf(), dafny.Zero, dafny.Zero, dafny.Zero, dafny.SeqOf(), dafny.Zero)
+		action := TurnEngine.Companion_Default___.PolicyMove(state, cards, defaultStrategy()).Dtor_action()
+		if held[forest] == 0 {
+			if action.Is_Cast() {
+				t.Errorf("holding only land %d, got %v", barrens, action)
+			}
+		} else if !action.Is_Cast() || action.Dtor_index().Int() != forest {
+			t.Errorf("holding both lands, got %v", action)
+		}
+	}
+}
+
 func testCatalog(t *testing.T) dafny.Sequence {
 	t.Helper()
 	definitions, err := wholeCatalog()

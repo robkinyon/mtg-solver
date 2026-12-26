@@ -309,7 +309,12 @@ module TurnEngine {
   { (card.kind == Land && UnpayableSpell(state, cards, own, 0)) || HandShort(state, cards) }
 
   predicate Recommended(card: EngineCard, state: GameState, cards: seq<EngineCard>, own: seq<bool>)
-  { card.ShouldBePlayed(state) && HasReturn(state, cards, card) && (!IsManaSource(card) || NeedsSource(card, state, cards, own)) }
+  {
+    // A land that neither makes nor fetches mana would waste the land drop.
+    card.ShouldBePlayed(state) && HasReturn(state, cards, card) &&
+    (card.kind == Land ==> |card.tap| > 0 || card.traits.fetchBasic) &&
+    (!IsManaSource(card) || NeedsSource(card, state, cards, own))
+  }
 
   // Untap all permanents at the start of their controller's turn.
   function ReadySources(state: GameState, cards: seq<EngineCard>, index: nat): seq<TapSource>
