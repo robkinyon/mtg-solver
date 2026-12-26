@@ -5,10 +5,10 @@
 use crate::bounds::*;
 #[cfg(verus_only)]
 use crate::cards::*;
-use crate::cards::{Ability, Effect, Five, Kind, MOST_CARDS};
+use crate::cards::{Ability, Effect, Five, Kind};
 #[cfg(verus_only)]
 use crate::cards::MOST_COST;
-use crate::catalog::{made_by, no_later};
+use crate::catalog::no_later;
 #[cfg(verus_only)]
 use crate::catalog::{ints, lemma_lex_antisymmetric, lemma_lex_connected, lemma_lex_transitive};
 #[cfg(verus_only)]
@@ -604,26 +604,6 @@ fn combined(cards: &[Card], list: &[usize], from: usize) -> (cost: Cost)
         sum = add_costs(cards[card].cost, sum);
     }
     sum
-}
-
-/// What lands must still pay for `list`, the pool's mana being for the first.
-fn still_needed(cards: &[Card], pool: Five<usize>, list: &[usize]) -> (cost: Cost)
-    requires
-        tame(faces_of(cards@)),
-        0 < list@.len() <= MOST_CARDS,
-        forall|i: int| 0 <= i < list@.len() ==> #[trigger] list@[i] < cards@.len(),
-        mana_total(widen(pool)) <= MOST_POOL,
-    ensures
-        cost@ == needed(faces_of(cards@), widen(pool), cards_of(list@)),
-        cost@.total() <= MOST_COST * MOST_CARDS,
-{
-    let card = list[0];
-    assert(faces_of(cards@)[card as int] == cards@[card as int]@);
-    assert(faces_of(cards@)[card as int].cost.total() <= MOST_COST);
-    let first = left_over(cards[card].cost, pool);
-    let others = combined(cards, list, 1);
-    assert(cards_of(list@).skip(1) =~= cards_of(list@).drop_first());
-    add_costs(first, others)
 }
 
 // ---- Sources of mana. ----
