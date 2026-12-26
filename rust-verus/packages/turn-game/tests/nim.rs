@@ -23,10 +23,6 @@ impl Game for Nim {
         heap.mover
     }
 
-    fn moves(heap: &Heap) -> Vec<u32> {
-        (1..=heap.stones.min(3)).collect()
-    }
-
     fn see(heap: &Heap) -> u32 {
         heap.stones
     }
@@ -47,16 +43,16 @@ impl Game for Nim {
 struct Leave;
 
 impl Strategy<Nim> for Leave {
-    fn choose(&self, stones: &u32, _: &[u32]) -> usize {
-        (*stones as usize % 4).saturating_sub(1)
+    fn choose(&self, stones: &u32) -> u32 {
+        (*stones % 4).max(1)
     }
 }
 
 struct TakeOne;
 
 impl Strategy<Nim> for TakeOne {
-    fn choose(&self, _: &u32, _: &[u32]) -> usize {
-        0
+    fn choose(&self, _: &u32) -> u32 {
+        1
     }
 }
 

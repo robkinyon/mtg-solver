@@ -1,35 +1,33 @@
 //! Decks, and lists in card order.
 
 #[cfg(verus_only)]
-use crate::rules::MOST_POWER;
+use crate::cards::*;
 use vstd::prelude::*;
 
 verus! {
 
-/// The most cards a deck may hold.
-pub const MOST_CARDS: usize = 10_000;
-
 /// Each card of `runs` as many times as its count, in the order given.
-pub open spec fn listing<C>(runs: Seq<(C, usize)>) -> Seq<C>
+pub open spec fn listing<C>(runs: Seq<(C, nat)>) -> Seq<C>
     decreases runs.len(),
 {
     if runs.len() == 0 {
         Seq::empty()
     } else {
         let (card, count) = runs.last();
-        listing(runs.drop_last()) + Seq::new(count as nat, |i: int| card)
+        listing(runs.drop_last()) + Seq::new(count, |i: int| card)
     }
 }
 
-/// The copies of `power` that `entries`, each a power and a count, ask for.
-pub open spec fn copies(entries: Seq<(u8, usize)>, power: nat) -> nat
+/// The copies of the card called `name` that `entries`, each a name and a count,
+/// ask for.
+pub open spec fn copies(entries: Seq<(Seq<u8>, nat)>, name: Seq<u8>) -> nat
     decreases entries.len(),
 {
     if entries.len() == 0 {
         0
     } else {
-        copies(entries.drop_last(), power) + if entries.last().0 == power {
-            entries.last().1 as nat
+        copies(entries.drop_last(), name) + if entries.last().0 == name {
+            entries.last().1
         } else {
             0
         }
@@ -37,76 +35,35 @@ pub open spec fn copies(entries: Seq<(u8, usize)>, power: nat) -> nat
 }
 
 /// The cards that `entries` ask for in all.
-pub open spec fn size(entries: Seq<(u8, usize)>) -> nat
+pub open spec fn size(entries: Seq<(Seq<u8>, nat)>) -> nat
     decreases entries.len(),
 {
     if entries.len() == 0 {
         0
     } else {
-        size(entries.drop_last()) + entries.last().1 as nat
+        size(entries.drop_last()) + entries.last().1
     }
 }
 
-/// Entries that make a deck: each power at most once, and not too many cards.
-pub open spec fn valid(entries: Seq<(u8, usize)>) -> bool {
-    &&& forall|i: int| 0 <= i < entries.len() ==> (#[trigger] entries[i]).0 <= MOST_POWER
+/// Entries that make a deck: cards of the file, each at most once, and not too
+/// many in all.
+pub open spec fn valid(cards: Seq<Face>, entries: Seq<(Seq<u8>, nat)>) -> bool {
+    &&& forall|i: int|
+        0 <= i < entries.len() ==> exists|c: int|
+            0 <= c < cards.len() && (#[trigger] cards[c]).name == (#[trigger] entries[i]).0
     &&& forall|i: int, j: int|
         0 <= i < j < entries.len() ==> (#[trigger] entries[i]).0 != (#[trigger] entries[j]).0
     &&& size(entries) <= MOST_CARDS
 }
 
-/// A deck as how many copies it holds of each power, 0 to 20.
-pub open spec fn deck_of(entries: Seq<(u8, usize)>) -> Seq<nat> {
-    Seq::new(MOST_POWER as nat + 1, |power: int| copies(entries, power as nat))
+/// A deck as how many copies it holds of each card of the file, in card order.
+pub open spec fn deck_of(cards: Seq<Face>, entries: Seq<(Seq<u8>, nat)>) -> Seq<nat> {
+    Seq::new(cards.len(), |c: int| copies(entries, cards[c].name))
 }
 
-/// The cards of `deck` with a power up to `most`, highest first.
-pub open spec fn descending(deck: Seq<nat>, most: nat) -> Seq<nat>
-    decreases most,
-{
-    let these = Seq::new(deck[most as int], |i: int| most);
-    if most == 0 {
-        these
-    } else {
-        these + descending(deck, (most - 1) as nat)
-    }
-}
-
-/// Card order: creatures from the highest power to the lowest, then blanks.
+/// The cards of a deck, in card order: what is shuffled.
 pub open spec fn card_order(deck: Seq<nat>) -> Seq<nat> {
-    descending(deck, MOST_POWER as nat)
-}
-
-pub fn list<C: Copy>(runs: &[(C, usize)]) -> (cards: Vec<C>)
-    ensures
-        cards@ == listing(runs@),
-{
-    let mut cards = Vec::new();
-    let mut i = 0;
-    while i < runs.len()
-        invariant
-            i <= runs@.len(),
-            cards@ == listing(runs@.take(i as int)),
-        decreases runs@.len() - i,
-    {
-        let (card, count) = runs[i];
-        let mut copy = 0;
-        while copy < count
-            invariant
-                i < runs@.len(),
-                copy <= count,
-                cards@ == listing(runs@.take(i as int)) + Seq::new(copy as nat, |j: int| card),
-            decreases count - copy,
-        {
-            cards.push(card);
-            copy += 1;
-            assert(cards@ =~= listing(runs@.take(i as int)) + Seq::new(copy as nat, |j: int| card));
-        }
-        i += 1;
-        assert(runs@.take(i as int).drop_last() == runs@.take(i - 1));
-    }
-    assert(runs@.take(i as int) == runs@);
-    cards
+    listing(Seq::new(deck.len(), |c: int| (c as nat, deck[c])))
 }
 
 } // verus!

@@ -9,9 +9,10 @@
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
-#include <mtg/strategy.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "statements.hpp"
@@ -19,10 +20,12 @@
 namespace {
 
 // The card the program plays first and the lands it taps for it, as in
-// "Ogre: Mountain 3", or "" if it ends the turn, given the
-// lands out, some of them tapped, and the hand. Its deck holds the hand and the
-// cards unseen; the opponent's holds theirs.
-std::string choice(const std::string& out, const std::string& tapped, const std::string& hand,
+// "Ogre: Mountain 3", or "" if it passes to the end of the turn. It starts at the
+// first main phase with the
+// lands and creatures out and the hand; of those out, the spent are lands tapped
+// and creatures cast in the phase. Its deck holds the hand and the cards unseen;
+// the opponent's holds theirs.
+std::string choice(const std::string& out, const std::string& spent, const std::string& hand,
                    const std::string& unseen, const std::string& theirs) {
     const mtg::Catalog catalog = mtg::read_catalog(statements::card_file({
         "Mountain\tLand\t0\tR\t0\t0\t0",
@@ -38,6 +41,7 @@ std::string choice(const std::string& out, const std::string& tapped, const std:
         "Ogre\tCreature\t2R\t0\t4\t4\tR",
         "Brute\tCreature\t3\t0\t4\t4\t0",
         "Angel\tCreature\tWW\t0\t4\t4\tW",
+        "Barrens\tLand\t0\t0\t0\t0\t0",
     }));
     const auto deck = [&](const std::string& entries) {
         return entries.empty() ? mtg::Cards(catalog.size()) : mtg::read_deck(catalog, entries);
@@ -46,21 +50,46 @@ std::string choice(const std::string& out, const std::string& tapped, const std:
     std::ranges::transform(own, deck(unseen), own.begin(), std::plus{});
     const mtg::Matchup matchup{.catalog = catalog, .decks = {own, deck(theirs)}};
     const mtg::Creatures rules{matchup.catalog};
-    mtg::State state = rules.deal({}, mtg::Player::a);
-    state.sides.at(0).battlefield = deck(out);
-    state.sides.at(0).tapped = deck(tapped);
-    state.sides.at(0).hand = deck(hand);
-    const std::vector<mtg::Move> moves = rules.legal_moves(state);
-    const mtg::Move move = moves.at(mtg::programs(matchup).front()(rules.view(state), moves));
-    if (!move) {
+    mtg::State state = mtg::Creatures::deal({}, mtg::Player::a);
+    mtg::Side& side = state.sides.at(0);
+    state.phase = mtg::Phase::first_main;
+    mtg::Cards spending = deck(spent);
+    for (const mtg::Card card : mtg::in_card_order(deck(out))) {
+        const bool now = spending.at(card) > 0;
+        if (now) {
+            --spending.at(card);
+        }
+        const bool land = catalog.at(card).land;
+        side.battlefield.push_back(
+            {.card = card, .tapped = now && land, .since_turn_began = !now || land});
+    }
+    for (const mtg::Card card : mtg::in_card_order(deck(hand))) {
+        side.hand.emplace_back(card);
+    }
+    const mtg::Battlefield before = side.battlefield;
+    mtg::Move move = statements::choice(matchup, state);
+    while (std::holds_alternative<mtg::Activate>(move) ||
+           (statements::passes(move) && state.phase != mtg::Phase::end)) {
+        state = std::get<mtg::State>(rules.apply(state, move));
+        move = statements::choice(matchup, state);
+    }
+    const std::optional<mtg::Card> card = statements::played(move);
+    if (!card) {
         return "";
     }
-    std::string result = catalog.at(move->card).name;
+    mtg::Cards made(catalog.size());  // the lands tapped for it
+    for (std::size_t place = 0; place < before.size(); ++place) {
+        const mtg::Permanent& now = state.sides.at(0).battlefield.at(place);
+        if (catalog.at(now.card).land && now.tapped && !before.at(place).tapped) {
+            ++made.at(now.card);
+        }
+    }
+    std::string result = catalog.at(*card).name;
     std::string_view separator = ": ";
-    for (std::size_t card = 0; card < move->lands.size(); ++card) {
-        if (move->lands.at(card) > 0) {
-            result.append(separator).append(catalog.at(card).name);
-            result.append(" ").append(std::to_string(move->lands.at(card)));
+    for (std::size_t land = 0; land < made.size(); ++land) {
+        if (made.at(land) > 0) {
+            result.append(separator).append(catalog.at(land).name);
+            result.append(" ").append(std::to_string(made.at(land)));
             separator = ", ";
         }
     }
@@ -73,13 +102,13 @@ TEST_CASE("the program plays as chapter 5 says") {
     struct Case {
         std::string_view says;
         std::string out;
-        std::string tapped;
+        std::string spent;
         std::string hand;
         std::string unseen;  // in its own deck
         std::string theirs;  // the opponent's deck
         std::string expected;
     };
-    const auto [says, out, tapped, hand, unseen, theirs, expected] = GENERATE(values<Case>({
+    const auto [says, out, spent, hand, unseen, theirs, expected] = GENERATE(values<Case>({
         {"a land is played before a creature that could be cast", "", "",
          "Mountain=1,Kite=1,Ogre=1", "", "", "Mountain"},
         {"a land is wanted while a creature of its own deck could not be paid for", "Mountain=1",
@@ -92,8 +121,11 @@ TEST_CASE("the program plays as chapter 5 says") {
          "Jackal: Mountain 1"},
         {"a land is wanted while those held could not all be paid for at once", "Mountain=1", "",
          "Mountain=1,Jackal=2", "", "", "Mountain"},
-        {"no land is played once mana is spent", "Mountain=1", "Mountain=1", "Mountain=1,Ogre=1",
-         "", "", ""},
+        {"no land is played once a creature is cast in the phase", "Mountain=1,Jackal=1",
+         "Mountain=1,Jackal=1", "Mountain=1,Ogre=1", "", "", ""},
+        {"a land with no mana ability is not played", "", "", "Barrens=1,Ogre=1", "", "", ""},
+        {"mana made for a generic cost is not counted for another's letter", "Forest=2,Mountain=3",
+         "", "Ogre=1,Bears=1", "", "", "Ogre: Forest 1, Mountain 2"},
         {"the best land lets the most creatures be cast", "", "", "Mountain=1,Forest=1,Jackal=1",
          "", "", "Mountain"},
         {"or else makes the most colour letters held", "", "",
@@ -120,5 +152,5 @@ TEST_CASE("the program plays as chapter 5 says") {
         {"with nothing to cast the turn ends", "Mountain=1", "", "Angel=1", "", "", ""},
     }));
     CAPTURE(says);
-    CHECK(choice(out, tapped, hand, unseen, theirs) == expected);
+    CHECK(choice(out, spent, hand, unseen, theirs) == expected);
 }

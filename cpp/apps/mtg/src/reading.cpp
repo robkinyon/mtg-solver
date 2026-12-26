@@ -71,11 +71,11 @@ Colours read_colours(std::string_view text) {
 }
 
 // 0, or an optional number followed by colour letters.
-Cost read_cost(std::string_view text) {
+Mana read_mana(std::string_view text) {
     if (text.empty()) {
         throw std::invalid_argument{"a cost is empty"};
     }
-    Cost cost;
+    Mana cost;
     const auto digits = std::min(text.find_first_not_of("0123456789"), text.size());
     if (digits > 0) {
         cost.generic = read_number(text.substr(0, digits));
@@ -97,6 +97,17 @@ std::size_t read_strength(std::string_view text) {
     return value;
 }
 
+// A land's abilities, one for each colour, in the order of the colour letters.
+std::vector<Ability> tapping_for(Colours colours) {
+    std::vector<Ability> abilities;
+    for (std::size_t index = 0; index < colour_letters.size(); ++index) {
+        if ((colours & colour(index)) != 0) {
+            abilities.push_back({.cost = {TapThis{}}, .effect = {.colour = index}});
+        }
+    }
+    return abilities;
+}
+
 CardInfo read_card(std::string_view line) {
     const auto parts = std::views::split(line, '\t') |
                        std::views::transform([](auto part) { return std::string_view{part}; }) |
@@ -113,22 +124,22 @@ CardInfo read_card(std::string_view line) {
     if (type != "Land" && type != "Creature") {
         throw std::invalid_argument{"a type is Land or Creature"};
     }
+    const bool land = type == "Land";
+    const Mana mana = read_mana(cost);
+    const Colours made = read_colours(tap_mana);
     CardInfo card{
         .name = std::string{name},
-        .land = type == "Land",
-        .cost = read_cost(cost),
-        .taps = read_colours(tap_mana),
+        .land = land,
+        .cost = land ? Cost{} : Cost{mana},
+        .abilities = land ? tapping_for(made) : std::vector<Ability>{},
         .power = read_strength(power),
         .toughness = read_strength(toughness),
         .colours = read_colours(colours),
     };
-    if (card.land && (card.cost != Cost{} || card.power != 0 || card.toughness != 0)) {
-        throw std::invalid_argument{"a land's cost, power and toughness are 0"};
+    if (land && (mana != Mana{} || card.power != 0 || card.toughness != 0)) {
+        throw std::invalid_argument{"a land's cost, power, toughness are 0"};
     }
-    if (card.land && card.taps == 0) {
-        throw std::invalid_argument{"a land makes at least one colour"};
-    }
-    if (!card.land && tap_mana != "0") {
+    if (!land && tap_mana != "0") {
         throw std::invalid_argument{"a creature's tap_mana is 0"};
     }
     return card;

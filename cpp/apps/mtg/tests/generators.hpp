@@ -15,6 +15,8 @@
 #include <seeded_shuffle/shuffle.hpp>
 #include <span>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "statements.hpp"
@@ -38,7 +40,7 @@ inline std::string one_of(std::initializer_list<std::string> choices) {
 // card order, and mostly red and green, so that costs are often paid.
 inline std::string card_line(const std::string& name, bool land) {
     if (land) {
-        const auto taps = one_of({"R", "G", "R", "G", "RG", "GR", "W", "BU", "GRBUW"});
+        const auto taps = one_of({"R", "G", "R", "G", "RG", "GR", "W", "BU", "GRBUW", "0"});
         return std::string{name}
             .append("\tLand\t0\t")
             .append(taps)
@@ -114,6 +116,31 @@ inline rc::Gen<mtg::Catalog> any_catalog() {
     });
 }
 
+// The catalog with abilities of any costs on any of its cards.
+inline rc::Gen<mtg::Catalog> any_abilities(const mtg::Catalog& catalog) {
+    return rc::gen::exec([catalog] {
+        mtg::Catalog changed = catalog;
+        for (mtg::CardInfo& card : changed) {
+            card.abilities.clear();
+            for (auto count = *rc::gen::inRange(0, 3); count > 0; --count) {
+                mtg::Ability ability{.cost = {}, .effect = {}};
+                ability.effect.colour =
+                    *rc::gen::inRange<std::size_t>(0, mtg::colour_letters.size());
+                for (auto parts = *rc::gen::inRange(0, 3); parts > 0; --parts) {
+                    mtg::Mana mana;
+                    mana.generic = *rc::gen::inRange<std::size_t>(0, 2);
+                    mana.coloured.at(*rc::gen::inRange<std::size_t>(0, 2)) =
+                        *rc::gen::inRange<std::size_t>(0, 2);
+                    ability.cost.push_back(
+                        *rc::gen::element(mtg::CostPart{mtg::TapThis{}}, mtg::CostPart{mana}));
+                }
+                card.abilities.push_back(ability);
+            }
+        }
+        return changed;
+    });
+}
+
 // Up to 3 copies of each card.
 inline rc::Gen<mtg::Cards> any_cards(std::size_t kinds) {
     return rc::gen::container<mtg::Cards>(
@@ -122,17 +149,10 @@ inline rc::Gen<mtg::Cards> any_cards(std::size_t kinds) {
 }
 
 // A hand of that many cards, of any kinds.
-inline rc::Gen<mtg::Cards> any_hand(std::size_t kinds, std::size_t size) {
-    return rc::gen::map(
-        rc::gen::container<std::vector<mtg::Card>>(
-            size, rc::gen::resize(rc::kNominalSize, rc::gen::inRange<mtg::Card>(0, kinds))),
-        [kinds](const std::vector<mtg::Card>& cards) {
-            mtg::Cards hand(kinds);
-            for (const mtg::Card card : cards) {
-                ++hand.at(card);
-            }
-            return hand;
-        });
+inline rc::Gen<mtg::Hand> any_hand(std::size_t kinds, std::size_t size) {
+    return rc::gen::container<mtg::Hand>(
+        size, rc::gen::map(rc::gen::resize(rc::kNominalSize, rc::gen::inRange<mtg::Card>(0, kinds)),
+                           [](mtg::Card card) { return mtg::HandCard{card}; }));
 }
 
 // Up to 39 cards, and at least the number asked for.
@@ -161,26 +181,52 @@ inline rc::Gen<mtg::Matchup> any_matchup() {
     });
 }
 
-// A side with its lands and creatures out, some of the lands tapped. Its hand is
-// often empty, so that ending the turn is the only move.
+// Up to 3 of each card out, some tapped, in any order.
+inline rc::Gen<mtg::Battlefield> any_battlefield(const mtg::Catalog& catalog) {
+    return rc::gen::exec([catalog] {
+        mtg::Battlefield battlefield;
+        for (const mtg::Card card : mtg::in_card_order(*any_cards(catalog.size()))) {
+            battlefield.push_back({
+                .card = card,
+                .tapped = *rc::gen::inRange(0, 4) == 0,
+                .since_turn_began = *rc::gen::arbitrary<bool>(),
+            });
+        }
+        return any_order_of(battlefield);
+    });
+}
+
+// Often empty, and else a little of a few colours.
+inline rc::Gen<mtg::ManaPool> any_pool() {
+    return rc::gen::exec([] {
+        mtg::ManaPool pool{};
+        if (*rc::gen::arbitrary<bool>()) {
+            for (std::size_t& amount : pool) {
+                amount = *rc::gen::resize(rc::kNominalSize, rc::gen::weightedElement<std::size_t>(
+                                                                {{4, 0}, {2, 1}, {1, 2}, {1, 3}}));
+            }
+        }
+        return pool;
+    });
+}
+
+// A side with permanents out. Its hand is often empty, so that there is little to
+// do but end the turn.
 inline rc::Gen<mtg::Side> any_side(const mtg::Catalog& catalog) {
     return rc::gen::exec([catalog] {
-        mtg::Side side{
+        const std::size_t held = *rc::gen::oneOf(
+            rc::gen::just<std::size_t>(0),
+            rc::gen::resize(rc::kNominalSize, rc::gen::inRange<std::size_t>(1, 10)));
+        return mtg::Side{
             .life = *rc::gen::oneOf(rc::gen::inRange<std::size_t>(1, mtg::starting_life + 1),
                                     rc::gen::just(mtg::starting_life)),
             .library = {},
-            .hand = *rc::gen::oneOf(rc::gen::just(mtg::Cards(catalog.size())),
-                                    any_cards(catalog.size()), any_cards(catalog.size())),
-            .battlefield = *any_cards(catalog.size()),
-            .tapped = mtg::Cards(catalog.size()),
+            .hand = *any_hand(catalog.size(), held),
+            .battlefield = *any_battlefield(catalog),
+            .pool = *any_pool(),
+            .land_allowance = *rc::gen::weightedElement<std::size_t>({{1, 0}, {5, 1}, {2, 2}}),
+            .lands_played = *rc::gen::weightedElement<std::size_t>({{4, 0}, {2, 1}, {1, 2}}),
         };
-        for (std::size_t card = 0; card < catalog.size(); ++card) {
-            if (catalog.at(card).land && *rc::gen::inRange(0, 4) == 0) {
-                side.tapped.at(card) =
-                    *rc::gen::inRange<std::size_t>(0, side.battlefield.at(card) + 1);
-            }
-        }
-        return side;
     });
 }
 
@@ -215,28 +261,52 @@ inline rc::Gen<Position> any_position() {
                     .sides = {*any_side(matchup.catalog), *any_side(matchup.catalog)},
                     .active = *any_player(),
                     .turn = *rc::gen::inRange<std::size_t>(1, 100),
-                    .land_played = *rc::gen::arbitrary<bool>(),
+                    // Mostly a main phase, where most can be done.
+                    .phase = *rc::gen::weightedElement<mtg::Phase>({
+                        {1, mtg::Phase::upkeep},
+                        {1, mtg::Phase::draw},
+                        {4, mtg::Phase::first_main},
+                        {1, mtg::Phase::combat},
+                        {4, mtg::Phase::second_main},
+                        {1, mtg::Phase::end},
+                    }),
                 },
         };
     });
 }
 
-// One of the plays the player to move may make, discarding the case if there is
-// none of the kind asked for.
-inline mtg::Move any_play(const Position& position, bool lands, bool creatures) {
-    std::vector<mtg::Move> plays;
+// One of the legal moves of a kind, discarding the case if there is none.
+inline mtg::Move any_of_kind(const Position& position, const auto& of_kind) {
+    std::vector<mtg::Move> found;
     for (const mtg::Move& move : rules_of(position).legal_moves(state_of(position))) {
-        if (move && (position.matchup.catalog.at(move->card).land ? lands : creatures)) {
-            plays.push_back(move);
+        if (of_kind(move)) {
+            found.push_back(move);
         }
     }
-    RC_PRE(!plays.empty());
-    return *rc::gen::elementOf(plays);
+    RC_PRE(!found.empty());
+    return *rc::gen::elementOf(found);
 }
 
-// Any legal move, the end of the turn half of the time.
+// Playing a card: a land or a creature.
+inline mtg::Move any_play(const Position& position) {
+    return any_of_kind(position,
+                       [](const mtg::Move& move) { return statements::played(move).has_value(); });
+}
+
+// Casting a creature, from a pool filled so that one can often be cast.
+inline mtg::Move any_cast(Position& position) {
+    mtg::Side& side = position.rest.sides.at(std::to_underlying(position.rest.active));
+    position.rest.phase = *rc::gen::element(mtg::Phase::first_main, mtg::Phase::second_main);
+    for (std::size_t& amount : side.pool) {
+        amount += *rc::gen::resize(rc::kNominalSize, rc::gen::inRange<std::size_t>(0, 3));
+    }
+    return any_of_kind(
+        position, [](const mtg::Move& move) { return std::holds_alternative<mtg::Cast>(move); });
+}
+
+// Any legal move, a pass half of the time.
 inline mtg::Move any_move(const Position& position) {
-    return *rc::gen::oneOf(rc::gen::just(mtg::Move{}),
+    return *rc::gen::oneOf(rc::gen::just(mtg::Move{mtg::Pass{}}),
                            rc::gen::elementOf(rules_of(position).legal_moves(state_of(position))));
 }
 
@@ -251,13 +321,20 @@ class Arbitrary {
         for (const mtg::Seen* side : {&view.own, &view.theirs}) {
             take(side->life);
             take(side->library);
-            std::ranges::for_each(side->battlefield, take);
-            std::ranges::for_each(side->untapped, take);
+            for (const mtg::HandCard& card : side->hand) {
+                const auto* known = std::get_if<mtg::Card>(&card);
+                take(known == nullptr ? 0 : *known + 1);
+            }
+            for (const mtg::Permanent& permanent : side->battlefield) {
+                take((permanent.card * 4) + (permanent.tapped ? 2 : 0) +
+                     (permanent.since_turn_began ? 1 : 0));
+            }
+            std::ranges::for_each(side->pool, take);
         }
-        std::ranges::for_each(view.hand, take);
-        take(view.their_hand);
         take(view.turn);
-        take(view.land_played ? 1 : 0);
+        take(std::to_underlying(view.phase));
+        take(view.land_allowance);
+        take(view.lands_played);
         return word % moves.size();
     }
 

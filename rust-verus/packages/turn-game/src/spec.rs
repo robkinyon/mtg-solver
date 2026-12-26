@@ -50,7 +50,8 @@ pub trait Game {
 
     type Sight;
 
-    type Move: Copy;
+    /// A move, and what it stands for.
+    type Move: View;
 
     spec fn model(state: Self::State) -> Self::Model;
 
@@ -59,25 +60,43 @@ pub trait Game {
     /// What the code needs of a state, kept by every move.
     spec fn wf(state: Self::State) -> bool;
 
+    /// What holds of every state that play can come to. Nothing is asked of the
+    /// rules elsewhere.
+    spec fn inv(s: Self::Model) -> bool;
+
     spec fn mover(s: Self::Model) -> Side;
 
-    spec fn legal(s: Self::Model) -> Seq<Self::Move>;
+    /// The legal moves. A strategy must name one, so there is always one.
+    spec fn legal(s: Self::Model, m: <Self::Move as View>::V) -> bool;
 
-    spec fn after(s: Self::Model, m: Self::Move) -> Step<Self::Model>;
+    spec fn after(s: Self::Model, m: <Self::Move as View>::V) -> Step<Self::Model>;
 
     spec fn view(s: Self::Model) -> Self::Sight;
 
     /// Lowered by every legal move that does not end the game.
     spec fn count(s: Self::Model) -> nat;
 
+    /// What the code needs of what a player sees.
+    spec fn sound(seen: Self::Seen) -> bool;
+
     // Spec: PLAY-2, every game ends.
-    // Why: a game must have a legal move and a count its moves use up.
-    proof fn lemma_rules(s: Self::Model, m: Self::Move)
+    // Why: a game must have a count its moves use up.
+    proof fn lemma_rules(s: Self::Model, m: <Self::Move as View>::V)
+        requires
+            Self::inv(s),
+            Self::legal(s, m),
         ensures
-            Self::legal(s).len() > 0,
-            Self::legal(s).contains(m) ==> (Self::after(s, m) matches Step::Next(t) ==> Self::count(
-                t,
-            ) < Self::count(s)),
+            Self::after(s, m) matches Step::Next(t) ==> Self::inv(t) && Self::count(t)
+                < Self::count(s),
+    ;
+
+    // Spec: PLAY-2, every game ends.
+    // Why: the code's states are among those that play can come to.
+    proof fn lemma_wf(state: Self::State)
+        requires
+            Self::wf(state),
+        ensures
+            Self::inv(Self::model(state)),
     ;
 
     fn whose(state: &Self::State) -> (side: Side)
@@ -87,76 +106,72 @@ pub trait Game {
             side == Self::mover(Self::model(*state)),
     ;
 
-    fn moves(state: &Self::State) -> (moves: Vec<Self::Move>)
-        requires
-            Self::wf(*state),
-        ensures
-            moves@ == Self::legal(Self::model(*state)),
-    ;
-
     fn see(state: &Self::State) -> (seen: Self::Seen)
         requires
             Self::wf(*state),
         ensures
             Self::sight(seen) == Self::view(Self::model(*state)),
+            Self::sound(seen),
     ;
 
     fn apply(state: Self::State, m: Self::Move) -> (step: Step<Self::State>)
         requires
             Self::wf(state),
-            Self::legal(Self::model(state)).contains(m),
+            Self::legal(Self::model(state), m@),
         ensures
             match step {
-                Step::Next(next) => Self::wf(next) && Self::after(Self::model(state), m)
+                Step::Next(next) => Self::wf(next) && Self::after(Self::model(state), m@)
                     == Step::Next(Self::model(next)),
-                Step::Won(side) => Self::after(Self::model(state), m) == Step::<Self::Model>::Won(
+                Step::Won(side) => Self::after(Self::model(state), m@) == Step::<Self::Model>::Won(
                     side,
                 ),
             },
     ;
 }
 
-/// A player. It is given what its player can see and the legal moves, and
-/// nothing else.
+/// A player. It is given what its player can see, which with the rules fixes the
+/// legal moves, and nothing else.
 pub trait Strategy<G: Game> {
-    /// Which of `moves` it picks.
-    spec fn choice(&self, sight: G::Sight, moves: Seq<G::Move>) -> int;
+    /// The move it picks.
+    spec fn choice(&self, sight: G::Sight) -> <G::Move as View>::V;
 
     // Spec: PLAY-1, only legal moves are made.
-    // Why: a strategy must point inside the moves it is given.
-    proof fn lemma_choice(&self, sight: G::Sight, moves: Seq<G::Move>)
+    // Why: whatever state shows this sight, the move picked is legal in it.
+    proof fn lemma_choice(&self, s: G::Model)
         requires
-            moves.len() > 0,
+            G::inv(s),
         ensures
-            0 <= self.choice(sight, moves) < moves.len(),
+            G::legal(s, self.choice(G::view(s))),
     ;
 
-    fn choose(&self, seen: &G::Seen, moves: &[G::Move]) -> (picked: usize)
+    fn choose(&self, seen: &G::Seen) -> (m: G::Move)
         requires
-            moves@.len() > 0,
+            G::sound(*seen),
         ensures
-            picked == self.choice(G::sight(*seen), moves@),
+            m@ == self.choice(G::sight(*seen)),
     ;
 }
 
 /// The move made in `s`, with `a` playing side A and `b` side B.
-pub open spec fn chosen<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B) -> G::Move {
-    let moves = G::legal(s);
-    let picked = match G::mover(s) {
-        Side::A => a.choice(G::view(s), moves),
-        Side::B => b.choice(G::view(s), moves),
-    };
-    moves[picked]
+pub open spec fn chosen<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B) -> <G::Move as View>::V {
+    match G::mover(s) {
+        Side::A => a.choice(G::view(s)),
+        Side::B => b.choice(G::view(s)),
+    }
 }
 
-/// The winner of the game played out from `s`.
+/// The winner of the game played out from `s`, a state play can come to.
 pub open spec fn winner<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B) -> Side
     decreases G::count(s),
     via winner_ends::<G, A, B>
 {
-    match G::after(s, chosen::<G, A, B>(s, a, b)) {
-        Step::Won(side) => side,
-        Step::Next(t) => winner::<G, A, B>(t, a, b),
+    if !G::inv(s) {
+        arbitrary()
+    } else {
+        match G::after(s, chosen::<G, A, B>(s, a, b)) {
+            Step::Won(side) => side,
+            Step::Next(t) => winner::<G, A, B>(t, a, b),
+        }
     }
 }
 
@@ -164,7 +179,9 @@ pub open spec fn winner<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a:
 // Why: `winner` follows moves until one side has won.
 #[verifier::decreases_by]
 proof fn winner_ends<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B) {
-    proofs::lemma_move_lowers::<G, A, B>(s, a, b);
+    if G::inv(s) {
+        proofs::lemma_move_lowers::<G, A, B>(s, a, b);
+    }
 }
 
 /// `moves` moves made one after another, stopping at a winner.
