@@ -10,11 +10,12 @@ which downloads them into `~/.local/share/mtg-tools`.
 
 The program is in `mtg/`; `packages/seeded-shuffle` and `packages/turn-game` are
 meant for other projects.
-To review the claims, read `mtg/src/statements.rs` and what it reads: `rules.rs`,
-the definitions in `deck.rs`, and each package's `src/spec.rs`. The code that
-runs (`game.rs`, the functions in `deck.rs`, and each package's `exec.rs`) is
-verified to compute what they define, as each function's `ensures`
-says. `proofs.rs` says why the statements hold.
+To review the claims, read `mtg/src/statements.rs` and what it reads: the card
+file in `cards.rs`, decks in `deck.rs`, the rules in `rules.rs`, the strategy in
+`strategy.rs`, and each package's `src/spec.rs`. The code that runs (`load.rs`,
+`deck_list.rs`, `greedy.rs`, `game.rs` and each package's `exec.rs`) is verified
+to compute what they define, as each function's `ensures` says. The other files
+are proofs: `proofs.rs` says why the statements hold.
 
 ## What Verus does not check
 

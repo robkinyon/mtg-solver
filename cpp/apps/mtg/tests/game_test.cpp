@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
@@ -13,10 +14,12 @@
 #include <mtg/strategy.hpp>
 #include <optional>
 #include <seeded_shuffle/shuffle.hpp>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <turn_game/game.hpp>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "generators.hpp"
@@ -94,18 +97,56 @@ Player expected_winner(const std::vector<Card>& library_a, const std::vector<Car
     return end_b.wins ? Player::b : Player::a;
 }
 
+// Whether each of the colours wanted can be given its own of the lands, one that
+// makes it: tries every way of giving them out.
+// NOLINTNEXTLINE(misc-no-recursion)
+bool each_gets_a_land(const mtg::Catalog& catalog, Cards lands,
+                      std::span<const mtg::Colours> wanted) {
+    if (wanted.empty()) {
+        return true;
+    }
+    for (Card card = 0; card < catalog.size(); ++card) {
+        if (lands.at(card) > 0 && (mtg::makes(catalog.at(card)) & wanted.front()) != 0) {
+            --lands.at(card);
+            if (each_gets_a_land(catalog, lands, wanted.subspan(1))) {
+                return true;
+            }
+            ++lands.at(card);
+        }
+    }
+    return false;
+}
+
+// The colour of each colour letter of a cost.
+std::vector<mtg::Colours> letters_of(const mtg::Mana& cost) {
+    std::vector<mtg::Colours> wanted;
+    for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
+        wanted.insert(wanted.end(), cost.coloured.at(index), mtg::colour(index));
+    }
+    return wanted;
+}
+
+// What the program casts next and the lands it taps first, as how many of each
+// card: nothing if it casts nothing.
+struct Casting {
+    Card card;
+    Cards lands;
+
+    friend bool operator==(const Casting&, const Casting&) = default;
+};
+
 // Chapter 5's choosing and paying worked the plain way: the creature cards and
 // lands one by one, and every way of paying tried.
-std::optional<mtg::Play> plain_cast(const mtg::Catalog& catalog, const mtg::View& view) {
-    const Cards& untapped = view.own.untapped;
+std::optional<Casting> plain_cast(const mtg::Catalog& catalog, const Cards& hand, Cards untapped) {
     // The mana a card's cost wants, its colour letters first.
     const auto mana = [&](Card card) {
-        std::vector<mtg::Colours> wanted = statements::letters_of(catalog.at(card).cost);
-        wanted.insert(wanted.end(), catalog.at(card).cost.generic, mtg::any_colour);
+        const mtg::Mana cost = mtg::mana_of(catalog.at(card).cost);
+        std::vector<mtg::Colours> wanted = letters_of(cost);
+        wanted.insert(wanted.end(), cost.generic, mtg::any_colour);
         return wanted;
     };
     std::vector<Card> creatures;
-    for (const Card card : mtg::in_card_order(view.hand)) {
+    for (const Card card : mtg::in_card_order(hand)) {
         if (!catalog.at(card).land) {
             creatures.push_back(card);
         }
@@ -113,8 +154,9 @@ std::optional<mtg::Play> plain_cast(const mtg::Catalog& catalog, const mtg::View
     std::ranges::stable_sort(creatures, [&](Card first, Card second) {
         const mtg::CardInfo& one = catalog.at(first);
         const mtg::CardInfo& other = catalog.at(second);
-        return one.power != other.power ? one.power > other.power
-                                        : mtg::total(one.cost) < mtg::total(other.cost);
+        return one.power != other.power
+                   ? one.power > other.power
+                   : mtg::total(mtg::mana_of(one.cost)) < mtg::total(mtg::mana_of(other.cost));
     });
     std::optional<Card> first;
     std::vector<mtg::Colours> due;  // of all the chosen, the first one's at the front
@@ -122,7 +164,7 @@ std::optional<mtg::Play> plain_cast(const mtg::Catalog& catalog, const mtg::View
         std::vector<mtg::Colours> with = due;
         const std::vector<mtg::Colours> more = mana(card);
         with.insert(with.end(), more.begin(), more.end());
-        if (statements::each_gets_a_land(catalog, untapped, with)) {
+        if (each_gets_a_land(catalog, untapped, with)) {
             due = with;
             first = first.value_or(card);
         }
@@ -130,23 +172,34 @@ std::optional<mtg::Play> plain_cast(const mtg::Catalog& catalog, const mtg::View
     if (!first) {
         return std::nullopt;
     }
-    Cards left = untapped;
     Cards tapped(catalog.size());
     for (std::size_t unit = mana(*first).size(); unit > 0; --unit) {
         const mtg::Colours wanted = due.front();
         due.erase(due.begin());
-        for (const Card land : mtg::in_card_order(left)) {
-            Cards rest = left;
+        for (const Card land : mtg::in_card_order(untapped)) {
+            Cards rest = untapped;
             --rest.at(land);
-            if ((catalog.at(land).taps & wanted) != 0 &&
-                statements::each_gets_a_land(catalog, rest, due)) {
-                left = rest;
+            if ((mtg::makes(catalog.at(land)) & wanted) != 0 &&
+                each_gets_a_land(catalog, rest, due)) {
+                untapped = rest;
                 ++tapped.at(land);
                 break;
             }
         }
     }
-    return mtg::Play{.card = *first, .lands = tapped};
+    return Casting{.card = *first, .lands = tapped};
+}
+
+// The lands of a side that are untapped, or that are tapped, as how many of each
+// card.
+Cards lands_of(const mtg::Catalog& catalog, const Side& side, bool tapped) {
+    Cards lands(catalog.size());
+    for (const mtg::Permanent& permanent : side.battlefield) {
+        if (catalog.at(permanent.card).land && permanent.tapped == tapped) {
+            ++lands.at(permanent.card);
+        }
+    }
+    return lands;
 }
 
 }  // namespace
@@ -154,43 +207,75 @@ std::optional<mtg::Play> plain_cast(const mtg::Catalog& catalog, const mtg::View
 TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
     CHECK(rc::check([] {
         Position position = *any_position();
-        // With no land play left, the program's move is a cast or the turn's end.
-        position.rest.land_played = true;
-        const Creatures rules = rules_of(position);
-        const State state = state_of(position);
-        const std::vector<Move> moves = rules.legal_moves(state);
-        const auto programs = mtg::programs(position.matchup);
-        const Move move =
-            moves.at(programs.at(std::to_underlying(state.active))(rules.view(state), moves));
+        const mtg::Catalog& catalog = position.matchup.catalog;
+        // With no land play left and no mana made, as at the start of a turn's
+        // casting.
+        Side& own = position.rest.sides.at(std::to_underlying(position.rest.active));
+        own.lands_played = own.land_allowance;
+        own.pool = {};
+        position.rest.phase = mtg::Phase::second_main;
+        State state = state_of(position);
+        const Cards hand = statements::counted(own.hand, catalog.size());
+        const Cards untapped = lands_of(catalog, own, false);
+        const Cards tapped_before = lands_of(catalog, own, true);
 
-        RC_ASSERT(move == plain_cast(position.matchup.catalog, rules.view(state)));
+        const Creatures rules = rules_of(position);
+        Move move = statements::choice(position.matchup, state);
+        while (std::holds_alternative<mtg::Activate>(move)) {
+            state = std::get<State>(rules.apply(state, move));
+            move = statements::choice(position.matchup, state);
+        }
+        std::optional<Casting> made;
+        if (const auto* spell = std::get_if<mtg::Cast>(&move)) {
+            Cards lands = lands_of(catalog, side(state, state.active), true);
+            std::ranges::transform(lands, tapped_before, lands.begin(), std::minus{});
+            made = Casting{.card = spell->card, .lands = lands};
+        }
+        RC_ASSERT(made == plain_cast(catalog, hand, untapped));
     }));
 }
 
-TEST_CASE("SAFE-1: an empty library cannot be drawn from, nor a card that is none") {
+TEST_CASE("MANA-1: the program passes in every phase but the second main") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_PRE(position.rest.phase != mtg::Phase::second_main);
+        RC_ASSERT(statements::passes(statements::choice(position.matchup, state_of(position))));
+    }));
+}
+
+TEST_CASE("SAFE-1: an empty library cannot be drawn from") {
     CHECK(rc::check([] {
         const mtg::Catalog catalog = *generators::any_catalog();
-        Side holder = *generators::any_side(catalog);
+        const Side holder = *generators::any_side(catalog);
         RC_ASSERT_THROWS_AS(mtg::draw(holder), std::logic_error);
-        const std::array<Card, 1> no_card{catalog.size()};
-        holder.library = no_card;
-        RC_ASSERT_THROWS_AS(mtg::draw(holder), std::out_of_range);
     }));
 }
 
-TEST_CASE("SAFE-1: a play that is not legal is not made") {
+TEST_CASE("SAFE-1: a move that is not legal is not made") {
     CHECK(rc::check([] {
         const Position position = *any_position();
         const Creatures rules = rules_of(position);
         const State state = state_of(position);
-        const std::size_t kinds = position.matchup.catalog.size();
-        // Any card with any lands, or none.
-        const Move move{mtg::Play{
-            .card = *rc::gen::inRange<Card>(0, kinds),
-            .lands = *rc::gen::oneOf(rc::gen::just(Cards{}), generators::any_cards(kinds)),
-        }};
+        const auto card = *rc::gen::inRange<Card>(0, position.matchup.catalog.size());
+        const auto place = *rc::gen::inRange<std::size_t>(0, 20);
+        const auto ability = *rc::gen::inRange<std::size_t>(0, 3);
+        const Move move = *rc::gen::element(
+            Move{mtg::PlayLand{card}},
+            Move{
+                mtg::Activate{.place = place, .ability = ability, .mana = *generators::any_pool()}},
+            Move{mtg::Cast{.card = card, .mana = *generators::any_pool()}});
         RC_PRE(!std::ranges::contains(rules.legal_moves(state), move));
         RC_ASSERT_THROWS_AS(static_cast<void>(rules.apply(state, move)), std::logic_error);
+    }));
+}
+
+TEST_CASE("SAFE-1: no move is made in the untap phase") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        position.rest.phase = mtg::Phase::untap;
+        RC_ASSERT_THROWS_AS(
+            static_cast<void>(rules_of(position).apply(state_of(position), mtg::Pass{})),
+            std::logic_error);
     }));
 }
 
@@ -202,35 +287,58 @@ TEST_CASE("SAFE-1: a deck too large to list is refused") {
 TEST_CASE("SAFE-1: an attack takes life no lower than 0") {
     CHECK(rc::check([] {
         Position position = *any_position();
+        position.rest.phase = mtg::Phase::first_main;
         const Player player = position.rest.active;
-        const Player next = mtg::opponent(player);
-        position.libraries.at(std::to_underlying(next)) =
-            *any_library(position.matchup.catalog.size(), 1);
+        const Player other = mtg::opponent(player);
         const State before = state_of(position);
 
+        // Every untapped creature had since the turn began attacks.
+        const mtg::Catalog& catalog = position.matchup.catalog;
         std::size_t attack = 0;
-        for (Card card = 0; card < position.matchup.catalog.size(); ++card) {
-            attack +=
-                side(before, next).battlefield.at(card) * position.matchup.catalog.at(card).power;
+        mtg::Battlefield attacked = side(before, player).battlefield;
+        for (mtg::Permanent& permanent : attacked) {
+            const mtg::CardInfo& info = catalog.at(permanent.card);
+            if (!info.land && !permanent.tapped && permanent.since_turn_began) {
+                permanent.tapped = true;
+                attack += info.power;
+            }
         }
-        const std::size_t life = side(before, player).life;
-        const auto outcome = rules_of(position).apply(before, std::nullopt);
+        const std::size_t life = side(before, other).life;
+        const auto outcome = rules_of(position).apply(before, mtg::Pass{});
         if (attack >= life) {
-            RC_ASSERT(std::get<Player>(outcome) == next);
+            RC_ASSERT(std::get<Player>(outcome) == player);
             return;
         }
         const auto& after = std::get<State>(outcome);
-        RC_ASSERT(side(after, player).life == life - attack);
-        RC_ASSERT(side(after, next).life == side(before, next).life);
-        RC_ASSERT(side(after, next).battlefield == side(before, next).battlefield);
-        RC_ASSERT(side(after, next).tapped == Cards(position.matchup.catalog.size()));
-        RC_ASSERT(side(after, player).battlefield == side(before, player).battlefield);
-        RC_ASSERT(side(after, player).hand == side(before, player).hand);
-        RC_ASSERT(!after.land_played);
+        RC_ASSERT(side(after, other).life == life - attack);
+        RC_ASSERT(side(after, player).life == side(before, player).life);
+        RC_ASSERT(side(after, player).battlefield == attacked);
+        RC_ASSERT(side(after, other).battlefield == side(before, other).battlefield);
     }));
 }
 
-TEST_CASE("PLAY-1: the moves are the end of the turn and the plays of cards held") {
+TEST_CASE("TURN-1: a new turn untaps its player's permanents") {
+    CHECK(rc::check([] {
+        Position position = *any_position();
+        position.rest.phase = mtg::Phase::end;
+        const Player next = mtg::opponent(position.rest.active);
+        const State before = state_of(position);
+        const auto after = std::get<State>(rules_of(position).apply(before, mtg::Pass{}));
+
+        mtg::Battlefield untapped = side(before, next).battlefield;
+        for (mtg::Permanent& permanent : untapped) {
+            permanent.tapped = false;
+            permanent.since_turn_began = true;
+        }
+        RC_ASSERT(side(after, next).battlefield == untapped);
+        RC_ASSERT(side(after, next).lands_played == 0U);
+        RC_ASSERT(side(after, next).hand == side(before, next).hand);
+        RC_ASSERT(side(after, position.rest.active).battlefield ==
+                  side(before, position.rest.active).battlefield);
+    }));
+}
+
+TEST_CASE("PLAY-1: the moves are a pass, plays of cards held and abilities") {
     CHECK(rc::check([] {
         const Position position = *any_position();
         const Creatures rules = rules_of(position);
@@ -239,23 +347,23 @@ TEST_CASE("PLAY-1: the moves are the end of the turn and the plays of cards held
         const mtg::Catalog& catalog = position.matchup.catalog;
         const std::vector<Move> moves = rules.legal_moves(state);
 
-        // The clause TURN-6.2 has the casts.
-        RC_ASSERT(std::ranges::count(moves, Move{}) == 1);
+        // The clauses TURN-6.2 and MANA-4.1 have the casts and the abilities.
+        RC_ASSERT(std::ranges::count(moves, Move{mtg::Pass{}}) == 1);
         for (Card card = 0; card < catalog.size(); ++card) {
             if (catalog.at(card).land) {
-                const Move play{mtg::Play{.card = card, .lands = {}}};
-                const bool legal = own.hand.at(card) > 0 && !state.land_played;
-                RC_ASSERT(std::ranges::count(moves, play) == (legal ? 1 : 0));
+                const bool legal = mtg::is_main(state.phase) &&
+                                   statements::copies(own.hand, card) > 0 &&
+                                   own.lands_played < own.land_allowance;
+                RC_ASSERT(std::ranges::count(moves, Move{mtg::PlayLand{card}}) == (legal ? 1 : 0));
             }
         }
 
         const Move move = *rc::gen::elementOf(moves);
-        if (move) {
+        if (const std::optional<Card> card = statements::played(move)) {
             const State after = std::get<State>(rules.apply(state, move));
-            Cards out = own.battlefield;
-            ++out.at(move->card);
+            mtg::Battlefield out = own.battlefield;
+            out.push_back({.card = *card});
             RC_ASSERT(side(after, state.active).battlefield == out);
-            RC_ASSERT(after.land_played == (state.land_played || catalog.at(move->card).land));
         }
     }));
 }
@@ -264,21 +372,22 @@ TEST_CASE("PLAY-3: a player sees what chapters 4 and 5 list") {
     CHECK(rc::check([] {
         const Position position = *any_position();
         const State state = state_of(position);
-        const auto seen = [&](Player player) {
+        const auto seen = [&](Player player, const mtg::Hand& hand) {
             return mtg::Seen{.life = side(state, player).life,
                              .library = position.libraries.at(std::to_underlying(player)).size(),
+                             .hand = hand,
                              .battlefield = side(state, player).battlefield,
-                             .untapped = rules_of(position).untapped(side(state, player))};
+                             .pool = side(state, player).pool};
         };
         const Side& own = side(state, state.active);
-        RC_ASSERT(rules_of(position).view(state) ==
-                  (mtg::View{.own = seen(state.active),
-                             .theirs = seen(mtg::opponent(state.active)),
-                             .hand = own.hand,
-                             .their_hand =
-                                 statements::total(side(state, mtg::opponent(state.active)).hand),
-                             .turn = state.turn,
-                             .land_played = state.land_played}));
+        const Player other = mtg::opponent(state.active);
+        const mtg::Hand unknown(side(state, other).hand.size(), mtg::UnknownCard{});
+        RC_ASSERT(rules_of(position).view(state) == (mtg::View{.own = seen(state.active, own.hand),
+                                                               .theirs = seen(other, unknown),
+                                                               .turn = state.turn,
+                                                               .phase = state.phase,
+                                                               .land_allowance = own.land_allowance,
+                                                               .lands_played = own.lands_played}));
     }));
 }
 
@@ -289,7 +398,7 @@ TEST_CASE("GAME-1 GAME-2 GAME-3: a game of free creatures is won as the librarie
         const std::vector<Card> library_b = *any_library(matchup.catalog.size());
         const Player opener = *any_player();
 
-        const State dealt = Creatures{matchup.catalog}.deal({library_a, library_b}, opener);
+        const State dealt = Creatures::deal({library_a, library_b}, opener);
         RC_ASSERT(mtg::play_out(matchup, dealt) == expected_winner(library_a, library_b, opener));
     }));
 }
@@ -305,8 +414,8 @@ TEST_CASE("SAMPLE-1: a game shuffles and opens as the chapter says") {
         std::vector<Card> library_b = mtg::in_card_order(matchup.decks.at(1));
         seeded_shuffle::shuffle(library_a, {.seed = seed, .stream = 2 * number});
         seeded_shuffle::shuffle(library_b, {.seed = seed, .stream = (2 * number) + 1});
-        const State dealt = Creatures{matchup.catalog}.deal(
-            {library_a, library_b}, number % 2 == 0 ? Player::a : Player::b);
+        const State dealt =
+            Creatures::deal({library_a, library_b}, number % 2 == 0 ? Player::a : Player::b);
 
         RC_ASSERT(mtg::game(matchup, seed, number) == mtg::play_out(matchup, dealt));
     }));

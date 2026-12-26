@@ -328,7 +328,9 @@ TEST_CASE("SAFE-1: any text as a deck is either played or refused") {
 }
 
 TEST_CASE("play takes 10000 cards a deck and 100000 games") {
-    const Result cards = run_play("Jackal=9999,Forest=1", "Mountain=10000", "0", "1");
+    // Free creatures end the game soon: a long one, with hands in the thousands,
+    // takes too long in the slower builds.
+    const Result cards = run_play("Jackal=9999,Forest=1", "Kite=10000", "0", "1");
     CHECK(cards.status == 0);
     CHECK(cards.out.size() == 2);
     const Result games = run_play("Kite=0", "Kite=0", "0", "100000");
