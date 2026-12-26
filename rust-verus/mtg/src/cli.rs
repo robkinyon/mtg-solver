@@ -3,8 +3,9 @@
 use crate::cards::MOST_CARDS;
 use crate::deck_list;
 use crate::game::{self, Refusal};
+use crate::parse;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use turn_game::Side;
 
 /// The most games a run may play.
@@ -103,7 +104,7 @@ fn counts(text: &str) -> Result<Counts, String> {
 
 /// Each entry's name and count.
 #[derive(Clone)]
-struct Entries(Vec<(Vec<u8>, usize)>);
+struct Entries(Vec<(Vec<char>, usize)>);
 
 fn deck(text: &str) -> Result<Entries, String> {
     let mut entries = Vec::new();
@@ -113,9 +114,13 @@ fn deck(text: &str) -> Result<Entries, String> {
             .ok_or_else(|| format!("'{entry}' is not name=count"))?;
         // What does not fit this type is as far out of range as what does.
         let count = usize::try_from(number(count)?).unwrap_or(usize::MAX);
-        entries.push((name.as_bytes().to_vec(), count));
+        entries.push((name.chars().collect(), count));
     }
     Ok(Entries(entries))
+}
+
+fn not_cards(path: &Path) -> ! {
+    refuse(&format!("error: {} is not a card file\n", path.display()))
 }
 
 /// The winners, one letter a game.
@@ -132,9 +137,10 @@ fn play(options: Play) -> String {
              with at most {MOST_CARDS} cards\n"
         )
     };
-    let winners = game::play_files(&text, &a, &b, seed, options.games.expect("required"))
+    let document = parse::parse(&text).unwrap_or_else(|| not_cards(&path));
+    let winners = game::play_files(&document, &a, &b, seed, options.games.expect("required"))
         .unwrap_or_else(|refusal| match refusal {
-            Refusal::Cards => refuse(&format!("error: {} is not a card file\n", path.display())),
+            Refusal::Cards => not_cards(&path),
             Refusal::DeckA => refuse(&bad_deck("A")),
             Refusal::DeckB => refuse(&bad_deck("B")),
         });

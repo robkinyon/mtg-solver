@@ -1,8 +1,15 @@
-//! Cards: what one is, how a card file is read, and card order.
+//! Cards: what one is, what a card file says, and card order.
+//!
+//! The card file is TOML. A TOML parser, which Verus does not check, turns it
+//! into a [`Toml`] tree (`parse.rs`); what the tree means is given here.
 
 #![cfg_attr(not(verus_only), allow(dead_code))]
 
 use vstd::prelude::*;
+#[cfg(verus_only)]
+use vstd::multiset::Multiset;
+#[cfg(verus_only)]
+use vstd::relations::sorted_by;
 #[cfg(verus_only)]
 use vstd::seq_lib::*;
 
@@ -12,7 +19,10 @@ verus! {
 pub const MOST_CARDS: usize = 10_000;
 
 /// The greatest total cost a card may have: no deck holds lands for more.
-pub const MOST_COST: u32 = 10_000;
+pub const MOST_COST: usize = 10_000;
+
+/// No ability's cost has more parts than this.
+pub const MOST_PARTS: usize = 100;
 
 /// One thing for each colour.
 #[derive(Clone, Copy)]
@@ -68,19 +78,6 @@ impl ManaCost {
     }
 }
 
-/// A card as its line of the card file describes it. Names are UTF-8, whose byte
-/// order is the order of their characters.
-pub struct Row {
-    pub name: Seq<u8>,
-    pub land: bool,
-    pub cost: ManaCost,
-    /// The colours it can make.
-    pub makes: Five<bool>,
-    pub power: nat,
-    pub toughness: nat,
-    pub colors: Five<bool>,
-}
-
 // ---- Cards as the rules read them. ----
 
 /// One thing a cost asks for. A cost is a list of these, all to be paid.
@@ -88,51 +85,49 @@ pub enum Part {
     Mana(ManaCost),
     /// Tap the permanent that has the cost.
     Tap,
+    /// Put it into its owner's graveyard.
+    Sacrifice,
+}
+
+pub enum Effect {
+    /// So much mana of each colour.
+    AddMana(Five<nat>),
+    /// To a player or a creature.
+    Damage(nat),
+    /// To a creature's power and toughness, until end of turn.
+    Pump(nat, nat),
+    /// A creature; with `true`, not a black one.
+    Destroy(bool),
+}
+
+pub struct Ability {
+    pub cost: Seq<Part>,
+    pub effect: Effect,
+}
+
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Land,
+    Creature,
+    Instant,
 }
 
 pub struct Face {
-    pub name: Seq<u8>,
-    pub land: bool,
+    /// Card order's last word is the name, by character code.
+    pub name: Seq<char>,
+    pub kind: Kind,
     /// The mana that casting it costs.
     pub cost: ManaCost,
-    /// Its mana abilities: for each colour, the cost of the ability that adds one
-    /// mana of it, if it has one.
-    pub mana: Five<Option<Seq<Part>>>,
+    pub colors: Five<bool>,
     pub power: nat,
     pub toughness: nat,
-    pub colors: Five<bool>,
+    /// In ability order.
+    pub abilities: Seq<Ability>,
+    /// An instant's.
+    pub effect: Option<Effect>,
 }
 
-/// What casting a card costs.
-pub open spec fn casting_cost(c: Face) -> Seq<Part> {
-    seq![Part::Mana(c.cost)]
-}
-
-/// The cost of the only kind of ability a card file gives.
-pub open spec fn tapping() -> Seq<Part> {
-    seq![Part::Tap]
-}
-
-/// The card a row describes: a mana ability, paid by tapping, for each colour it
-/// makes.
-pub open spec fn face(row: Row) -> Face {
-    Face {
-        name: row.name,
-        land: row.land,
-        cost: row.cost,
-        mana: five(|k: int| if row.makes.at(k) { Some(tapping()) } else { None }),
-        power: row.power,
-        toughness: row.toughness,
-        colors: row.colors,
-    }
-}
-
-/// The colours a card can make by tapping and nothing else.
-pub open spec fn makes(c: Face) -> Five<bool> {
-    five(|k: int| c.mana.at(k) == Some(tapping()))
-}
-
-// ---- Card order. ----
+// ---- Orders. ----
 
 pub open spec fn lex_le(a: Seq<int>, b: Seq<int>) -> bool
     decreases a.len(),
@@ -143,61 +138,204 @@ pub open spec fn lex_le(a: Seq<int>, b: Seq<int>) -> bool
     ))))
 }
 
-/// What cards are ordered by, smallest first.
-pub open spec fn key(c: Row) -> Seq<int> {
-    let flag = |yes: bool| if yes { 1int } else { 0int };
+pub open spec fn flag(yes: bool) -> int {
+    if yes {
+        1int
+    } else {
+        0int
+    }
+}
+
+/// The colour letters of an amount, `W` first, ended by what sorts before any.
+pub open spec fn letters(m: Five<nat>) -> Seq<int> {
+    Seq::new(m.w, |i: int| 0int) + Seq::new(m.u, |i: int| 1int) + Seq::new(m.b, |i: int| 2int)
+        + Seq::new(m.r, |i: int| 3int) + Seq::new(m.g, |i: int| 4int) + seq![-1int]
+}
+
+/// Cost items in the order of the chapter's table: mana (smaller numbers, then
+/// earlier letters), tap, sacrifice.
+pub open spec fn part_key(p: Part) -> Seq<int> {
+    match p {
+        Part::Mana(m) => seq![0int, m.generic as int] + letters(m.pips),
+        Part::Tap => seq![1int],
+        Part::Sacrifice => seq![2int],
+    }
+}
+
+/// Effects in the order of the chapter's table.
+pub open spec fn effect_key(e: Effect) -> Seq<int> {
+    match e {
+        Effect::AddMana(m) => seq![0int] + letters(m),
+        Effect::Damage(n) => seq![1int, n as int],
+        Effect::Pump(p, t) => seq![2int, p as int, t as int],
+        Effect::Destroy(nonblack) => seq![3int, flag(nonblack)],
+    }
+}
+
+/// The keys of a cost's items one after another, ended by what sorts first.
+pub open spec fn cost_key(cost: Seq<Part>) -> Seq<int>
+    decreases cost.len(),
+{
+    if cost.len() == 0 {
+        seq![-1int]
+    } else {
+        part_key(cost[0]) + cost_key(cost.drop_first())
+    }
+}
+
+/// Abilities compare by their cost items and then their effects.
+pub open spec fn ability_key(a: Ability) -> Seq<int> {
+    cost_key(a.cost) + effect_key(a.effect)
+}
+
+pub open spec fn part_order() -> spec_fn(Part, Part) -> bool {
+    |a: Part, b: Part| lex_le(part_key(a), part_key(b))
+}
+
+pub open spec fn ability_order() -> spec_fn(Ability, Ability) -> bool {
+    |a: Ability, b: Ability| lex_le(ability_key(a), ability_key(b))
+}
+
+/// Whether some mana ability of the card adds mana of colour `k`.
+pub open spec fn can_make(c: Face, k: int) -> bool {
+    exists|i: int|
+        0 <= i < c.abilities.len() && (#[trigger] c.abilities[i].effect matches Effect::AddMana(m)
+            && m.at(k) > 0)
+}
+
+pub open spec fn kind_rank(kind: Kind) -> int {
+    match kind {
+        Kind::Land => 0,
+        Kind::Creature => 1,
+        Kind::Instant => 2,
+    }
+}
+
+/// What cards are ordered by, smallest first: card order.
+pub open spec fn card_key(c: Face) -> Seq<int> {
     seq![
         -(c.cost.total() as int),
         -(c.power as int),
         -(c.toughness as int),
-        flag(c.makes.w) + flag(c.makes.u) + flag(c.makes.b) + flag(c.makes.r) + flag(c.makes.g),
-        flag(!c.land),
+        flag(can_make(c, 0)) + flag(can_make(c, 1)) + flag(can_make(c, 2)) + flag(can_make(c, 3))
+            + flag(can_make(c, 4)),
+        kind_rank(c.kind),
         c.cost.generic as int,
         c.cost.pips.w as int,
         c.cost.pips.u as int,
         c.cost.pips.b as int,
         c.cost.pips.r as int,
         c.cost.pips.g as int,
-        flag(c.makes.w),
-        flag(c.makes.u),
-        flag(c.makes.b),
-        flag(c.makes.r),
-        flag(c.makes.g),
+        flag(can_make(c, 0)),
+        flag(can_make(c, 1)),
+        flag(can_make(c, 2)),
+        flag(can_make(c, 3)),
+        flag(can_make(c, 4)),
         flag(c.colors.w),
         flag(c.colors.u),
         flag(c.colors.b),
         flag(c.colors.r),
         flag(c.colors.g),
-    ] + c.name.map_values(|byte: u8| byte as int)
+    ] + c.name.map_values(|letter: char| letter as int)
 }
 
 /// Whether `a` comes no later than `b` in card order.
-pub open spec fn before() -> spec_fn(Row, Row) -> bool {
-    |a: Row, b: Row| lex_le(key(a), key(b))
+pub open spec fn before() -> spec_fn(Face, Face) -> bool {
+    |a: Face, b: Face| lex_le(card_key(a), card_key(b))
+}
+
+/// `items` arranged so that each is `leq` all that follow. There is only one
+/// such arrangement when no two different items compare both ways.
+pub open spec fn in_order<A>(items: Seq<A>, leq: spec_fn(A, A) -> bool) -> Seq<A> {
+    arranged(items.to_multiset(), leq)
+}
+
+pub open spec fn arranged<A>(items: Multiset<A>, leq: spec_fn(A, A) -> bool) -> Seq<A> {
+    choose|sorted: Seq<A>| #![auto] sorted_by(sorted, leq) && sorted.to_multiset() == items
 }
 
 // ---- The card file. ----
 
+/// A TOML document, as far as a card file reads one. A table is its entries.
+pub enum Toml {
+    Text(Seq<char>),
+    Number(int),
+    Flag(bool),
+    List(Seq<Toml>),
+    Table(Seq<(Seq<char>, Toml)>),
+    /// Anything else TOML holds.
+    Other,
+}
+
+/// The value of a table's `key`.
+pub open spec fn field(table: Seq<(Seq<char>, Toml)>, key: Seq<char>) -> Option<Toml>
+    decreases table.len(),
+{
+    if table.len() == 0 {
+        None
+    } else if table[0].0 == key {
+        Some(table[0].1)
+    } else {
+        field(table.drop_first(), key)
+    }
+}
+
+pub open spec fn text_of(v: Option<Toml>) -> Option<Seq<char>> {
+    match v {
+        Some(Toml::Text(t)) => Some(t),
+        _ => None,
+    }
+}
+
+/// A whole number from `least` to `most`.
+pub open spec fn number_of(v: Option<Toml>, least: int, most: int) -> Option<nat> {
+    match v {
+        Some(Toml::Number(n)) => if least <= n <= most {
+            Some(n as nat)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The entries of a table whose keys are among `allowed`, no key twice.
+pub open spec fn table_of(v: Toml, allowed: Seq<Seq<char>>) -> Option<Seq<(Seq<char>, Toml)>> {
+    match v {
+        Toml::Table(t) => if (forall|i: int| 0 <= i < t.len() ==> allowed.contains(#[trigger] t[i].0))
+            && t.map_values(|e: (Seq<char>, Toml)| e.0).no_duplicates() {
+            Some(t)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// What `read` makes of every item, if it makes something of each.
+pub open spec fn all_read<T>(list: Seq<Toml>, read: spec_fn(Toml) -> Option<T>) -> Option<Seq<T>> {
+    if forall|i: int| 0 <= i < list.len() ==> read(#[trigger] list[i]) is Some {
+        Some(Seq::new(list.len(), |i: int| read(list[i])->0))
+    } else {
+        None
+    }
+}
+
 /// The letters `W`, `U`, `B`, `R`, `G`.
-pub open spec fn letter(k: int) -> u8 {
-    five(|i: int| seq![87u8, 85u8, 66u8, 82u8, 71u8][i]).at(k)
+pub open spec fn letter(k: int) -> char {
+    five(|i: int| seq!['W', 'U', 'B', 'R', 'G'][i]).at(k)
 }
 
-pub open spec fn is_letter(byte: u8) -> bool {
-    byte == 87 || byte == 85 || byte == 66 || byte == 82 || byte == 71
+pub open spec fn is_letter(c: char) -> bool {
+    c == 'W' || c == 'U' || c == 'B' || c == 'R' || c == 'G'
 }
 
-pub open spec fn is_digit(byte: u8) -> bool {
-    48 <= byte <= 57
-}
-
-/// `0`, which stands for none.
-pub open spec fn nought() -> Seq<u8> {
-    seq![48u8]
+pub open spec fn is_digit(c: char) -> bool {
+    '0' <= c <= '9'
 }
 
 /// How long the run of digits at the front is.
-pub open spec fn digits(text: Seq<u8>) -> nat
+pub open spec fn digits(text: Seq<char>) -> nat
     decreases text.len(),
 {
     if text.len() > 0 && is_digit(text[0]) {
@@ -208,145 +346,307 @@ pub open spec fn digits(text: Seq<u8>) -> nat
 }
 
 /// The number that digits write.
-pub open spec fn value(text: Seq<u8>) -> nat
+pub open spec fn value(text: Seq<char>) -> nat
     decreases text.len(),
 {
     if text.len() == 0 {
         0
     } else {
-        (10 * value(text.drop_last()) + text.last() - 48) as nat
+        (10 * value(text.drop_last()) + text.last() as int - '0' as int) as nat
     }
 }
 
-/// A number from 0 to `most`, in digits only.
-pub open spec fn number(text: Seq<u8>, most: nat) -> Option<nat> {
-    if text.len() > 0 && digits(text) == text.len() && value(text) <= most {
-        Some(value(text))
-    } else {
-        None
-    }
+/// How many of each colour letter `text` holds.
+pub open spec fn counted(text: Seq<char>) -> Five<nat> {
+    five(|k: int| text.to_multiset().count(letter(k)))
 }
 
-/// The colours that `text` names, if it is colour letters and at least one.
-pub open spec fn colours(text: Seq<u8>) -> Option<Five<bool>> {
-    if text.len() > 0 && text.all(|byte: u8| is_letter(byte)) {
+/// Colour letters and nothing else; there may be none.
+pub open spec fn colours(text: Seq<char>) -> Option<Five<bool>> {
+    if text.all(|c: char| is_letter(c)) {
         Some(five(|k: int| text.to_multiset().count(letter(k)) > 0))
     } else {
         None
     }
 }
 
-/// A number of generic mana, which may be left out, then colour letters.
-pub open spec fn cost(text: Seq<u8>) -> Option<ManaCost> {
+/// A mana cost: a number of generic mana, which may be left out, then colour
+/// letters. `0` is such a text.
+pub open spec fn cost_of(text: Seq<char>) -> Option<ManaCost> {
     let n = digits(text) as int;
-    let letters = text.skip(n);
-    let c = ManaCost {
-        generic: value(text.take(n)),
-        pips: five(|k: int| letters.to_multiset().count(letter(k))),
-    };
-    if text.len() > 0 && letters.all(|byte: u8| is_letter(byte)) && c.total() <= MOST_COST {
+    let rest = text.skip(n);
+    let c = ManaCost { generic: value(text.take(n)), pips: counted(rest) };
+    if text.len() > 0 && rest.all(|c: char| is_letter(c)) && c.total() <= MOST_COST {
         Some(c)
     } else {
         None
     }
 }
 
-/// The card that a line's fields describe: name, type, cost, tap_mana, power,
-/// toughness and colors.
-pub open spec fn read(f: Seq<Seq<u8>>) -> Option<Row> {
-    // "Land" and "Creature".
-    let land = f[1] == seq![76u8, 97, 110, 100];
-    let creature = f[1] == seq![67u8, 114, 101, 97, 116, 117, 114, 101];
-    let makes = if f[3] == nought() {
-        Some(five(|k: int| false))
-    } else if land {
-        colours(f[3])
-    } else {
-        None
-    };
-    let colors = if f[6] == nought() {
-        Some(five(|k: int| false))
-    } else {
-        colours(f[6])
-    };
-    let most: nat = if land {
-        0
-    } else {
-        20
-    };
-    if f.len() == 7 && f[0].len() > 0 && !f[0].contains(44u8) && !f[0].contains(61u8) && (land
-        || creature) && cost(f[2]) is Some && (land ==> cost(f[2])->0.total() == 0) && makes is Some
-        && number(f[4], most) is Some && number(f[5], most) is Some && colors is Some {
-        Some(
-            Row {
-                name: f[0],
-                land,
-                cost: cost(f[2])->0,
-                makes: makes->0,
-                power: number(f[4], most)->0,
-                toughness: number(f[5], most)->0,
-                colors: colors->0,
-            },
-        )
-    } else {
-        None
-    }
-}
-
-/// The pieces of `text` between each `sep`.
-pub open spec fn split(text: Seq<u8>, sep: u8) -> Seq<Seq<u8>>
-    decreases text.len(),
-{
-    if text.len() == 0 {
-        seq![Seq::empty()]
-    } else {
-        let rest = split(text.drop_last(), sep);
-        if text.last() == sep {
-            rest.push(Seq::empty())
+/// One cost item: a table of one key.
+pub open spec fn part_of(v: Toml) -> Option<Part> {
+    match table_of(v, seq!["mana"@, "tap"@, "sacrifice"@]) {
+        Some(t) => if t.len() != 1 {
+            None
+        } else if t[0].0 == "mana"@ {
+            match t[0].1 {
+                Toml::Text(text) => match cost_of(text) {
+                    Some(c) => Some(Part::Mana(c)),
+                    None => None,
+                },
+                _ => None,
+            }
+        } else if t[0].1 != Toml::Flag(true) {
+            None
+        } else if t[0].0 == "tap"@ {
+            Some(Part::Tap)
         } else {
-            rest.drop_last().push(rest.last().push(text.last()))
-        }
+            Some(Part::Sacrifice)
+        },
+        None => None,
     }
 }
 
-/// The lines that describe cards: those that are not empty.
-pub open spec fn card_lines(lines: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
-    lines.filter(|line: Seq<u8>| line.len() > 0)
+/// `target` must be `word`.
+pub open spec fn aimed(t: Seq<(Seq<char>, Toml)>, word: Seq<char>) -> bool {
+    text_of(field(t, "target"@)) == Some(word)
 }
 
-/// The cards that lines describe, in the order of the lines.
-pub open spec fn rows(lines: Seq<Seq<u8>>) -> Seq<Row> {
-    card_lines(lines).map_values(|line: Seq<u8>| read(split(line, 9u8))->0)
+pub open spec fn effect_of(v: Toml) -> Option<Effect> {
+    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "destroy"@, "target"@, "nonblack"@]) {
+        Some(t) => if field(t, "add_mana"@) is Some {
+            // 1 to 20 letters, and no other key.
+            match text_of(field(t, "add_mana"@)) {
+                Some(text) => if t.len() == 1 && 1 <= text.len() <= 20 && colours(text) is Some {
+                    Some(Effect::AddMana(counted(text)))
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else if field(t, "damage"@) is Some {
+            match number_of(field(t, "damage"@), 1, 20) {
+                Some(n) => if t.len() == 2 && aimed(t, "any"@) {
+                    Some(Effect::Damage(n))
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else if field(t, "pump"@) is Some {
+            match field(t, "pump"@) {
+                Some(Toml::List(l)) => if t.len() == 2 && aimed(t, "creature"@) && l.len() == 2
+                    && number_of(Some(l[0]), 0, 20) is Some && number_of(Some(l[1]), 0, 20) is Some {
+                    Some(
+                        Effect::Pump(
+                            number_of(Some(l[0]), 0, 20)->0,
+                            number_of(Some(l[1]), 0, 20)->0,
+                        ),
+                    )
+                } else {
+                    None
+                },
+                _ => None,
+            }
+        } else if field(t, "destroy"@) == Some(Toml::Flag(true)) && aimed(t, "creature"@) {
+            match field(t, "nonblack"@) {
+                None => if t.len() == 2 {
+                    Some(Effect::Destroy(false))
+                } else {
+                    None
+                },
+                Some(Toml::Flag(nonblack)) => if t.len() == 3 {
+                    Some(Effect::Destroy(nonblack))
+                } else {
+                    None
+                },
+                _ => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
 }
 
-/// The cards of the lines after the header, in card order; nothing if a line
-/// breaks a rule or two cards share a name.
-pub open spec fn load(lines: Seq<Seq<u8>>) -> Option<Seq<Row>> {
-    if card_lines(lines).all(|line: Seq<u8>| read(split(line, 9u8)) is Some) && rows(
-        lines,
-    ).map_values(|c: Row| c.name).no_duplicates() {
-        Some(rows(lines).sort_by(before()))
+/// A list of exactly one effect.
+pub open spec fn one_effect(v: Option<Toml>) -> Option<Effect> {
+    match v {
+        Some(Toml::List(l)) => if l.len() == 1 {
+            effect_of(l[0])
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Its cost is not empty and taps or sacrifices, so that a turn ends. Its items
+/// are put in order.
+pub open spec fn ability_of(v: Toml) -> Option<Ability> {
+    match table_of(v, seq!["cost"@, "effect"@]) {
+        Some(t) => match field(t, "cost"@) {
+            Some(Toml::List(l)) => match (
+                all_read(l, |item: Toml| part_of(item)),
+                one_effect(field(t, "effect"@)),
+            ) {
+                (Some(cost), Some(effect)) => if l.len() <= MOST_PARTS && (cost.contains(Part::Tap)
+                    || cost.contains(Part::Sacrifice)) {
+                    Some(Ability { cost: in_order(cost, part_order()), effect })
+                } else {
+                    None
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The card's abilities, in ability order; none if the key is absent.
+pub open spec fn abilities_of(v: Option<Toml>) -> Option<Seq<Ability>> {
+    match v {
+        None => Some(Seq::empty()),
+        Some(Toml::List(l)) => match all_read(l, |item: Toml| ability_of(item)) {
+            Some(abilities) => Some(in_order(abilities, ability_order())),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+pub open spec fn kind_of(v: Option<Toml>) -> Option<Kind> {
+    if text_of(v) == Some("Land"@) {
+        Some(Kind::Land)
+    } else if text_of(v) == Some("Creature"@) {
+        Some(Kind::Creature)
+    } else if text_of(v) == Some("Instant"@) {
+        Some(Kind::Instant)
     } else {
         None
     }
 }
 
-/// "name	type	cost	tap_mana	power	toughness	colors"
-pub open spec fn header() -> Seq<u8> {
-    seq![
-        110u8, 97, 109, 101, 9, 116, 121, 112, 101, 9, 99, 111, 115, 116, 9, 116, 97, 112, 95, 109,
-        97, 110, 97, 9, 112, 111, 119, 101, 114, 9, 116, 111, 117, 103, 104, 110, 101, 115, 115, 9,
-        99, 111, 108, 111, 114, 115,
-    ]
+/// The keys a card of each type may have.
+pub open spec fn keys_of(kind: Kind) -> Seq<Seq<char>> {
+    let every = seq!["name"@, "type"@, "mana_cost"@, "colors"@];
+    match kind {
+        Kind::Land => every + seq!["ability"@],
+        Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@],
+        Kind::Instant => every + seq!["effect"@],
+    }
 }
 
-/// The cards of a card file, or nothing if it is refused.
-pub open spec fn catalog(text: Seq<u8>) -> Option<Seq<Face>> {
-    let lines = split(text, 10u8);
-    if lines[0] == header() && load(lines.drop_first()) is Some {
-        Some(load(lines.drop_first())->0.map_values(|row: Row| face(row)))
-    } else {
-        None
+/// `colors`, by default the letters of the cost.
+pub open spec fn colors_of(v: Option<Toml>, cost: ManaCost) -> Option<Five<bool>> {
+    match v {
+        None => Some(five(|k: int| cost.pips.at(k) > 0)),
+        Some(Toml::Text(text)) => colours(text),
+        _ => None,
+    }
+}
+
+pub open spec fn well_named(name: Seq<char>) -> bool {
+    name.len() > 0 && !name.contains(',') && !name.contains('=')
+}
+
+/// What a card of each type states beyond the keys every card has.
+pub open spec fn typed(
+    t: Seq<(Seq<char>, Toml)>,
+    name: Seq<char>,
+    kind: Kind,
+    cost: ManaCost,
+    colors: Five<bool>,
+) -> Option<Face> {
+    let bare = Face {
+        name,
+        kind,
+        cost,
+        colors,
+        power: 0,
+        toughness: 0,
+        abilities: Seq::empty(),
+        effect: None,
+    };
+    match kind {
+        Kind::Land => match abilities_of(field(t, "ability"@)) {
+            Some(abilities) => if cost.total() == 0 {
+                Some(Face { abilities, ..bare })
+            } else {
+                None
+            },
+            None => None,
+        },
+        Kind::Creature => match (
+            number_of(field(t, "power"@), 0, 20),
+            number_of(field(t, "toughness"@), 0, 20),
+            abilities_of(field(t, "ability"@)),
+        ) {
+            (Some(power), Some(toughness), Some(abilities)) => Some(
+                Face { power, toughness, abilities, ..bare },
+            ),
+            _ => None,
+        },
+        Kind::Instant => match one_effect(field(t, "effect"@)) {
+            Some(Effect::AddMana(_)) => None,
+            Some(effect) => Some(Face { effect: Some(effect), ..bare }),
+            None => None,
+        },
+    }
+}
+
+/// One `[[card]]` table.
+pub open spec fn card_of(v: Toml) -> Option<Face> {
+    match v {
+        Toml::Table(entries) => match kind_of(field(entries, "type"@)) {
+            Some(kind) => match table_of(v, keys_of(kind)) {
+                Some(t) => match (text_of(field(t, "name"@)), text_of(field(t, "mana_cost"@))) {
+                    (Some(name), Some(mana)) => match cost_of(mana) {
+                        Some(cost) => match colors_of(field(t, "colors"@), cost) {
+                            Some(colors) => if well_named(name) {
+                                typed(t, name, kind, cost, colors)
+                            } else {
+                                None
+                            },
+                            None => None,
+                        },
+                        None => None,
+                    },
+                    _ => None,
+                },
+                None => None,
+            },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// The `card` tables of a file.
+pub open spec fn card_list(doc: Toml) -> Option<Seq<Toml>> {
+    match table_of(doc, seq!["card"@]) {
+        Some(t) => match field(t, "card"@) {
+            None => Some(Seq::empty()),
+            Some(Toml::List(l)) => Some(l),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The cards of a card file in card order, or nothing if it is refused.
+pub open spec fn catalog(doc: Toml) -> Option<Seq<Face>> {
+    match card_list(doc) {
+        Some(list) => match all_read(list, |item: Toml| card_of(item)) {
+            Some(cards) => if cards.map_values(|c: Face| c.name).no_duplicates() {
+                Some(in_order(cards, before()))
+            } else {
+                None
+            },
+            None => None,
+        },
+        None => None,
     }
 }
 

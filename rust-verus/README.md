@@ -17,6 +17,10 @@ file in `cards.rs`, decks in `deck.rs`, the rules in `rules.rs`, the strategy in
 to compute what they define, as each function's `ensures` says. The other files
 are proofs: `proofs.rs` says why the statements hold.
 
+Card files are TOML. The `toml` crate (pinned in `Cargo.lock`) parses them, and
+`parse.rs` copies its tree into the one `load.rs` reads; Verus checks neither.
+What the tree means is checked from there on.
+
 ## What Verus does not check
 
 Reading the command line and printing, listed by function in `unverified.txt`.

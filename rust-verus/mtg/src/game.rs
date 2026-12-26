@@ -2,58 +2,86 @@
 //! `ensures`.
 
 #[cfg(verus_only)]
+use crate::bounds::*;
+#[cfg(verus_only)]
 use crate::cards::*;
-use crate::cards::Five;
+use crate::cards::{Five, Kind};
+#[cfg(verus_only)]
+use crate::cards::MOST_CARDS;
+#[cfg(verus_only)]
+use crate::catalog::viewed;
+#[cfg(verus_only)]
+use crate::counting::*;
+#[cfg(verus_only)]
+use crate::deck::*;
 use crate::deck_list::Deck;
 #[cfg(verus_only)]
 use crate::deck_list::entries_of;
+use crate::greedy::Catalog;
 #[cfg(verus_only)]
-use crate::catalog::lemma_catalog_bounds;
-#[cfg(verus_only)]
-use crate::proofs::lemma_names_distinct;
-use crate::load::read_catalog;
-use crate::greedy::{least, Catalog};
-#[cfg(verus_only)]
-use crate::greedy::limited;
-use crate::load::Card;
-#[cfg(verus_only)]
-use crate::load::{faces_of, widen};
-#[cfg(verus_only)]
-use crate::moves::*;
+use crate::greedy::lemma_tame;
 #[cfg(verus_only)]
 use crate::proofs::*;
 #[cfg(verus_only)]
-use crate::deck::*;
+use crate::invariants::*;
+use crate::load::{Card, Deed, Item, Node, read_catalog};
+#[cfg(verus_only)]
+use crate::load::{faces_of, tree, widen};
 use crate::rules::*;
+#[cfg(verus_only)]
+use crate::sums::*;
 use crate::strategy::{Greedy, Sight};
 #[cfg(verus_only)]
 use crate::strategy::*;
-use std::rc::Rc;
 #[cfg(verus_only)]
 use seeded_shuffle::spec::shuffled;
-use turn_game::{play_out, Game, Side, Step};
+use std::rc::Rc;
+use turn_game::{Game, Side, Step, play_out};
+use vstd::pervasive::unreached;
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::seq_lib::*;
 
 verus! {
 
-/// A move, as the program makes it.
-pub type Action = AnyMove<usize, Five<u16>>;
+// The program adds up the power of as many creatures as two decks hold.
+#[cfg_attr(not(verus_only), allow(unused_braces))]
+global size_of usize == 8;
 
-impl View for AnyMove<usize, Five<u16>> {
+/// A move, as the program makes it.
+pub type Action = AnyMove<usize, Five<usize>>;
+
+pub open spec fn target_in(target: Option<Target<usize>>) -> Option<Target<nat>> {
+    match target {
+        Some(Target::Player(side)) => Some(Target::Player(side)),
+        Some(Target::Creature(n)) => Some(Target::Creature(n as nat)),
+        None => None,
+    }
+}
+
+impl View for AnyMove<usize, Five<usize>> {
     type V = Move;
 
     open spec fn view(&self) -> Move {
         match *self {
             AnyMove::PlayLand(card) => AnyMove::PlayLand(card as nat),
-            AnyMove::Activate(place, colour, spend) => AnyMove::Activate(
-                place as nat,
-                colour as nat,
+            AnyMove::Cast(card, spend, target) => AnyMove::Cast(
+                card as nat,
                 widen(spend),
+                target_in(target),
             ),
-            AnyMove::Cast(card, spend) => AnyMove::Cast(card as nat, widen(spend)),
+            AnyMove::Activate(number, ability, spend, target) => AnyMove::Activate(
+                number as nat,
+                ability as nat,
+                widen(spend),
+                target_in(target),
+            ),
+            AnyMove::Attack(number) => AnyMove::Attack(number as nat),
+            AnyMove::Block(blocker, attacker) => AnyMove::Block(blocker as nat, attacker as nat),
+            AnyMove::Assign(blocker) => AnyMove::Assign(blocker as nat),
+            AnyMove::Discard(card) => AnyMove::Discard(card as nat),
             AnyMove::Pass => AnyMove::Pass,
+            AnyMove::Done => AnyMove::Done,
         }
     }
 }
@@ -65,8 +93,40 @@ pub open spec fn card_in(card: HandCard<usize>) -> HandCard<nat> {
     }
 }
 
+pub open spec fn combat_in(combat: Combat<usize>) -> Combat<nat> {
+    match combat {
+        Combat::Idle => Combat::Idle,
+        Combat::Attacking { blocked } => Combat::Attacking { blocked },
+        Combat::Blocking { attacker, assigned } => Combat::Blocking {
+            attacker: attacker as nat,
+            assigned: assigned as nat,
+        },
+    }
+}
+
 pub open spec fn permanent(p: Permanent<usize>) -> Permanent<nat> {
-    Permanent { card: p.card as nat, tapped: p.tapped, since_turn_began: p.since_turn_began }
+    Permanent {
+        number: p.number as nat,
+        card: p.card as nat,
+        tapped: p.tapped,
+        since_turn_began: p.since_turn_began,
+        damage: p.damage as nat,
+        bonus_power: p.bonus_power as nat,
+        bonus_toughness: p.bonus_toughness as nat,
+        combat: combat_in(p.combat),
+    }
+}
+
+pub open spec fn item_in(x: StackItem<usize>) -> StackItem<nat> {
+    StackItem {
+        controller: x.controller,
+        card: x.card as nat,
+        ability: match x.ability {
+            Some(a) => Some(a as nat),
+            None => None,
+        },
+        target: target_in(x.target),
+    }
 }
 
 pub open spec fn hand_of(hand: Seq<HandCard<usize>>) -> Seq<HandCard<nat>> {
@@ -77,50 +137,42 @@ pub open spec fn field_of(battlefield: Seq<Permanent<usize>>) -> Seq<Permanent<n
     battlefield.map_values(|p: Permanent<usize>| permanent(p))
 }
 
-pub open spec fn counts_of(counts: Seq<u16>) -> Seq<nat> {
-    counts.map_values(|count: u16| count as nat)
+pub open spec fn stack_of(stack: Seq<StackItem<usize>>) -> Seq<StackItem<nat>> {
+    stack.map_values(|x: StackItem<usize>| item_in(x))
 }
 
 pub open spec fn cards_of(cards: Seq<usize>) -> Seq<nat> {
     cards.map_values(|card: usize| card as nat)
 }
 
-/// Every card of `hand` is known, and in the file of `n`.
-pub open spec fn all_known(hand: Seq<HandCard<usize>>, n: nat) -> bool {
-    forall|i: int|
-        0 <= i < hand.len() ==> (#[trigger] hand[i] matches HandCard::Known(card) && card < n)
-}
-
-pub open spec fn all_cards(battlefield: Seq<Permanent<usize>>, n: nat) -> bool {
-    forall|i: int| 0 <= i < battlefield.len() ==> (#[trigger] battlefield[i]).card < n
-}
-
-const NO_MANA: Five<u16> = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+const NO_MANA: Five<usize> = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
 
 /// One player's side of the table.
 pub struct Seat {
-    life: u8,
-    deck: Vec<u16>,
-    hand: Vec<HandCard<usize>>,
-    library: Vec<usize>,
+    pub life: usize,
+    pub deck: Vec<usize>,
+    pub hand: Vec<HandCard<usize>>,
+    pub library: Vec<usize>,
     /// How many cards of `library` have been drawn.
-    drawn: usize,
-    battlefield: Vec<Permanent<usize>>,
-    pool: Five<u16>,
-    land_allowance: u8,
-    lands_played: u8,
+    pub drawn: usize,
+    pub battlefield: Vec<Permanent<usize>>,
+    pub graveyard: Vec<usize>,
+    pub pool: Five<usize>,
+    pub land_allowance: usize,
+    pub lands_played: usize,
 }
 
 impl View for Seat {
     type V = Player;
 
-    closed spec fn view(&self) -> Player {
+    open spec fn view(&self) -> Player {
         Player {
             life: self.life as nat,
-            deck: counts_of(self.deck@),
+            deck: cards_of(self.deck@),
             hand: hand_of(self.hand@),
             library: cards_of(self.library@.skip(self.drawn as int)),
             battlefield: field_of(self.battlefield@),
+            graveyard: cards_of(self.graveyard@),
             pool: widen(self.pool),
             land_allowance: self.land_allowance as nat,
             lands_played: self.lands_played as nat,
@@ -128,632 +180,1569 @@ impl View for Seat {
     }
 }
 
-impl Seat {
-    /// What keeps the arithmetic in range: nothing is held or in play that was
-    /// not drawn, and no mana is unspent that no permanent was tapped for.
-    spec fn wf(&self, n: nat) -> bool {
-        &&& self.drawn <= self.library@.len() <= MOST_CARDS
-        &&& forall|i: int| 0 <= i < self.library@.len() ==> #[trigger] self.library@[i] < n
-        &&& all_known(self.hand@, n)
-        &&& all_cards(self.battlefield@, n)
-        &&& self.hand@.len() + self.battlefield@.len() <= self.drawn
-        &&& mana_total(widen(self.pool)) + untapped_things(self@) <= self.battlefield@.len()
-        &&& self.lands_played <= self.land_allowance
-        &&& self.deck@.len() == n
+/// The game between two moves. `seats` are A's and B's.
+pub struct Table {
+    pub catalog: Rc<Catalog>,
+    pub turn: usize,
+    pub phase: Phase,
+    pub active: Side,
+    pub priority: Option<Side>,
+    pub passed: bool,
+    pub attacked: bool,
+    pub stack: Vec<StackItem<usize>>,
+    pub next: usize,
+    pub seats: Vec<Seat>,
+}
+
+pub open spec fn state_of(table: Table) -> State {
+    State {
+        cards: faces_of(table.catalog.cards@),
+        turn: table.turn as nat,
+        phase: table.phase,
+        active: table.active,
+        priority: table.priority,
+        passed: table.passed,
+        attacked: table.attacked,
+        stack: stack_of(table.stack@),
+        next: table.next as nat,
+        a: table.seats@[0]@,
+        b: table.seats@[1]@,
+    }
+}
+
+/// The shape of a table: two seats of cards still to draw from, and a catalog
+/// in order.
+pub open spec fn shaped(table: Table) -> bool {
+    &&& table.catalog.wf()
+    &&& table.seats@.len() == 2
+    &&& table.seats@[0].drawn <= table.seats@[0].library@.len()
+    &&& table.seats@[1].drawn <= table.seats@[1].library@.len()
+}
+
+/// What the code needs of a table.
+pub open spec fn fits(table: Table) -> bool {
+    &&& shaped(table)
+    &&& playable(state_of(table))
+    &&& bounded(state_of(table))
+    &&& tame(state_of(table).cards)
+}
+
+/// Where a side's seat is.
+pub open spec fn place(side: Side) -> int {
+    match side {
+        Side::A => 0,
+        Side::B => 1,
+    }
+}
+
+fn seat_of(side: Side) -> (k: usize)
+    ensures
+        k == place(side),
+        k < 2,
+{
+    match side {
+        Side::A => 0,
+        Side::B => 1,
+    }
+}
+
+/// Where the first permanent of this number is; the length if there is none.
+pub fn find_on(field: &[Permanent<usize>], number: usize) -> (i: usize)
+    ensures
+        i == find(field_of(field@), number as nat),
+        i <= field@.len(),
+        i < field@.len() ==> field@[i as int].number == number,
+{
+    let ghost all = field_of(field@);
+    let mut i = 0;
+    assert(all.skip(0) =~= all);
+    while i < field.len() && field[i].number != number
+        invariant
+            i <= field@.len(),
+            all == field_of(field@),
+            find(all, number as nat) == i + find(all.skip(i as int), number as nat),
+        decreases field@.len() - i,
+    {
+        assert(all.skip(i as int).drop_first() =~= all.skip(i + 1));
+        assert(all.skip(i as int)[0] == permanent(field@[i as int]));
+        i += 1;
+    }
+    proof {
+        if i < field@.len() {
+            assert(all.skip(i as int)[0] == permanent(field@[i as int]));
+        }
+    }
+    i
+}
+
+/// Takes the first `card` from the hand.
+fn discard_from(hand: &mut Vec<HandCard<usize>>, card: usize)
+    requires
+        copies_in(hand_of(old(hand)@), card as nat) > 0,
+    ensures
+        hand_of(final(hand)@) == without(hand_of(old(hand)@), card as nat),
+{
+    let ghost held = hand_of(hand@);
+    proof {
+        lemma_without(held, card as nat);
+    }
+    let mut i = 0;
+    while i < hand.len() && !matches!(hand[i], HandCard::Known(c) if c == card)
+        invariant
+            i <= hand@.len(),
+            *hand == *old(hand),
+            held == hand_of(hand@),
+            place_of(held, card as nat, 0) == place_of(held, card as nat, i as int),
+            i <= place_of(held, card as nat, 0) < held.len(),
+            held[place_of(held, card as nat, 0)] == HandCard::Known(card as nat),
+        decreases hand@.len() - i,
+    {
+        assert(held[i as int] == card_in(hand@[i as int]));
+        i += 1;
+    }
+    assert(held[i as int] == card_in(hand@[i as int]));
+    hand.remove(i);
+    assert(hand_of(hand@) =~= without(held, card as nat));
+}
+
+impl Table {
+    // ---- Small changes. ----
+
+    fn set_permanent(&mut self, k: usize, i: usize, p: Permanent<usize>)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            i < old(self).seats@[k as int].battlefield@.len(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == ({
+                let s = state_of(*old(self));
+                let side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                let q = s.player(side);
+                s.with(
+                    side,
+                    Player { battlefield: q.battlefield.update(i as int, permanent(p)), ..q },
+                )
+            }),
+            final(self).seats@[k as int].battlefield@ == old(self).seats@[k as int].battlefield@.update(
+                i as int,
+                p,
+            ),
+            final(self).seats@[1 - k] == old(self).seats@[1 - k],
+            // Nothing else is touched.
+            final(self).seats@[k as int] == (Seat {
+                battlefield: final(self).seats@[k as int].battlefield,
+                ..old(self).seats@[k as int]
+            }),
+            *final(self) == (Table { seats: final(self).seats, ..*old(self) }),
+    {
+        let ghost before = self.seats@[k as int].battlefield@;
+        self.seats[k].battlefield.set(i, p);
+        assert(field_of(before.update(i as int, p)) =~= field_of(before).update(
+            i as int,
+            permanent(p),
+        ));
     }
 
-    // Spec: MANA-3.1
-    // Why: emptying a pool keeps a seat in order.
-    proof fn lemma_emptied(&self, before: Seat, n: nat)
+    /// Both pools empty, and the step or phase `phase` begins.
+    fn enter(&mut self, phase: Phase)
         requires
-            before.wf(n),
-            *self == (Seat { pool: NO_MANA, ..before }),
+            shaped(*old(self)),
         ensures
-            self.wf(n),
-            self@ == (Player { pool: no_mana(), ..before@ }),
+            shaped(*final(self)),
+            state_of(*final(self)) == enter(state_of(*old(self)), phase),
+            final(self).catalog == old(self).catalog,
+            forall|k: int|
+                0 <= k < 2 ==> (#[trigger] final(self).seats@[k]).battlefield == old(
+                    self,
+                ).seats@[k].battlefield,
     {
+        self.phase = phase;
+        self.seats[0].pool = NO_MANA;
+        self.seats[1].pool = NO_MANA;
         assert(widen(NO_MANA) == no_mana());
     }
 
-    /// The pool empties.
-    #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn empty_pool(&mut self, n: Ghost<nat>)
+    fn give(&mut self, side: Side)
         requires
-            old(self).wf(n@),
+            shaped(*old(self)),
         ensures
-            final(self).wf(n@),
-            final(self)@ == (Player { pool: no_mana(), ..old(self)@ }),
-            final(self).drawn == old(self).drawn,
-            final(self).library == old(self).library,
-            final(self).life == old(self).life,
+            shaped(*final(self)),
+            state_of(*final(self)) == give(state_of(*old(self)), side),
+            final(self).catalog == old(self).catalog,
+            forall|k: int|
+                0 <= k < 2 ==> (#[trigger] final(self).seats@[k]).battlefield == old(
+                    self,
+                ).seats@[k].battlefield,
     {
-        self.pool = NO_MANA;
-        proof {
-            self.lemma_emptied(*old(self), n@);
-        }
+        self.priority = Some(side);
+        self.passed = false;
     }
 
-    #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn draw(&mut self, n: Ghost<nat>)
+    /// Removes combat from a side's permanents, or mends them, or untaps them.
+    fn refresh(&mut self, k: usize, what: Refresh)
         requires
-            old(self).wf(n@),
-            old(self).drawn < old(self).library@.len(),
+            shaped(*old(self)),
+            k < 2,
         ensures
-            final(self).wf(n@),
-            final(self).drawn == old(self).drawn + 1,
-            final(self).library == old(self).library,
-            final(self)@ == (Player {
-                hand: old(self)@.hand.push(HandCard::Known(old(self)@.library[0])),
-                library: old(self)@.library.drop_first(),
-                ..old(self)@
+            shaped(*final(self)),
+            state_of(*final(self)) == ({
+                let s = state_of(*old(self));
+                let side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                s.with(side, all_permanents(s.player(side), what.change()))
             }),
     {
-        let card = self.library[self.drawn];
-        self.hand.push(HandCard::Known(card));
-        self.drawn += 1;
-        assert(self@.hand =~= old(self)@.hand.push(HandCard::Known(card as nat)));
-        assert(self@.library =~= old(self)@.library.drop_first());
-    }
-
-    fn deal(deck: Vec<u16>, library: Vec<usize>) -> (seat: Seat)
-        requires
-            library@.len() <= MOST_CARDS,
-            forall|i: int| 0 <= i < library@.len() ==> #[trigger] library@[i] < deck@.len(),
-        ensures
-            seat.wf(deck@.len()),
-            seat@ == deal(counts_of(deck@), cards_of(library@)),
-    {
-        let ghost n = deck@.len();
-        let ghost order = cards_of(library@);
-        let ghost counts = counts_of(deck@);
-        let count = if library.len() < OPENING_HAND as usize {
-            library.len()
+        let ghost s = state_of(*self);
+        let ghost before = self.seats@[k as int].battlefield@;
+        let ghost side = if k == 0 {
+            Side::A
         } else {
-            OPENING_HAND as usize
+            Side::B
         };
-        let mut seat = Seat {
-            life: STARTING_LIFE,
-            deck,
-            hand: Vec::new(),
-            library,
-            drawn: 0,
-            battlefield: Vec::new(),
-            pool: NO_MANA,
-            land_allowance: LAND_ALLOWANCE,
-            lands_played: 0,
-        };
-        proof {
-            lemma_untapped_bound(seat@);
-            assert(widen(NO_MANA) == no_mana());
-            assert(seat@.hand =~= order.take(0).map_values(|card: nat| HandCard::Known(card)));
-            assert(seat@.library =~= order.skip(0));
-            assert(seat@.battlefield =~= Seq::empty());
-        }
-        while seat.drawn < count
-            invariant
-                seat.wf(n),
-                seat.drawn <= count <= seat.library@.len(),
-                seat.library@ == library@,
-                order == cards_of(library@),
-                seat@ == (Player {
-                    life: STARTING_LIFE as nat,
-                    deck: counts,
-                    hand: order.take(seat.drawn as int).map_values(
-                        |card: nat| HandCard::Known(card),
-                    ),
-                    library: order.skip(seat.drawn as int),
-                    battlefield: Seq::empty(),
-                    pool: no_mana(),
-                    land_allowance: LAND_ALLOWANCE as nat,
-                    lands_played: 0,
-                }),
-            decreases count - seat.drawn,
-        {
-            let ghost i = seat.drawn as int;
-            seat.draw(Ghost(n));
-            assert(order.take(i + 1).map_values(|card: nat| HandCard::Known(card)) =~= order.take(
-                i,
-            ).map_values(|card: nat| HandCard::Known(card)).push(HandCard::Known(order[i])));
-            assert(order.skip(i).drop_first() =~= order.skip(i + 1));
-        }
-        seat
-    }
-
-    /// Takes the first `card` from the hand.
-    fn discard(&mut self, card: usize)
-        requires
-            copies_in(old(self)@.hand, card as nat) > 0,
-        ensures
-            final(self).hand@.len() + 1 == old(self).hand@.len(),
-            forall|n: nat| all_known(old(self).hand@, n) ==> all_known(final(self).hand@, n),
-            final(self)@ == (Player { hand: without(old(self)@.hand, card as nat), ..old(self)@ }),
-            *final(self) == (Seat { hand: final(self).hand, ..*old(self) }),
-    {
-        let ghost hand = self@.hand;
-        proof {
-            lemma_without(hand, card as nat);
-        }
+        let ghost change = what.change();
         let mut i = 0;
-        while i < self.hand.len() && !matches!(self.hand[i], HandCard::Known(held) if held == card)
+        while i < self.seats[k].battlefield.len()
             invariant
-                i <= self.hand@.len(),
-                *self == *old(self),
-                hand == hand_of(self.hand@),
-                place_of(hand, card as nat, 0) == place_of(hand, card as nat, i as int),
-                i <= place_of(hand, card as nat, 0) < hand.len(),
-                hand[place_of(hand, card as nat, 0)] == HandCard::Known(card as nat),
-            decreases self.hand@.len() - i,
+                shaped(*self),
+                k < 2,
+                i <= before.len(),
+                change == what.change(),
+                self.seats@[k as int].battlefield@.len() == before.len(),
+                forall|j: int|
+                    0 <= j < i ==> permanent(#[trigger] self.seats@[k as int].battlefield@[j])
+                        == change(permanent(before[j])),
+                forall|j: int|
+                    i <= j < before.len() ==> #[trigger] self.seats@[k as int].battlefield@[j]
+                        == before[j],
+                self.catalog == old(self).catalog,
+                self.turn == old(self).turn,
+                self.phase == old(self).phase,
+                self.active == old(self).active,
+                self.priority == old(self).priority,
+                self.passed == old(self).passed,
+                self.attacked == old(self).attacked,
+                self.stack == old(self).stack,
+                self.next == old(self).next,
+                self.seats@[1 - k] == old(self).seats@[1 - k],
+                self.seats@[k as int] == (Seat {
+                    battlefield: self.seats@[k as int].battlefield,
+                    ..old(self).seats@[k as int]
+                }),
+            decreases before.len() - i,
         {
-            assert(hand[i as int] == card_in(self.hand@[i as int]));
+            let p = self.seats[k].battlefield[i];
+            let q = match what {
+                Refresh::LeaveCombat => Permanent { combat: Combat::Idle, ..p },
+                Refresh::Mend => Permanent {
+                    damage: 0,
+                    bonus_power: 0,
+                    bonus_toughness: 0,
+                    ..p
+                },
+                Refresh::Untap => Permanent { tapped: false, since_turn_began: true, ..p },
+            };
+            assert(permanent(q) == change(permanent(p)));
+            self.set_permanent(k, i, q);
             i += 1;
         }
-        assert(i < hand.len());
-        assert(hand[i as int] == card_in(self.hand@[i as int]));
-        self.hand.remove(i);
-        assert(self@.hand =~= without(hand, card as nat));
+        proof {
+            assert(field_of(self.seats@[k as int].battlefield@) =~= field_of(before).map_values(
+                change,
+            ));
+            assert(self.seats@[k as int]@ == all_permanents(s.player(side), change));
+        }
     }
 
-    /// Pays for `card`, which leaves the hand to be a spell.
-    fn cast(&mut self, card: usize, spend: Five<u16>) -> (spell: Spell<usize>)
+    // ---- Turns. ----
+
+    fn end_turn(&mut self)
         requires
-            copies_in(old(self)@.hand, card as nat) > 0,
-            forall|k: int| 0 <= k < 5 ==> #[trigger] spend.at(k) <= old(self).pool.at(k),
+            shaped(*old(self)),
+            old(self).turn <= 2 * MOST_CARDS + 1,
         ensures
-            spell.card == card,
-            final(self).hand@.len() + 1 == old(self).hand@.len(),
-            forall|n: nat| all_known(old(self).hand@, n) ==> all_known(final(self).hand@, n),
-            mana_total(widen(final(self).pool)) + mana_total(widen(spend)) == mana_total(
-                widen(old(self).pool),
-            ),
-            final(self)@ == (Player {
-                hand: without(old(self)@.hand, card as nat),
-                pool: five(|k: int| (old(self)@.pool.at(k) - widen(spend).at(k)) as nat),
-                ..old(self)@
-            }),
-            *final(self) == (Seat { hand: final(self).hand, pool: final(self).pool, ..*old(self) }),
+            shaped(*final(self)),
+            state_of(*final(self)) == end_turn(state_of(*old(self))),
     {
-        assert(spend.at(0) <= self.pool.at(0) && spend.at(1) <= self.pool.at(1));
-        assert(spend.at(2) <= self.pool.at(2) && spend.at(3) <= self.pool.at(3));
-        assert(spend.at(4) <= self.pool.at(4));
-        let pool = self.pool;
-        self.pool = Five {
+        let ghost s = state_of(*self);
+        self.enter(Phase::Upkeep);
+        self.refresh(0, Refresh::Mend);
+        self.refresh(1, Refresh::Mend);
+        self.turn += 1;
+        self.active = self.active.other();
+        let k = seat_of(self.active);
+        self.refresh(k, Refresh::Untap);
+        self.seats[k].lands_played = 0;
+        let active = self.active;
+        self.give(active);
+        proof {
+            assert((|p: Permanent<nat>| mend(p)) =~= Refresh::Mend.change());
+            assert((|p: Permanent<nat>| untapped(p)) =~= Refresh::Untap.change());
+        }
+    }
+
+    fn cleanup(&mut self)
+        requires
+            shaped(*old(self)),
+            old(self).turn <= 2 * MOST_CARDS + 1,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == cleanup(state_of(*old(self))),
+    {
+        let k = seat_of(self.active);
+        if self.seats[k].hand.len() > HAND_LIMIT {
+            self.priority = None;
+            self.passed = false;
+        } else {
+            self.end_turn();
+        }
+    }
+
+    /// The power of a creature.
+    fn power_of(&self, p: Permanent<usize>) -> (power: usize)
+        requires
+            shaped(*self),
+            p.card < self.catalog.cards@.len(),
+            faces_of(self.catalog.cards@)[p.card as int].power <= 20,
+            p.bonus_power <= MOST_POWER,
+        ensures
+            power == crate::rules::power(faces_of(self.catalog.cards@), permanent(p)),
+            power <= MOST_POWER + 20,
+    {
+        assert(faces_of(self.catalog.cards@)[p.card as int] == self.catalog.cards@[p.card as int]@);
+        self.catalog.cards[p.card].power + p.bonus_power
+    }
+
+    /// Whether what is added to a permanent's numbers is in range.
+    pub open spec fn fit(&self) -> bool {
+        &&& shaped(*self)
+        &&& forall|k: int, i: int|
+            0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() ==> fine(
+                faces_of(self.catalog.cards@),
+                #[trigger] self.seats@[k].battlefield@[i],
+            )
+        &&& self.seats@[0].battlefield@.len() <= MOST_CARDS
+        &&& self.seats@[1].battlefield@.len() <= MOST_CARDS
+    }
+
+    /// And the damage too.
+    pub open spec fn fit_to_add(&self) -> bool {
+        &&& self.fit()
+        &&& forall|k: int, i: int|
+            0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() ==> (
+            #[trigger] self.seats@[k].battlefield@[i]).damage <= 20 + 20 * 6 * MOST_CARDS
+    }
+
+    // Spec: SAFE-1, no number overflows.
+    // Why: a state within bounds has numbers the code can hold.
+    proof fn lemma_fit(&self)
+        requires
+            shaped(*self),
+            cards_known(state_of(*self).cards.len(), state_of(*self).a),
+            cards_known(state_of(*self).cards.len(), state_of(*self).b),
+            loosely_bounded(state_of(*self)),
+            tame(state_of(*self).cards),
+        ensures
+            self.fit(),
+            bounded(state_of(*self)) ==> self.fit_to_add(),
+    {
+        let s = state_of(*self);
+        lemma_budget(s);
+        assert forall|k: int, i: int|
+            0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() implies {
+            &&& fine(faces_of(self.catalog.cards@), #[trigger] self.seats@[k].battlefield@[i])
+            &&& bounded(s) ==> self.seats@[k].battlefield@[i].damage <= 20 + 20 * 6 * MOST_CARDS
+        } by {
+            let side = if k == 0 {
+                Side::A
+            } else {
+                Side::B
+            };
+            let field = s.player(side).battlefield;
+            let p = self.seats@[k].battlefield@[i];
+            assert(field[i] == permanent(p));
+            assert(permanent_bounded(s.cards, field[i], budget(s), s.stack.len()));
+            assert(cards_known(s.cards.len(), s.player(side)));
+            assert(p.card < s.cards.len());
+            assert(s.cards[p.card as int].power <= 20);
+            if bounded(s) {
+                assert(field[i].damage <= 20 + 20 * budget(s));
+            }
+        }
+        assert(s.a.battlefield.len() <= zones(s, Side::A));
+        assert(s.b.battlefield.len() <= zones(s, Side::B));
+    }
+
+    /// The power of the creatures blocking the permanent of this number.
+    // Verus has no `let` chains.
+    #[allow(clippy::collapsible_if)]
+    fn blocking_power(&self, k: usize, number: usize) -> (sum: usize)
+        requires
+            self.fit_to_add(),
+            k < 2,
+        ensures
+            sum == total(
+                blockers(field_of(self.seats@[k as int].battlefield@), number as nat).map_values(
+                    |q: Permanent<nat>| power(faces_of(self.catalog.cards@), q),
+                ),
+            ),
+            sum <= MOST_CARDS * (MOST_POWER + 20),
+    {
+        let ghost field = field_of(self.seats@[k as int].battlefield@);
+        let ghost cards = faces_of(self.catalog.cards@);
+        let ghost holds = |p: Permanent<nat>| blocks(p, number as nat);
+        let ghost each = |q: Permanent<nat>| power(cards, q);
+        let ghost shares = field.map_values(
+            |p: Permanent<nat>|
+                if holds(p) {
+                    each(p)
+                } else {
+                    0
+                },
+        );
+        let mut sum = 0;
+        let mut i = 0;
+        assert(shares.take(0) =~= Seq::empty());
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit_to_add(),
+                k < 2,
+                i <= field.len(),
+                field == field_of(self.seats@[k as int].battlefield@),
+                cards == faces_of(self.catalog.cards@),
+                holds == (|p: Permanent<nat>| blocks(p, number as nat)),
+                each == (|q: Permanent<nat>| power(cards, q)),
+                shares == field.map_values(
+                    |p: Permanent<nat>|
+                        if holds(p) {
+                            each(p)
+                        } else {
+                            0
+                        },
+                ),
+                sum == total(shares.take(i as int)),
+                sum <= i * (MOST_POWER + 20),
+                i <= field.len() <= MOST_CARDS,
+            decreases field.len() - i,
+        {
+            proof {
+                lemma_room(i as int);
+            }
+            let q = self.seats[k].battlefield[i];
+            assert(shares.take(i + 1).drop_last() =~= shares.take(i as int));
+            assert(field[i as int] == permanent(q));
+            if let Combat::Blocking { attacker, .. } = q.combat {
+                if attacker == number {
+                    sum += self.power_of(q);
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert(shares.take(i as int) =~= shares);
+            lemma_sum_filtered(field, holds, each);
+            assert(blockers(field, number as nat) =~= field.filter(holds)) by {
+                assert(holds =~= (|p: Permanent<nat>| blocks(p, number as nat)));
+            }
+        }
+        sum
+    }
+
+    /// How many creatures block it, and the damage divided among them.
+    // Verus has no `let` chains.
+    #[allow(clippy::collapsible_if)]
+    fn blockers_of(&self, k: usize, number: usize) -> (counted: (usize, usize))
+        requires
+            self.fit_to_add(),
+            k < 2,
+        ensures
+            counted.0 == blockers(
+                field_of(self.seats@[k as int].battlefield@),
+                number as nat,
+            ).len(),
+            counted.1 == total(
+                blockers(field_of(self.seats@[k as int].battlefield@), number as nat).map_values(
+                    |p: Permanent<nat>| assigned(p),
+                ),
+            ),
+    {
+        let ghost field = field_of(self.seats@[k as int].battlefield@);
+        let ghost holds = |p: Permanent<nat>| blocks(p, number as nat);
+        let ghost each = |p: Permanent<nat>| assigned(p);
+        let ghost one = |p: Permanent<nat>| 1nat;
+        let ghost shares = field.map_values(
+            |p: Permanent<nat>|
+                if holds(p) {
+                    each(p)
+                } else {
+                    0
+                },
+        );
+        let ghost ones = field.map_values(
+            |p: Permanent<nat>|
+                if holds(p) {
+                    one(p)
+                } else {
+                    0
+                },
+        );
+        let mut count = 0;
+        let mut sum = 0;
+        let mut i = 0;
+        assert(shares.take(0) =~= Seq::empty());
+        assert(ones.take(0) =~= Seq::empty());
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit_to_add(),
+                k < 2,
+                i <= field.len(),
+                field == field_of(self.seats@[k as int].battlefield@),
+                holds == (|p: Permanent<nat>| blocks(p, number as nat)),
+                each == (|p: Permanent<nat>| assigned(p)),
+                one == (|p: Permanent<nat>| 1nat),
+                shares == field.map_values(
+                    |p: Permanent<nat>|
+                        if holds(p) {
+                            each(p)
+                        } else {
+                            0
+                        },
+                ),
+                ones == field.map_values(
+                    |p: Permanent<nat>|
+                        if holds(p) {
+                            one(p)
+                        } else {
+                            0
+                        },
+                ),
+                count == total(ones.take(i as int)),
+                sum == total(shares.take(i as int)),
+                count <= i,
+                sum <= i * MOST_POWER,
+                i <= MOST_CARDS,
+            decreases field.len() - i,
+        {
+            let q = self.seats[k].battlefield[i];
+            assert(shares.take(i + 1).drop_last() =~= shares.take(i as int));
+            assert(ones.take(i + 1).drop_last() =~= ones.take(i as int));
+            assert(field[i as int] == permanent(q));
+            assert(assigned(permanent(self.seats@[k as int].battlefield@[i as int])) <= MOST_POWER);
+            if let Combat::Blocking { attacker, assigned } = q.combat {
+                if attacker == number {
+                    count += 1;
+                    sum += assigned;
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert(shares.take(i as int) =~= shares);
+            assert(ones.take(i as int) =~= ones);
+            lemma_sum_filtered(field, holds, each);
+            lemma_sum_filtered(field, holds, one);
+            assert(blockers(field, number as nat) =~= field.filter(holds)) by {
+                assert(holds =~= (|p: Permanent<nat>| blocks(p, number as nat)));
+            }
+            lemma_count_ones(field.filter(holds));
+        }
+        (count, sum)
+    }
+
+    /// The damage of this attacker still to be divided.
+    pub fn to_give(&self, number: usize) -> (left: usize)
+        requires
+            self.fit_to_add(),
+        ensures
+            left == to_give(state_of(*self), number as nat),
+            left <= MOST_POWER + 20,
+    {
+        let mine = seat_of(self.active);
+        let theirs = 1 - mine;
+        let i = find_on(self.seats[mine].battlefield.as_slice(), number);
+        let ghost s = state_of(*self);
+        assert(s.player(self.active).battlefield == field_of(
+            self.seats@[mine as int].battlefield@,
+        ));
+        assert(s.player(self.active.spec_other()).battlefield == field_of(
+            self.seats@[theirs as int].battlefield@,
+        ));
+        if i == self.seats[mine].battlefield.len() {
+            return 0;
+        }
+        let p = self.seats[mine].battlefield[i];
+        assert(s.player(self.active).battlefield[i as int] == permanent(p));
+        let (count, given) = self.blockers_of(theirs, number);
+        if matches!(p.combat, Combat::Attacking { .. }) && count >= 2 {
+            let power = self.power_of(p);
+            power.saturating_sub(given)
+        } else {
+            0
+        }
+    }
+
+    /// Whether any attacker's damage is still to be divided.
+    fn some_left(&self) -> (some: bool)
+        requires
+            self.fit_to_add(),
+        ensures
+            some == (left_to_give(state_of(*self)) > 0),
+    {
+        let ghost s = state_of(*self);
+        let k = seat_of(self.active);
+        let ghost field = s.player(self.active).battlefield;
+        assert(field == field_of(self.seats@[k as int].battlefield@));
+        let ghost sums = Seq::new(field.len(), |i: int| to_give(s, field[i].number));
+        let mut i = 0;
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit_to_add(),
+                s == state_of(*self),
+                k < 2,
+                field == field_of(self.seats@[k as int].battlefield@),
+                field == s.player(s.active).battlefield,
+                sums == Seq::new(field.len(), |i: int| to_give(s, field[i].number)),
+                i <= field.len(),
+                forall|j: int| 0 <= j < i ==> #[trigger] sums[j] == 0,
+            decreases field.len() - i,
+        {
+            let number = self.seats[k].battlefield[i].number;
+            assert(field[i as int].number == number);
+            if self.to_give(number) > 0 {
+                proof {
+                    lemma_total_has(sums, i as int);
+                }
+                return true;
+            }
+            i += 1;
+        }
+        proof {
+            lemma_total_zero(sums);
+        }
+        false
+    }
+
+    /// Every attacking and blocking creature deals its damage at once.
+    fn combat_damage(&mut self)
+        requires
+            old(self).fit_to_add(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == combat_damage(state_of(*old(self))),
+    {
+        let ghost s = state_of(*self);
+        let ghost cards = faces_of(self.catalog.cards@);
+        let mine = seat_of(self.active);
+        let theirs = 1 - mine;
+        let ghost attackers = s.player(self.active).battlefield;
+        let ghost blocking = s.player(self.active.spec_other()).battlefield;
+        assert(attackers == field_of(self.seats@[mine as int].battlefield@));
+        assert(blocking == field_of(self.seats@[theirs as int].battlefield@));
+        let ghost open_power = Seq::new(
+            attackers.len(),
+            |i: int|
+                if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
+                    power(cards, attackers[i])
+                } else {
+                    0
+                },
+        );
+        // What each creature takes, worked out before any of it is dealt.
+        let mut to_attackers: Vec<Permanent<usize>> = Vec::new();
+        let mut unblocked = 0;
+        let mut i = 0;
+        assert(open_power.take(0) =~= Seq::empty());
+        while i < self.seats[mine].battlefield.len()
+            invariant
+                *self == *old(self),
+                self.fit_to_add(),
+                mine < 2,
+                theirs == 1 - mine,
+                cards == faces_of(self.catalog.cards@),
+                attackers == field_of(self.seats@[mine as int].battlefield@),
+                blocking == field_of(self.seats@[theirs as int].battlefield@),
+                open_power == Seq::new(
+                    attackers.len(),
+                    |i: int|
+                        if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
+                            power(cards, attackers[i])
+                        } else {
+                            0
+                        },
+                ),
+                i <= attackers.len() <= MOST_CARDS,
+                to_attackers@.len() == i,
+                forall|j: int|
+                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == (Permanent {
+                        damage: attackers[j].damage + blocking_power(cards, blocking, attackers[j]),
+                        ..attackers[j]
+                    }),
+                unblocked == total(open_power.take(i as int)),
+                unblocked <= i * (MOST_POWER + 20),
+            decreases attackers.len() - i,
+        {
+            proof {
+                lemma_room(i as int);
+            }
+            let p = self.seats[mine].battlefield[i];
+            assert(attackers[i as int] == permanent(p));
+            assert(open_power.take(i + 1).drop_last() =~= open_power.take(i as int));
+            let mut struck = p;
+            if let Combat::Attacking { blocked } = p.combat {
+                let taken = self.blocking_power(theirs, p.number);
+                struck.damage = p.damage + taken;
+                if !blocked {
+                    unblocked += self.power_of(p);
+                }
+            }
+            to_attackers.push(struck);
+            i += 1;
+        }
+        assert(open_power.take(i as int) =~= open_power);
+        let mut to_blockers: Vec<Permanent<usize>> = Vec::new();
+        let mut i = 0;
+        while i < self.seats[theirs].battlefield.len()
+            invariant
+                *self == *old(self),
+                self.fit_to_add(),
+                mine < 2,
+                theirs == 1 - mine,
+                cards == faces_of(self.catalog.cards@),
+                attackers == field_of(self.seats@[mine as int].battlefield@),
+                blocking == field_of(self.seats@[theirs as int].battlefield@),
+                i <= blocking.len(),
+                to_blockers@.len() == i,
+                forall|j: int|
+                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == (Permanent {
+                        damage: blocking[j].damage + dealt_to(
+                            cards,
+                            attackers,
+                            blocking,
+                            blocking[j],
+                        ),
+                        ..blocking[j]
+                    }),
+            decreases blocking.len() - i,
+        {
+            let q = self.seats[theirs].battlefield[i];
+            assert(blocking[i as int] == permanent(q));
+            assert(assigned(permanent(q)) <= MOST_POWER);
+            let mut struck = q;
+            if let Combat::Blocking { attacker, assigned } = q.combat {
+                let j = find_on(self.seats[mine].battlefield.as_slice(), attacker);
+                // Its attacker may have left the battlefield.
+                if j < self.seats[mine].battlefield.len() && matches!(
+                    self.seats[mine].battlefield[j].combat,
+                    Combat::Attacking { .. }
+                ) {
+                    let p = self.seats[mine].battlefield[j];
+                    assert(attackers[j as int] == permanent(p));
+                    let (count, _) = self.blockers_of(theirs, attacker);
+                    let dealt = if count == 1 {
+                        self.power_of(p)
+                    } else {
+                        assigned
+                    };
+                    struck.damage = q.damage + dealt;
+                }
+            }
+            to_blockers.push(struck);
+            i += 1;
+        }
+        let life = self.seats[theirs].life;
+        self.seats[theirs].life = life.saturating_sub(unblocked);
+        self.seats[mine].battlefield = to_attackers;
+        self.seats[theirs].battlefield = to_blockers;
+        proof {
+            let t = combat_damage(s);
+            assert(field_of(self.seats@[mine as int].battlefield@) =~= t.player(
+                s.active,
+            ).battlefield);
+            assert(field_of(self.seats@[theirs as int].battlefield@) =~= t.player(
+                s.active.spec_other(),
+            ).battlefield);
+        }
+    }
+
+    /// Combat damage is dealt once all of it is divided.
+    fn damage_step(&mut self)
+        requires
+            old(self).fit_to_add(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == damage_step(state_of(*old(self))),
+    {
+        if self.some_left() {
+            self.priority = None;
+            self.passed = false;
+        } else {
+            self.combat_damage();
+            let active = self.active;
+            self.give(active);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    /// Both players have passed with the stack empty.
+    fn advance(self) -> (step: Step<Table>)
+        requires
+            fits(self),
+            self.priority is Some,
+        ensures
+            match step {
+                Step::Next(table) => shaped(table) && advance(state_of(self)) == Step::Next(
+                    state_of(table),
+                ),
+                Step::Won(side) => advance(state_of(self)) == Step::<State>::Won(side),
+            },
+    {
+        let ghost s = state_of(self);
+        let mut table = self;
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        match table.phase {
+            Phase::Upkeep => {
+                table.enter(Phase::Draw);
+                let active = table.active;
+                table.give(active);
+                if table.turn != 1 {
+                    let k = seat_of(active);
+                    let ghost p = state_of(table).player(active);
+                    assert(p.library == cards_of(
+                        table.seats@[k as int].library@.skip(
+                            table.seats@[k as int].drawn as int,
+                        ),
+                    ));
+                    if table.seats[k].drawn == table.seats[k].library.len() {
+                        return Step::Won(active.other());
+                    }
+                    let card = table.seats[k].library[table.seats[k].drawn];
+                    let ghost hand = table.seats@[k as int].hand@;
+                    let ghost rest = table.seats@[k as int].library@.skip(
+                        table.seats@[k as int].drawn as int,
+                    );
+                    assert(p.hand.len() <= MOST_CARDS) by {
+                        assert(s.player(active).hand.len() <= zones(s, active));
+                    }
+                    table.seats[k].hand.push(HandCard::Known(card));
+                    table.seats[k].drawn += 1;
+                    proof {
+                        assert(hand_of(hand.push(HandCard::Known(card))) =~= p.hand.push(
+                            HandCard::Known(p.library[0]),
+                        ));
+                        assert(cards_of(
+                            table.seats@[k as int].library@.skip(
+                                table.seats@[k as int].drawn as int,
+                            ),
+                        ) =~= p.library.drop_first());
+                    }
+                }
+            },
+            Phase::Draw => {
+                table.enter(Phase::FirstMain);
+                let active = table.active;
+                table.give(active);
+            },
+            Phase::FirstMain => {
+                table.enter(Phase::BeginCombat);
+                let active = table.active;
+                table.give(active);
+            },
+            Phase::BeginCombat => {
+                table.enter(Phase::DeclareAttackers);
+                table.attacked = false;
+                table.priority = None;
+                table.passed = false;
+            },
+            Phase::DeclareAttackers => {
+                if table.attacked {
+                    table.enter(Phase::DeclareBlockers);
+                    table.priority = None;
+                    table.passed = false;
+                } else {
+                    table.enter(Phase::EndCombat);
+                    let active = table.active;
+                    table.give(active);
+                }
+            },
+            Phase::DeclareBlockers => {
+                proof {
+                    table.lemma_fit();
+                }
+                table.enter(Phase::CombatDamage);
+                table.damage_step();
+            },
+            Phase::CombatDamage => {
+                table.enter(Phase::EndCombat);
+                let active = table.active;
+                table.give(active);
+            },
+            Phase::EndCombat => {
+                table.enter(Phase::SecondMain);
+                let active = table.active;
+                table.give(active);
+                table.refresh(0, Refresh::LeaveCombat);
+                table.refresh(1, Refresh::LeaveCombat);
+                assert((|p: Permanent<nat>| leave_combat(p)) =~= Refresh::LeaveCombat.change());
+            },
+            Phase::SecondMain => {
+                table.enter(Phase::End);
+                let active = table.active;
+                table.give(active);
+            },
+            // No one holds priority in an untap or cleanup step.
+            Phase::End | Phase::Untap | Phase::Cleanup => {
+                table.enter(Phase::Cleanup);
+                table.cleanup();
+            },
+        }
+        Step::Next(table)
+    }
+
+    // ---- The stack. ----
+
+    /// The card comes onto the battlefield of seat `k`.
+    fn arrive(&mut self, k: usize, card: usize)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            old(self).next <= 4 * MOST_CARDS,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == arrive(
+                state_of(*old(self)),
+                if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                card as nat,
+            ),
+    {
+        let ghost field = self.seats@[k as int].battlefield@;
+        let p = Permanent {
+            number: self.next,
+            card,
+            tapped: false,
+            since_turn_began: false,
+            damage: 0,
+            bonus_power: 0,
+            bonus_toughness: 0,
+            combat: Combat::Idle,
+        };
+        self.seats[k].battlefield.push(p);
+        assert(field_of(field.push(p)) =~= field_of(field).push(
+            arriving(self.next as nat, card as nat),
+        ));
+        self.next += 1;
+    }
+
+    /// The seat and place of the creature of this number.
+    fn locate(&self, number: usize) -> (found: (usize, usize))
+        requires
+            shaped(*self),
+        ensures
+            found.0 < 2,
+            ({
+                let s = state_of(*self);
+                if on_field(s.a.battlefield, number as nat) {
+                    found.0 == 0 && found.1 == find(s.a.battlefield, number as nat)
+                } else {
+                    found.0 == 1 && found.1 == find(s.b.battlefield, number as nat)
+                }
+            }),
+            found.1 <= self.seats@[found.0 as int].battlefield@.len(),
+    {
+        let i = find_on(self.seats[0].battlefield.as_slice(), number);
+        if i < self.seats[0].battlefield.len() {
+            (0, i)
+        } else {
+            (1, find_on(self.seats[1].battlefield.as_slice(), number))
+        }
+    }
+
+    /// The permanent in this place goes to its owner's graveyard.
+    fn bury_one(&mut self, k: usize, i: usize)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            i < old(self).seats@[k as int].battlefield@.len(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == ({
+                let s = state_of(*old(self));
+                let side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                let p = s.player(side);
+                s.with(
+                    side,
+                    Player {
+                        battlefield: p.battlefield.remove(i as int),
+                        graveyard: p.graveyard.push(p.battlefield[i as int].card),
+                        ..p
+                    },
+                )
+            }),
+    {
+        let ghost field = self.seats@[k as int].battlefield@;
+        let ghost yard = self.seats@[k as int].graveyard@;
+        let p = self.seats[k].battlefield.remove(i);
+        self.seats[k].graveyard.push(p.card);
+        assert(field_of(field.remove(i as int)) =~= field_of(field).remove(i as int));
+        assert(cards_of(yard.push(p.card)) =~= cards_of(yard).push(p.card as nat));
+    }
+
+    /// What an effect does to its target.
+    fn affect(&mut self, effect: Deed, target: Target<usize>)
+        requires
+            shaped(*old(self)),
+            small(effect@),
+            legal_target(state_of(*old(self)), effect@, target_in(Some(target))->0),
+            old(self).fit_to_add(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == affect(
+                state_of(*old(self)),
+                effect@,
+                target_in(Some(target))->0,
+            ),
+    {
+        let ghost s = state_of(*self);
+        match target {
+            Target::Player(side) => {
+                // Only damage may name a player.
+                let Deed::Damage(n) = effect else { return unreached() };
+                let k = seat_of(side);
+                let life = self.seats[k].life;
+                self.seats[k].life = life.saturating_sub(n);
+            },
+            Target::Creature(number) => {
+                let (k, i) = self.locate(number);
+                proof {
+                    lemma_find(s.a.battlefield, number as nat);
+                    lemma_find(s.b.battlefield, number as nat);
+                }
+                let p = self.seats[k].battlefield[i];
+                let ghost side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                assert(s.player(side).battlefield[i as int] == permanent(p));
+                assert(fine(faces_of(self.catalog.cards@), p));
+                match effect {
+                    Deed::Damage(n) => {
+                        self.set_permanent(k, i, Permanent { damage: p.damage + n, ..p });
+                    },
+                    Deed::Pump(power, toughness) => {
+                        self.set_permanent(
+                            k,
+                            i,
+                            Permanent {
+                                bonus_power: p.bonus_power + power,
+                                bonus_toughness: p.bonus_toughness + toughness,
+                                ..p
+                            },
+                        );
+                    },
+                    // Mana has no target, so this destroys.
+                    Deed::Destroy(_) | Deed::AddMana(_) => {
+                        self.bury_one(k, i);
+                    },
+                }
+            },
+        }
+    }
+
+    /// The object put on the stack last resolves.
+    // Verus has no `let` chains.
+    #[allow(clippy::unnecessary_unwrap)]
+    fn resolve(&mut self)
+        requires
+            fits(*old(self)),
+            old(self).priority is Some,
+            old(self).stack@.len() > 0,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == resolve(state_of(*old(self))),
+    {
+        let ghost s = state_of(*self);
+        proof {
+            self.lemma_fit();
+        }
+        assert(s.next <= s.a.battlefield.len() + s.a.graveyard.len() + s.b.battlefield.len()
+            + s.b.graveyard.len());
+        assert(s.stack.len() == self.stack@.len());
+        let item = self.stack.pop().unwrap();
+        assert(stack_of(self.stack@) =~= s.stack.drop_last());
+        assert(s.stack.last() == item_in(item));
+        assert(item_ok(s.cards, s.stack[s.stack.len() - 1]));
+        let active = self.active;
+        self.give(active);
+        let ghost u = state_of(*self);
+        assert(u == give(State { stack: s.stack.drop_last(), ..s }, s.active));
+        let card = &self.catalog.cards[item.card];
+        assert(s.cards[item.card as int] == card@);
+        if item.ability.is_none() && matches!(card.kind, Kind::Creature) {
+            let k = seat_of(item.controller);
+            self.arrive(k, item.card);
+            return;
+        }
+        let effect = match item.ability {
+            Some(a) => {
+                assert(card@.abilities[a as int] == card.abilities@[a as int]@);
+                card.abilities[a].effect
+            },
+            None => card.effect.unwrap(),
+        };
+        assert(effect@ == effect_of_item(s.cards, item_in(item)));
+        if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
+            self.affect(effect, item.target.unwrap());
+        }
+        if item.ability.is_none() {
+            let k = seat_of(item.controller);
+            let ghost yard = self.seats@[k as int].graveyard@;
+            self.seats[k].graveyard.push(item.card);
+            assert(cards_of(yard.push(item.card)) =~= cards_of(yard).push(item.card as nat));
+        }
+    }
+
+    /// Whether `target` is legal for `effect`.
+    pub fn still_legal(&self, effect: Deed, target: Target<usize>) -> (still: bool)
+        requires
+            shaped(*self),
+            cards_known(self.catalog.cards@.len(), state_of(*self).a),
+            cards_known(self.catalog.cards@.len(), state_of(*self).b),
+        ensures
+            still == legal_target(state_of(*self), effect@, target_in(Some(target))->0),
+    {
+        match target {
+            Target::Player(_) => matches!(effect, Deed::Damage(_)),
+            Target::Creature(number) => {
+                let ghost s = state_of(*self);
+                let i = find_on(self.seats[0].battlefield.as_slice(), number);
+                if i < self.seats[0].battlefield.len() {
+                    let p = self.seats[0].battlefield[i];
+                    assert(s.a.battlefield[i as int] == permanent(p));
+                    if self.targets(effect, p) {
+                        return true;
+                    }
+                }
+                let j = find_on(self.seats[1].battlefield.as_slice(), number);
+                if j < self.seats[1].battlefield.len() {
+                    let p = self.seats[1].battlefield[j];
+                    assert(s.b.battlefield[j as int] == permanent(p));
+                    if self.targets(effect, p) {
+                        return true;
+                    }
+                }
+                false
+            },
+        }
+    }
+
+    /// Whether a permanent may be the target of an effect.
+    fn targets(&self, effect: Deed, p: Permanent<usize>) -> (may: bool)
+        requires
+            shaped(*self),
+            p.card < self.catalog.cards@.len(),
+        ensures
+            may == can_target(faces_of(self.catalog.cards@), effect@, permanent(p)),
+    {
+        let card = &self.catalog.cards[p.card];
+        assert(faces_of(self.catalog.cards@)[p.card as int] == card@);
+        matches!(card.kind, Kind::Creature) && match effect {
+            Deed::Destroy(nonblack) => !(nonblack && card.colors.b),
+            _ => !matches!(effect, Deed::AddMana(_)),
+        }
+    }
+
+    // ---- State-based actions. ----
+
+    /// The creatures that die go to their owner's graveyard.
+    fn bury(&mut self, k: usize)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            old(self).fit(),
+            tame(state_of(*old(self)).cards),
+            cards_known(state_of(*old(self)).cards.len(), state_of(*old(self)).a),
+            cards_known(state_of(*old(self)).cards.len(), state_of(*old(self)).b),
+        ensures
+            final(self).fit(),
+            state_of(*final(self)) == ({
+                let s = state_of(*old(self));
+                let side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                s.with(side, bury(s.cards, s.player(side)))
+            }),
+    {
+        let ghost s = state_of(*self);
+        let ghost side = if k == 0 {
+            Side::A
+        } else {
+            Side::B
+        };
+        let ghost p = s.player(side);
+        let ghost cards = s.cards;
+        let ghost lives = |x: Permanent<nat>| !dies(cards, x);
+        let ghost died = |x: Permanent<nat>| dies(cards, x);
+        let ghost field = self.seats@[k as int].battlefield@;
+        let ghost yard = self.seats@[k as int].graveyard@;
+        assert(p.battlefield == field_of(field));
+        let mut kept: Vec<Permanent<usize>> = Vec::new();
+        let mut i = 0;
+        proof {
+            reveal(Seq::filter);
+            assert(p.battlefield.take(0) =~= Seq::empty());
+            assert(field_of(kept@) =~= p.battlefield.take(0).filter(lives));
+            assert(cards_of(self.seats@[k as int].graveyard@) =~= p.graveyard
+                + p.battlefield.take(0).filter(died).map_values(|x: Permanent<nat>| x.card));
+        }
+        while i < self.seats[k].battlefield.len()
+            invariant
+                shaped(*self),
+                k < 2,
+                s == state_of(*old(self)),
+                tame(s.cards),
+                old(self).fit(),
+                kept@.len() <= i,
+                forall|j: int| 0 <= j < kept@.len() ==> fine(cards, #[trigger] kept@[j]),
+                cards == s.cards,
+                cards == faces_of(self.catalog.cards@),
+                p == s.player(side),
+                side == if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                cards_known(cards.len(), p),
+                p.battlefield == field_of(field),
+                lives == (|x: Permanent<nat>| !dies(cards, x)),
+                died == (|x: Permanent<nat>| dies(cards, x)),
+                self.seats@[k as int].battlefield@ == field,
+                self.seats@[1 - k] == old(self).seats@[1 - k],
+                self.seats@[k as int] == (Seat {
+                    graveyard: self.seats@[k as int].graveyard,
+                    ..old(self).seats@[k as int]
+                }),
+                self.catalog == old(self).catalog,
+                self.turn == old(self).turn,
+                self.phase == old(self).phase,
+                self.active == old(self).active,
+                self.priority == old(self).priority,
+                self.passed == old(self).passed,
+                self.stack == old(self).stack,
+                self.next == old(self).next,
+                i <= field.len(),
+                field_of(kept@) == p.battlefield.take(i as int).filter(lives),
+                cards_of(self.seats@[k as int].graveyard@) == p.graveyard + p.battlefield.take(
+                    i as int,
+                ).filter(died).map_values(|x: Permanent<nat>| x.card),
+            decreases field.len() - i,
+        {
+            let x = self.seats[k].battlefield[i];
+            let ghost was = p.battlefield.take(i as int);
+            let ghost now = p.battlefield.take(i + 1);
+            assert(p.battlefield[i as int] == permanent(x));
+            assert(now =~= was.push(permanent(x)));
+            assert(x.card < cards.len());
+            assert(fine(cards, old(self).seats@[k as int].battlefield@[i as int]));
+            proof {
+                reveal(Seq::filter);
+                assert(now.drop_last() =~= was);
+            }
+            let card = &self.catalog.cards[x.card];
+            assert(cards[x.card as int] == card@);
+            if matches!(card.kind, Kind::Creature) && x.damage >= card.toughness
+                + x.bonus_toughness {
+                let ghost held = self.seats@[k as int].graveyard@;
+                self.seats[k].graveyard.push(x.card);
+                proof {
+                    assert(now.filter(lives) =~= was.filter(lives));
+                    assert(now.filter(died) =~= was.filter(died).push(permanent(x)));
+                    assert(cards_of(held.push(x.card)) =~= cards_of(held).push(x.card as nat));
+                    assert(now.filter(died).map_values(|x: Permanent<nat>| x.card) =~= was.filter(
+                        died,
+                    ).map_values(|x: Permanent<nat>| x.card).push(x.card as nat));
+                }
+            } else {
+                let ghost held = kept@;
+                kept.push(x);
+                proof {
+                    assert(now.filter(lives) =~= was.filter(lives).push(permanent(x)));
+                    assert(now.filter(died) =~= was.filter(died));
+                    assert(field_of(held.push(x)) =~= field_of(held).push(permanent(x)));
+                }
+            }
+            i += 1;
+        }
+        assert(p.battlefield.take(i as int) =~= p.battlefield);
+        self.seats[k].battlefield = kept;
+    }
+
+    /// State-based actions: a player with no life loses; creatures that die
+    /// leave.
+    fn settle(self) -> (step: Step<Table>)
+        requires
+            self.fit(),
+            tame(state_of(self).cards),
+            cards_known(state_of(self).cards.len(), state_of(self).a),
+            cards_known(state_of(self).cards.len(), state_of(self).b),
+        ensures
+            match step {
+                Step::Next(table) => shaped(table) && settle(state_of(self)) == Step::Next(
+                    state_of(table),
+                ),
+                Step::Won(side) => settle(state_of(self)) == Step::<State>::Won(side),
+            },
+    {
+        let ghost s = state_of(self);
+        let mut table = self;
+        if table.seats[0].life == 0 {
+            return Step::Won(Side::B);
+        }
+        if table.seats[1].life == 0 {
+            return Step::Won(Side::A);
+        }
+        table.bury(0);
+        proof {
+            lemma_bury(s.cards, s.a);
+        }
+        table.bury(1);
+        Step::Next(table)
+    }
+
+    // ---- Moves. ----
+
+    /// Uses an ability of the permanent in place `i` of seat `k`.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
+    fn activate(
+        &mut self,
+        k: usize,
+        i: usize,
+        ability: usize,
+        spend: Five<usize>,
+        target: Option<Target<usize>>,
+    )
+        requires
+            fits(*old(self)),
+            k < 2,
+            old(self).priority == Some(
+                if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+            ),
+            i < old(self).seats@[k as int].battlefield@.len(),
+            legal(
+                state_of(*old(self)),
+                Move::Activate(
+                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    ability as nat,
+                    widen(spend),
+                    target_in(target),
+                ),
+            ),
+            find(
+                field_of(old(self).seats@[k as int].battlefield@),
+                old(self).seats@[k as int].battlefield@[i as int].number as nat,
+            ) == i,
+        ensures
+            shaped(*final(self)),
+            effect_of_move(
+                state_of(*old(self)),
+                Move::Activate(
+                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    ability as nat,
+                    widen(spend),
+                    target_in(target),
+                ),
+            ) == Step::Next(state_of(*final(self))),
+    {
+        let ghost s = state_of(*self);
+        let ghost side = s.actor();
+        let ghost me = s.player(side);
+        let p = self.seats[k].battlefield[i];
+        assert(me.battlefield[i as int] == permanent(p));
+        assert(cards_known(s.cards.len(), me));
+        let ghost used = s.cards[p.card as int].abilities[ability as int];
+        let skill = &self.catalog.cards[p.card].abilities[ability];
+        assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+        assert(skill@ == used);
+        let mut sacrifices = false;
+        let mut j = 0;
+        proof {
+            assert(used.cost.take(0) =~= Seq::empty());
+        }
+        while j < skill.cost.len()
+            invariant
+                j <= skill.cost@.len(),
+                skill@ == used,
+                sacrifices == (sacrifices_in(used.cost.take(j as int)) > 0),
+            decreases skill.cost@.len() - j,
+        {
+            assert(used.cost.take(j + 1).drop_last() =~= used.cost.take(j as int));
+            assert(used.cost[j as int] == skill.cost@[j as int]@);
+            if let Item::Sacrifice = skill.cost[j] {
+                sacrifices = true;
+            }
+            j += 1;
+        }
+        assert(used.cost.take(j as int) =~= used.cost);
+        let effect = skill.effect;
+        assert(effect@ == used.effect);
+        assert(small(used.effect));
+        self.passed = false;
+        let ghost held = state_of(*self);
+        let pool = self.seats[k].pool;
+        assert(spend.w <= pool.w && spend.u <= pool.u && spend.b <= pool.b && spend.r <= pool.r
+            && spend.g <= pool.g) by {
+            assert(widen(spend).at(0) <= me.pool.at(0) && widen(spend).at(1) <= me.pool.at(1));
+            assert(widen(spend).at(2) <= me.pool.at(2) && widen(spend).at(3) <= me.pool.at(3));
+            assert(widen(spend).at(4) <= me.pool.at(4));
+        }
+        self.seats[k].pool = Five {
             w: pool.w - spend.w,
             u: pool.u - spend.u,
             b: pool.b - spend.b,
             r: pool.r - spend.r,
             g: pool.g - spend.g,
         };
-        assert(widen(self.pool) =~= five(
-            |k: int| (widen(pool).at(k) - widen(spend).at(k)) as nat,
-        ));
-        self.discard(card);
-        Spell { card }
-    }
-
-    /// A resolving spell becomes a creature.
-    fn resolve(&mut self, spell: Spell<usize>)
-        ensures
-            final(self).battlefield@ == old(self).battlefield@.push(
-                Permanent { card: spell.card, tapped: false, since_turn_began: false },
-            ),
-            final(self)@ == (Player {
-                battlefield: old(self)@.battlefield.push(arriving(spell.card as nat)),
-                ..old(self)@
-            }),
-            untapped_things(final(self)@) == untapped_things(old(self)@) + 1,
-            *final(self) == (Seat { battlefield: final(self).battlefield, ..*old(self) }),
-    {
-        self.arrive(spell.card);
-    }
-
-    /// A card comes onto the battlefield.
-    fn arrive(&mut self, card: usize)
-        ensures
-            final(self).battlefield@ == old(self).battlefield@.push(
-                Permanent { card, tapped: false, since_turn_began: false },
-            ),
-            final(self)@ == (Player {
-                battlefield: old(self)@.battlefield.push(arriving(card as nat)),
-                ..old(self)@
-            }),
-            untapped_things(final(self)@) == untapped_things(old(self)@) + 1,
-            *final(self) == (Seat { battlefield: final(self).battlefield, ..*old(self) }),
-    {
-        proof {
-            lemma_filter_added(
-                self@.battlefield,
-                arriving(card as nat),
-                |x: Permanent<nat>| !x.tapped,
-            );
+        assert(widen(self.seats@[k as int].pool) =~= spend_mana(me, widen(spend)).pool);
+        assert(state_of(*self) == held.with(side, spend_mana(me, widen(spend))));
+        if sacrifices {
+            self.bury_one(k, i);
+        } else {
+            // A cost that does not sacrifice taps.
+            self.set_permanent(k, i, Permanent { tapped: true, ..p });
         }
-        self.battlefield.push(Permanent { card, tapped: false, since_turn_began: false });
-        assert(self@.battlefield =~= old(self)@.battlefield.push(arriving(card as nat)));
-    }
-
-    /// Taps the permanent in `place`.
-    fn tap(&mut self, place: usize)
-        requires
-            place < old(self).battlefield@.len(),
-            !old(self).battlefield@[place as int].tapped,
-        ensures
-            final(self).battlefield@.len() == old(self).battlefield@.len(),
-            forall|n: nat|
-                all_cards(old(self).battlefield@, n) ==> all_cards(final(self).battlefield@, n),
-            final(self)@ == (Player {
-                battlefield: old(self)@.battlefield.update(
-                    place as int,
-                    Permanent { tapped: true, ..old(self)@.battlefield[place as int] },
-                ),
-                ..old(self)@
-            }),
-            untapped_things(final(self)@) + 1 == untapped_things(old(self)@),
-            *final(self) == (Seat { battlefield: final(self).battlefield, ..*old(self) }),
-    {
-        let ghost before = self.battlefield@;
-        let p = self.battlefield[place];
-        proof {
-            lemma_filter_update(
-                self@.battlefield,
-                place as int,
-                permanent(Permanent { tapped: true, ..p }),
-                |x: Permanent<nat>| !x.tapped,
-            );
-        }
-        self.battlefield.set(place, Permanent { tapped: true, ..p });
-        assert(self@.battlefield =~= old(self)@.battlefield.update(
-            place as int,
-            Permanent { tapped: true, ..old(self)@.battlefield[place as int] },
-        ));
-        assert forall|n: nat| #[trigger] all_cards(before, n) implies all_cards(self.battlefield@, n) by {
-            assert forall|j: int| 0 <= j < self.battlefield@.len() implies (
-            #[trigger] self.battlefield@[j]).card < n by {
-                assert(before[j].card < n);
-            }
-        }
-    }
-
-    /// Untaps everything, which is then had since the turn began.
-    fn untap(&mut self)
-        ensures
-            final(self).battlefield@.len() == old(self).battlefield@.len(),
-            forall|n: nat|
-                all_cards(old(self).battlefield@, n) ==> all_cards(final(self).battlefield@, n),
-            final(self)@ == (Player {
-                battlefield: old(self)@.battlefield.map_values(
-                    |p: Permanent<nat>| Permanent { tapped: false, since_turn_began: true, ..p },
-                ),
-                lands_played: 0,
-                ..old(self)@
-            }),
-            *final(self) == (Seat {
-                battlefield: final(self).battlefield,
-                lands_played: 0,
-                ..*old(self)
-            }),
-    {
-        let ghost before = self.battlefield@;
-        let mut i = 0;
-        while i < self.battlefield.len()
-            invariant
-                i <= self.battlefield@.len() == before.len(),
-                before == old(self).battlefield@,
-                forall|j: int|
-                    0 <= j < i ==> #[trigger] self.battlefield@[j] == (Permanent {
-                        tapped: false,
-                        since_turn_began: true,
-                        ..before[j]
-                    }),
-                forall|j: int|
-                    i <= j < before.len() ==> #[trigger] self.battlefield@[j] == before[j],
-                *self == (Seat { battlefield: self.battlefield, ..*old(self) }),
-            decreases before.len() - i,
-        {
-            let card = self.battlefield[i].card;
-            self.battlefield.set(i, Permanent { card, tapped: false, since_turn_began: true });
-            i += 1;
-        }
-        self.lands_played = 0;
-        assert(self@.battlefield =~= old(self)@.battlefield.map_values(
-            |p: Permanent<nat>| Permanent { tapped: false, since_turn_began: true, ..p },
-        ));
-        assert forall|n: nat| #[trigger] all_cards(before, n) implies all_cards(self.battlefield@, n) by {
-            assert forall|j: int| 0 <= j < self.battlefield@.len() implies (
-            #[trigger] self.battlefield@[j]).card < n by {
-                assert(before[j].card < n);
-            }
-        }
-    }
-
-    /// The untapped creatures had since the turn began attack, becoming tapped. Gives their power, up to more than any life total.
-    fn attack(&mut self, cards: &[Card]) -> (power: u32)
-        requires
-            all_cards(old(self).battlefield@, cards@.len()),
-            forall|c: int| 0 <= c < cards@.len() ==> (#[trigger] cards@[c]).power <= 20,
-        ensures
-            power == smaller(strength(faces_of(cards@), old(self)@.battlefield), 255),
-            final(self).battlefield@.len() == old(self).battlefield@.len(),
-            all_cards(final(self).battlefield@, cards@.len()),
-            untapped_things(final(self)@) <= untapped_things(old(self)@),
-            final(self)@ == (Player {
-                battlefield: old(self)@.battlefield.map_values(
-                    |p: Permanent<nat>|
-                        if attacks(faces_of(cards@), p) {
-                            Permanent { tapped: true, ..p }
-                        } else {
-                            p
-                        },
-                ),
-                ..old(self)@
-            }),
-            *final(self) == (Seat { battlefield: final(self).battlefield, ..*old(self) }),
-    {
-        let ghost before = self.battlefield@;
-        let ghost faces = faces_of(cards@);
-        let ghost powers = Seq::new(
-            before.len(),
-            |i: int|
-                if attacks(faces, permanent(before[i])) {
-                    faces[before[i].card as int].power
-                } else {
-                    0
-                },
-        );
-        let ghost open = |x: Permanent<nat>| !x.tapped;
-        let mut power: u32 = 0;
-        let mut i = 0;
-        while i < self.battlefield.len()
-            invariant
-                i <= self.battlefield@.len() == before.len(),
-                before == old(self).battlefield@,
-                faces == faces_of(cards@),
-                open == (|x: Permanent<nat>| !x.tapped),
-                powers == Seq::new(
-                    before.len(),
-                    |i: int|
-                        if attacks(faces, permanent(before[i])) {
-                            faces[before[i].card as int].power
-                        } else {
-                            0
-                        },
-                ),
-                all_cards(before, cards@.len()),
-                forall|c: int| 0 <= c < cards@.len() ==> (#[trigger] cards@[c]).power <= 20,
-                power == smaller(total(powers.take(i as int)), 255),
-                forall|j: int|
-                    0 <= j < i ==> #[trigger] self.battlefield@[j] == if attacks(
-                        faces,
-                        permanent(before[j]),
-                    ) {
-                        Permanent { tapped: true, ..before[j] }
-                    } else {
-                        before[j]
-                    },
-                forall|j: int|
-                    i <= j < before.len() ==> #[trigger] self.battlefield@[j] == before[j],
-                field_of(self.battlefield@).filter(open).len() <= field_of(before).filter(
-                    open,
-                ).len(),
-                *self == (Seat { battlefield: self.battlefield, ..*old(self) }),
-            decreases before.len() - i,
-        {
-            let p = self.battlefield[i];
-            assert(before[i as int] == p);
-            assert(p.card < cards@.len());
-            assert(faces[p.card as int] == face(cards@[p.card as int]@));
-            proof {
-                assert(powers.take(i + 1).drop_last() =~= powers.take(i as int));
-            }
-            let card = &cards[p.card];
-            if !card.land && !p.tapped && p.since_turn_began {
-                power = least(power + card.power as u32, 255);
-                let tapped = Permanent { tapped: true, ..p };
+        let ghost paid = pay(me, used.cost, i as int, widen(spend));
+        assert(state_of(*self) == held.with(side, paid));
+        match effect {
+            Deed::AddMana(mana) => {
+                let pool = self.seats[k].pool;
                 proof {
-                    let was = field_of(self.battlefield@);
-                    lemma_filter_update(was, i as int, permanent(tapped), open);
-                    assert(field_of(self.battlefield@.update(i as int, tapped)) =~= was.update(
-                        i as int,
-                        permanent(tapped),
-                    ));
+                    lemma_budget(s);
+                    assert(mana_total(paid.pool) <= mana_total(me.pool));
                 }
-                self.battlefield.set(i, tapped);
-            }
-            i += 1;
-        }
-        proof {
-            assert(powers.take(i as int) =~= powers);
-            assert(powers =~= Seq::new(
-                old(self)@.battlefield.len(),
-                |j: int|
-                    if attacks(faces, old(self)@.battlefield[j]) {
-                        faces[old(self)@.battlefield[j].card as int].power
-                    } else {
-                        0
-                    },
-            ));
-            assert(self@.battlefield =~= old(self)@.battlefield.map_values(
-                |p: Permanent<nat>|
-                    if attacks(faces, p) {
-                        Permanent { tapped: true, ..p }
-                    } else {
-                        p
-                    },
-            ));
-        }
-        assert forall|j: int| 0 <= j < self.battlefield@.len() implies (
-        #[trigger] self.battlefield@[j]).card < cards@.len() by {
-            assert(before[j].card < cards@.len());
-        }
-        power
-    }
-}
-
-/// The game between two moves.
-pub struct Table {
-    catalog: Rc<Catalog>,
-    mover: Side,
-    turn: u32,
-    phase: Phase,
-    me: Seat,
-    them: Seat,
-}
-
-/// What the player to move can see: all of it, though the strategy reads only
-/// some.
-#[cfg_attr(not(verus_only), allow(dead_code))]
-pub struct Seen {
-    pub catalog: Rc<Catalog>,
-    pub turn: u32,
-    pub phase: Phase,
-    pub my_life: u8,
-    pub their_life: u8,
-    pub my_deck: Vec<u16>,
-    pub my_hand: Vec<HandCard<usize>>,
-    pub their_hand: Vec<HandCard<usize>>,
-    pub my_battlefield: Vec<Permanent<usize>>,
-    pub their_battlefield: Vec<Permanent<usize>>,
-    pub my_pool: Five<u16>,
-    pub their_pool: Five<u16>,
-    pub my_library: usize,
-    pub their_library: usize,
-    pub my_land_allowance: u8,
-    pub my_lands_played: u8,
-}
-
-/// The rules of the game, for the `turn-game` layer.
-pub struct Magic;
-
-/// The draw of the turn under way, if it is still to come.
-spec fn coming(phase: Phase, turn: nat) -> nat {
-    if phase is Upkeep && turn > 1 {
-        1
-    } else {
-        0
-    }
-}
-
-impl Table {
-    spec fn fits(&self) -> bool {
-        let n = self.catalog.cards@.len();
-        &&& self.catalog.wf()
-        &&& self.me.wf(n)
-        &&& self.them.wf(n)
-        &&& !(self.phase is Untap)
-        &&& 1 <= self.turn <= 1 + self.me.drawn + self.them.drawn + coming(
-            self.phase,
-            self.turn as nat,
-        )
-    }
-
-    /// The phase changes, and both pools empty.
-    fn enter(&mut self, phase: Phase)
-        requires
-            old(self).catalog.wf(),
-            old(self).me.wf(old(self).catalog.cards@.len()),
-            old(self).them.wf(old(self).catalog.cards@.len()),
-        ensures
-            final(self).me.wf(old(self).catalog.cards@.len()),
-            final(self).them.wf(old(self).catalog.cards@.len()),
-            final(self).catalog == old(self).catalog,
-            final(self).turn == old(self).turn,
-            final(self).mover == old(self).mover,
-            final(self).phase == phase,
-            final(self).me.drawn == old(self).me.drawn,
-            final(self).them.drawn == old(self).them.drawn,
-            final(self).me.library == old(self).me.library,
-            Magic::model(*final(self)) == enter(Magic::model(*old(self)), phase),
-    {
-        let ghost n = self.catalog.cards@.len();
-        self.phase = phase;
-        self.me.empty_pool(Ghost(n));
-        self.them.empty_pool(Ghost(n));
-    }
-
-    /// Goes on to the next phase.
-    fn pass(self) -> (step: Step<Table>)
-        requires
-            self.fits(),
-        ensures
-            match step {
-                Step::Next(table) => table.fits() && pass(Magic::model(self)) == Step::Next(
-                    Magic::model(table),
-                ),
-                Step::Won(side) => pass(Magic::model(self)) == Step::<State>::Won(side),
-            },
-    {
-        let ghost n = self.catalog.cards@.len();
-        let ghost s = Magic::model(self);
-        let mut table = self;
-        match table.phase {
-            // No table stands in the untap phase.
-            Phase::Untap | Phase::Upkeep => {
-                table.enter(Phase::Draw);
-                if table.turn != 1 {
-                    if table.me.drawn == table.me.library.len() {
-                        assert(table.me@.library.len() == 0);
-                        return Step::Won(table.mover.other());
-                    }
-                    assert(table.me@.library.len() > 0);
-                    table.me.draw(Ghost(n));
-                    assert(Magic::model(table) == draw(enter(s, Phase::Draw)));
-                }
-                Step::Next(table)
-            },
-            Phase::Draw => {
-                table.enter(Phase::FirstMain);
-                Step::Next(table)
-            },
-            Phase::FirstMain => {
-                table.enter(Phase::Combat);
-                let ghost entered = Magic::model(table);
-                proof {
-                    lemma_untapped_bound(table.me@);
-                    assert forall|c: int| 0 <= c < n implies (
-                    #[trigger] table.catalog.cards@[c]).power <= 20 by {
-                        assert(faces_of(table.catalog.cards@)[c].power <= 20);
-                    }
-                }
-                let power = table.me.attack(&table.catalog.cards);
-                if table.them.life as u32 <= power {
-                    return Step::Won(table.mover);
-                }
-                table.them.life -= power as u8;
-                proof {
-                    lemma_untapped_bound(table.them@);
-                }
-                assert(Magic::model(table) == combat(entered));
-                Step::Next(table)
-            },
-            Phase::Combat => {
-                table.enter(Phase::SecondMain);
-                Step::Next(table)
-            },
-            Phase::SecondMain => {
-                table.enter(Phase::End);
-                Step::Next(table)
-            },
-            Phase::End => {
-                let mut table = Table {
-                    catalog: table.catalog,
-                    mover: table.mover.other(),
-                    turn: table.turn + 1,
-                    phase: table.phase,
-                    me: table.them,
-                    them: table.me,
+                self.seats[k].pool = Five {
+                    w: pool.w + mana.w,
+                    u: pool.u + mana.u,
+                    b: pool.b + mana.b,
+                    r: pool.r + mana.r,
+                    g: pool.g + mana.g,
                 };
-                let ghost theirs = Magic::model(table);
-                table.enter(Phase::Untap);
-                proof {
-                    lemma_untapped_bound(table.me@);
-                }
-                table.me.untap();
-                proof {
-                    lemma_untapped_bound(table.me@);
-                }
-                assert(Magic::model(table) == untap(enter(theirs, Phase::Untap)));
-                table.enter(Phase::Upkeep);
-                Step::Next(table)
+                assert(widen(self.seats@[k as int].pool) =~= five(
+                    |c: int| paid.pool.at(c) + widen(mana).at(c),
+                ));
+            },
+            _ => {
+                let item = StackItem {
+                    controller: if k == 0 {
+                        Side::A
+                    } else {
+                        Side::B
+                    },
+                    card: p.card,
+                    ability: Some(ability),
+                    target,
+                };
+                let ghost stacked = self.stack@;
+                self.stack.push(item);
+                assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
             },
         }
+    }
+}
+
+/// A permanent whose card is known and whose added numbers are in range.
+pub open spec fn fine(cards: Seq<Face>, p: Permanent<usize>) -> bool {
+    &&& p.card < cards.len()
+    &&& cards[p.card as int].power <= 20 && cards[p.card as int].toughness <= 20
+    &&& p.bonus_power <= MOST_POWER && p.bonus_toughness <= MOST_POWER
+    &&& assigned(permanent(p)) <= MOST_POWER
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: a sum over some permanents has room for one more power.
+proof fn lemma_room(i: int)
+    requires
+        0 <= i < MOST_CARDS,
+    ensures
+        (i + 1) * (MOST_POWER + 20) == i * (MOST_POWER + 20) + (MOST_POWER + 20),
+        i * (MOST_POWER + 20) + (MOST_POWER + 20) <= MOST_CARDS * (MOST_POWER + 20),
+{
+    assert((i + 1) * (MOST_POWER + 20) == i * (MOST_POWER + 20) + (MOST_POWER + 20))
+        by (nonlinear_arith);
+    assert((i + 1) * (MOST_POWER + 20) <= MOST_CARDS * (MOST_POWER + 20)) by (nonlinear_arith)
+        requires
+            0 <= i < MOST_CARDS,
+    ;
+}
+
+/// What is done to every permanent of a side.
+#[derive(Clone, Copy)]
+pub enum Refresh {
+    LeaveCombat,
+    Mend,
+    Untap,
+}
+
+impl Refresh {
+    pub open spec fn change(self) -> spec_fn(Permanent<nat>) -> Permanent<nat> {
+        match self {
+            Refresh::LeaveCombat => |p: Permanent<nat>| leave_combat(p),
+            Refresh::Mend => |p: Permanent<nat>| mend(p),
+            Refresh::Untap => |p: Permanent<nat>| untapped(p),
+        }
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: dividing a point changes no card.
+proof fn lemma_assigned_known(s: State, blocker: nat, t: State, side: Side)
+    requires
+        t == on_creature(s, blocker, assign_one()),
+        playable(s),
+    ensures
+        cards_known(s.cards.len(), t.player(side)),
+{
+    lemma_find(s.a.battlefield, blocker);
+    lemma_find(s.b.battlefield, blocker);
+    let before = s.player(side);
+    let after = t.player(side);
+    assert(cards_known(s.cards.len(), before));
+    assert forall|i: int| 0 <= i < after.battlefield.len() implies (
+    #[trigger] after.battlefield[i]).card == before.battlefield[i].card by {}
+}
+
+// Spec: SAFE-1, no count goes wrong.
+// Why: as many ones as there are things.
+proof fn lemma_count_ones(v: Seq<Permanent<nat>>)
+    ensures
+        total(v.map_values(|p: Permanent<nat>| 1nat)) == v.len(),
+    decreases v.len(),
+{
+    let one = |p: Permanent<nat>| 1nat;
+    if v.len() > 0 {
+        lemma_count_ones(v.drop_last());
+        assert(v.map_values(one).drop_last() =~= v.drop_last().map_values(one));
     }
 }
 
@@ -768,62 +1757,37 @@ impl Game for Magic {
 
     type Move = Action;
 
-    closed spec fn model(table: Table) -> State {
-        State {
-            cards: faces_of(table.catalog.cards@),
-            mover: table.mover,
-            turn: table.turn as nat,
-            phase: table.phase,
-            me: table.me@,
-            them: table.them@,
-        }
+    open spec fn model(table: Table) -> State {
+        state_of(table)
     }
 
     open spec fn sight(seen: Seen) -> Sight {
-        Sight {
-            cards: faces_of(seen.catalog.cards@),
-            turn: seen.turn as nat,
-            phase: seen.phase,
-            my_life: seen.my_life as nat,
-            their_life: seen.their_life as nat,
-            my_deck: counts_of(seen.my_deck@),
-            my_hand: hand_of(seen.my_hand@),
-            their_hand: hand_of(seen.their_hand@),
-            my_battlefield: field_of(seen.my_battlefield@),
-            their_battlefield: field_of(seen.their_battlefield@),
-            my_pool: widen(seen.my_pool),
-            their_pool: widen(seen.their_pool),
-            my_library: seen.my_library as nat,
-            their_library: seen.their_library as nat,
-            my_land_allowance: seen.my_land_allowance as nat,
-            my_lands_played: seen.my_lands_played as nat,
-        }
+        Sight { me: seen.me, game: state_of(seen.game) }
     }
 
     /// What the strategy's code needs of what it sees.
     open spec fn sound(seen: Seen) -> bool {
-        let n = seen.catalog.cards@.len();
-        &&& seen.catalog.wf()
-        &&& seen.my_deck@.len() == n
-        &&& all_known(seen.my_hand@, n)
-        &&& all_cards(seen.my_battlefield@, n)
-        &&& seen.my_hand@.len() <= MOST_CARDS
-        &&& seen.my_battlefield@.len() <= MOST_CARDS
-        &&& mana_total(widen(seen.my_pool)) <= MOST_CARDS
+        &&& shaped(seen.game)
+        &&& seen.game.priority == Some(seen.me) || (seen.game.priority is None && seen.me
+            == state_of(seen.game).actor())
+        &&& exists|s: State|
+            #![trigger view(s)]
+            playable(s) && bounded(s) && tame(s.cards) && view(s) == (Sight {
+                me: seen.me,
+                game: state_of(seen.game),
+            })
     }
 
-    closed spec fn wf(table: Table) -> bool {
-        table.fits()
+    open spec fn wf(table: Table) -> bool {
+        fits(table)
     }
 
-    /// A state the game can be in: see `every_ability_taps`, without which
-    /// abilities might never run out; no move is made in the untap phase.
     open spec fn inv(s: State) -> bool {
         playable(s)
     }
 
     open spec fn mover(s: State) -> Side {
-        s.mover
+        s.actor()
     }
 
     open spec fn legal(s: State, m: Move) -> bool {
@@ -838,169 +1802,399 @@ impl Game for Magic {
         view(s)
     }
 
-    open spec fn count(s: State) -> nat {
+    open spec fn count(s: State) -> (nat, nat) {
         count(s)
     }
 
     // Spec: PLAY-2, every game ends.
     // Why: the game meets what the layer asks of rules.
     proof fn lemma_rules(s: State, m: Move) {
+        lemma_keeps_playable(s, m);
         lemma_move_counts(s, m);
     }
 
     // Spec: PLAY-2, every game ends.
     // Why: every table the program makes is a state the game can be in.
     proof fn lemma_wf(table: Table) {
-        assert forall|c: int, k: int|
-            0 <= c < table.catalog.cards@.len() && 0 <= k < 5 implies (
-            #[trigger] faces_of(table.catalog.cards@)[c].mana.at(k) matches Some(cost) ==> taps_in(
-                cost,
-            ) > 0) by {
-            lemma_tapping_cost();
-        }
     }
 
     fn whose(table: &Table) -> (side: Side) {
-        table.mover
+        match table.priority {
+            Some(side) => side,
+            None => match table.phase {
+                Phase::DeclareBlockers => table.active.other(),
+                _ => table.active,
+            },
+        }
     }
 
     fn see(table: &Table) -> (seen: Seen) {
-        let mut their_hand = Vec::new();
-        while their_hand.len() < table.them.hand.len()
-            invariant
-                their_hand@.len() <= table.them.hand@.len(),
-                forall|i: int|
-                    0 <= i < their_hand@.len() ==> #[trigger] their_hand@[i] == HandCard::<
-                        usize,
-                    >::Unknown,
-            decreases table.them.hand@.len() - their_hand@.len(),
-        {
-            their_hand.push(HandCard::Unknown);
+        let me = Self::whose(table);
+        let k = seat_of(me);
+        let ghost s = state_of(*table);
+        let mine = face_down(&table.seats[k], false);
+        let theirs = face_down(&table.seats[1 - k], true);
+        let mut seats = Vec::new();
+        if k == 0 {
+            seats.push(mine);
+            seats.push(theirs);
+        } else {
+            seats.push(theirs);
+            seats.push(mine);
         }
-        assert(hand_of(their_hand@) =~= unknown(table.them@.hand));
-        proof {
-            lemma_untapped_bound(table.me@);
-        }
-        Seen {
+        let game = Table {
             catalog: Rc::clone(&table.catalog),
             turn: table.turn,
             phase: table.phase,
-            my_life: table.me.life,
-            their_life: table.them.life,
-            my_deck: vstd::slice::slice_to_vec(table.me.deck.as_slice()),
-            my_hand: vstd::slice::slice_to_vec(table.me.hand.as_slice()),
-            their_hand,
-            my_battlefield: vstd::slice::slice_to_vec(table.me.battlefield.as_slice()),
-            their_battlefield: vstd::slice::slice_to_vec(table.them.battlefield.as_slice()),
-            my_pool: table.me.pool,
-            their_pool: table.them.pool,
-            my_library: table.me.library.len() - table.me.drawn,
-            their_library: table.them.library.len() - table.them.drawn,
-            my_land_allowance: table.me.land_allowance,
-            my_lands_played: table.me.lands_played,
-        }
+            active: table.active,
+            priority: table.priority,
+            passed: table.passed,
+            attacked: table.attacked,
+            stack: vstd::slice::slice_to_vec(table.stack.as_slice()),
+            next: table.next,
+            seats,
+        };
+        assert(game.stack@ =~= table.stack@);
+        assert(state_of(game) == view(s).game);
+        Seen { me, game }
     }
 
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(400)]
+    // Verus spells out the fields of a `let`-`else` pattern.
+    #[allow(non_shorthand_field_patterns)]
     fn apply(table: Table, m: Action) -> (step: Step<Table>) {
-        let ghost s = Self::model(table);
-        let ghost n = table.catalog.cards@.len();
-        let mut table = table;
+        let ghost s = state_of(table);
+        let ghost act = m@;
         proof {
-            lemma_untapped_bound(table.me@);
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
         }
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
         match m {
             AnyMove::PlayLand(card) => {
-                table.me.discard(card);
-                table.me.arrive(card);
-                table.me.lands_played += 1;
-                assert(Self::model(table) == apply(s, m@)->Next_0);
-                Step::Next(table)
+                table.passed = false;
+                let ghost hand = table.seats@[k as int].hand@;
+                discard_from(&mut table.seats[k].hand, card);
+                table.seats[k].lands_played += 1;
+                let ghost u = state_of(table);
+                assert(u == State { passed: false, ..s }.with(
+                    side,
+                    Player {
+                        hand: without(me.hand, card as nat),
+                        lands_played: me.lands_played + 1,
+                        ..me
+                    },
+                ));
+                table.arrive(k, card);
             },
-            AnyMove::Activate(place, colour, _) => {
-                proof {
-                    lemma_tapping_cost();
-                    let held = s.me.battlefield[place as int].card as int;
-                    assert(s.cards[held].mana.at(colour as int) == Some(tapping()));
-                    assert(widen(m->Activate_2).at(0) == 0 && widen(m->Activate_2).at(1) == 0);
-                    assert(widen(m->Activate_2).at(2) == 0 && widen(m->Activate_2).at(3) == 0);
-                    assert(widen(m->Activate_2).at(4) == 0);
+            AnyMove::Cast(card, spend, target) => {
+                table.passed = false;
+                let pool = table.seats[k].pool;
+                assert(spend.w <= pool.w && spend.u <= pool.u && spend.b <= pool.b && spend.r
+                    <= pool.r && spend.g <= pool.g) by {
+                    assert(widen(spend).at(0) <= me.pool.at(0));
+                    assert(widen(spend).at(1) <= me.pool.at(1));
+                    assert(widen(spend).at(2) <= me.pool.at(2));
+                    assert(widen(spend).at(3) <= me.pool.at(3));
+                    assert(widen(spend).at(4) <= me.pool.at(4));
                 }
-                assert(permanent(table.me.battlefield@[place as int])
-                    == s.me.battlefield[place as int]);
-                table.me.tap(place);
-                let pool = table.me.pool;
-                table.me.pool = Five {
-                    w: pool.w + if colour == 0 {
-                        1u16
-                    } else {
-                        0
-                    },
-                    u: pool.u + if colour == 1 {
-                        1u16
-                    } else {
-                        0
-                    },
-                    b: pool.b + if colour == 2 {
-                        1u16
-                    } else {
-                        0
-                    },
-                    r: pool.r + if colour == 3 {
-                        1u16
-                    } else {
-                        0
-                    },
-                    g: pool.g + if colour == 4 {
-                        1u16
-                    } else {
-                        0
-                    },
+                discard_from(&mut table.seats[k].hand, card);
+                table.seats[k].pool = Five {
+                    w: pool.w - spend.w,
+                    u: pool.u - spend.u,
+                    b: pool.b - spend.b,
+                    r: pool.r - spend.r,
+                    g: pool.g - spend.g,
                 };
-                assert(Self::model(table) == apply(s, m@)->Next_0);
-                Step::Next(table)
+                assert(widen(table.seats@[k as int].pool) =~= spend_mana(me, widen(spend)).pool);
+                let item = StackItem { controller: side, card, ability: None, target };
+                let ghost stacked = table.stack@;
+                table.stack.push(item);
+                assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
             },
-            AnyMove::Cast(card, spend) => {
+            AnyMove::Activate(number, ability, spend, target) => {
+                let i = find_on(table.seats[k].battlefield.as_slice(), number);
+                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+                table.activate(k, i, ability, spend, target);
+            },
+            AnyMove::Attack(number) => {
+                let i = find_on(table.seats[k].battlefield.as_slice(), number);
+                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+                let p = table.seats[k].battlefield[i];
+                assert(me.battlefield[i as int] == permanent(p));
+                table.set_permanent(
+                    k,
+                    i,
+                    Permanent { tapped: true, combat: Combat::Attacking { blocked: false }, ..p },
+                );
+                table.attacked = true;
+            },
+            AnyMove::Block(blocker, attacker) => {
+                let i = find_on(table.seats[k].battlefield.as_slice(), blocker);
+                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+                let p = table.seats[k].battlefield[i];
+                assert(me.battlefield[i as int] == permanent(p));
+                table.set_permanent(
+                    k,
+                    i,
+                    Permanent { combat: Combat::Blocking { attacker, assigned: 0 }, ..p },
+                );
+                let ghost u = state_of(table);
+                let (j, x) = table.locate(attacker);
                 proof {
-                    lemma_casting_cost(s.cards[card as int]);
+                    lemma_find(u.a.battlefield, attacker as nat);
+                    lemma_find(u.b.battlefield, attacker as nat);
                 }
-                assert(pays_mana(s.me.pool, widen(spend), s.cards[card as int].cost));
-                assert forall|k: int| 0 <= k < 5 implies #[trigger] spend.at(k)
-                    <= table.me.pool.at(k) by {
-                    assert(widen(spend).at(k) <= s.me.pool.at(k));
-                }
-                let spell = table.me.cast(card, spend);
-                table.me.resolve(spell);
-                assert(Self::model(table) == apply(s, m@)->Next_0);
-                Step::Next(table)
+                let q = table.seats[j].battlefield[x];
+                table.set_permanent(
+                    j,
+                    x,
+                    Permanent { combat: Combat::Attacking { blocked: true }, ..q },
+                );
             },
-            AnyMove::Pass => table.pass(),
+            AnyMove::Assign(blocker) => {
+                let (j, x) = table.locate(blocker);
+                proof {
+                    lemma_find(s.a.battlefield, blocker as nat);
+                    lemma_find(s.b.battlefield, blocker as nat);
+                }
+                let q = table.seats[j].battlefield[x];
+                let ghost before = table.seats@[j as int].battlefield@;
+                assert(fine(s.cards, before[x as int]));
+                let ghost theirs = s.player(side.spec_other()).battlefield;
+                // A number names one permanent, so `q` is the defender's.
+                proof {
+                    lemma_parts(s);
+                    lemma_on_one_side(s, blocker as nat, side.spec_other());
+                }
+                assert(theirs[find(theirs, blocker as nat)] == permanent(q));
+                let Combat::Blocking { attacker, assigned } = q.combat else { return unreached() };
+                table.set_permanent(
+                    j,
+                    x,
+                    Permanent {
+                        combat: Combat::Blocking { attacker, assigned: assigned + 1 },
+                        ..q
+                    },
+                );
+                proof {
+                    let u = state_of(table);
+                    let v = on_creature(s, blocker as nat, assign_one());
+                    assert(u.a.battlefield =~= v.a.battlefield);
+                    assert(u.b.battlefield =~= v.b.battlefield);
+                    assert(u == v);
+                    lemma_assign_bounded(s, blocker as nat, u);
+                    assert forall|side: Side| cards_known(s.cards.len(), #[trigger] u.player(side)) by {
+                        lemma_assigned_known(s, blocker as nat, u, side);
+                    }
+                    assert(u.a == u.player(Side::A) && u.b == u.player(Side::B));
+                    table.lemma_fit();
+                }
+                table.damage_step();
+            },
+            AnyMove::Discard(card) => {
+                let ghost yard = table.seats@[k as int].graveyard@;
+                discard_from(&mut table.seats[k].hand, card);
+                table.seats[k].graveyard.push(card);
+                assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
+                table.cleanup();
+            },
+            AnyMove::Pass => {
+                if !table.passed {
+                    table.priority = Some(side.other());
+                    table.passed = true;
+                } else if !table.stack.is_empty() {
+                    table.resolve();
+                } else {
+                    return match table.advance() {
+                        Step::Won(side) => Step::Won(side),
+                        Step::Next(table) => Self::after_move(table, Ghost(s), Ghost(act)),
+                    };
+                }
+            },
+            AnyMove::Done => {
+                let active = table.active;
+                table.give(active);
+            },
+        }
+        Self::after_move(table, Ghost(s), Ghost(act))
+    }
+}
+
+impl Magic {
+    /// State-based actions, if a player would receive priority.
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn after_move(table: Table, s: Ghost<State>, m: Ghost<Move>) -> (step: Step<Table>)
+        requires
+            shaped(table),
+            effect_of_move(s@, m@) == Step::Next(state_of(table)),
+            playable(s@),
+            bounded(s@),
+            tame(s@.cards),
+            legal(s@, m@),
+        ensures
+            match step {
+                Step::Next(next) => fits(next) && apply(s@, m@) == Step::Next(state_of(next)),
+                Step::Won(side) => apply(s@, m@) == Step::<State>::Won(side),
+            },
+    {
+        proof {
+            lemma_keeps_formed(s@, m@);
+            lemma_keeps_playable(s@, m@);
+            lemma_keeps_bounded(s@, m@);
+        }
+        if table.priority.is_some() {
+            proof {
+                table.lemma_fit();
+            }
+            table.settle()
+        } else {
+            Step::Next(table)
         }
     }
 }
 
-/// How many of each card of the file a deck holds.
-fn deck_counts(deck: &Deck) -> (counts: Vec<u16>)
+/// What the player to move can see: the table, with what they do not know
+/// blanked.
+pub struct Seen {
+    pub me: Side,
+    pub game: Table,
+}
+
+/// The rules of the game, for the `turn-game` layer.
+pub struct Magic;
+
+/// A copy of a seat with the library face down, and for the opponent's also the
+/// deck and the hand blanked.
+fn face_down(seat: &Seat, opponent: bool) -> (copy: Seat)
+    requires
+        seat.drawn <= seat.library@.len(),
     ensures
-        counts_of(counts@) == deck@,
+        copy.drawn <= copy.library@.len(),
+        copy@ == ({
+            let p = seat@;
+            let library = crate::strategy::face_down(p.library);
+            if opponent {
+                Player { deck: Seq::empty(), hand: unknown(p.hand), library, ..p }
+            } else {
+                Player { library, ..p }
+            }
+        }),
 {
-    let counts = deck.counts();
-    let mut out: Vec<u16> = Vec::new();
-    let mut i = 0;
-    while i < counts.len()
+    let mut library: Vec<usize> = Vec::new();
+    while library.len() < seat.library.len() - seat.drawn
         invariant
-            i <= counts@.len(),
-            counts@.map_values(|count: usize| count as nat) == deck@,
-            forall|j: int| 0 <= j < counts@.len() ==> #[trigger] counts@[j] <= MOST_CARDS,
-            out@.len() == i,
-            forall|j: int| 0 <= j < i ==> #[trigger] out@[j] == counts@[j],
-        decreases counts@.len() - i,
+            seat.drawn <= seat.library@.len(),
+            library@.len() <= seat.library@.len() - seat.drawn,
+            forall|i: int| 0 <= i < library@.len() ==> #[trigger] library@[i] == 0,
+        decreases seat.library@.len() - seat.drawn - library@.len(),
     {
-        assert(counts@[i as int] <= MOST_CARDS);
-        out.push(counts[i] as u16);
-        i += 1;
+        library.push(0);
     }
-    assert(counts_of(out@) =~= counts@.map_values(|count: usize| count as nat));
-    out
+    let deck;
+    let hand;
+    if opponent {
+        deck = Vec::new();
+        let mut blank = Vec::new();
+        while blank.len() < seat.hand.len()
+            invariant
+                blank@.len() <= seat.hand@.len(),
+                forall|i: int|
+                    0 <= i < blank@.len() ==> #[trigger] blank@[i] == HandCard::<usize>::Unknown,
+            decreases seat.hand@.len() - blank@.len(),
+        {
+            blank.push(HandCard::Unknown);
+        }
+        hand = blank;
+    } else {
+        deck = vstd::slice::slice_to_vec(seat.deck.as_slice());
+        hand = vstd::slice::slice_to_vec(seat.hand.as_slice());
+    }
+    let copy = Seat {
+        life: seat.life,
+        deck,
+        hand,
+        library,
+        drawn: 0,
+        battlefield: vstd::slice::slice_to_vec(seat.battlefield.as_slice()),
+        graveyard: vstd::slice::slice_to_vec(seat.graveyard.as_slice()),
+        pool: seat.pool,
+        land_allowance: seat.land_allowance,
+        lands_played: seat.lands_played,
+    };
+    proof {
+        assert(copy.battlefield@ =~= seat.battlefield@);
+        assert(copy.graveyard@ =~= seat.graveyard@);
+        assert(copy.library@.skip(0) =~= copy.library@);
+        assert(copy@.library =~= crate::strategy::face_down(seat@.library));
+        if opponent {
+            assert(copy@.deck =~= Seq::empty());
+            assert(copy@.hand =~= unknown(seat@.hand));
+        } else {
+            assert(copy.deck@ =~= seat.deck@);
+            assert(copy.hand@ =~= seat.hand@);
+        }
+    }
+    copy
+}
+
+/// A seat as the game is dealt.
+fn deal_seat(deck: Vec<usize>, library: Vec<usize>) -> (seat: Seat)
+    requires
+        library@.len() <= MOST_CARDS,
+    ensures
+        seat.drawn <= seat.library@.len(),
+        seat@ == deal(cards_of(deck@), cards_of(library@)),
+{
+    let ghost order = cards_of(library@);
+    let held = if library.len() < OPENING_HAND {
+        library.len()
+    } else {
+        OPENING_HAND
+    };
+    let mut hand: Vec<HandCard<usize>> = Vec::new();
+    while hand.len() < held
+        invariant
+            hand@.len() <= held <= library@.len(),
+            forall|i: int|
+                0 <= i < hand@.len() ==> #[trigger] hand@[i] == HandCard::Known(library@[i]),
+        decreases held - hand@.len(),
+    {
+        let card = library[hand.len()];
+        hand.push(HandCard::Known(card));
+    }
+    let seat = Seat {
+        life: STARTING_LIFE,
+        deck,
+        hand,
+        library,
+        drawn: held,
+        battlefield: Vec::new(),
+        graveyard: Vec::new(),
+        pool: NO_MANA,
+        land_allowance: LAND_ALLOWANCE,
+        lands_played: 0,
+    };
+    proof {
+        assert(widen(NO_MANA) == no_mana());
+        assert(seat@.hand =~= order.take(held as int).map_values(
+            |card: nat| HandCard::Known(card),
+        ));
+        assert(seat@.library =~= order.skip(held as int));
+        assert(seat@.battlefield =~= Seq::empty());
+        assert(seat@.graveyard =~= Seq::empty());
+    }
+    seat
 }
 
 /// Game `g`'s library for a deck listed as `cards`.
@@ -1032,46 +2226,44 @@ pub enum Refusal {
 }
 
 /// What the program prints: the winners of games 0 to `games - 1` between the
-/// decks that `a` and `b`, each names with counts, make of the card file `text`.
+/// decks that `a` and `b`, each names with counts, make of the card file, read
+/// as the tree `document`.
 pub fn play_files(
-    text: &[u8],
-    a: &[(Vec<u8>, usize)],
-    b: &[(Vec<u8>, usize)],
+    document: &Node,
+    a: &[(Vec<char>, usize)],
+    b: &[(Vec<char>, usize)],
     seed: u64,
     games: u32,
 ) -> (result: Result<Vec<Side>, Refusal>)
     ensures
-        match result {
-            Ok(winners) => {
-                &&& catalog(text@) is Some
-                &&& valid(catalog(text@)->0, entries_of(a@))
-                &&& valid(catalog(text@)->0, entries_of(b@))
-                &&& winners@ == run(
-                    catalog(text@)->0,
-                    deck_of(catalog(text@)->0, entries_of(a@)),
-                    deck_of(catalog(text@)->0, entries_of(b@)),
-                    seed,
-                    games as nat,
-                )
-            },
-            Err(Refusal::Cards) => catalog(text@) is None,
-            Err(Refusal::DeckA) => catalog(text@) is Some && !valid(
-                catalog(text@)->0,
-                entries_of(a@),
-            ),
-            Err(Refusal::DeckB) => catalog(text@) is Some && !valid(
-                catalog(text@)->0,
-                entries_of(b@),
-            ),
-        },
+        ({
+            let file = catalog(tree(*document));
+            match result {
+                Ok(winners) => {
+                    &&& file is Some
+                    &&& valid(file->0, entries_of(a@))
+                    &&& valid(file->0, entries_of(b@))
+                    &&& winners@ == run(
+                        file->0,
+                        deck_of(file->0, entries_of(a@)),
+                        deck_of(file->0, entries_of(b@)),
+                        seed,
+                        games as nat,
+                    )
+                },
+                Err(Refusal::Cards) => file is None,
+                Err(Refusal::DeckA) => file is Some && !valid(file->0, entries_of(a@)),
+                Err(Refusal::DeckB) => file is Some && !valid(file->0, entries_of(b@)),
+            }
+        }),
 {
-    let cards = match read_catalog(text) {
+    let cards = match read_catalog(document) {
         Some(cards) => cards,
         None => return Err(Refusal::Cards),
     };
     proof {
-        lemma_catalog_bounds(text@, faces_of(cards@));
-        lemma_names_distinct(text@);
+        lemma_names_distinct(tree(*document));
+        lemma_abilities_run_out(tree(*document));
     }
     let a = match Deck::new(cards.as_slice(), a) {
         Some(deck) => deck,
@@ -1084,25 +2276,94 @@ pub fn play_files(
     Ok(play(cards, &a, &b, seed, games))
 }
 
-/// The winners of games 0 to `games - 1`.
+/// The winner of game `g`, from each player's deck as counts and in card order.
 // Verus has no specification of `is_multiple_of`.
 #[allow(clippy::manual_is_multiple_of)]
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+fn one_game(
+    catalog: &Rc<Catalog>,
+    a: (&[usize], &[usize]),
+    b: (&[usize], &[usize]),
+    seed: u64,
+    g: u32,
+) -> (winner: Side)
+    requires
+        catalog.wf(),
+        tame(faces_of(catalog.cards@)),
+        abilities_run_out(faces_of(catalog.cards@)),
+        a.0@.len() == catalog.cards@.len(),
+        b.0@.len() == catalog.cards@.len(),
+        cards_of(a.1@) == card_order(cards_of(a.0@)),
+        cards_of(b.1@) == card_order(cards_of(b.0@)),
+        a.1@.len() <= MOST_CARDS,
+        b.1@.len() <= MOST_CARDS,
+        forall|i: int| 0 <= i < a.1@.len() ==> #[trigger] a.1@[i] < catalog.cards@.len(),
+        forall|i: int| 0 <= i < b.1@.len() ==> #[trigger] b.1@[i] < catalog.cards@.len(),
+    ensures
+        winner == game(faces_of(catalog.cards@), cards_of(a.0@), cards_of(b.0@), seed, g as nat),
+{
+    let ghost faces = faces_of(catalog.cards@);
+    let ghost counts = (cards_of(a.0@), cards_of(b.0@));
+    let ghost n = catalog.cards@.len();
+    let stream = 2 * g as u64;
+    let deck_a = vstd::slice::slice_to_vec(a.0);
+    let deck_b = vstd::slice::slice_to_vec(b.0);
+    assert(deck_a@ =~= a.0@);
+    assert(deck_b@ =~= b.0@);
+    let first = library(a.1, seed, stream, Ghost(n));
+    let second = library(b.1, seed, stream + 1, Ghost(n));
+    let seats = vec![deal_seat(deck_a, first), deal_seat(deck_b, second)];
+    let opens = if g % 2 == 0 {
+        Side::A
+    } else {
+        Side::B
+    };
+    let table = Table {
+        catalog: Rc::clone(catalog),
+        turn: 1,
+        phase: Phase::Upkeep,
+        active: opens,
+        priority: Some(opens),
+        passed: false,
+        attacked: false,
+        stack: Vec::new(),
+        next: 0,
+        seats,
+    };
+    proof {
+        assert(stack_of(table.stack@) =~= Seq::empty());
+        assert(state_of(table) == opening(faces, counts.0, counts.1, seed, g as nat));
+        lemma_opening(faces, counts.0, counts.1, seed, g as nat);
+    }
+    let player = Greedy { generic: 0, pips: Five { w: 0u32, u: 0u32, b: 0u32, r: 0u32, g: 0u32 } };
+    assert(player == Greedy::holding_nothing());
+    play_out::<Magic, _, _>(table, &player, &player)
+}
+
+/// The winners of games 0 to `games - 1`.
 #[cfg_attr(not(verus_only), allow(unused_variables))]
 fn play(cards: Vec<Card>, a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners: Vec<Side>)
     requires
-        limited(faces_of(cards@)),
+        forall|j: int| 0 <= j < cards@.len() ==> crate::load::card_limited(#[trigger] cards@[j]),
         a@.len() == cards@.len(),
         b@.len() == cards@.len(),
+        abilities_run_out(faces_of(cards@)),
     ensures
         winners@ == run(faces_of(cards@), a@, b@, seed, games as nat),
 {
+    // A game's winner is what `one_game` gives, whatever it is.
+    hide(crate::strategy::game);
     let ghost faces = faces_of(cards@);
     let n = cards.len();
+    proof {
+        lemma_tame(cards@);
+    }
     let catalog = Rc::new(Catalog::new(cards));
     let order_a = a.cards();
     let order_b = b.cards();
-    let counts_a = deck_counts(a);
-    let counts_b = deck_counts(b);
+    let counts_a = a.counts();
+    let counts_b = b.counts();
     let mut winners = Vec::new();
     let mut g: u32 = 0;
     while g < games
@@ -1110,9 +2371,11 @@ fn play(cards: Vec<Card>, a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners
             g <= games,
             catalog.wf(),
             faces_of(catalog.cards@) == faces,
+            abilities_run_out(faces),
             catalog.cards@.len() == n,
-            counts_of(counts_a@) == a@,
-            counts_of(counts_b@) == b@,
+            tame(faces),
+            cards_of(counts_a@) == a@,
+            cards_of(counts_b@) == b@,
             a@.len() == n,
             b@.len() == n,
             cards_of(order_a@) == card_order(a@),
@@ -1124,33 +2387,21 @@ fn play(cards: Vec<Card>, a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners
             winners@ == run(faces, a@, b@, seed, g as nat),
         decreases games - g,
     {
-        let stream = 2 * g as u64;
-        let deck_a = vstd::slice::slice_to_vec(counts_a.as_slice());
-        let deck_b = vstd::slice::slice_to_vec(counts_b.as_slice());
-        assert(deck_a@ =~= counts_a@);
-        assert(deck_b@ =~= counts_b@);
-        let first = library(order_a.as_slice(), seed, stream, Ghost(n as nat));
-        let second = library(order_b.as_slice(), seed, stream + 1, Ghost(n as nat));
-        let me = Seat::deal(deck_a, first);
-        let them = Seat::deal(deck_b, second);
-        let (mover, me, them) = if g % 2 == 0 {
-            (Side::A, me, them)
-        } else {
-            (Side::B, them, me)
-        };
-        let table = Table {
-            catalog: Rc::clone(&catalog),
-            mover,
-            turn: 1,
-            phase: Phase::Upkeep,
-            me,
-            them,
-        };
-        assert(Magic::model(table) == opening(faces, a@, b@, seed, g as nat));
-        winners.push(play_out::<Magic, _, _>(table, &Greedy, &Greedy));
+        winners.push(
+            one_game(
+                &catalog,
+                (counts_a, order_a.as_slice()),
+                (counts_b, order_b.as_slice()),
+                seed,
+                g,
+            ),
+        );
         g += 1;
     }
     winners
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests;

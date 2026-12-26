@@ -37,6 +37,12 @@ pub enum Step<S> {
     Won(Side),
 }
 
+/// `a` is below `b`: in its first part, or with that equal in its second. No
+/// such chain goes on for ever.
+pub open spec fn lower(a: (nat, nat), b: (nat, nat)) -> bool {
+    a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
+}
+
 /// The rules of a game, twice: as mathematics over `Model` and `Sight`, and as
 /// the code over `State` and `Seen`, which must agree with it.
 pub trait Game {
@@ -73,8 +79,9 @@ pub trait Game {
 
     spec fn view(s: Self::Model) -> Self::Sight;
 
-    /// Lowered by every legal move that does not end the game.
-    spec fn count(s: Self::Model) -> nat;
+    /// Lowered, as [`lower`] has it, by every legal move that does not end the
+    /// game.
+    spec fn count(s: Self::Model) -> (nat, nat);
 
     /// What the code needs of what a player sees.
     spec fn sound(seen: Self::Seen) -> bool;
@@ -86,8 +93,10 @@ pub trait Game {
             Self::inv(s),
             Self::legal(s, m),
         ensures
-            Self::after(s, m) matches Step::Next(t) ==> Self::inv(t) && Self::count(t)
-                < Self::count(s),
+            Self::after(s, m) matches Step::Next(t) ==> Self::inv(t) && lower(
+                Self::count(t),
+                Self::count(s),
+            ),
     ;
 
     // Spec: PLAY-2, every game ends.
@@ -162,7 +171,7 @@ pub open spec fn chosen<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a:
 
 /// The winner of the game played out from `s`, a state play can come to.
 pub open spec fn winner<G: Game, A: Strategy<G>, B: Strategy<G>>(s: G::Model, a: A, b: B) -> Side
-    decreases G::count(s),
+    decreases G::count(s).0, G::count(s).1,
     via winner_ends::<G, A, B>
 {
     if !G::inv(s) {

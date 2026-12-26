@@ -1,60 +1,213 @@
-//! Reading a card file, held to [`crate::cards`].
+//! Reading a card file's tree, held to [`crate::cards`].
 
 use crate::cards::*;
-#[cfg(verus_only)]
 use crate::catalog::*;
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::relations::sorted_by;
+#[cfg(verus_only)]
+use vstd::seq_lib::*;
 
 verus! {
 
-pub struct Card {
-    pub name: Vec<u8>,
-    pub land: bool,
-    pub generic: u16,
-    pub pips: Five<u16>,
-    pub makes: Five<bool>,
-    pub power: u8,
-    pub toughness: u8,
-    pub colors: Five<bool>,
+/// [`Toml`] as the program holds it.
+pub enum Node {
+    Text(Vec<char>),
+    Number(i64),
+    Flag(bool),
+    List(Vec<Node>),
+    Table(Vec<(Vec<char>, Node)>),
+    Other,
 }
 
-pub open spec fn widen(n: Five<u16>) -> Five<nat> {
+pub open spec fn tree(node: Node) -> Toml
+    decreases node,
+{
+    match node {
+        Node::Text(text) => Toml::Text(text@),
+        Node::Number(n) => Toml::Number(n as int),
+        Node::Flag(flag) => Toml::Flag(flag),
+        Node::List(items) => Toml::List(
+            Seq::new(
+                items@.len(),
+                |i: int|
+                    if 0 <= i < items@.len() {
+                        tree(items@[i])
+                    } else {
+                        Toml::Other
+                    },
+            ),
+        ),
+        Node::Table(entries) => Toml::Table(
+            Seq::new(
+                entries@.len(),
+                |i: int|
+                    if 0 <= i < entries@.len() {
+                        (entries@[i].0@, tree(entries@[i].1))
+                    } else {
+                        (Seq::empty(), Toml::Other)
+                    },
+            ),
+        ),
+        Node::Other => Toml::Other,
+    }
+}
+
+pub open spec fn trees(items: Seq<Node>) -> Seq<Toml> {
+    items.map_values(|node: Node| tree(node))
+}
+
+pub open spec fn entries_tree(entries: Seq<(Vec<char>, Node)>) -> Seq<(Seq<char>, Toml)> {
+    entries.map_values(|e: (Vec<char>, Node)| (e.0@, tree(e.1)))
+}
+
+/// A [`ManaCost`].
+#[derive(Clone, Copy)]
+pub struct Cost {
+    pub generic: usize,
+    pub pips: Five<usize>,
+}
+
+pub open spec fn widen(n: Five<usize>) -> Five<nat> {
     five(|k: int| n.at(k) as nat)
 }
 
-impl View for Card {
-    type V = Row;
+impl View for Cost {
+    type V = ManaCost;
 
-    open spec fn view(&self) -> Row {
-        Row {
-            name: self.name@,
-            land: self.land,
-            cost: ManaCost { generic: self.generic as nat, pips: widen(self.pips) },
-            makes: self.makes,
-            power: self.power as nat,
-            toughness: self.toughness as nat,
-            colors: self.colors,
+    open spec fn view(&self) -> ManaCost {
+        ManaCost { generic: self.generic as nat, pips: widen(self.pips) }
+    }
+}
+
+/// A [`Part`].
+#[derive(Clone, Copy)]
+pub enum Item {
+    Mana(Cost),
+    Tap,
+    Sacrifice,
+}
+
+impl View for Item {
+    type V = Part;
+
+    open spec fn view(&self) -> Part {
+        match *self {
+            Item::Mana(cost) => Part::Mana(cost@),
+            Item::Tap => Part::Tap,
+            Item::Sacrifice => Part::Sacrifice,
         }
     }
 }
 
-pub open spec fn views(cards: Seq<Card>) -> Seq<Row> {
-    cards.map_values(|card: Card| card@)
+/// An [`Effect`].
+#[derive(Clone, Copy)]
+pub enum Deed {
+    AddMana(Five<usize>),
+    Damage(usize),
+    Pump(usize, usize),
+    Destroy(bool),
 }
 
-/// The cards as the rules read them.
+impl View for Deed {
+    type V = Effect;
+
+    open spec fn view(&self) -> Effect {
+        match *self {
+            Deed::AddMana(mana) => Effect::AddMana(widen(mana)),
+            Deed::Damage(n) => Effect::Damage(n as nat),
+            Deed::Pump(p, t) => Effect::Pump(p as nat, t as nat),
+            Deed::Destroy(nonblack) => Effect::Destroy(nonblack),
+        }
+    }
+}
+
+/// An [`Ability`].
+pub struct Skill {
+    pub cost: Vec<Item>,
+    pub effect: Deed,
+}
+
+pub open spec fn parts(items: Seq<Item>) -> Seq<Part> {
+    viewed(items)
+}
+
+impl View for Skill {
+    type V = Ability;
+
+    open spec fn view(&self) -> Ability {
+        Ability { cost: parts(self.cost@), effect: self.effect@ }
+    }
+}
+
+/// A [`Face`].
+pub struct Card {
+    pub name: Vec<char>,
+    pub kind: Kind,
+    pub cost: Cost,
+    pub colors: Five<bool>,
+    pub power: usize,
+    pub toughness: usize,
+    pub abilities: Vec<Skill>,
+    pub effect: Option<Deed>,
+}
+
+pub open spec fn skills(abilities: Seq<Skill>) -> Seq<Ability> {
+    viewed(abilities)
+}
+
+impl View for Card {
+    type V = Face;
+
+    open spec fn view(&self) -> Face {
+        Face {
+            name: self.name@,
+            kind: self.kind,
+            cost: self.cost@,
+            colors: self.colors,
+            power: self.power as nat,
+            toughness: self.toughness as nat,
+            abilities: skills(self.abilities@),
+            effect: match self.effect {
+                Some(deed) => Some(deed@),
+                None => None,
+            },
+        }
+    }
+}
+
 pub open spec fn faces_of(cards: Seq<Card>) -> Seq<Face> {
-    cards.map_values(|card: Card| face(card@))
+    viewed(cards)
 }
 
-pub open spec fn texts(pieces: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
-    pieces.map_values(|piece: Vec<u8>| piece@)
+// ---- Words and tables. ----
+
+/// Whether the characters are those of `word`.
+pub fn is_word(text: &[char], word: &str) -> (same: bool)
+    ensures
+        same == (text@ == word@),
+{
+    if text.len() != word.unicode_len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < text.len()
+        invariant
+            i <= text@.len() == word@.len(),
+            forall|j: int| 0 <= j < i ==> text@[j] == word@[j],
+        decreases text@.len() - i,
+    {
+        if text[i] != word.get_char(i) {
+            return false;
+        }
+        i += 1;
+    }
+    assert(text@ =~= word@);
+    true
 }
 
-/// Whether two byte strings are the same.
-pub fn same(a: &[u8], b: &[u8]) -> (same: bool)
+/// Whether two names are the same.
+pub fn same(a: &[char], b: &[char]) -> (same: bool)
     ensures
         same == (a@ == b@),
 {
@@ -77,69 +230,178 @@ pub fn same(a: &[u8], b: &[u8]) -> (same: bool)
     true
 }
 
-fn pieces(text: &[u8], sep: u8) -> (out: Vec<Vec<u8>>)
+fn find_field<'a>(entries: &'a [(Vec<char>, Node)], key: &str) -> (value: Option<&'a Node>)
     ensures
-        texts(out@) == split(text@, sep),
+        match value {
+            Some(node) => field(entries_tree(entries@), key@) == Some(tree(*node)),
+            None => field(entries_tree(entries@), key@) is None,
+        },
 {
-    let mut done: Vec<Vec<u8>> = Vec::new();
-    let mut last: Vec<u8> = Vec::new();
+    let ghost all = entries_tree(entries@);
     let mut i = 0;
-    while i < text.len()
+    assert(all.skip(0) =~= all);
+    while i < entries.len()
         invariant
-            i <= text@.len(),
-            split(text@.take(i as int), sep) == texts(done@).push(last@),
-        decreases text@.len() - i,
+            i <= entries@.len(),
+            all == entries_tree(entries@),
+            field(all, key@) == field(all.skip(i as int), key@),
+        decreases entries@.len() - i,
     {
-        let byte = text[i];
-        let ghost before = texts(done@);
-        let ghost piece = last@;
-        proof {
-            assert(text@.take(i + 1).drop_last() =~= text@.take(i as int));
-        }
-        if byte == sep {
-            done.push(last);
-            last = Vec::new();
-            assert(texts(done@) =~= before.push(piece));
-        } else {
-            last.push(byte);
-            assert(before.push(piece).drop_last() =~= before);
+        assert(all.skip(i as int).drop_first() =~= all.skip(i + 1));
+        if is_word(entries[i].0.as_slice(), key) {
+            return Some(&entries[i].1);
         }
         i += 1;
     }
-    let ghost before = texts(done@);
-    let ghost piece = last@;
-    done.push(last);
-    assert(texts(done@) =~= before.push(piece));
-    assert(text@.take(i as int) =~= text@);
-    done
+    None
 }
 
-/// How many of `text` from `from` on are `byte`.
-fn occurrences(text: &[u8], from: usize, byte: u8) -> (n: usize)
+/// Whether `key` is one of `allowed`.
+fn among(key: &[char], allowed: &[&str]) -> (found: bool)
+    ensures
+        found == allowed@.map_values(|word: &str| word@).contains(key@),
+{
+    let ghost words = allowed@.map_values(|word: &str| word@);
+    let mut i = 0;
+    while i < allowed.len()
+        invariant
+            i <= allowed@.len(),
+            words == allowed@.map_values(|word: &str| word@),
+            forall|j: int| 0 <= j < i ==> words[j] != key@,
+        decreases allowed@.len() - i,
+    {
+        if is_word(key, allowed[i]) {
+            assert(words[i as int] == key@);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn table<'a>(node: &'a Node, allowed: &[&str]) -> (entries: Option<&'a Vec<(Vec<char>, Node)>>)
+    ensures
+        match entries {
+            Some(entries) => table_of(tree(*node), allowed@.map_values(|word: &str| word@)) == Some(
+                entries_tree(entries@),
+            ) && *node == Node::Table(*entries),
+            None => table_of(tree(*node), allowed@.map_values(|word: &str| word@)) is None,
+        },
+{
+    let ghost words = allowed@.map_values(|word: &str| word@);
+    let entries = match node {
+        Node::Table(entries) => entries,
+        _ => return None,
+    };
+    let ghost all = entries_tree(entries@);
+    let ghost keys = all.map_values(|e: (Seq<char>, Toml)| e.0);
+    assert(tree(*node)->Table_0 =~= all);
+    let mut i = 0;
+    while i < entries.len()
+        invariant
+            i <= entries@.len(),
+            all == entries_tree(entries@),
+            keys == all.map_values(|e: (Seq<char>, Toml)| e.0),
+            words == allowed@.map_values(|word: &str| word@),
+            tree(*node) == Toml::Table(all),
+            forall|j: int| 0 <= j < i ==> words.contains(#[trigger] all[j].0),
+            forall|j: int, k: int| 0 <= j < k < i ==> keys[j] != keys[k],
+        decreases entries@.len() - i,
+    {
+        let key = entries[i].0.as_slice();
+        assert(all[i as int].0 == key@);
+        if !among(key, allowed) {
+            return None;
+        }
+        let mut j = 0;
+        while j < i
+            invariant
+                j <= i < entries@.len(),
+                all == entries_tree(entries@),
+                keys == all.map_values(|e: (Seq<char>, Toml)| e.0),
+                tree(*node) == Toml::Table(all),
+                key@ == keys[i as int],
+                forall|k: int| 0 <= k < j ==> keys[k] != keys[i as int],
+            decreases i - j,
+        {
+            if same(entries[j].0.as_slice(), key) {
+                assert(keys[j as int] == keys[i as int]);
+                return None;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    assert(keys.no_duplicates());
+    Some(entries)
+}
+
+fn text_field<'a>(entries: &'a [(Vec<char>, Node)], key: &str) -> (text: Option<&'a Vec<char>>)
+    ensures
+        match text {
+            Some(text) => text_of(field(entries_tree(entries@), key@)) == Some(text@),
+            None => text_of(field(entries_tree(entries@), key@)) is None,
+        },
+{
+    match find_field(entries, key) {
+        Some(Node::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+fn number(value: Option<&Node>, least: i64, most: i64) -> (n: Option<usize>)
+    requires
+        0 <= least <= most <= 20,
+    ensures
+        ({
+            let v = match value {
+                Some(node) => Some(tree(*node)),
+                None => None,
+            };
+            match n {
+                Some(n) => number_of(v, least as int, most as int) == Some(n as nat) && n <= most,
+                None => number_of(v, least as int, most as int) is None,
+            }
+        }),
+{
+    match value {
+        Some(Node::Number(n)) => if least <= *n && *n <= most {
+            Some(*n as usize)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+// ---- Letters and costs. ----
+
+/// How many of `text` from `from` on are `c`.
+fn occurrences(text: &[char], from: usize, c: char) -> (n: usize)
     requires
         from <= text@.len(),
     ensures
-        n == text@.skip(from as int).to_multiset().count(byte),
+        n == text@.skip(from as int).to_multiset().count(c),
         n <= text@.len() - from,
 {
     let ghost rest = text@.skip(from as int);
     let mut n = 0;
     let mut i = from;
     proof {
-        lemma_count_start(rest, byte);
+        lemma_count_start(rest, c);
     }
     while i < text.len()
         invariant
             from <= i <= text@.len(),
             rest == text@.skip(from as int),
-            n == rest.take(i - from).to_multiset().count(byte),
+            n == rest.take(i - from).to_multiset().count(c),
             n <= i - from,
         decreases text@.len() - i,
     {
         proof {
-            lemma_count_next(rest, i - from, byte);
+            lemma_count_next(rest, i - from, c);
         }
-        if text[i] == byte {
+        if text[i] == c {
             n += 1;
         }
         i += 1;
@@ -148,22 +410,39 @@ fn occurrences(text: &[u8], from: usize, byte: u8) -> (n: usize)
     n
 }
 
-fn letter_of(k: usize) -> (byte: u8)
-    requires
-        k < 5,
-    ensures
-        byte == letter(k as int),
-{
-    let letters = [87u8, 85, 66, 82, 71];
-    letters[k]
-}
-
-/// Whether every byte from `from` on is a colour letter.
-fn all_letters(text: &[u8], from: usize) -> (all: bool)
+/// How many of each colour letter there are from `from` on.
+fn letter_counts(text: &[char], from: usize) -> (counts: Five<usize>)
     requires
         from <= text@.len(),
     ensures
-        all == text@.skip(from as int).all(|byte: u8| is_letter(byte)),
+        widen(counts) == counted(text@.skip(from as int)),
+        counts.w <= text@.len(),
+        counts.u <= text@.len(),
+        counts.b <= text@.len(),
+        counts.r <= text@.len(),
+        counts.g <= text@.len(),
+        counts.w + counts.u + counts.b + counts.r + counts.g <= text@.len() - from,
+{
+    let counts = Five {
+        w: occurrences(text, from, 'W'),
+        u: occurrences(text, from, 'U'),
+        b: occurrences(text, from, 'B'),
+        r: occurrences(text, from, 'R'),
+        g: occurrences(text, from, 'G'),
+    };
+    assert(widen(counts) =~= counted(text@.skip(from as int)));
+    proof {
+        lemma_five_counts(text@.skip(from as int));
+    }
+    counts
+}
+
+/// Whether every character from `from` on is a colour letter.
+fn all_letters(text: &[char], from: usize) -> (all: bool)
+    requires
+        from <= text@.len(),
+    ensures
+        all == text@.skip(from as int).all(|c: char| is_letter(c)),
 {
     let mut i = from;
     while i < text.len()
@@ -172,9 +451,9 @@ fn all_letters(text: &[u8], from: usize) -> (all: bool)
             forall|j: int| from <= j < i ==> is_letter(#[trigger] text@[j]),
         decreases text@.len() - i,
     {
-        let byte = text[i];
-        if !(byte == 87 || byte == 85 || byte == 66 || byte == 82 || byte == 71) {
-            assert(text@.skip(from as int)[i - from] == byte);
+        let c = text[i];
+        if !(c == 'W' || c == 'U' || c == 'B' || c == 'R' || c == 'G') {
+            assert(text@.skip(from as int)[i - from] == c);
             return false;
         }
         i += 1;
@@ -187,26 +466,23 @@ fn all_letters(text: &[u8], from: usize) -> (all: bool)
     true
 }
 
-fn colour_set(text: &[u8]) -> (set: Option<Five<bool>>)
+fn colour_set(text: &[char]) -> (set: Option<Five<bool>>)
     ensures
         set == colours(text@),
 {
     assert(text@.skip(0) =~= text@);
-    if text.is_empty() || !all_letters(text, 0) {
+    if !all_letters(text, 0) {
         return None;
     }
-    let set = Five {
-        w: occurrences(text, 0, letter_of(0)) > 0,
-        u: occurrences(text, 0, letter_of(1)) > 0,
-        b: occurrences(text, 0, letter_of(2)) > 0,
-        r: occurrences(text, 0, letter_of(3)) > 0,
-        g: occurrences(text, 0, letter_of(4)) > 0,
-    };
+    let n = letter_counts(text, 0);
+    let set = Five { w: n.w > 0, u: n.u > 0, b: n.b > 0, r: n.r > 0, g: n.g > 0 };
+    assert(set == colours(text@)->0);
     Some(set)
 }
 
-/// The number that the first `n` bytes write, if it is at most `MOST_COST`.
-fn decimal(text: &[u8], n: usize) -> (number: Option<u32>)
+/// The number that the first `n` characters write, if it is at most
+/// `MOST_COST`.
+fn decimal(text: &[char], n: usize) -> (number: Option<usize>)
     requires
         n <= text@.len(),
         forall|i: int| 0 <= i < n ==> is_digit(#[trigger] text@[i]),
@@ -216,7 +492,7 @@ fn decimal(text: &[u8], n: usize) -> (number: Option<u32>)
             None => value(text@.take(n as int)) > MOST_COST,
         },
 {
-    let mut x: u32 = 0;
+    let mut x: usize = 0;
     let mut i = 0;
     while i < n
         invariant
@@ -230,7 +506,7 @@ fn decimal(text: &[u8], n: usize) -> (number: Option<u32>)
             assert(text@.take(i + 1).drop_last() =~= text@.take(i as int));
             assert(is_digit(text@[i as int]));
         }
-        x = 10 * x + (text[i] - 48) as u32;
+        x = 10 * x + (text[i] as u32 - '0' as u32) as usize;
         i += 1;
         if x > MOST_COST {
             proof {
@@ -243,7 +519,7 @@ fn decimal(text: &[u8], n: usize) -> (number: Option<u32>)
     Some(x)
 }
 
-fn digit_run(text: &[u8]) -> (n: usize)
+fn digit_run(text: &[char]) -> (n: usize)
     ensures
         n == digits(text@),
         n <= text@.len(),
@@ -251,7 +527,7 @@ fn digit_run(text: &[u8]) -> (n: usize)
 {
     let mut n = 0;
     assert(text@.skip(0) =~= text@);
-    while n < text.len() && 48 <= text[n] && text[n] <= 57
+    while n < text.len() && '0' <= text[n] && text[n] <= '9'
         invariant
             n <= text@.len(),
             digits(text@) == n + digits(text@.skip(n as int)),
@@ -264,31 +540,11 @@ fn digit_run(text: &[u8]) -> (n: usize)
     n
 }
 
-fn small_number(text: &[u8], most: u8) -> (x: Option<u8>)
+fn read_cost(text: &[char]) -> (cost: Option<Cost>)
     ensures
-        match x {
-            Some(x) => number(text@, most as nat) == Some(x as nat),
-            None => number(text@, most as nat) is None,
-        },
-{
-    let n = digit_run(text);
-    if n == 0 || n != text.len() {
-        return None;
-    }
-    assert(text@.take(n as int) =~= text@);
-    match decimal(text, n) {
-        Some(x) if x <= most as u32 => Some(x as u8),
-        _ => None,
-    }
-}
-
-fn read_cost(text: &[u8]) -> (cost_read: Option<(u16, Five<u16>)>)
-    ensures
-        match cost_read {
-            Some((generic, pips)) => cost(text@) == Some(
-                ManaCost { generic: generic as nat, pips: widen(pips) },
-            ),
-            None => cost(text@) is None,
+        match cost {
+            Some(cost) => cost_of(text@) == Some(cost@) && cost@.total() <= MOST_COST,
+            None => cost_of(text@) is None,
         },
 {
     let n = digit_run(text);
@@ -296,328 +552,628 @@ fn read_cost(text: &[u8]) -> (cost_read: Option<(u16, Five<u16>)>)
         return None;
     }
     let generic = decimal(text, n);
-    let w = occurrences(text, n, letter_of(0));
-    let u = occurrences(text, n, letter_of(1));
-    let b = occurrences(text, n, letter_of(2));
-    let r = occurrences(text, n, letter_of(3));
-    let g = occurrences(text, n, letter_of(4));
-    let most = MOST_COST as usize;
+    let pips = letter_counts(text, n);
+    let most = MOST_COST;
     match generic {
-        Some(generic) if w <= most && u <= most && b <= most && r <= most && g <= most => {
-            let total = generic as usize + w + u + b + r + g;
+        Some(generic) if pips.w <= most && pips.u <= most && pips.b <= most && pips.r <= most
+            && pips.g <= most => {
+            let total = generic + pips.w + pips.u + pips.b + pips.r + pips.g;
             if total > most {
                 return None;
             }
-            let pips = Five { w: w as u16, u: u as u16, b: b as u16, r: r as u16, g: g as u16 };
-            Some((generic as u16, pips))
+            Some(Cost { generic, pips })
         },
         _ => None,
     }
 }
 
-fn is_nought(text: &[u8]) -> (nought_is: bool)
-    ensures
-        nought_is == (text@ == nought()),
-{
-    let zero = [48u8];
-    assert(zero@ =~= nought());
-    same(text, zero.as_slice())
-}
+// ---- Costs, effects and abilities. ----
 
-/// The card a line's fields describe.
-fn read_card(f: &[Vec<u8>]) -> (card: Option<Card>)
+// Verus takes no constructor as a function.
+#[allow(clippy::manual_map)]
+fn read_part(node: &Node) -> (part: Option<Item>)
     ensures
-        match card {
-            Some(card) => read(texts(f@)) == Some(card@),
-            None => read(texts(f@)) is None,
+        match part {
+            Some(part) => part_of(tree(*node)) == Some(part@) && (part matches Item::Mana(cost)
+                ==> cost@.total() <= MOST_COST),
+            None => part_of(tree(*node)) is None,
         },
 {
-    if f.len() != 7 {
+    let allowed = ["mana", "tap", "sacrifice"];
+    assert(allowed@.map_values(|word: &str| word@) =~= seq!["mana"@, "tap"@, "sacrifice"@]);
+    let entries = table(node, allowed.as_slice())?;
+    if entries.len() != 1 {
         return None;
     }
-    let ghost t = texts(f@);
-    assert(t[0] == f@[0]@ && t[1] == f@[1]@ && t[2] == f@[2]@ && t[3] == f@[3]@);
-    assert(t[4] == f@[4]@ && t[5] == f@[5]@ && t[6] == f@[6]@);
-    let land_word = [76u8, 97, 110, 100];
-    let creature_word = [67u8, 114, 101, 97, 116, 117, 114, 101];
-    assert(land_word@ =~= seq![76u8, 97, 110, 100]);
-    assert(creature_word@ =~= seq![67u8, 114, 101, 97, 116, 117, 114, 101]);
-    let land = same(f[1].as_slice(), land_word.as_slice());
-    let creature = same(f[1].as_slice(), creature_word.as_slice());
-    let name = f[0].as_slice();
-    assert(name@.skip(0) =~= name@);
-    let commas = occurrences(name, 0, 44);
-    let equals = occurrences(name, 0, 61);
-    proof {
-        lemma_contains_count(name@, 44u8);
-        lemma_contains_count(name@, 61u8);
+    assert(entries_tree(entries@)[0] == (entries@[0].0@, tree(entries@[0].1)));
+    let key = entries[0].0.as_slice();
+    let value = &entries[0].1;
+    if is_word(key, "mana") {
+        return match value {
+            Node::Text(text) => match read_cost(text.as_slice()) {
+            Some(cost) => Some(Item::Mana(cost)),
+            None => None,
+        },
+            _ => None,
+        };
     }
-    if name.is_empty() || commas > 0 || equals > 0 || !(land || creature) {
-        return None;
+    match value {
+        Node::Flag(true) => {},
+        _ => return None,
     }
-    let makes = if is_nought(f[3].as_slice()) {
-        Some(Five { w: false, u: false, b: false, r: false, g: false })
-    } else if land {
-        colour_set(f[3].as_slice())
+    if is_word(key, "tap") {
+        Some(Item::Tap)
+    } else {
+        Some(Item::Sacrifice)
+    }
+}
+
+fn aimed_at(entries: &[(Vec<char>, Node)], word: &str) -> (aimed_there: bool)
+    ensures
+        aimed_there == aimed(entries_tree(entries@), word@),
+{
+    match text_field(entries, "target") {
+        Some(text) => is_word(text.as_slice(), word),
+        None => false,
+    }
+}
+
+fn read_effect(node: &Node) -> (effect: Option<Deed>)
+    ensures
+        match effect {
+            Some(effect) => effect_of(tree(*node)) == Some(effect@) && effect.small(),
+            None => effect_of(tree(*node)) is None,
+        },
+{
+    let allowed = ["add_mana", "damage", "pump", "destroy", "target", "nonblack"];
+    assert(allowed@.map_values(|word: &str| word@) =~= seq![
+        "add_mana"@,
+        "damage"@,
+        "pump"@,
+        "destroy"@,
+        "target"@,
+        "nonblack"@,
+    ]);
+    let entries = table(node, allowed.as_slice())?;
+    let entries = entries.as_slice();
+    let ghost t = entries_tree(entries@);
+    if find_field(entries, "add_mana").is_some() {
+        return match text_field(entries, "add_mana") {
+            Some(text) => {
+                if entries.len() == 1 && !text.is_empty() && text.len() <= 20 && colour_set(
+                    text.as_slice(),
+                ).is_some() {
+                    assert(text@.skip(0) =~= text@);
+                    Some(Deed::AddMana(letter_counts(text.as_slice(), 0)))
+                } else {
+                    None
+                }
+            },
+            None => None,
+        };
+    }
+    if find_field(entries, "damage").is_some() {
+        return match number(find_field(entries, "damage"), 1, 20) {
+            Some(n) => if entries.len() == 2 && aimed_at(entries, "any") {
+                Some(Deed::Damage(n))
+            } else {
+                None
+            },
+            None => None,
+        };
+    }
+    let pump = find_field(entries, "pump");
+    if pump.is_some() {
+        return match pump {
+            Some(Node::List(l)) => {
+                if entries.len() == 2 && aimed_at(entries, "creature") && l.len() == 2 {
+                    let ghost items = tree(*pump->0)->List_0;
+                    assert(items[0] == tree(l@[0]) && items[1] == tree(l@[1]));
+                    match (number(Some(&l[0]), 0, 20), number(Some(&l[1]), 0, 20)) {
+                        (Some(p), Some(q)) => Some(Deed::Pump(p, q)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        };
+    }
+    let destroy = matches!(find_field(entries, "destroy"), Some(Node::Flag(true)));
+    if destroy && aimed_at(entries, "creature") {
+        match find_field(entries, "nonblack") {
+            None => if entries.len() == 2 { Some(Deed::Destroy(false)) } else { None },
+            Some(Node::Flag(nonblack)) => if entries.len() == 3 { Some(Deed::Destroy(*nonblack)) } else { None },
+            _ => None,
+        }
     } else {
         None
-    };
-    let colors = if is_nought(f[6].as_slice()) {
-        Some(Five { w: false, u: false, b: false, r: false, g: false })
-    } else {
-        colour_set(f[6].as_slice())
-    };
-    let most = if land {
-        0
-    } else {
-        20
-    };
-    match (
-        read_cost(f[2].as_slice()),
-        makes,
-        small_number(f[4].as_slice(), most),
-        small_number(f[5].as_slice(), most),
-        colors,
-    ) {
-        (Some((generic, pips)), Some(makes), Some(power), Some(toughness), Some(colors)) => {
-            let nothing = generic == 0 && pips.w == 0 && pips.u == 0 && pips.b == 0 && pips.r == 0
-                && pips.g == 0;
-            if land && !nothing {
-                return None;
+    }
+}
+
+impl Deed {
+    /// The sizes a card file keeps effects to.
+    pub open spec fn small(self) -> bool {
+        match self {
+            Deed::AddMana(m) => m.w <= 20 && m.u <= 20 && m.b <= 20 && m.r <= 20 && m.g <= 20
+                && m.w + m.u + m.b + m.r + m.g <= 20,
+            Deed::Damage(n) => n <= 20,
+            Deed::Pump(p, t) => p <= 20 && t <= 20,
+            Deed::Destroy(_) => true,
+        }
+    }
+}
+
+fn read_one_effect(value: Option<&Node>) -> (effect: Option<Deed>)
+    ensures
+        ({
+            let v = match value {
+                Some(node) => Some(tree(*node)),
+                None => None,
+            };
+            match effect {
+                Some(effect) => one_effect(v) == Some(effect@) && effect.small(),
+                None => one_effect(v) is None,
             }
-            let name = vstd::slice::slice_to_vec(name);
-            Some(Card { name, land, generic, pips, makes, power, toughness, colors })
+        }),
+{
+    match value {
+        Some(Node::List(l)) => if l.len() == 1 {
+            assert(tree(*value->0)->List_0[0] == tree(l@[0]));
+            read_effect(&l[0])
+        } else {
+            None
         },
         _ => None,
     }
 }
 
-fn count_flag(flag: bool) -> (n: i64)
-    ensures
-        n == if flag {
-            1int
-        } else {
-            0
-        },
-{
-    if flag {
-        1
-    } else {
-        0
-    }
+/// What a card file keeps an ability to.
+pub open spec fn skill_limited(skill: Skill) -> bool {
+    &&& skill.effect.small()
+    &&& skill.cost@.len() <= MOST_PARTS
+    &&& forall|i: int|
+        0 <= i < skill.cost@.len() ==> (#[trigger] skill.cost@[i] matches Item::Mana(cost)
+            ==> cost@.total() <= MOST_COST)
 }
 
-/// [`key`], as numbers the program can compare.
-#[verifier::rlimit(60)]
-#[verifier::spinoff_prover]
-fn key_of(card: &Card) -> (out: Vec<i64>)
-    ensures
-        out@.map_values(|x: i64| x as int) == key(card@),
-{
-    let total = card.generic as i64 + card.pips.w as i64 + card.pips.u as i64 + card.pips.b as i64
-        + card.pips.r as i64 + card.pips.g as i64;
-    let makes = card.makes;
-    let colors = card.colors;
-    let mut out: Vec<i64> = vec![
-        -total,
-        -(card.power as i64),
-        -(card.toughness as i64),
-        count_flag(makes.w) + count_flag(makes.u) + count_flag(makes.b) + count_flag(makes.r)
-            + count_flag(makes.g),
-        count_flag(!card.land),
-        card.generic as i64,
-        card.pips.w as i64,
-        card.pips.u as i64,
-        card.pips.b as i64,
-        card.pips.r as i64,
-        card.pips.g as i64,
-        count_flag(makes.w),
-        count_flag(makes.u),
-        count_flag(makes.b),
-        count_flag(makes.r),
-        count_flag(makes.g),
-        count_flag(colors.w),
-        count_flag(colors.u),
-        count_flag(colors.b),
-        count_flag(colors.r),
-        count_flag(colors.g),
-    ];
-    let ghost head = out@;
-    let mut i = 0;
-    while i < card.name.len()
-        invariant
-            i <= card.name@.len(),
-            out@ =~= head + card.name@.take(i as int).map_values(|byte: u8| byte as i64),
-        decreases card.name@.len() - i,
-    {
-        out.push(card.name[i] as i64);
-        i += 1;
-    }
-    assert(card.name@.take(i as int) =~= card.name@);
-    assert(out@.map_values(|x: i64| x as int) =~= key(card@));
-    out
-}
-
-pub fn lex_leq(a: &[i64], b: &[i64]) -> (le: bool)
-    ensures
-        le == lex_le(a@.map_values(|x: i64| x as int), b@.map_values(|x: i64| x as int)),
-{
-    let ghost x = a@.map_values(|x: i64| x as int);
-    let ghost y = b@.map_values(|x: i64| x as int);
-    let mut i = 0;
-    assert(x.skip(0) =~= x && y.skip(0) =~= y);
-    while i < a.len() && i < b.len()
-        invariant
-            i <= a@.len(),
-            i <= b@.len(),
-            x == a@.map_values(|x: i64| x as int),
-            y == b@.map_values(|x: i64| x as int),
-            lex_le(x, y) == lex_le(x.skip(i as int), y.skip(i as int)),
-        decreases a@.len() - i,
-    {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-        assert(x.skip(i as int).drop_first() =~= x.skip(i + 1));
-        assert(y.skip(i as int).drop_first() =~= y.skip(i + 1));
-        i += 1;
-    }
-    i == a.len()
-}
-
-/// Puts `card` in its place among `cards`, which are in card order.
-fn insert(cards: &mut Vec<Card>, card: Card)
-    requires
-        sorted_by(views(old(cards)@), before()),
-    ensures
-        sorted_by(views(final(cards)@), before()),
-        views(final(cards)@).to_multiset() == views(old(cards)@).to_multiset().insert(card@),
-{
-    let mine = key_of(&card);
-    let mut i = 0;
-    while i < cards.len() && lex_leq(key_of(&cards[i]).as_slice(), mine.as_slice())
-        invariant
-            i <= cards@.len(),
-            cards@ == old(cards)@,
-            mine@.map_values(|x: i64| x as int) == key(card@),
-            forall|j: int| 0 <= j < i ==> before()(#[trigger] views(cards@)[j], card@),
-        decreases cards@.len() - i,
-    {
-        i += 1;
-    }
-    proof {
-        lemma_insert_sorted(views(cards@), i as int, card@);
-    }
-    let ghost old_views = views(cards@);
-    let ghost row = card@;
-    cards.insert(i, card);
-    assert(views(cards@) =~= old_views.insert(i as int, row));
-}
-
-/// The cards of a card file in card order, or nothing if it is refused.
 #[verifier::loop_isolation(false)]
-pub fn read_catalog(text: &[u8]) -> (cards: Option<Vec<Card>>)
+fn read_ability(node: &Node) -> (ability: Option<Skill>)
     ensures
-        match cards {
-            Some(cards) => catalog(text@) == Some(faces_of(cards@)),
-            None => catalog(text@) is None,
+        match ability {
+            Some(skill) => ability_of(tree(*node)) == Some(skill@) && skill_limited(skill),
+            None => ability_of(tree(*node)) is None,
         },
 {
-    let lines = pieces(text, 10);
-    let ghost all = split(text@, 10u8);
-    proof {
-        lemma_split_nonempty(text@, 10u8);
-    }
-    let head = [
-        110u8, 97, 109, 101, 9, 116, 121, 112, 101, 9, 99, 111, 115, 116, 9, 116, 97, 112, 95, 109,
-        97, 110, 97, 9, 112, 111, 119, 101, 114, 9, 116, 111, 117, 103, 104, 110, 101, 115, 115, 9,
-        99, 111, 108, 111, 114, 115,
-    ];
-    assert(head@ =~= header());
-    assert(all[0] == lines@[0]@);
-    if !same(lines[0].as_slice(), head.as_slice()) {
+    let allowed = ["cost", "effect"];
+    assert(allowed@.map_values(|word: &str| word@) =~= seq!["cost"@, "effect"@]);
+    let entries = table(node, allowed.as_slice())?;
+    let list = match find_field(entries.as_slice(), "cost") {
+        Some(Node::List(list)) => list,
+        _ => return None,
+    };
+    let ghost items = tree(Node::List(*list))->List_0;
+    assert(items =~= trees(list@));
+    if list.len() > MOST_PARTS {
         return None;
     }
-    let ghost lines_after = all.drop_first();
-    let mut cards: Vec<Card> = Vec::new();
-    let ghost mut read_so_far: Seq<Row> = Seq::empty();
-    let mut i = 1;
+    let ghost read = |item: Toml| part_of(item);
+    let ghost rank = |p: Part| part_key(p);
+    let mut cost: Vec<Item> = Vec::new();
+    let mut keys: Vec<Vec<i128>> = Vec::new();
+    let ghost mut seen: Seq<Part> = Seq::empty();
+    let mut ends = false;
+    let mut i = 0;
     proof {
-        lemma_no_lines(lines_after);
-        assert(views(cards@) =~= read_so_far);
+        lemma_nothing_sorted(parts(cost@), rank);
+        assert(parts(cost@) =~= seen);
     }
-    while i < lines.len()
+    while i < list.len()
         invariant
-            1 <= i <= lines@.len(),
-            all == texts(lines@),
-            lines_after == all.drop_first(),
-            catalog(text@) == match load(lines_after) {
-                Some(sorted) => Some(sorted.map_values(|row: Row| face(row))),
-                None => None,
-            },
-            card_lines(lines_after.take(i - 1)).all(|line: Seq<u8>| read(split(line, 9u8)) is Some),
-            read_so_far == crate::cards::rows(lines_after.take(i - 1)),
-            read_so_far.map_values(|c: Row| c.name).no_duplicates(),
-            sorted_by(views(cards@), before()),
-            views(cards@).to_multiset() == read_so_far.to_multiset(),
-        decreases lines@.len() - i,
+            i <= list@.len(),
+            seen.len() == i,
+            forall|j: int| 0 <= j < i ==> read(#[trigger] items[j]) == Some(seen[j]),
+            sorted_by(parts(cost@), ranked_by(rank)),
+            parts(cost@).to_multiset() == seen.to_multiset(),
+            keyed(parts(cost@), keys@, rank),
+            ends == (seen.contains(Part::Tap) || seen.contains(Part::Sacrifice)),
+            forall|j: int|
+                0 <= j < cost@.len() ==> (#[trigger] cost@[j] matches Item::Mana(c) ==> c@.total()
+                    <= MOST_COST),
+        decreases list@.len() - i,
     {
-        let line = lines[i].as_slice();
+        assert(items[i as int] == tree(list@[i as int]));
+        let part = match read_part(&list[i]) {
+            Some(part) => part,
+            None => {
+                assert(read(items[i as int]) is None);
+                return None;
+            },
+        };
         proof {
-            assert(line@ == lines_after[i - 1]);
-            assert(lines_after.take(i as int) =~= lines_after.take(i - 1).push(line@));
-            lemma_next_line(lines_after.take(i - 1), line@);
+            lemma_contains_push(seen, part@, Part::Tap);
+            lemma_contains_push(seen, part@, Part::Sacrifice);
+            lemma_push_multiset(seen, part@);
+            seen = seen.push(part@);
         }
-        if !line.is_empty() {
-            let fields = pieces(line, 9);
-            match read_card(fields.as_slice()) {
-                None => {
-                    proof {
-                        lemma_line_refused(lines_after, i - 1);
-                    }
-                    return None;
-                },
-                Some(card) => {
-                    let ghost row = card@;
-                    let mut j = 0;
-                    while j < cards.len()
-                        invariant
-                            j <= cards@.len(),
-                            row == card@,
-                            forall|k: int| 0 <= k < j ==> (#[trigger] cards@[k]).name@ != row.name,
-                        decreases cards@.len() - j,
-                    {
-                        if same(cards[j].name.as_slice(), card.name.as_slice()) {
-                            proof {
-                                broadcast use vstd::seq_lib::group_to_multiset_ensures;
-
-                                let sorted = views(cards@);
-                                assert(sorted[j as int] == cards@[j as int]@);
-                                assert(sorted.contains(sorted[j as int]));
-                                assert(read_so_far.to_multiset().count(sorted[j as int]) > 0);
-                                assert(read_so_far.contains(sorted[j as int]));
-                                lemma_name_twice(lines_after, i - 1, views(cards@)[j as int], row);
-                            }
-                            return None;
-                        }
-                        j += 1;
-                    }
-                    proof {
-                        lemma_new_name(views(cards@), read_so_far, row);
-                        read_so_far = read_so_far.push(row);
-                    }
-                    insert(&mut cards, card);
-                },
-            }
-        }
+        ends = ends || matches!(part, Item::Tap | Item::Sacrifice);
+        let key = part_key_of(&part);
+        insert(&mut cost, &mut keys, part, key, Ghost(rank));
         i += 1;
     }
     proof {
-        assert(lines_after.take(i - 1) =~= lines_after);
-        lemma_loaded(lines_after, views(cards@));
+        lemma_all_read(items, read, seen);
     }
-    assert(views(cards@).map_values(|row: Row| face(row)) =~= faces_of(cards@));
+    let effect = read_one_effect(find_field(entries.as_slice(), "effect"))?;
+    if !ends {
+        return None;
+    }
+    proof {
+        lemma_part_order();
+        lemma_in_order(seen, rank, parts(cost@));
+        assert(ranked_by(rank) =~= part_order());
+    }
+    proof {
+        // Ordering the parts kept as many as the list has.
+        broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+        assert(parts(cost@).len() == parts(cost@).to_multiset().len());
+        assert(seen.len() == seen.to_multiset().len());
+    }
+    Some(Skill { cost, effect })
+}
+
+#[verifier::loop_isolation(false)]
+fn read_abilities(value: Option<&Node>) -> (abilities: Option<Vec<Skill>>)
+    ensures
+        ({
+            let v = match value {
+                Some(node) => Some(tree(*node)),
+                None => None,
+            };
+            match abilities {
+                Some(skills_read) => abilities_of(v) == Some(skills(skills_read@)) && forall|j: int|
+                    0 <= j < skills_read@.len() ==> skill_limited(#[trigger] skills_read@[j]),
+                None => abilities_of(v) is None,
+            }
+        }),
+{
+    let mut abilities: Vec<Skill> = Vec::new();
+    let list = match value {
+        None => {
+            assert(skills(abilities@) =~= Seq::empty());
+            return Some(abilities);
+        },
+        Some(Node::List(list)) => list,
+        _ => return None,
+    };
+    let ghost items = tree(*value->0)->List_0;
+    assert(items =~= trees(list@));
+    let ghost read = |item: Toml| ability_of(item);
+    let ghost rank = |a: Ability| ability_key(a);
+    let mut keys: Vec<Vec<i128>> = Vec::new();
+    let ghost mut seen: Seq<Ability> = Seq::empty();
+    let mut i = 0;
+    proof {
+        lemma_nothing_sorted(skills(abilities@), rank);
+        assert(skills(abilities@) =~= seen);
+    }
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            seen.len() == i,
+            forall|j: int| 0 <= j < i ==> read(#[trigger] items[j]) == Some(seen[j]),
+            sorted_by(skills(abilities@), ranked_by(rank)),
+            skills(abilities@).to_multiset() == seen.to_multiset(),
+            keyed(skills(abilities@), keys@, rank),
+            forall|j: int| 0 <= j < abilities@.len() ==> skill_limited(#[trigger] abilities@[j]),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        let skill = match read_ability(&list[i]) {
+            Some(skill) => skill,
+            None => {
+                assert(read(items[i as int]) is None);
+                return None;
+            },
+        };
+        proof {
+            lemma_push_multiset(seen, skill@);
+            seen = seen.push(skill@);
+        }
+        let key = ability_key_of(&skill);
+        insert(&mut abilities, &mut keys, skill, key, Ghost(rank));
+        i += 1;
+    }
+    proof {
+        lemma_all_read(items, read, seen);
+        lemma_ability_order();
+        lemma_in_order(seen, rank, skills(abilities@));
+        assert(ranked_by(rank) =~= ability_order());
+    }
+    Some(abilities)
+}
+
+// ---- Cards. ----
+
+/// What a card file keeps a card to.
+pub open spec fn card_limited(card: Card) -> bool {
+    &&& card.cost@.total() <= MOST_COST
+    &&& card.power <= 20 && card.toughness <= 20
+    &&& forall|j: int| 0 <= j < card.abilities@.len() ==> skill_limited(#[trigger] card.abilities@[j])
+    &&& card.effect matches Some(effect) ==> effect.small()
+}
+
+fn read_kind(entries: &[(Vec<char>, Node)]) -> (kind: Option<Kind>)
+    ensures
+        kind == kind_of(field(entries_tree(entries@), "type"@)),
+{
+    match text_field(entries, "type") {
+        Some(text) => if is_word(text.as_slice(), "Land") {
+            Some(Kind::Land)
+        } else if is_word(text.as_slice(), "Creature") {
+            Some(Kind::Creature)
+        } else if is_word(text.as_slice(), "Instant") {
+            Some(Kind::Instant)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+fn kind_table(node: &Node, kind: Kind) -> (entries: Option<&Vec<(Vec<char>, Node)>>)
+    ensures
+        match entries {
+            Some(entries) => table_of(tree(*node), keys_of(kind)) == Some(entries_tree(entries@)),
+            None => table_of(tree(*node), keys_of(kind)) is None,
+        },
+{
+    match kind {
+        Kind::Land => {
+            let allowed = ["name", "type", "mana_cost", "colors", "ability"];
+            assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
+            table(node, allowed.as_slice())
+        },
+        Kind::Creature => {
+            let allowed = ["name", "type", "mana_cost", "colors", "ability", "power", "toughness"];
+            assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
+            table(node, allowed.as_slice())
+        },
+        Kind::Instant => {
+            let allowed = ["name", "type", "mana_cost", "colors", "effect"];
+            assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
+            table(node, allowed.as_slice())
+        },
+    }
+}
+
+fn read_name(text: &[char]) -> (name: Option<Vec<char>>)
+    ensures
+        match name {
+            Some(name) => name@ == text@ && well_named(text@),
+            None => !well_named(text@),
+        },
+{
+    assert(text@.skip(0) =~= text@);
+    let commas = occurrences(text, 0, ',');
+    let equals = occurrences(text, 0, '=');
+    proof {
+        lemma_contains_count(text@, ',');
+        lemma_contains_count(text@, '=');
+    }
+    if text.is_empty() || commas > 0 || equals > 0 {
+        return None;
+    }
+    Some(vstd::slice::slice_to_vec(text))
+}
+
+fn read_card(node: &Node) -> (card: Option<Card>)
+    ensures
+        match card {
+            Some(card) => card_of(tree(*node)) == Some(card@) && card_limited(card),
+            None => card_of(tree(*node)) is None,
+        },
+{
+    let all = match node {
+        Node::Table(all) => all,
+        _ => return None,
+    };
+    assert(tree(*node)->Table_0 =~= entries_tree(all@));
+    let kind = read_kind(all.as_slice())?;
+    let entries = {
+        let entries = kind_table(node, kind)?;
+        entries.as_slice()
+    };
+    let (name, mana) = match (text_field(entries, "name"), text_field(entries, "mana_cost")) {
+        (Some(name), Some(mana)) => (name, mana),
+        _ => return None,
+    };
+    let cost = read_cost(mana.as_slice())?;
+    let colors = match find_field(entries, "colors") {
+        None => {
+            let p = cost.pips;
+            let colors = Five { w: p.w > 0, u: p.u > 0, b: p.b > 0, r: p.r > 0, g: p.g > 0 };
+            assert(colors == five(|k: int| cost@.pips.at(k) > 0));
+            colors
+        },
+        Some(Node::Text(text)) => colour_set(text.as_slice())?,
+        _ => return None,
+    };
+    let name = read_name(name.as_slice())?;
+    match kind {
+        Kind::Land => match read_abilities(find_field(entries, "ability")) {
+            Some(abilities) => {
+                let p = cost.pips;
+                if cost.generic == 0 && p.w == 0 && p.u == 0 && p.b == 0 && p.r == 0 && p.g == 0 {
+                    Some(
+                        Card {
+                            name,
+                            kind,
+                            cost,
+                            colors,
+                            power: 0,
+                            toughness: 0,
+                            abilities,
+                            effect: None,
+                        },
+                    )
+                } else {
+                    None
+                }
+            },
+            None => None,
+        },
+        Kind::Creature => match (
+            number(find_field(entries, "power"), 0, 20),
+            number(find_field(entries, "toughness"), 0, 20),
+            read_abilities(find_field(entries, "ability")),
+        ) {
+            (Some(power), Some(toughness), Some(abilities)) => Some(
+                Card { name, kind, cost, colors, power, toughness, abilities, effect: None },
+            ),
+            _ => None,
+        },
+        Kind::Instant => match read_one_effect(find_field(entries, "effect")) {
+            Some(Deed::AddMana(_)) => None,
+            Some(effect) => {
+                let abilities: Vec<Skill> = Vec::new();
+                assert(skills(abilities@) =~= Seq::empty());
+                Some(
+                    Card {
+                        name,
+                        kind,
+                        cost,
+                        colors,
+                        power: 0,
+                        toughness: 0,
+                        abilities,
+                        effect: Some(effect),
+                    },
+                )
+            },
+            None => None,
+        },
+    }
+}
+
+/// The cards of a list of `[[card]]` tables, in card order.
+#[verifier::loop_isolation(false)]
+fn read_cards(list: &[Node]) -> (cards: Option<Vec<Card>>)
+    ensures
+        ({
+            let read = |item: Toml| card_of(item);
+            match cards {
+                Some(cards) => {
+                    &&& all_read(trees(list@), read) matches Some(seen) && seen.map_values(
+                        |c: Face| c.name,
+                    ).no_duplicates() && in_order(seen, before()) == faces_of(cards@)
+                    &&& forall|j: int| 0 <= j < cards@.len() ==> card_limited(#[trigger] cards@[j])
+                },
+                None => all_read(trees(list@), read) matches Some(seen) ==> !seen.map_values(
+                    |c: Face| c.name,
+                ).no_duplicates(),
+            }
+        }),
+{
+    let ghost items = trees(list@);
+    let ghost read = |item: Toml| card_of(item);
+    let ghost rank = |c: Face| card_key(c);
+    let mut cards: Vec<Card> = Vec::new();
+    let mut keys: Vec<Vec<i128>> = Vec::new();
+    let ghost mut seen: Seq<Face> = Seq::empty();
+    let mut i = 0;
+    proof {
+        lemma_nothing_sorted(faces_of(cards@), rank);
+        assert(faces_of(cards@) =~= seen);
+    }
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            seen.len() == i,
+            forall|j: int| 0 <= j < i ==> read(#[trigger] items[j]) == Some(seen[j]),
+            seen.map_values(|c: Face| c.name).no_duplicates(),
+            sorted_by(faces_of(cards@), ranked_by(rank)),
+            faces_of(cards@).to_multiset() == seen.to_multiset(),
+            keyed(faces_of(cards@), keys@, rank),
+            forall|j: int| 0 <= j < cards@.len() ==> card_limited(#[trigger] cards@[j]),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        let card = match read_card(&list[i]) {
+            Some(card) => card,
+            None => {
+                assert(read(items[i as int]) is None);
+                return None;
+            },
+        };
+        let mut j = 0;
+        while j < cards.len()
+            invariant
+                j <= cards@.len(),
+                forall|k: int| 0 <= k < j ==> (#[trigger] cards@[k]).name@ != card.name@,
+            decreases cards@.len() - j,
+        {
+            if same(cards[j].name.as_slice(), card.name.as_slice()) {
+                proof {
+                    // The names so far and this one are not all different.
+                    let held = faces_of(cards@)[j as int];
+                    lemma_same_members(faces_of(cards@), seen, held);
+                    let k = choose|k: int| 0 <= k < seen.len() && seen[k] == held;
+                    assert(read(items[k]) == Some(held));
+                    lemma_name_twice(items, read, k, i as int, card@);
+                }
+                return None;
+            }
+            j += 1;
+        }
+        proof {
+            lemma_new_name(faces_of(cards@), seen, card@);
+            lemma_push_multiset(seen, card@);
+            seen = seen.push(card@);
+        }
+        let key = card_key_of(&card);
+        insert(&mut cards, &mut keys, card, key, Ghost(rank));
+        i += 1;
+    }
+    proof {
+        lemma_all_read(items, read, seen);
+        lemma_in_cards(seen, faces_of(cards@));
+    }
     Some(cards)
 }
 
+/// The cards of a card file in card order, or nothing if it is refused.
+pub fn read_catalog(document: &Node) -> (cards: Option<Vec<Card>>)
+    ensures
+        match cards {
+            Some(cards) => catalog(tree(*document)) == Some(faces_of(cards@)) && forall|j: int|
+                0 <= j < cards@.len() ==> card_limited(#[trigger] cards@[j]),
+            None => catalog(tree(*document)) is None,
+        },
+{
+    let allowed = ["card"];
+    assert(allowed@.map_values(|word: &str| word@) =~= seq!["card"@]);
+    let entries = table(document, allowed.as_slice())?;
+    match find_field(entries.as_slice(), "card") {
+        None => {
+            let none: Vec<Node> = Vec::new();
+            let cards = read_cards(none.as_slice());
+            assert(trees(none@) =~= Seq::empty());
+            cards
+        },
+        Some(node) => match node {
+            Node::List(list) => {
+                assert(tree(*node)->List_0 =~= trees(list@));
+                read_cards(list.as_slice())
+            },
+            _ => None,
+        },
+    }
+}
+
 } // verus!
+
+#[cfg(test)]
+mod tests;

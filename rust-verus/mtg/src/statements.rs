@@ -16,6 +16,8 @@ use crate::strategy::*;
 #[cfg(verus_only)]
 use seeded_shuffle::spec::*;
 #[cfg(verus_only)]
+use turn_game::Side;
+#[cfg(verus_only)]
 use turn_game::spec::*;
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -83,49 +85,149 @@ pub open spec fn SHUFFLE_4<C>() -> bool {
 
 // ---- The card file. ----
 
+/// Whether `y` holds `x`'s items in some order, each related to its own.
+pub open spec fn shuffled_items<A>(x: Seq<A>, y: Seq<A>, alike: spec_fn(A, A) -> bool) -> bool {
+    exists|place: Seq<int>| #[trigger] pairs(place, x, y, alike)
+}
+
+/// `place` pairs each item of `x` with one of `y`, each once.
+pub open spec fn pairs<A>(
+    place: Seq<int>,
+    x: Seq<A>,
+    y: Seq<A>,
+    alike: spec_fn(A, A) -> bool,
+) -> bool {
+    &&& place.len() == x.len() == y.len()
+    &&& place.no_duplicates()
+    &&& forall|i: int|
+        0 <= i < x.len() ==> 0 <= #[trigger] place[i] < y.len() && alike(x[i], y[place[i]])
+}
+
+/// Entries of one key with related values.
+pub open spec fn by_key(alike: spec_fn(Seq<char>, Toml, Toml) -> bool) -> spec_fn(
+    (Seq<char>, Toml),
+    (Seq<char>, Toml),
+) -> bool {
+    |a: (Seq<char>, Toml), b: (Seq<char>, Toml)| a.0 == b.0 && alike(a.0, a.1, b.1)
+}
+
+/// Two tables with the same keys in any order, the value of each key related by
+/// `alike`, given the key.
+pub open spec fn same_table(
+    x: Toml,
+    y: Toml,
+    alike: spec_fn(Seq<char>, Toml, Toml) -> bool,
+) -> bool {
+    match (x, y) {
+        (Toml::Table(x), Toml::Table(y)) => shuffled_items(x, y, by_key(alike)),
+        _ => x == y,
+    }
+}
+
+/// Two lists with related items in any order.
+pub open spec fn any_order(x: Toml, y: Toml, alike: spec_fn(Toml, Toml) -> bool) -> bool {
+    match (x, y) {
+        (Toml::List(x), Toml::List(y)) => shuffled_items(x, y, alike),
+        _ => x == y,
+    }
+}
+
+/// Two lists with related items in the same order.
+pub open spec fn in_step(x: Toml, y: Toml, alike: spec_fn(Toml, Toml) -> bool) -> bool {
+    match (x, y) {
+        (Toml::List(x), Toml::List(y)) => x.len() == y.len() && forall|i: int|
+            0 <= i < x.len() ==> alike(#[trigger] x[i], y[i]),
+        _ => x == y,
+    }
+}
+
+pub open spec fn equal_values() -> spec_fn(Seq<char>, Toml, Toml) -> bool {
+    |key: Seq<char>, a: Toml, b: Toml| a == b
+}
+
+/// A cost item, or an effect, with its keys in any order.
+pub open spec fn keys_moved() -> spec_fn(Toml, Toml) -> bool {
+    |x: Toml, y: Toml| same_table(x, y, equal_values())
+}
+
+/// How the values of an ability's keys may differ.
+pub open spec fn in_ability() -> spec_fn(Seq<char>, Toml, Toml) -> bool {
+    |key: Seq<char>, a: Toml, b: Toml|
+        if key == "cost"@ {
+            any_order(a, b, keys_moved())
+        } else if key == "effect"@ {
+            in_step(a, b, keys_moved())
+        } else {
+            a == b
+        }
+}
+
+/// An ability with its keys and its cost's items in any order.
+pub open spec fn ability_moved() -> spec_fn(Toml, Toml) -> bool {
+    |x: Toml, y: Toml| same_table(x, y, in_ability())
+}
+
+/// How the values of a card's keys may differ.
+pub open spec fn in_card() -> spec_fn(Seq<char>, Toml, Toml) -> bool {
+    |key: Seq<char>, a: Toml, b: Toml|
+        if key == "ability"@ {
+            any_order(a, b, ability_moved())
+        } else if key == "effect"@ {
+            in_step(a, b, keys_moved())
+        } else {
+            a == b
+        }
+}
+
+/// A card with its keys and its abilities in any order.
+pub open spec fn card_moved() -> spec_fn(Toml, Toml) -> bool {
+    |x: Toml, y: Toml| same_table(x, y, in_card())
+}
+
+/// How the value of a file's key may differ.
+pub open spec fn in_file() -> spec_fn(Seq<char>, Toml, Toml) -> bool {
+    |key: Seq<char>, a: Toml, b: Toml|
+        if key == "card"@ {
+            any_order(a, b, card_moved())
+        } else {
+            a == b
+        }
+}
+
+/// A card file with its keys and its cards in any order.
+pub open spec fn file_moved(x: Toml, y: Toml) -> bool {
+    same_table(x, y, in_file())
+}
+
 /// CARDS-1.1: a card file that is accepted gives cards with non-empty names, no
 /// two alike.
 pub open spec fn CARDS_1_1() -> bool {
-    forall|text: Seq<u8>|
-        #[trigger] catalog(text) matches Some(cards) ==> {
+    forall|doc: Toml|
+        #[trigger] catalog(doc) matches Some(cards) ==> {
             &&& forall|c: int| 0 <= c < cards.len() ==> (#[trigger] cards[c]).name.len() > 0
             &&& forall|c: int, d: int|
                 0 <= c < d < cards.len() ==> (#[trigger] cards[c]).name != (#[trigger] cards[d]).name
         }
 }
 
-/// CARDS-2.1: reordering a card file's rows changes nothing: the same cards in
-/// the same order, or a refusal. `catalog` reads the lines under the header with
-/// `load`.
+/// CARDS-2.1: reordering a card file's cards, a card's abilities, a cost's items
+/// or any keys changes nothing: the same cards in the same order, or a refusal.
 pub open spec fn CARDS_2_1() -> bool {
-    forall|x: Seq<Seq<u8>>, y: Seq<Seq<u8>>|
-        #![trigger x.to_multiset(), y.to_multiset()]
-        x.to_multiset() == y.to_multiset() ==> load(x) == load(y)
+    forall|x: Toml, y: Toml| #[trigger] file_moved(x, y) ==> catalog(x) == catalog(y)
 }
 
-/// Whether `f` and `g` are the fields of two lines that differ only in the order
-/// of colour letters: in the cost after its number, the mana made and the colors.
-pub open spec fn letters_reordered(f: Seq<Seq<u8>>, g: Seq<Seq<u8>>) -> bool {
-    &&& f.len() == g.len() == 7
-    &&& f[0] == g[0] && f[1] == g[1] && f[4] == g[4] && f[5] == g[5]
-    &&& exists|number: Seq<u8>, x: Seq<u8>, y: Seq<u8>|
-        {
-            &&& number.all(|byte: u8| is_digit(byte))
-            &&& x.all(|byte: u8| is_letter(byte))
-            &&& y.all(|byte: u8| is_letter(byte))
-            &&& x.to_multiset() == y.to_multiset()
-            &&& f[2] == #[trigger] (number + x)
-            &&& g[2] == #[trigger] (number + y)
-        }
-    &&& f[3].to_multiset() == g[3].to_multiset()
-    &&& f[6].to_multiset() == g[6].to_multiset()
-}
-
-/// CARDS-3.1: reordering the colour letters in a line changes nothing read from
-/// it.
+/// CARDS-3.1: reordering colour letters changes nothing read from them: a cost,
+/// after its number, the mana an effect adds, or a card's colors.
 pub open spec fn CARDS_3_1() -> bool {
-    forall|f: Seq<Seq<u8>>, g: Seq<Seq<u8>>|
-        #[trigger] letters_reordered(f, g) ==> read(f) == read(g)
+    forall|number: Seq<char>, x: Seq<char>, y: Seq<char>|
+        #![trigger number + x, number + y]
+        number.all(|c: char| is_digit(c)) && x.all(|c: char| is_letter(c))
+            && x.to_multiset() == y.to_multiset() ==> {
+            &&& cost_of(number + x) == cost_of(number + y)
+            &&& colours(x) == colours(y)
+            &&& counted(x) == counted(y)
+            &&& x.len() == y.len()
+        }
 }
 
 // ---- Decks and draws. ----
@@ -133,26 +235,23 @@ pub open spec fn CARDS_3_1() -> bool {
 /// DECK-1.1: a draw takes one copy of the card drawn from the drawer's library;
 /// every other card keeps its count.
 pub open spec fn DECK_1_1() -> bool {
-    forall|s: State, card: nat|
-        s.me.library.len() > 0 ==> #[trigger] draw(s).me.library.to_multiset().count(card)
-            + if card == s.me.library[0] {
+    forall|p: Player, card: nat|
+        p.library.len() > 0 ==> #[trigger] draw(p).library.to_multiset().count(card) + if card
+            == p.library[0] {
             1nat
         } else {
             0
-        } == s.me.library.to_multiset().count(card)
+        } == p.library.to_multiset().count(card)
 }
 
 /// DECK-1.2: the card drawn joins the drawer's hand, and the draw changes
 /// nothing else.
 pub open spec fn DECK_1_2() -> bool {
-    forall|s: State|
-        s.me.library.len() > 0 ==> {
-            let after = #[trigger] draw(s);
-            &&& after.me.hand == s.me.hand.push(HandCard::Known(s.me.library[0]))
-            &&& after == State {
-                me: Player { hand: after.me.hand, library: after.me.library, ..s.me },
-                ..s
-            }
+    forall|p: Player|
+        p.library.len() > 0 ==> {
+            let after = #[trigger] draw(p);
+            &&& after.hand == p.hand.push(HandCard::Known(p.library[0]))
+            &&& after == Player { hand: after.hand, library: after.library, ..p }
         }
 }
 
@@ -171,45 +270,94 @@ pub open spec fn DECK_2_1() -> bool {
     forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         total(a) <= MOST_CARDS && total(b) <= MOST_CARDS ==> {
             let s = #[trigger] opening(cards, a, b, seed, g);
-            &&& whole_deck(s.me) && whole_deck(s.them)
-            &&& (s.me.deck, s.them.deck) == if s.mover == Side::A {
-                (a, b)
-            } else {
-                (b, a)
-            }
+            &&& whole_deck(s.a) && whole_deck(s.b)
+            &&& s.a.deck == a && s.b.deck == b
         }
+}
+
+/// Whether an object on the stack is a spell of this card and player.
+pub open spec fn spell_by(side: Side, card: nat) -> spec_fn(StackItem<nat>) -> bool {
+    |x: StackItem<nat>| x.ability is None && x.controller == side && x.card == card
+}
+
+/// The spells of `side` on the stack that are of this card.
+pub open spec fn spells(stack: Seq<StackItem<nat>>, side: Side, card: nat) -> nat {
+    stack.filter(spell_by(side, card)).len()
+}
+
+/// How many of a card `side` has: in the library, the hand, on the stack as
+/// spells, on the battlefield and in the graveyard.
+pub open spec fn owned(s: State, side: Side, card: nat) -> nat {
+    let p = s.player(side);
+    copies_in(p.hand, card) + p.library.to_multiset().count(card) + spells(s.stack, side, card)
+        + p.battlefield.map_values(|x: Permanent<nat>| x.card).to_multiset().count(card)
+        + p.graveyard.to_multiset().count(card)
+}
+
+/// Each player has each card as often as their deck says.
+pub open spec fn all_owned(s: State) -> bool {
+    forall|side: Side, card: nat|
+        card < s.player(side).deck.len() ==> #[trigger] owned(s, side, card) == s.player(
+            side,
+        ).deck[card as int]
+}
+
+/// DECK-3.1: in every state reached from the deal, each player's library, hand,
+/// spells on the stack, permanents and graveyard together hold each card as often
+/// as their deck: at the deal, and after every move from a state where they do.
+pub open spec fn DECK_3_1() -> bool {
+    &&& forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
+        total(a) <= MOST_CARDS && total(b) <= MOST_CARDS ==> all_owned(
+            #[trigger] opening(cards, a, b, seed, g),
+        )
+    &&& forall|s: State, m: Move|
+        playable(s) && all_owned(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t)
+            ==> all_owned(t) && t.a.deck == s.a.deck && t.b.deck == s.b.deck)
 }
 
 // ---- Turns. ----
 
-/// Whether passing here ends the turn.
+/// Whether the move ends a turn's cleanup: the second pass of the end step, or
+/// the last discard, with the hand then small enough.
 pub open spec fn ends_turn(s: State, m: Move) -> bool {
-    m is Pass && s.phase is End
+    ||| m is Pass && s.passed && s.stack.len() == 0 && s.phase is End && s.player(
+        s.active,
+    ).hand.len() <= HAND_LIMIT
+    ||| m is Discard && s.player(s.active).hand.len() <= HAND_LIMIT + 1
 }
 
-/// GAME-1.1: after a turn that does not end the game, the other player moves;
-/// within a turn the mover stays.
+/// GAME-1.1: after a turn that does not end the game, the other player is the
+/// one whose turn it is; within a turn that stays.
 pub open spec fn GAME_1_1() -> bool {
     forall|s: State, m: Move|
-        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.mover == if ends_turn(
-            s,
-            m,
-        ) {
-            s.mover.spec_other()
+        playable(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.active
+            == if ends_turn(s, m) {
+            s.active.spec_other()
         } else {
-            s.mover
+            s.active
         })
+}
+
+/// Both players have passed once with the stack empty: the next pass ends the
+/// step.
+pub open spec fn last_pass(s: State) -> bool {
+    s.priority is Some && s.passed && s.stack.len() == 0
 }
 
 /// GAME-1.2: no turn after the first is a first turn: each that begins has a
 /// number above one, and its upkeep is followed by a draw or a loss.
 pub open spec fn GAME_1_2() -> bool {
+    &&& forall|s: State, m: Move|
+        playable(s) && legal(s, m) && ends_turn(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(
+            t,
+        ) && t.turn > 1 && t.phase is Upkeep)
     &&& forall|s: State|
-        s.turn >= 1 && s.phase is End ==> (#[trigger] apply(s, Move::Pass) matches Step::Next(t)
-            && t.turn > 1 && t.phase is Upkeep)
-    &&& forall|s: State|
-        s.turn > 1 && s.phase is Upkeep ==> (#[trigger] apply(s, Move::Pass) matches Step::Next(t)
-            ==> t.me.library.len() + 1 == s.me.library.len())
+        playable(s) && s.turn > 1 && s.phase is Upkeep && last_pass(s) ==> (#[trigger] apply(
+            s,
+            Move::Pass,
+        ) matches Step::Next(t) ==> t.player(s.active).library.len() + 1 == s.player(
+            s.active,
+        ).library.len())
 }
 
 /// GAME-1.3: the first turn takes no card from a library: a game starts in the
@@ -218,53 +366,59 @@ pub open spec fn GAME_1_3() -> bool {
     &&& forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         {
             let s = #[trigger] opening(cards, a, b, seed, g);
-            let (first, second) = if s.mover == Side::A {
-                (s.me, s.them)
-            } else {
-                (s.them, s.me)
-            };
             &&& s.turn == 1 && s.phase is Upkeep
-            &&& first == deal(a, shuffled(card_order(a), seed, (2 * g) as u64))
-            &&& second == deal(b, shuffled(card_order(b), seed, (2 * g + 1) as u64))
+            &&& s.a == deal(a, shuffled(card_order(a), seed, (2 * g) as u64))
+            &&& s.b == deal(b, shuffled(card_order(b), seed, (2 * g + 1) as u64))
         }
     &&& forall|s: State, m: Move|
-        s.turn == 1 && legal(s, m) && !ends_turn(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t)
-            ==> t.me.library == s.me.library && t.them.library == s.them.library)
+        playable(s) && s.turn == 1 && legal(s, m) && !ends_turn(s, m) ==> (#[trigger] apply(
+            s,
+            m,
+        ) matches Step::Next(t) ==> t.a.library == s.a.library && t.b.library == s.b.library)
 }
 
-/// GAME-1.4: every later turn takes the front card of the mover's library.
+/// GAME-1.4: every later turn takes the front card of its player's library.
 pub open spec fn GAME_1_4() -> bool {
     forall|s: State|
-        s.turn > 1 && s.phase is Upkeep && s.me.library.len() > 0 ==> (#[trigger] apply(
-            s,
-            Move::Pass,
-        ) matches Step::Next(t) && t.me.hand == s.me.hand.push(HandCard::Known(s.me.library[0]))
-            && t.me.library == s.me.library.drop_first() && t.them.library == s.them.library)
+        playable(s) && s.turn > 1 && s.phase is Upkeep && last_pass(s) && s.player(
+            s.active,
+        ).library.len() > 0 ==> (#[trigger] apply(s, Move::Pass) matches Step::Next(t) && {
+            let before = s.player(s.active);
+            let after = t.player(s.active);
+            &&& after.hand == before.hand.push(HandCard::Known(before.library[0]))
+            &&& after.library == before.library.drop_first()
+            &&& t.player(s.active.spec_other()).library == s.player(s.active.spec_other()).library
+        })
 }
 
 /// GAME-2.1: a turn after the first, with an empty library, is won by the
 /// opponent.
 pub open spec fn GAME_2_1() -> bool {
     forall|s: State|
-        s.turn > 1 && s.phase is Upkeep && s.me.library.len() == 0 ==> #[trigger] apply(
-            s,
-            Move::Pass,
-        ) == Step::<State>::Won(s.mover.spec_other())
+        s.turn > 1 && s.phase is Upkeep && last_pass(s) && s.player(s.active).library.len() == 0
+            ==> #[trigger] apply(s, Move::Pass) == Step::<State>::Won(s.active.spec_other())
 }
 
 /// The winner the program reports for a game at `s`.
 pub open spec fn reported(s: State) -> Side {
-    winner::<Magic, Greedy, Greedy>(s, Greedy, Greedy)
+    let player = Greedy::holding_nothing();
+    winner::<Magic, Greedy, Greedy>(s, player, player)
 }
 
 /// GAME-3.1: playing on from any state play can come to reaches a winner, the one
 /// the program reports; a card file's games start in such a state.
 pub open spec fn GAME_3_1() -> bool {
     &&& forall|s: State|
-        playable(s) ==> reaches::<Magic, Greedy, Greedy>(s, Greedy, Greedy, #[trigger] reported(s))
-    &&& forall|text: Seq<u8>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
-        catalog(text) is Some ==> playable(
-            #[trigger] opening(catalog(text)->0, a, b, seed, g),
+        playable(s) ==> reaches::<Magic, Greedy, Greedy>(
+            s,
+            Greedy::holding_nothing(),
+            Greedy::holding_nothing(),
+            #[trigger] reported(s),
+        )
+    &&& forall|doc: Toml, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
+        catalog(doc) matches Some(cards) && a.len() == cards.len() && b.len() == cards.len()
+            && total(a) <= MOST_CARDS && total(b) <= MOST_CARDS ==> playable(
+            #[trigger] opening(catalog(doc)->0, a, b, seed, g),
         )
 }
 
@@ -300,8 +454,10 @@ pub open spec fn PLAY_1_1<G: Game, A: Strategy<G>, B: Strategy<G>>() -> bool {
 /// count, and leaves a state play can come to.
 pub open spec fn PLAY_2_1() -> bool {
     forall|s: State, m: Move|
-        playable(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> count(t)
-            < count(s) && playable(t))
+        playable(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> lower(
+            count(t),
+            count(s),
+        ) && playable(t))
 }
 
 /// PLAY-2.2: making the chosen moves reaches a winner, the one reported.
@@ -310,26 +466,29 @@ pub open spec fn PLAY_2_2<A: Strategy<Magic>, B: Strategy<Magic>>() -> bool {
         playable(s) ==> reaches::<Magic, A, B>(s, a, b, #[trigger] winner::<Magic, A, B>(s, a, b))
 }
 
-/// `s` with the libraries `mine` and `theirs`, and the opponent holding `hand`.
+/// `s` with the mover's library `mine`, and the opponent with the library
+/// `theirs`, holding `hand`.
 pub open spec fn unseen(
     s: State,
     mine: Seq<nat>,
     theirs: Seq<nat>,
     hand: Seq<HandCard<nat>>,
 ) -> State {
-    State {
-        me: Player { library: mine, ..s.me },
-        them: Player { library: theirs, hand, ..s.them },
-        ..s
-    }
+    let me = s.actor();
+    s.with(me, Player { library: mine, ..s.player(me) }).with(
+        me.spec_other(),
+        Player { library: theirs, hand, ..s.player(me.spec_other()) },
+    )
 }
 
 /// PLAY-3.1: what a player sees, and may do, does not change when either library
 /// is reordered or the opponent holds as many other cards.
 pub open spec fn PLAY_3_1() -> bool {
     forall|s: State, mine: Seq<nat>, theirs: Seq<nat>, hand: Seq<HandCard<nat>>|
-        mine.to_multiset() == s.me.library.to_multiset() && theirs.to_multiset()
-            == s.them.library.to_multiset() && hand.len() == s.them.hand.len() ==> {
+        mine.to_multiset() == s.player(s.actor()).library.to_multiset() && theirs.to_multiset()
+            == s.player(s.actor().spec_other()).library.to_multiset() && hand.len() == s.player(
+            s.actor().spec_other(),
+        ).hand.len() ==> {
             let t = #[trigger] unseen(s, mine, theirs, hand);
             &&& view(t) == view(s)
             &&& forall|m: Move| #[trigger] legal(t, m) == legal(s, m)
@@ -339,143 +498,207 @@ pub open spec fn PLAY_3_1() -> bool {
 /// Whether two states agree on what the player to move knows: everything but the
 /// opponent's deck, which cards they hold, and the order of either library.
 pub open spec fn agree(s: State, t: State) -> bool {
-    &&& s.cards == t.cards && s.turn == t.turn && s.phase == t.phase
-    &&& s.me == Player { library: s.me.library, ..t.me }
-    &&& s.me.library.len() == t.me.library.len()
-    &&& s.them == Player {
-        deck: s.them.deck,
-        hand: s.them.hand,
-        library: s.them.library,
-        ..t.them
+    let me = s.actor();
+    let (mine, theirs) = (s.player(me), s.player(me.spec_other()));
+    let (other_mine, other_theirs) = (t.player(me), t.player(me.spec_other()));
+    &&& s == State { a: s.a, b: s.b, ..t }
+    &&& mine == Player { library: mine.library, ..other_mine }
+    &&& mine.library.len() == other_mine.library.len()
+    &&& theirs == Player {
+        deck: theirs.deck,
+        hand: theirs.hand,
+        library: theirs.library,
+        ..other_theirs
     }
-    &&& s.them.hand.len() == t.them.hand.len()
-    &&& s.them.library.len() == t.them.library.len()
+    &&& theirs.hand.len() == other_theirs.hand.len()
+    &&& theirs.library.len() == other_theirs.library.len()
 }
 
 /// PLAY-3.2: two games that agree on what a player knows give the same choice.
 pub open spec fn PLAY_3_2() -> bool {
-    forall|s: State, t: State| #[trigger] agree(s, t) ==> choice(view(s)) == choice(view(t))
+    forall|held: ManaCost, s: State, t: State| #[trigger]
+        agree(s, t) ==> #[trigger] choice(held, view(s)) == choice(held, view(t))
 }
 
 // ---- Mana. ----
 
 /// MANA-1.1: a legal cast spends from the pool as much mana as the cost's total.
 pub open spec fn MANA_1_1() -> bool {
-    forall|s: State, card: nat, spend: Five<nat>|
-        legal(s, Move::Cast(card, spend)) ==> (#[trigger] apply(s, Move::Cast(card, spend)) matches Step::Next(
-            t,
-        ) && mana_total(t.me.pool) + s.cards[card as int].cost.total() == mana_total(s.me.pool))
+    forall|s: State, card: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        legal(s, Move::Cast(card, spend, target)) ==> (#[trigger] effect_of_move(
+            s,
+            Move::Cast(card, spend, target),
+        ) matches Step::Next(t) && mana_total(t.player(s.actor()).pool)
+            + s.cards[card as int].cost.total() == mana_total(s.player(s.actor()).pool))
 }
 
 /// MANA-1.2: each colour letter of the cost is paid with its own mana of that
 /// colour from the pool.
 pub open spec fn MANA_1_2() -> bool {
-    forall|s: State, card: nat, spend: Five<nat>|
-        legal(s, Move::Cast(card, spend)) ==> (#[trigger] apply(s, Move::Cast(card, spend)) matches Step::Next(
-            t,
-        ) && forall|k: int|
-            0 <= k < 5 ==> s.cards[card as int].cost.pips.at(k) + #[trigger] t.me.pool.at(k)
-                <= s.me.pool.at(k))
-}
-
-/// The creatures cast from `s` while the program's choice is followed, until it
-/// passes.
-pub open spec fn cast_by(s: State) -> Seq<nat>
-    decreases count(s),
-{
-    let m = choice(view(s));
-    if m is Pass {
-        Seq::empty()
-    } else {
-        match apply(s, m) {
-            Step::Next(t) => if count(t) < count(s) {
-                let now = match m {
-                    Move::Cast(card, _) => seq![card],
-                    _ => Seq::empty(),
-                };
-                now + cast_by(t)
-            } else {
-                Seq::empty()
-            },
-            Step::Won(_) => Seq::empty(),
-        }
-    }
-}
-
-/// MANA-1.3: from an empty pool, every creature the strategy chooses is cast, in
-/// the order chosen. (It chooses them in the second main phase, after any land.)
-pub open spec fn MANA_1_3() -> bool {
-    forall|s: State|
-        playable(s) && s.phase is SecondMain && s.me.pool == no_mana() && !(choice(
-            view(s),
-        ) is PlayLand) ==> #[trigger] cast_by(s) == plan(view(s))
+    forall|s: State, card: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        legal(s, Move::Cast(card, spend, target)) ==> (#[trigger] effect_of_move(
+            s,
+            Move::Cast(card, spend, target),
+        ) matches Step::Next(t) && forall|k: int|
+            0 <= k < 5 ==> s.cards[card as int].cost.pips.at(k) + #[trigger] t.player(
+                s.actor(),
+            ).pool.at(k) <= s.player(s.actor()).pool.at(k))
 }
 
 /// MANA-2.1: the mana a cast does not spend stays in the pool, and a cast taps
 /// nothing.
 pub open spec fn MANA_2_1() -> bool {
-    forall|s: State, card: nat, spend: Five<nat>|
-        legal(s, Move::Cast(card, spend)) ==> (#[trigger] apply(s, Move::Cast(card, spend)) matches Step::Next(
-            t,
-        ) && (forall|k: int|
-            0 <= k < 5 ==> #[trigger] t.me.pool.at(k) + spend.at(k) == s.me.pool.at(k))
-            && t.me.battlefield == s.me.battlefield.push(arriving(card)) && t.them == s.them)
+    forall|s: State, card: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        legal(s, Move::Cast(card, spend, target)) ==> (#[trigger] effect_of_move(
+            s,
+            Move::Cast(card, spend, target),
+        ) matches Step::Next(t) && (forall|k: int|
+            0 <= k < 5 ==> #[trigger] t.player(s.actor()).pool.at(k) + spend.at(k) == s.player(
+                s.actor(),
+            ).pool.at(k)) && t.a.battlefield == s.a.battlefield && t.b.battlefield
+            == s.b.battlefield)
 }
 
-/// MANA-3.1: the pool is empty after the phase changes.
+/// MANA-3.1: the pool is empty after a step or phase ends.
 pub open spec fn MANA_3_1() -> bool {
     forall|s: State, m: Move|
         legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> (t.phase != s.phase
-            ==> t.me.pool == no_mana() && t.them.pool == no_mana()))
+            ==> t.a.pool == no_mana() && t.b.pool == no_mana()))
+}
+
+/// A player after using an ability: the mana spent, any mana added, and the
+/// source at `i` tapped or sacrificed as the cost says.
+pub open spec fn after_using(
+    p: Player,
+    used: Ability,
+    i: int,
+    spend: Five<nat>,
+) -> Player {
+    let gone = used.cost.contains(Part::Sacrifice);
+    Player {
+        pool: five(
+            |k: int|
+                (p.pool.at(k) - spend.at(k) + match used.effect {
+                    Effect::AddMana(mana) => mana.at(k) as int,
+                    _ => 0,
+                }) as nat,
+        ),
+        battlefield: if gone {
+            p.battlefield.remove(i)
+        } else if used.cost.contains(Part::Tap) {
+            p.battlefield.update(i, Permanent { tapped: true, ..p.battlefield[i] })
+        } else {
+            p.battlefield
+        },
+        graveyard: if gone {
+            p.graveyard.push(p.battlefield[i].card)
+        } else {
+            p.graveyard
+        },
+        ..p
+    }
 }
 
 /// MANA-4.1: an ability is legal only when every part of its cost can be paid;
-/// activating it pays exactly those parts and adds its mana, and changes nothing
-/// else. No other move adds mana.
+/// activating it pays exactly those parts and, for a mana ability, adds its
+/// mana, changing nothing else; another goes on the stack. No other move adds
+/// mana.
 pub open spec fn MANA_4_1() -> bool {
-    &&& forall|s: State, place: nat, colour: nat, spend: Five<nat>|
-        #[trigger] legal(s, Move::Activate(place, colour, spend)) ==> {
-            &&& ability(s, place as int, colour as int) matches Some(cost)
-            &&& pays_mana(s.me.pool, spend, mana_in(cost))
-            &&& taps_in(cost) == 0 || (taps_in(cost) == 1 && untapped_at(s, place as int))
-            &&& apply(s, Move::Activate(place, colour, spend)) matches Step::Next(t)
+    &&& forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        playable(s) && #[trigger] legal(s, Move::Activate(number, ability, spend, target)) ==> {
+            let side = s.actor();
+            let me = s.player(side);
+            let i = find(me.battlefield, number);
+            let card = me.battlefield[i].card;
+            let used = s.cards[card as int].abilities[ability as int];
+            &&& on_field(me.battlefield, number)
+            &&& pays_mana(me.pool, spend, mana_in(used.cost))
+            &&& used.cost.contains(Part::Tap) ==> !me.battlefield[i].tapped
+            &&& apply(s, Move::Activate(number, ability, spend, target)) matches Step::Next(t)
             &&& t == State {
-                me: Player {
-                    pool: five(
-                        |k: int|
-                            (s.me.pool.at(k) - spend.at(k) + if k == colour {
-                                1int
-                            } else {
-                                0
-                            }) as nat,
-                    ),
-                    battlefield: if taps_in(cost) == 0 {
-                        s.me.battlefield
-                    } else {
-                        s.me.battlefield.update(
-                            place as int,
-                            Permanent { tapped: true, ..s.me.battlefield[place as int] },
-                        )
-                    },
-                    ..s.me
+                passed: false,
+                stack: if used.effect is AddMana {
+                    s.stack
+                } else {
+                    s.stack.push(
+                        StackItem { controller: side, card, ability: Some(ability), target },
+                    )
                 },
                 ..s
-            }
+            }.with(side, after_using(me, used, i, spend))
         }
-    &&& forall|s: State, m: Move|
-        legal(s, m) && !(m is Activate) ==> (#[trigger] apply(s, m) matches Step::Next(t)
-            ==> t.me.pool == no_mana() || forall|k: int|
-            0 <= k < 5 ==> #[trigger] t.me.pool.at(k) <= s.me.pool.at(k))
+    &&& forall|s: State, m: Move, side: Side, k: int|
+        #![trigger apply(s, m), s.player(side).pool.at(k)]
+        playable(s) && legal(s, m) && !(m is Activate) && 0 <= k < 5 ==> (apply(s, m)
+            matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(k))
+}
+
+/// Every mana ability that only taps makes one mana.
+pub open spec fn single_mana(cards: Seq<Face>) -> bool {
+    forall|c: int, a: int|
+        0 <= c < cards.len() && 0 <= a < cards[c].abilities.len() && (#[trigger] cards[c].abilities[
+        a]).cost == seq![Part::Tap] ==> (cards[c].abilities[a].effect matches Effect::AddMana(mana)
+            ==> mana_total(mana) == 1)
+}
+
+/// What the move towards the first creature of a plan leaves, once a creature
+/// spell it casts has resolved: the opponent passes, and the caster after.
+pub open spec fn resolved(s: State, m: Move) -> Step<State> {
+    match apply(s, m) {
+        Step::Next(t) => if m is Cast {
+            match apply(t, Move::Pass) {
+                Step::Next(u) => apply(u, Move::Pass),
+                Step::Won(side) => Step::Won(side),
+            }
+        } else {
+            Step::Next(t)
+        },
+        Step::Won(side) => Step::Won(side),
+    }
+}
+
+/// The creatures cast by following the strategy's creature step from `s` until it
+/// has no move, each creature spell resolving before the next.
+pub open spec fn cast_by(held: ManaCost, s: State) -> Seq<nat>
+    decreases count(s).0, count(s).1,
+{
+    match creatures(held, view(s)) {
+        None => Seq::empty(),
+        Some(m) => match resolved(s, m) {
+            Step::Next(t) => if lower(count(t), count(s)) {
+                let now = match m {
+                    Move::Cast(card, _, _) => seq![card],
+                    _ => Seq::empty(),
+                };
+                now + cast_by(held, t)
+            } else {
+                Seq::empty()
+            },
+            Step::Won(_) => Seq::empty(),
+        },
+    }
+}
+
+/// MANA-1.3: from an empty pool, every creature the strategy chooses is cast, in
+/// the order chosen, when each mana ability it uses makes one mana. (It chooses
+/// them in the second main phase with the stack empty.)
+pub open spec fn MANA_1_3() -> bool {
+    forall|held: ManaCost, s: State|
+        playable(s) && single_mana(s.cards) && s.priority == Some(s.active) && s.phase is SecondMain
+            && s.stack.len() == 0 && s.player(s.active).pool == no_mana() ==> #[trigger] cast_by(
+            held,
+            s,
+        ) == plan(held, view(s))
 }
 
 // ---- What a turn may do. ----
 
-/// TURN-1.1: passing in the end phase, when the game goes on, raises the turn
-/// number by one; no other move changes it.
+/// TURN-1.1: the end of a cleanup, when the game goes on, raises the turn number
+/// by one; no move that does not end it changes it.
 pub open spec fn TURN_1_1() -> bool {
     forall|s: State, m: Move|
-        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.turn == s.turn
-            + if ends_turn(s, m) {
+        playable(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.turn
+            == s.turn + if ends_turn(s, m) {
             1nat
         } else {
             0
@@ -485,124 +708,325 @@ pub open spec fn TURN_1_1() -> bool {
 /// TURN-2.1: no move raises a life total.
 pub open spec fn TURN_2_1() -> bool {
     forall|s: State, m: Move|
-        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> if t.mover == s.mover {
-            t.me.life <= s.me.life && t.them.life <= s.them.life
-        } else {
-            t.me.life <= s.them.life && t.them.life <= s.me.life
-        })
+        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.a.life <= s.a.life
+            && t.b.life <= s.b.life)
 }
 
-/// TURN-3.1: playing a card adds no card to a hand. Nor does anything but a pass.
+/// TURN-3.1: playing a card adds no card to a hand. Nor does anything but a
+/// pass.
 pub open spec fn TURN_3_1() -> bool {
-    forall|s: State, m: Move|
-        legal(s, m) && !(m is Pass) ==> (#[trigger] apply(s, m) matches Step::Next(t)
-            && t.me.hand.to_multiset().subset_of(s.me.hand.to_multiset()) && t.them.hand
-            == s.them.hand)
+    forall|s: State, m: Move, side: Side|
+        #![trigger apply(s, m), s.player(side)]
+        legal(s, m) && !(m is Pass) ==> (apply(s, m) matches Step::Next(t) ==> t.player(
+            side,
+        ).hand.to_multiset().subset_of(s.player(side).hand.to_multiset()))
 }
 
 /// TURN-4.1: a land play is legal only while fewer lands have been played this
 /// turn than the player's allowance, and each counts.
 pub open spec fn TURN_4_1() -> bool {
     forall|s: State, card: nat|
-        #[trigger] legal(s, Move::PlayLand(card)) ==> s.me.lands_played < s.me.land_allowance && (
-        apply(s, Move::PlayLand(card)) matches Step::Next(t) && t.me.lands_played
-            == s.me.lands_played + 1 && t.me.land_allowance == s.me.land_allowance)
+        #[trigger] legal(s, Move::PlayLand(card)) ==> s.player(s.actor()).lands_played < s.player(
+            s.actor(),
+        ).land_allowance && (effect_of_move(s, Move::PlayLand(card)) matches Step::Next(t)
+            && t.player(s.actor()).lands_played == s.player(s.actor()).lands_played + 1
+            && t.player(s.actor()).land_allowance == s.player(s.actor()).land_allowance)
 }
 
-/// TURN-5.1: with cards from a card file, every move but a pass takes a card from
-/// the mover's hand or taps an untapped permanent.
+/// The mover has fewer cards in hand.
+pub open spec fn played_a_card(s: State, t: State) -> bool {
+    t.player(s.actor()).hand.len() + 1 == s.player(s.actor()).hand.len()
+}
+
+/// An untapped permanent of the mover is tapped, or one is sacrificed.
+pub open spec fn used_a_permanent(s: State, t: State) -> bool {
+    let before = s.player(s.actor()).battlefield;
+    let after = t.player(s.actor()).battlefield;
+    ||| exists|i: int|
+        0 <= i < before.len() && !(#[trigger] before[i]).tapped && i < after.len()
+            && after[i].tapped
+    ||| after.len() + 1 == before.len()
+}
+
+/// One more point of damage is given to a blocker of the opponent.
+pub open spec fn gave_a_point(s: State, t: State) -> bool {
+    let side = s.actor().spec_other();
+    total(t.player(side).battlefield.map_values(|p: Permanent<nat>| assigned(p))) == total(
+        s.player(side).battlefield.map_values(|p: Permanent<nat>| assigned(p)),
+    ) + 1
+}
+
+/// A creature of the mover that blocked nothing now blocks.
+pub open spec fn made_a_block(s: State, t: State) -> bool {
+    let before = s.player(s.actor()).battlefield;
+    let after = t.player(s.actor()).battlefield;
+    exists|i: int|
+        0 <= i < before.len() && !((#[trigger] before[i]).combat is Blocking) && i < after.len()
+            && after[i].combat is Blocking
+}
+
+/// TURN-5.1: with cards from a card file, every move but a pass or done takes a
+/// card from a hand, taps or sacrifices a permanent, gives a point of damage or
+/// makes a creature block.
 pub open spec fn TURN_5_1() -> bool {
-    forall|text: Seq<u8>, s: State, m: Move|
-        #![trigger catalog(text), legal(s, m)]
-        catalog(text) == Some(s.cards) && legal(s, m) && !(m is Pass) ==> (
-        apply(s, m) matches Step::Next(t) && (t.me.hand.len() + 1 == s.me.hand.len() || (
-        exists|place: int|
-            #[trigger] untapped_at(s, place) && t.me.battlefield == s.me.battlefield.update(
-                place,
-                Permanent { tapped: true, ..s.me.battlefield[place] },
-            ))))
+    forall|doc: Toml, s: State, m: Move|
+        #![trigger catalog(doc), legal(s, m)]
+        catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(m is Done)
+            ==> (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
+            || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t)))
 }
 
 /// TURN-6.1: a legal play is of a card the mover holds.
 pub open spec fn TURN_6_1() -> bool {
     &&& forall|s: State, card: nat|
-        #[trigger] legal(s, Move::PlayLand(card)) ==> copies_in(s.me.hand, card) > 0
-    &&& forall|s: State, card: nat, spend: Five<nat>|
-        #[trigger] legal(s, Move::Cast(card, spend)) ==> copies_in(s.me.hand, card) > 0
+        #[trigger] legal(s, Move::PlayLand(card)) ==> copies_in(s.player(s.actor()).hand, card) > 0
+    &&& forall|s: State, card: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        #[trigger] legal(s, Move::Cast(card, spend, target)) ==> copies_in(
+            s.player(s.actor()).hand,
+            card,
+        ) > 0
 }
 
-/// TURN-6.2: in a main phase, a creature held may be cast exactly when the pool
-/// can pay its cost, with each way of paying it.
+/// TURN-6.2: in a main phase of their own turn, with the stack empty, a player
+/// with priority may cast a creature held exactly when the pool can pay its cost,
+/// with each way of paying it.
 pub open spec fn TURN_6_2() -> bool {
     forall|s: State, card: nat|
-        main_phase(s.phase) && #[trigger] holds(s, card, false) ==> {
+        #![trigger copies_in(s.player(s.actor()).hand, card)]
+        s.priority is Some && own_main(s, s.actor()) && card < s.cards.len()
+            && s.cards[card as int].kind is Creature && copies_in(s.player(s.actor()).hand, card)
+            > 0 ==> {
             let cost = s.cards[card as int].cost;
+            let pool = s.player(s.actor()).pool;
             &&& forall|spend: Five<nat>|
-                #[trigger] legal(s, Move::Cast(card, spend)) <==> pays_mana(s.me.pool, spend, cost)
-            &&& (exists|spend: Five<nat>| #[trigger] legal(s, Move::Cast(card, spend))) <==> {
-                &&& cost.total() <= mana_total(s.me.pool)
-                &&& forall|k: int| 0 <= k < 5 ==> #[trigger] cost.pips.at(k) <= s.me.pool.at(k)
+                #[trigger] legal(s, Move::Cast(card, spend, None)) <==> pays_mana(pool, spend, cost)
+            &&& (exists|spend: Five<nat>| #[trigger] legal(s, Move::Cast(card, spend, None))) <==> {
+                &&& cost.total() <= mana_total(pool)
+                &&& forall|k: int| 0 <= k < 5 ==> #[trigger] cost.pips.at(k) <= pool.at(k)
             }
         }
 }
 
-/// The phase that follows. The untap of the next turn is passed through by the
-/// pass that ends this one.
-pub open spec fn following(phase: Phase) -> Phase {
-    match phase {
-        Phase::Untap => Phase::Upkeep,
-        Phase::Upkeep => Phase::Draw,
-        Phase::Draw => Phase::FirstMain,
-        Phase::FirstMain => Phase::Combat,
-        Phase::Combat => Phase::SecondMain,
-        Phase::SecondMain => Phase::End,
-        Phase::End => Phase::Upkeep,
+/// Whether `next` is the step or phase after that of `s`.
+pub open spec fn follows(s: State, next: Phase) -> bool {
+    match s.phase {
+        // Nobody moves in untap, which the end of a cleanup passes through.
+        Phase::Untap => false,
+        Phase::Upkeep => next is Draw,
+        Phase::Draw => next is FirstMain,
+        Phase::FirstMain => next is BeginCombat,
+        Phase::BeginCombat => next is DeclareAttackers,
+        Phase::DeclareAttackers => if s.attacked {
+            next is DeclareBlockers
+        } else {
+            next is EndCombat
+        },
+        Phase::DeclareBlockers => next is CombatDamage,
+        Phase::CombatDamage => next is EndCombat,
+        Phase::EndCombat => next is SecondMain,
+        Phase::SecondMain => next is End,
+        Phase::End => next is Cleanup || next is Upkeep,
+        Phase::Cleanup => next is Upkeep,
     }
 }
 
-/// TURN-7.1: a turn goes through untap, upkeep, draw, first main, combat, second
-/// main and end, in that order, and no move is made in untap.
+/// TURN-7.1: a turn goes through its steps and phases in order, skipping declare
+/// blockers and combat damage only when nothing attacks, and no player has
+/// priority in untap or cleanup. The end of a turn untaps the next player's
+/// permanents. "Nothing attacks" is that no attacker was declared (508.8): a
+/// declaration is remembered until the attackers step ends.
 pub open spec fn TURN_7_1() -> bool {
-    &&& forall|s: State|
-        #[trigger] apply(s, Move::Pass) matches Step::Next(t) ==> t.phase == following(s.phase)
     &&& forall|s: State, m: Move|
-        legal(s, m) && !(m is Pass) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.phase
-            == s.phase)
-    &&& forall|s: State, m: Move| s.phase is Untap ==> !#[trigger] legal(s, m)
-    // The pass that ends a turn untaps the next player's permanents.
+        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> (m is Attack
+            ==> t.attacked) && (s.phase is DeclareAttackers && t.phase is DeclareAttackers
+            && s.attacked ==> t.attacked))
+    &&& forall|s: State, m: Move|
+        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.phase == s.phase
+            || follows(s, t.phase))
     &&& forall|s: State|
-        s.phase is End ==> (#[trigger] apply(s, Move::Pass) matches Step::Next(t)
-            && t.me.battlefield == s.them.battlefield.map_values(
-            |p: Permanent<nat>| Permanent { tapped: false, since_turn_began: true, ..p },
-        ) && t.me.lands_played == 0)
+        #[trigger] playable(s) ==> !(s.phase is Untap) && (s.phase is Cleanup ==> s.priority is None)
+    &&& forall|s: State, m: Move|
+        playable(s) && legal(s, m) && ends_turn(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(
+            t,
+        ) && t.player(t.active).lands_played == 0 && forall|i: int|
+            0 <= i < t.player(t.active).battlefield.len() ==> !(
+            #[trigger] t.player(t.active).battlefield[i]).tapped && t.player(
+                t.active,
+            ).battlefield[i].since_turn_began)
 }
 
-/// TURN-7.2: lands are played and creatures cast only in a main phase.
+/// TURN-7.2: lands are played and creatures cast only in a main phase of their
+/// player's turn with the stack empty.
 pub open spec fn TURN_7_2() -> bool {
-    forall|s: State, m: Move|
-        #[trigger] legal(s, m) && (m is PlayLand || m is Cast) ==> main_phase(s.phase)
+    &&& forall|s: State, card: nat|
+        #[trigger] legal(s, Move::PlayLand(card)) ==> own_main(s, s.actor())
+    &&& forall|s: State, card: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        #[trigger] legal(s, Move::Cast(card, spend, target)) && s.cards[card as int].kind is Creature
+            ==> own_main(s, s.actor())
 }
 
 /// TURN-7.3: a creature attacks only if it is untapped and its player has had it
-/// since the turn began: passing from the first main phase taps those attacking,
-/// and takes no more life than their power.
+/// since the turn began.
 pub open spec fn TURN_7_3() -> bool {
-    &&& forall|cards: Seq<Face>, p: Permanent<nat>|
-        #[trigger] attacks(cards, p) ==> !p.tapped && p.since_turn_began
-    &&& forall|s: State|
-        s.phase is FirstMain ==> (#[trigger] apply(s, Move::Pass) matches Step::Next(t) ==> {
-            &&& t.me.battlefield.len() == s.me.battlefield.len()
-            &&& forall|i: int|
-                0 <= i < s.me.battlefield.len() ==> #[trigger] t.me.battlefield[i] == if attacks(
-                    s.cards,
-                    s.me.battlefield[i],
-                ) {
-                    Permanent { tapped: true, ..s.me.battlefield[i] }
-                } else {
-                    s.me.battlefield[i]
-                }
-            &&& t.them.life + strength(s.cards, s.me.battlefield) >= s.them.life
+    forall|s: State, number: nat|
+        #[trigger] legal(s, Move::Attack(number)) ==> {
+            let field = s.player(s.actor()).battlefield;
+            let p = field[find(field, number)];
+            &&& on_field(field, number)
+            &&& is_creature(s.cards, p) && !p.tapped && p.since_turn_began
+        }
+}
+
+// ---- Combat. ----
+
+/// COMBAT-1.1: a block is legal only for an untapped creature of the defending
+/// player that blocks nothing yet, against an attacker.
+pub open spec fn COMBAT_1_1() -> bool {
+    forall|s: State, blocker: nat, attacker: nat|
+        #[trigger] legal(s, Move::Block(blocker, attacker)) ==> {
+            let defending = s.player(s.active.spec_other()).battlefield;
+            let attackers = s.player(s.active).battlefield;
+            let q = defending[find(defending, blocker)];
+            &&& s.actor() == s.active.spec_other()
+            &&& on_field(defending, blocker)
+            &&& is_creature(s.cards, q) && !q.tapped && !(q.combat is Blocking)
+            &&& on_field(attackers, attacker)
+            &&& attackers[find(attackers, attacker)].combat is Attacking
+        }
+}
+
+/// Whether a permanent of this number is on the battlefield.
+pub open spec fn present(s: State, number: nat) -> bool {
+    on_field(s.a.battlefield, number) || on_field(s.b.battlefield, number)
+}
+
+/// COMBAT-2.1: a move that takes a creature, or any permanent, from the
+/// battlefield adds no permanent.
+pub open spec fn COMBAT_2_1() -> bool {
+    forall|s: State, m: Move|
+        playable(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> {
+            (exists|gone: nat| #[trigger] present(s, gone) && !present(t, gone)) ==> forall|n: nat|
+                #[trigger] present(t, n) ==> present(s, n)
         })
+}
+
+/// COMBAT-3.1: in every state where a player has priority, every creature has
+/// toughness above its marked damage. Every state play can come to is
+/// `playable` (GAME-3.1 and PLAY-2.1).
+pub open spec fn COMBAT_3_1() -> bool {
+    forall|s: State|
+        #[trigger] playable(s) && s.priority is Some ==> forall|side: Side, i: int|
+            0 <= i < s.player(side).battlefield.len() && is_creature(
+                s.cards,
+                #[trigger] s.player(side).battlefield[i],
+            ) ==> toughness(s.cards, s.player(side).battlefield[i]) > s.player(
+                side,
+            ).battlefield[i].damage
+}
+
+// ---- Spells and the stack. ----
+
+/// Whether the move resolves the object on top of the stack.
+pub open spec fn resolves(s: State, m: Move) -> bool {
+    m is Pass && s.passed && s.stack.len() > 0
+}
+
+/// SPELL-1.1: resolving an object on the stack leaves the turn number and the
+/// phase as they were.
+pub open spec fn SPELL_1_1() -> bool {
+    forall|s: State, m: Move|
+        legal(s, m) && resolves(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.turn
+            == s.turn && t.phase == s.phase)
+}
+
+/// Whether a target is a player, or a permanent on the battlefield.
+pub open spec fn named(s: State, target: Target<nat>) -> bool {
+    match target {
+        Target::Player(_) => true,
+        Target::Creature(number) => present(s, number),
+    }
+}
+
+/// SPELL-2.1: a legal cast or activation with a target names a player or a
+/// permanent on the battlefield.
+pub open spec fn SPELL_2_1() -> bool {
+    &&& forall|s: State, card: nat, spend: Five<nat>, target: Target<nat>|
+        #[trigger] legal(s, Move::Cast(card, spend, Some(target))) ==> named(s, target)
+    &&& forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Target<nat>|
+        #[trigger] legal(s, Move::Activate(number, ability, spend, Some(target))) ==> named(
+            s,
+            target,
+        )
+}
+
+/// SPELL-3.1: the object that resolves is the last one put on the stack: a move
+/// leaves the stack, puts one object at its end, or takes the one at its end.
+pub open spec fn SPELL_3_1() -> bool {
+    &&& forall|s: State, m: Move|
+        legal(s, m) && resolves(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.stack
+            == s.stack.drop_last())
+    &&& forall|s: State, m: Move|
+        legal(s, m) && !resolves(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.stack
+            == s.stack || (t.stack.len() == s.stack.len() + 1 && t.stack.drop_last() == s.stack))
+}
+
+/// SPELL-3.2: an object resolves only on the second of two passes in a row, by
+/// different players: the stack shrinks only on a pass after a pass, and only a
+/// pass, which hands priority over, leaves a state marked as passed.
+pub open spec fn SPELL_3_2() -> bool {
+    &&& forall|s: State, m: Move|
+        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> (t.stack.len()
+            < s.stack.len() ==> m is Pass && s.passed))
+    &&& forall|s: State, m: Move|
+        playable(s) && legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> (t.passed ==> m is Pass
+            && !s.passed && t.priority == Some(s.actor().spec_other())))
+}
+
+/// SPELL-4.1: resolving with an illegal target changes only the stack and, for a
+/// spell, its owner's graveyard. Priority goes to the player whose turn it is.
+pub open spec fn SPELL_4_1() -> bool {
+    forall|s: State, m: Move|
+        playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
+            && !has_legal_target(s, s.stack.last()) ==> {
+            let item = s.stack.last();
+            let owner = s.player(item.controller);
+            let popped = State {
+                stack: s.stack.drop_last(),
+                priority: Some(s.active),
+                passed: false,
+                ..s
+            };
+            #[trigger] apply(s, m) == Step::Next(
+                if item.ability is None {
+                    popped.with(
+                        item.controller,
+                        Player { graveyard: owner.graveyard.push(item.card), ..owner },
+                    )
+                } else {
+                    popped
+                },
+            )
+        }
+}
+
+// ---- Holding mana back. ----
+
+/// Whether the untapped lands of `side` can pay `held`.
+pub open spec fn can_hold(s: State, side: Side, held: ManaCost) -> bool {
+    payable(colours_of(s.cards), untapped_lands(s.cards, s.player(side).battlefield), held)
+}
+
+/// HOLD-1.1: if a held cost can be paid before the strategy casts or activates,
+/// it can be paid after.
+pub open spec fn HOLD_1_1() -> bool {
+    forall|held: ManaCost, s: State|
+        playable(s) && s.priority is Some && #[trigger] can_hold(s, s.actor(), held) && (choice(
+            held,
+            view(s),
+        ) is Cast || choice(held, view(s)) is Activate) ==> (apply(
+            s,
+            choice(held, view(s)),
+        ) matches Step::Next(t) ==> can_hold(t, s.actor(), held))
 }
 
 // ---- Sampling. ----
@@ -620,7 +1044,7 @@ pub open spec fn SAMPLE_1_1() -> bool {
 
 /// SAMPLE-1.2: the order a deck's entries are written in changes nothing.
 pub open spec fn SAMPLE_1_2() -> bool {
-    forall|cards: Seq<Face>, x: Seq<(Seq<u8>, nat)>, y: Seq<(Seq<u8>, nat)>|
+    forall|cards: Seq<Face>, x: Seq<(Seq<char>, nat)>, y: Seq<(Seq<char>, nat)>|
         #![trigger valid(cards, x), y.to_multiset()]
         x.to_multiset() == y.to_multiset() ==> valid(cards, x) == valid(cards, y) && deck_of(
             cards,
