@@ -1,0 +1,122 @@
+[[card]]
+name = "Jackal"
+type = "Creature"
+mana_cost = "R"
+power = 2
+toughness = 1
+
+[[card]]
+name = "Goblin Raider"
+type = "Creature"
+mana_cost = "1R"
+power = 3
+toughness = 2
+
+[[card]]
+name = "Ogre"
+type = "Creature"
+mana_cost = "2R"
+power = 4
+toughness = 4
+
+[[card]]
+name = "Bears"
+type = "Creature"
+mana_cost = "1G"
+power = 2
+toughness = 2
+
+[[card]]
+name = "Tusker"
+type = "Creature"
+mana_cost = "GG"
+power = 3
+toughness = 3
+
+[[card]]
+name = "Titan"
+type = "Creature"
+mana_cost = "2RG"
+power = 6
+toughness = 6
+
+[[card]]
+name = "Kite"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+
+[[card]]
+name = "Mountain"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "R" }]
+
+[[card]]
+name = "Forest"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "G" }]
+
+[[card]]
+name = "Taiga"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "G" }]
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "R" }]
+
+[[card]]
+name = "Pillar"
+type = "Land"
+mana_cost = "0"
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "W" }]
+
+[[card]]
+name = "Ash Barrens"
+type = "Land"
+mana_cost = "0"
+
+[[card]]
+name = "Fanatic"
+type = "Creature"
+mana_cost = "R"
+power = 1
+toughness = 1
+
+[[card.ability]]
+cost = [{ sacrifice = true }]
+effect = [{ damage = 1, target = "any" }]
+
+[[card]]
+name = "Bolt"
+type = "Instant"
+mana_cost = "R"
+effect = [{ damage = 3, target = "any" }]
+
+[[card]]
+name = "Growth"
+type = "Instant"
+mana_cost = "G"
+effect = [{ pump = [3, 3], target = "creature" }]
+
+[[card]]
+name = "Terror"
+type = "Instant"
+mana_cost = "1B"
+effect = [{ destroy = true, target = "creature", nonblack = true }]
