@@ -187,6 +187,12 @@ The game's rules, which sampling and exact solving both rest on.
 | TRIG-1.1 | 7 | Each event adds each ability it triggers to the stack exactly once, the active player's first. | to do | to do |
 | LAND-1.1 | 7 | A permanent that entered tapped has no legal tap ability until it has untapped. | to do | to do |
 | SHUFFLE-5.1 | 7 | Two libraries holding the same cards, shuffled in the same game by the same player for the same time, come out alike. | to do | to do |
+| LOOK-1.1 | 8 | The move made has a forecast score no worse than that of the move the file's rules give. | to do | to do |
+| LOOK-1.2 | 8 | A move other than the rules' is made only if its score is strictly better. | to do | to do |
+| STRAT-1.1 | 8 | For every strategy and state, the chosen move is one of the legal moves. | to do | to do |
+| STRAT-2.1 | 8 | Reordering a strategy file's lines or listed names gives the same strategy, or a refusal. | to do | to do |
+| STRAT-3.1 | 8 | A refused file yields an error and no result. | to do | to do |
+| HOLD-1.2 | 8 | No card named in `hold` is cast on its player's own turn except to finish or to prevent their loss. | to do | to do |
 
 ### Sampling
 
@@ -195,7 +201,8 @@ The game's rules, which sampling and exact solving both rest on.
 | SAMPLE-1.1 | 3 | In a run of any length, entry `n` is the winner of game `n`. | proved | proved |
 | SAMPLE-1.2 | 3 | The order a deck's entries are written in changes nothing. | proved | tested |
 
-The strategy named in SAMPLE-1 is fixed at milestone 3: play every creature.
+The strategy named in SAMPLE-1 is fixed at milestone 3, play every creature,
+and from milestone 8 is the one the strategy files give.
 
 ### Exact
 
