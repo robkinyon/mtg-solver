@@ -1306,7 +1306,9 @@ impl Table {
             None => card.effect.unwrap(),
         };
         assert(effect@ == effect_of_item(s.cards, item_in(item)));
-        if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
+        if let Deed::AddMana(mana) = effect {
+            self.add_mana(seat_of(item.controller), mana);
+        } else if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
             self.affect(effect, item.target.unwrap());
         }
         if item.ability.is_none() {
@@ -1315,6 +1317,38 @@ impl Table {
             self.seats[k].graveyard.push(item.card);
             assert(cards_of(yard.push(item.card)) =~= cards_of(yard).push(item.card as nat));
         }
+    }
+
+    /// `mana` goes into the player's pool.
+    fn add_mana(&mut self, k: usize, mana: Five<usize>)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            mana_total(widen(mana)) <= 20,
+            mana_total(widen(old(self).seats@[k as int].pool)) <= MOST_POOL,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == add_mana(
+                state_of(*old(self)),
+                if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                widen(mana),
+            ),
+    {
+        let pool = self.seats[k].pool;
+        self.seats[k].pool = Five {
+            w: pool.w + mana.w,
+            u: pool.u + mana.u,
+            b: pool.b + mana.b,
+            r: pool.r + mana.r,
+            g: pool.g + mana.g,
+        };
+        assert(widen(self.seats@[k as int].pool) =~= five(
+            |c: int| widen(pool).at(c) + widen(mana).at(c),
+        ));
     }
 
     /// Whether `target` is legal for `effect`.
@@ -1636,21 +1670,11 @@ impl Table {
         assert(state_of(*self) == held.with(side, paid));
         match effect {
             Deed::AddMana(mana) => {
-                let pool = self.seats[k].pool;
                 proof {
                     lemma_budget(s);
                     assert(mana_total(paid.pool) <= mana_total(me.pool));
                 }
-                self.seats[k].pool = Five {
-                    w: pool.w + mana.w,
-                    u: pool.u + mana.u,
-                    b: pool.b + mana.b,
-                    r: pool.r + mana.r,
-                    g: pool.g + mana.g,
-                };
-                assert(widen(self.seats@[k as int].pool) =~= five(
-                    |c: int| paid.pool.at(c) + widen(mana).at(c),
-                ));
+                self.add_mana(k, mana);
             },
             _ => {
                 let item = StackItem {

@@ -13,6 +13,8 @@ use crate::deck::*;
 use crate::game::Magic;
 #[cfg(verus_only)]
 use turn_game::spec::winner;
+#[cfg(verus_only)]
+use crate::sums::*;
 use crate::cards::Five;
 #[cfg(verus_only)]
 use crate::cards::Face;
@@ -114,74 +116,199 @@ pub open spec fn strongest_first(cards: Seq<Face>) -> spec_fn(Permanent<nat>) ->
     |p: Permanent<nat>| seq![-(power(cards, p) as int), p.card as int, p.number as int]
 }
 
-// ---- Lands. ----
+// ---- Sources of mana. ----
 
-/// The ability of a card that the program uses to make mana of colour `k`: the
-/// first whose one cost is tapping and which adds some.
-pub open spec fn mana_ability(c: Face, k: int) -> Option<int> {
-    first(
-        c.abilities.len(),
-        |a: int|
-            c.abilities[a].cost == seq![Part::Tap] && (c.abilities[a].effect matches Effect::AddMana(
-                m,
-            ) && m.at(k) > 0),
-    )
+/// A mana ability the program uses: its one cost is tapping.
+pub open spec fn taps_mana(a: Ability) -> bool {
+    a.cost == seq![Part::Tap] && a.effect is AddMana
 }
 
-/// The colours a card makes by tapping and nothing else.
-pub open spec fn makes(c: Face) -> Five<bool> {
-    five(|k: int| mana_ability(c, k) is Some)
+/// What each of those abilities of a card adds, in the card's order.
+pub open spec fn yields(c: Face) -> Seq<Five<nat>> {
+    c.abilities.filter(|a: Ability| taps_mana(a)).map_values(|a: Ability| a.effect->AddMana_0)
 }
 
-pub open spec fn colours_of(cards: Seq<Face>) -> Seq<Five<bool>> {
-    cards.map_values(|c: Face| makes(c))
-}
-
-pub open spec fn any_colour() -> Five<bool> {
-    five(|k: int| true)
-}
-
-pub open spec fn meets(a: Five<bool>, b: Five<bool>) -> bool {
-    a.w && b.w || a.u && b.u || a.b && b.b || a.r && b.r || a.g && b.g
-}
-
-/// Whether a permanent is an untapped `card`.
-pub open spec fn untapped_card(card: int) -> spec_fn(Permanent<nat>) -> bool {
-    |p: Permanent<nat>| !p.tapped && p.card == card
-}
-
-/// The untapped lands that make some mana, so many of each card.
-pub open spec fn untapped_lands(cards: Seq<Face>, field: Seq<Permanent<nat>>) -> Seq<nat> {
+/// What the permanent at each place could add now; one that cannot tap, and the
+/// one at `without`, which is using its own ability, add nothing.
+pub open spec fn sources(v: Sight, without: Option<int>) -> Seq<Seq<Five<nat>>> {
+    let field = mine(v).battlefield;
     Seq::new(
-        cards.len(),
-        |c: int|
-            if cards[c].kind is Land && meets(makes(cards[c]), any_colour()) {
-                field.filter(untapped_card(c)).len()
+        field.len(),
+        |i: int|
+            if without != Some(i) && gives(v.game.cards, field, i, seq![Part::Tap]) {
+                yields(v.game.cards[field[i].card as int])
             } else {
-                0
+                Seq::empty()
             },
     )
 }
 
-// ---- Which creatures. ----
+/// What the cards would add once on the battlefield.
+pub open spec fn land_yields(cards: Seq<Face>, lands: Seq<nat>) -> Seq<Seq<Five<nat>>> {
+    lands.map_values(|c: nat| yields(cards[c as int]))
+}
 
-pub open spec fn smaller(a: nat, b: nat) -> nat {
-    if a < b {
-        a
+// ---- Playable lands. ----
+
+pub open spec fn is_spell(c: Face) -> bool {
+    !(c.kind is Land)
+}
+
+/// Every land held that could be played for mana now, each copy, in card order.
+pub open spec fn playable(v: Sight) -> Seq<nat> {
+    let cards = v.game.cards;
+    if own_main(v.game, v.me) && v.game.priority is Some {
+        listing(
+            Seq::new(
+                cards.len(),
+                |c: int|
+                    (
+                        c as nat,
+                        if cards[c].kind is Land && yields(cards[c]).len() > 0 {
+                            copies_in(mine(v).hand, c as nat)
+                        } else {
+                            0
+                        },
+                    ),
+            ),
+        )
     } else {
-        b
+        Seq::empty()
     }
 }
 
-/// What is left of `cost` once the mana in `pool` is counted against it.
-pub open spec fn rest(cost: ManaCost, pool: Five<nat>) -> ManaCost {
-    let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
-    let spare = (mana_total(pool) - mana_total(used)) as nat;
-    ManaCost {
-        generic: (cost.generic - smaller(cost.generic, spare)) as nat,
-        pips: five(|k: int| (cost.pips.at(k) - used.at(k)) as nat),
+pub open spec fn plays_left(p: Player) -> nat {
+    if p.lands_played < p.land_allowance {
+        (p.land_allowance - p.lands_played) as nat
+    } else {
+        0
     }
 }
+
+/// The ways of taking `n` of `list`, keeping its order, earliest first.
+pub open spec fn takings(list: Seq<nat>, n: nat) -> Seq<Seq<nat>>
+    decreases list.len(),
+{
+    if n == 0 {
+        seq![Seq::empty()]
+    } else if list.len() == 0 {
+        Seq::empty()
+    } else {
+        takings(list.drop_first(), (n - 1) as nat).map_values(
+            |taken: Seq<nat>| seq![list[0]] + taken,
+        ) + takings(list.drop_first(), n)
+    }
+}
+
+/// Whether the sources and these lands pay what is `due` from them.
+pub open spec fn pays(cards: Seq<Face>, from: Seq<Seq<Five<nat>>>, lands: Seq<nat>, due: ManaCost) -> bool {
+    payable(from + land_yields(cards, lands), due)
+}
+
+/// How few lands must be played for the sources to pay `due`; `None` if the
+/// lands that can be played are not enough.
+pub open spec fn fewest(v: Sight, from: Seq<Seq<Five<nat>>>, due: ManaCost) -> Option<int> {
+    let held = playable(v);
+    first(
+        smaller(plays_left(mine(v)), held.len()) + 1,
+        |n: int|
+            {
+                let all = takings(held, n as nat);
+                exists|j: int| 0 <= j < all.len() && pays(v.game.cards, from, #[trigger] all[j], due)
+            },
+    )
+}
+
+/// What the sources must pay for `cost` and what is held back: what the pool
+/// does not.
+pub open spec fn due(held: ManaCost, v: Sight, cost: ManaCost) -> ManaCost {
+    rest(cost.add(held), mine(v).pool)
+}
+
+/// Whether a cost counts: payable with the sources and the lands that can be
+/// played.
+pub open spec fn counts(held: ManaCost, v: Sight, cost: ManaCost, source: Option<int>) -> bool {
+    fewest(v, sources(v, source), due(held, v, cost)) is Some
+}
+
+/// How many spells held, other than those `used`, are payable with these lands,
+/// each taken alone.
+pub open spec fn others(
+    held: ManaCost,
+    v: Sight,
+    from: Seq<Seq<Five<nat>>>,
+    used: Seq<nat>,
+    lands: Seq<nat>,
+) -> nat {
+    let cards = v.game.cards;
+    total(
+        Seq::new(
+            cards.len(),
+            |c: int|
+                if is_spell(cards[c]) && pays(cards, from, lands, due(held, v, cards[c].cost)) {
+                    let copies = copies_in(mine(v).hand, c as nat);
+                    let gone = used.to_multiset().count(c as nat);
+                    if gone < copies {
+                        (copies - gone) as nat
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                },
+        ),
+    )
+}
+
+/// The lands to play before paying `cost`: as few as will pay, then those that
+/// leave the most other spells payable, then the earliest.
+pub open spec fn lands_needed(
+    held: ManaCost,
+    v: Sight,
+    from: Seq<Seq<Five<nat>>>,
+    cost: ManaCost,
+    used: Seq<nat>,
+) -> Option<Seq<nat>> {
+    let due = due(held, v, cost);
+    match fewest(v, from, due) {
+        Some(n) => {
+            let all = takings(playable(v), n as nat);
+            let best = least(
+                Seq::new(
+                    all.len(),
+                    |j: int|
+                        if pays(v.game.cards, from, all[j], due) {
+                            Some(seq![-(others(held, v, from, used, all[j]) as int)])
+                        } else {
+                            None
+                        },
+                ),
+            );
+            Some(all[best->0])
+        },
+        None => None,
+    }
+}
+
+/// Play the first of the lands needed, if any are.
+pub open spec fn land_first(
+    held: ManaCost,
+    v: Sight,
+    from: Seq<Seq<Five<nat>>>,
+    cost: ManaCost,
+    used: Seq<nat>,
+) -> Option<Move> {
+    match lands_needed(held, v, from, cost, used) {
+        Some(lands) => if lands.len() > 0 {
+            Some(Move::PlayLand(lands[0]))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+// ---- Which creatures. ----
 
 /// The combined cost of the creatures in `list`.
 pub open spec fn together(cards: Seq<Face>, list: Seq<nat>) -> ManaCost
@@ -191,15 +318,6 @@ pub open spec fn together(cards: Seq<Face>, list: Seq<nat>) -> ManaCost
         ManaCost::zero()
     } else {
         cards[list[0] as int].cost.add(together(cards, list.drop_first()))
-    }
-}
-
-/// What lands must still pay for `list`, the pool's mana being for the first.
-pub open spec fn needed(cards: Seq<Face>, pool: Five<nat>, list: Seq<nat>) -> ManaCost {
-    if list.len() == 0 {
-        ManaCost::zero()
-    } else {
-        rest(cards[list[0] as int].cost, pool).add(together(cards, list.drop_first()))
     }
 }
 
@@ -231,40 +349,22 @@ pub open spec fn candidates(cards: Seq<Face>, hand: Seq<HandCard<nat>>) -> Seq<n
 }
 
 /// Goes through `queue`, choosing each one whose cost, combined with those
-/// already `chosen` and the cost held back, can be paid.
-pub open spec fn walk(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    held: ManaCost,
-    queue: Seq<nat>,
-    chosen: Seq<nat>,
-) -> Seq<nat>
+/// already `chosen`, counts.
+pub open spec fn walk(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat>) -> Seq<nat>
     decreases queue.len(),
 {
     if queue.len() == 0 {
         chosen
-    } else if payable(
-        colours_of(cards),
-        lands,
-        needed(cards, pool, chosen.push(queue[0])).add(held),
-    ) {
-        walk(cards, lands, pool, held, queue.drop_first(), chosen.push(queue[0]))
+    } else if counts(held, v, together(v.game.cards, chosen.push(queue[0])), None) {
+        walk(held, v, queue.drop_first(), chosen.push(queue[0]))
     } else {
-        walk(cards, lands, pool, held, queue.drop_first(), chosen)
+        walk(held, v, queue.drop_first(), chosen)
     }
 }
 
 /// The creatures still to cast, in order.
 pub open spec fn plan(held: ManaCost, v: Sight) -> Seq<nat> {
-    walk(
-        v.game.cards,
-        untapped_lands(v.game.cards, mine(v).battlefield),
-        mine(v).pool,
-        held,
-        candidates(v.game.cards, mine(v).hand),
-        Seq::empty(),
-    )
+    walk(held, v, candidates(v.game.cards, mine(v).hand), Seq::empty())
 }
 
 // ---- Making mana, and using it. ----
@@ -282,80 +382,101 @@ pub open spec fn wanted_colour(cost: ManaCost, k: int) -> Option<int>
     }
 }
 
-/// `cost` less one mana: a letter of colour `k`, or generic.
-pub open spec fn less(cost: ManaCost, k: Option<int>) -> ManaCost {
-    match k {
-        Some(k) => ManaCost {
-            pips: five(|i: int| (cost.pips.at(i) - if i == k { 1int } else { 0 }) as nat),
-            ..cost
-        },
-        None => ManaCost { generic: (cost.generic - 1) as nat, ..cost },
-    }
+/// One mana of colour `k`.
+pub open spec fn one(k: int) -> Five<nat> {
+    five(|i: int| if i == k { 1nat } else { 0 })
 }
 
-/// `v` with one fewer of `card`.
-pub open spec fn one_fewer(v: Seq<nat>, card: int) -> Seq<nat> {
-    v.update(card, (v[card] - 1) as nat)
+pub open spec fn generic(n: nat) -> ManaCost {
+    ManaCost { generic: n, ..ManaCost::zero() }
 }
 
-/// Whether tapping a land of card `c` for the colour `k`, or for generic mana if
-/// `None`, leaves `after` payable.
-pub open spec fn serves(
-    colours: Seq<Five<bool>>,
-    lands: Seq<nat>,
-    k: Option<int>,
-    after: ManaCost,
-    c: int,
-) -> bool {
-    &&& lands[c] > 0
-    &&& k matches Some(k) ==> colours[c].at(k)
-    &&& payable(colours, one_fewer(lands, c), after)
-}
-
-/// The first colour, from `k` on, that a card makes.
-pub open spec fn first_made(makes: Five<bool>, k: int) -> int
-    decreases 5 - k,
+/// The `n` mana taken from `free` for generic mana: each the first colour that
+/// leaves the rest, and what else is to be paid, payable; none once no colour
+/// does.
+pub open spec fn spend_generic(
+    from: Seq<Seq<Five<nat>>>,
+    free: Five<nat>,
+    n: nat,
+    later: ManaCost,
+) -> Five<nat>
+    decreases n,
 {
-    if k >= 4 || makes.at(k) {
-        k
-    } else {
-        first_made(makes, k + 1)
-    }
-}
-
-/// What is taken from `pool` to pay `cost`: each letter's colour, then the rest
-/// of the total from what is left, colour by colour.
-pub open spec fn spending(pool: Five<nat>, cost: ManaCost) -> Five<nat> {
-    let w = smaller((pool.w - cost.pips.w) as nat, cost.generic);
-    let u = smaller((pool.u - cost.pips.u) as nat, (cost.generic - w) as nat);
-    let b = smaller((pool.b - cost.pips.b) as nat, (cost.generic - w - u) as nat);
-    let r = smaller((pool.r - cost.pips.r) as nat, (cost.generic - w - u - b) as nat);
-    let g = smaller((pool.g - cost.pips.g) as nat, (cost.generic - w - u - b - r) as nat);
-    Five {
-        w: cost.pips.w + w,
-        u: cost.pips.u + u,
-        b: cost.pips.b + b,
-        r: cost.pips.r + r,
-        g: cost.pips.g + g,
-    }
-}
-
-/// The lands to pay with: all but the permanent at `source`, which is using its
-/// own ability.
-pub open spec fn lands_for(v: Sight, source: Option<int>) -> Seq<nat> {
-    let field = mine(v).battlefield;
-    untapped_lands(
-        v.game.cards,
-        match source {
-            Some(i) => field.update(i, Permanent { tapped: true, ..field[i] }),
-            None => field,
+    let left = |k: int| five(|i: int| (free.at(i) - one(k).at(i)) as nat);
+    let keeps = first(
+        5,
+        |k: int|
+            free.at(k) > 0 && payable(from, rest(generic((n - 1) as nat).add(later), left(k))),
+    );
+    match keeps {
+        Some(k) => if n > 0 {
+            let more = spend_generic(from, left(k), (n - 1) as nat, later);
+            five(|i: int| one(k).at(i) + more.at(i))
+        } else {
+            no_mana()
         },
-    )
+        None => no_mana(),
+    }
 }
 
-/// Whether `cost` can be paid now, leaving what is held payable.
-pub open spec fn can_pay(held: ManaCost, v: Sight, cost: ManaCost, source: Option<int>) -> bool {
-    payable(colours_of(v.game.cards), lands_for(v, source), rest(cost, mine(v).pool).add(held))
+/// The mana in the pool set aside for `cost`: what fits each colour letter, and
+/// then what can be spared for the generic mana.
+pub open spec fn set_aside(
+    from: Seq<Seq<Five<nat>>>,
+    pool: Five<nat>,
+    cost: ManaCost,
+    later: ManaCost,
+) -> Five<nat> {
+    let letters = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
+    let free = five(|k: int| (pool.at(k) - letters.at(k)) as nat);
+    let short = ManaCost { generic: 0, pips: rest(cost, letters).pips };
+    let extra = spend_generic(from, free, cost.generic, later.add(short));
+    five(|k: int| letters.at(k) + extra.at(k))
+}
+
+/// Whether activating the source at `i` for `output` adds a fitting mana and
+/// leaves all that is still to be paid payable: what is not set aside for
+/// `cost`, and what of `later` the mana not set aside cannot pay.
+pub open spec fn fits(
+    from: Seq<Seq<Five<nat>>>,
+    pool: Five<nat>,
+    cost: ManaCost,
+    later: ManaCost,
+    colour: Option<int>,
+    i: int,
+    output: Five<nat>,
+) -> bool {
+    let others = from.update(i, Seq::empty());
+    let filled = five(|k: int| pool.at(k) + output.at(k));
+    let aside = set_aside(others, filled, cost, later);
+    let surplus = five(|k: int| (filled.at(k) - aside.at(k)) as nat);
+    &&& colour matches Some(k) ==> output.at(k) > 0
+    &&& payable(others, rest(cost, aside).add(rest(later, surplus)))
+}
+
+/// The first such ability of the permanent at `i`.
+pub open spec fn mana_ability(
+    v: Sight,
+    from: Seq<Seq<Five<nat>>>,
+    cost: ManaCost,
+    later: ManaCost,
+    colour: Option<int>,
+    i: int,
+) -> Option<int> {
+    let abilities = v.game.cards[mine(v).battlefield[i].card as int].abilities;
+    first(
+        abilities.len(),
+        |a: int|
+            from[i].len() > 0 && taps_mana(abilities[a]) && fits(
+                from,
+                mine(v).pool,
+                cost,
+                later,
+                colour,
+                i,
+                abilities[a].effect->AddMana_0,
+            ),
+    )
 }
 
 /// What the mana is for.
@@ -364,61 +485,67 @@ pub enum Use {
     Activate(nat, nat, Option<Target<nat>>),
 }
 
-/// The next move towards a use that costs `cost`, `later` being what further
-/// uses will cost: make one more mana, or make the move.
+/// The next move towards a use that costs `cost`, `later` being what the others
+/// chosen will cost and `used` the spells being cast: play a land needed, or
+/// make more mana, or make the move.
 pub open spec fn toward(
     held: ManaCost,
     v: Sight,
     cost: ManaCost,
     later: ManaCost,
+    used: Seq<nat>,
     source: Option<int>,
     deed: Use,
 ) -> Move {
-    let cards = v.game.cards;
     let pool = mine(v).pool;
     let field = mine(v).battlefield;
-    let left = rest(cost, pool);
-    if left.total() == 0 {
-        match deed {
-            Use::Cast(card, target) => Move::Cast(card, spending(pool, cost), target),
-            Use::Activate(number, ability, target) => Move::Activate(
-                number,
-                ability,
-                spending(pool, cost),
-                target,
-            ),
-        }
-    } else {
-        let k = wanted_colour(left, 0);
-        let lands = lands_for(v, source);
-        let after = less(left.add(later).add(held), k);
-        // The first land in card order that serves, and of it the earliest on
-        // the battlefield.
-        match first(cards.len(), |c: int| serves(colours_of(cards), lands, k, after, c)) {
-            None => Move::Pass,
-            Some(c) => {
-                let colour = match k {
-                    Some(k) => k,
-                    None => first_made(makes(cards[c]), 0),
-                };
-                let i = first(
+    let from = sources(v, source);
+    // What else must stay payable.
+    let other = later.add(held);
+    let aside = set_aside(from, pool, cost, other);
+    let short = rest(cost, aside);
+    match land_first(held, v, from, cost.add(later), used) {
+        Some(play) => play,
+        None => if short.total() == 0 {
+            match deed {
+                Use::Cast(card, target) => Move::Cast(card, aside, target),
+                Use::Activate(number, ability, target) => Move::Activate(
+                    number,
+                    ability,
+                    aside,
+                    target,
+                ),
+            }
+        } else {
+            let k = wanted_colour(short, 0);
+            // Sources in card order, then the one that entered first.
+            let found = least(
+                Seq::new(
                     field.len(),
-                    |i: int| !field[i].tapped && field[i].card == c && source != Some(i),
-                )->0;
-                Move::Activate(
+                    |i: int|
+                        if mana_ability(v, from, cost, other, k, i) is Some {
+                            Some(by_card()(field[i]))
+                        } else {
+                            None
+                        },
+                ),
+            );
+            match found {
+                Some(i) => Move::Activate(
                     field[i].number,
-                    mana_ability(cards[c], colour)->0 as nat,
+                    mana_ability(v, from, cost, other, k, i)->0 as nat,
                     no_mana(),
                     None,
-                )
-            },
-        }
+                ),
+                None => Move::Pass,
+            }
+        },
     }
 }
 
 // ---- Which instant, which ability. ----
 
-/// An instant held, with an effect that `suits` and a cost that can be paid: the
+/// An instant held, with an effect that `suits` and a cost that counts: the
 /// first in card order.
 pub open spec fn instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> bool) -> Option<int> {
     let cards = v.game.cards;
@@ -426,7 +553,7 @@ pub open spec fn instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> boo
         cards.len(),
         |c: int|
             cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-            cards[c].effect matches Some(e) && suits(e)) && can_pay(held, v, cards[c].cost, None),
+            cards[c].effect matches Some(e) && suits(e)) && counts(held, v, cards[c].cost, None),
     )
 }
 
@@ -443,7 +570,7 @@ pub open spec fn usable(
     first(
         abilities.len(),
         |a: int|
-            suits(abilities[a]) && gives(cards, field, i, abilities[a].cost) && can_pay(
+            suits(abilities[a]) && gives(cards, field, i, abilities[a].cost) && counts(
                 held,
                 v,
                 mana_in(abilities[a].cost),
@@ -485,6 +612,7 @@ pub open spec fn using(
         v,
         cost,
         ManaCost::zero(),
+        Seq::empty(),
         Some(i),
         Use::Activate(p.number, ability as nat, Some(target)),
     )
@@ -497,6 +625,7 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
         v,
         v.game.cards[c].cost,
         ManaCost::zero(),
+        seq![c as nat],
         None,
         Use::Cast(c as nat, target),
     )
@@ -620,46 +749,55 @@ pub open spec fn clear(held: ManaCost, v: Sight) -> Option<Move> {
 
 // ---- Which land. ----
 
-/// Some creature of the player's deck, or the creatures held together, could not
-/// be paid for with the untapped lands.
-pub open spec fn land_wanted(v: Sight) -> bool {
-    let cards = v.game.cards;
-    let lands = untapped_lands(cards, mine(v).battlefield);
-    ||| exists|c: int|
-        0 <= c < cards.len() && (#[trigger] cards[c]).kind is Creature && c < mine(v).deck.len() && mine(v).deck[c] > 0
-            && !payable(colours_of(cards), lands, cards[c].cost)
-    ||| !payable(colours_of(cards), lands, together(cards, candidates(cards, mine(v).hand)))
-}
-
-/// The number of `lands` that make a colour of `wanted`.
-pub open spec fn supply(colours: Seq<Five<bool>>, lands: Seq<nat>, wanted: Five<bool>) -> nat {
-    total(
+/// Every spell held, each copy, in card order.
+pub open spec fn spells_held(cards: Seq<Face>, hand: Seq<HandCard<nat>>) -> Seq<nat> {
+    listing(
         Seq::new(
-            colours.len(),
+            cards.len(),
             |c: int|
-                if meets(colours[c], wanted) {
-                    lands[c]
-                } else {
-                    0
-                },
+                (
+                    c as nat,
+                    if is_spell(cards[c]) {
+                        copies_in(hand, c as nat)
+                    } else {
+                        0
+                    },
+                ),
         ),
     )
 }
 
-pub open spec fn only(k: int) -> Five<bool> {
-    five(|i: int| i == k)
+/// Some spell of the player's deck, or the spells held together, could not be
+/// paid for from the sources.
+pub open spec fn land_wanted(v: Sight) -> bool {
+    let cards = v.game.cards;
+    let from = sources(v, None);
+    let pool = mine(v).pool;
+    ||| exists|c: int|
+        0 <= c < cards.len() && is_spell(#[trigger] cards[c]) && c < mine(v).deck.len() && mine(
+            v,
+        ).deck[c] > 0 && !payable(from, rest(cards[c].cost, pool))
+    ||| !payable(from, rest(together(cards, spells_held(cards, mine(v).hand)), pool))
+}
+
+/// How many sources can add the colour `k`.
+pub open spec fn supply(from: Seq<Seq<Five<nat>>>, k: int) -> nat {
+    from.filter(
+        |source: Seq<Five<nat>>|
+            exists|a: int| 0 <= a < source.len() && (#[trigger] source[a]).at(k) > 0,
+    ).len()
 }
 
 /// `a * (d + 1) + m`, with a land of card `land` counted as on the battlefield.
 pub open spec fn worth(v: Sight, land: nat) -> nat {
     let cards = v.game.cards;
-    let lands = untapped_lands(cards, mine(v).battlefield.push(arriving(0, land)));
-    let held = together(cards, candidates(cards, mine(v).hand));
+    let from = sources(v, None).push(yields(cards[land as int]));
+    let held = together(cards, spells_held(cards, mine(v).hand));
     let a = total(
         Seq::new(
             cards.len(),
             |c: int|
-                if cards[c].kind is Creature && payable(colours_of(cards), lands, cards[c].cost) {
+                if is_spell(cards[c]) && payable(from, rest(cards[c].cost, mine(v).pool)) {
                     copies_in(mine(v).hand, c as nat)
                 } else {
                     0
@@ -667,18 +805,11 @@ pub open spec fn worth(v: Sight, land: nat) -> nat {
         ),
     );
     let d = mana_total(held.pips);
-    let m = smaller(supply(colours_of(cards), lands, only(0)), held.pips.w) + smaller(
-        supply(colours_of(cards), lands, only(1)),
-        held.pips.u,
-    ) + smaller(supply(colours_of(cards), lands, only(2)), held.pips.b) + smaller(
-        supply(colours_of(cards), lands, only(3)),
-        held.pips.r,
-    ) + smaller(supply(colours_of(cards), lands, only(4)), held.pips.g);
+    let m = smaller(supply(from, 0), held.pips.w) + smaller(supply(from, 1), held.pips.u) + smaller(
+        supply(from, 2),
+        held.pips.b,
+    ) + smaller(supply(from, 3), held.pips.r) + smaller(supply(from, 4), held.pips.g);
     a * (d + 1) + m
-}
-
-pub open spec fn has_mana_ability(c: Face) -> bool {
-    exists|k: int| 0 <= k < 5 && #[trigger] can_make(c, k)
 }
 
 /// The best land with a mana ability held among the first `upto` cards; ties go
@@ -691,7 +822,7 @@ pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
     } else {
         let c = (upto - 1) as nat;
         let best = best_land(v, c);
-        if is_land(v.game.cards, c) && has_mana_ability(v.game.cards[c as int]) && copies_in(
+        if is_land(v.game.cards, c) && yields(v.game.cards[c as int]).len() > 0 && copies_in(
             mine(v).hand,
             c,
         ) > 0 && (best is None || worth(v, c) > worth(v, best->0)) {
@@ -702,15 +833,66 @@ pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
     }
 }
 
-/// Play a land if one is wanted; this is asked anew at every choice, but not
-/// while the pool holds mana: a cast or activation and the mana made for it are
-/// one action (601.2).
+/// At the end of the player's own turn, play a land if one is still wanted.
 pub open spec fn land(v: Sight) -> Option<Move> {
-    if own_main(v.game, v.me) && mana_total(mine(v).pool) == 0 && mine(v).lands_played < mine(
-        v,
-    ).land_allowance && land_wanted(v) {
+    if own_main(v.game, v.me) && v.game.phase is SecondMain && plays_left(mine(v)) > 0
+        && land_wanted(v) {
         match best_land(v, v.game.cards.len()) {
             Some(card) => Some(Move::PlayLand(card)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Before attacking, play the lands the first pump spell that counts needs.
+pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
+    let cards = v.game.cards;
+    let field = mine(v).battlefield;
+    if own_main(v.game, v.me) && v.game.phase is FirstMain && (exists|i: int|
+        0 <= i < field.len() && may_attack(cards, #[trigger] field[i])) {
+        match instant(held, v, |e: Effect| e is Pump) {
+            Some(c) => land_first(held, v, sources(v, None), cards[c].cost, seq![c as nat]),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Whether, after adding `mana` for `cost`, some creature held that does not
+/// count now would.
+pub open spec fn enables(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> bool {
+    let cards = v.game.cards;
+    exists|c: int|
+        0 <= c < cards.len() && (#[trigger] cards[c]).kind is Creature && copies_in(
+            mine(v).hand,
+            c as nat,
+        ) > 0 && !counts(held, v, cards[c].cost, None) && counts(
+            held,
+            v,
+            cost.add(rest(cards[c].cost, mana)),
+            None,
+        )
+}
+
+/// In a second main, cast a mana spell that brings a creature within reach.
+pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
+    let cards = v.game.cards;
+    if v.game.phase is SecondMain && v.game.stack.len() == 0 {
+        match first(
+            cards.len(),
+            |c: int|
+                cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
+                cards[c].effect matches Some(Effect::AddMana(mana)) && enables(
+                    held,
+                    v,
+                    cards[c].cost,
+                    mana,
+                )) && counts(held, v, cards[c].cost, None),
+        ) {
+            Some(c) => Some(casting(held, v, c, None)),
             None => None,
         }
     } else {
@@ -752,6 +934,7 @@ pub open spec fn creatures(held: ManaCost, v: Sight) -> Option<Move> {
                 v,
                 v.game.cards[plan[0] as int].cost,
                 together(v.game.cards, plan.drop_first()),
+                plan,
                 None,
                 Use::Cast(plan[0], None),
             ),
@@ -800,8 +983,14 @@ pub open spec fn with_priority(held: ManaCost, v: Sight) -> Move {
                 or(
                     clear(held, v),
                     or(
-                        land(v),
-                        or(pump(held, v), or(creatures(held, v), burn(held, v))),
+                        ready_pump(held, v),
+                        or(
+                            pump(held, v),
+                            or(
+                                ritual(held, v),
+                                or(creatures(held, v), or(burn(held, v), land(v))),
+                            ),
+                        ),
                     ),
                 ),
             ),

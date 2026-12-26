@@ -706,10 +706,24 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
         simp only [Player.cards, ← List.append_assoc]
         refine ((List.perm_append_singleton _ _).append_right _).trans ?_
         exact .rfl
-      apply tried
       split
-      · exact .inr ⟨_, _, rfl⟩
-      · exact .inl rfl
+      · rename_i colors _
+        -- A mana spell changes the pool as it goes to the graveyard.
+        have once : ((({ state with stack := rest } : State).update controller fun player =>
+                { player with pool := Color.sorted (colors ++ player.pool) }).update controller
+              fun player => { player with graveyard := player.graveyard ++ [card] })
+            = ({ state with stack := rest } : State).update controller fun player =>
+                { player with
+                  pool := Color.sorted (colors ++ player.pool)
+                  graveyard := player.graveyard ++ [card] } := by
+          cases controller <;> rfl
+        rw [once]
+        refine moved _ controller card _ _ rfl under (fun s => same s ▸ .refl _)
+          (fun player => ⟨rfl, rfl, rfl, rfl, rfl, ?_⟩) rfl rfl rfl
+        simp only [Player.cards, ← List.append_assoc]
+        exact ((List.perm_append_singleton _ _).append_right _).trans .rfl
+      · exact tried _ (.inr ⟨_, _, rfl⟩)
+      · exact tried _ (.inl rfl)
 
 /-- What a move does: it stays in the step, or ends it, from the state it was made in or, for
 the last discard, from that state with the card discarded. -/

@@ -42,6 +42,11 @@ type = "Land"
 mana_cost = "0"
 ability = [{cost = [{tap = true}], effect = [{add_mana = "R"}]}, {cost = [{tap = true}], effect = [{add_mana = "G"}]}]
 [[card]]
+name = "Grove"
+type = "Land"
+mana_cost = "0"
+ability = [{cost = [{tap = true}], effect = [{add_mana = "GG"}]}]
+[[card]]
 name = "Barrens"
 type = "Land"
 mana_cost = "0"
@@ -94,6 +99,18 @@ mana_cost = "R"
 power = 1
 toughness = 1
 ability = [{cost = [{sacrifice = true}], effect = [{damage = 1, target = "any"}]}]
+[[card]]
+name = "Elves"
+type = "Creature"
+mana_cost = "G"
+power = 1
+toughness = 1
+ability = [{cost = [{tap = true}], effect = [{add_mana = "G"}]}]
+[[card]]
+name = "Rite"
+type = "Instant"
+mana_cost = "B"
+effect = [{add_mana = "BBB"}]
 [[card]]
 name = "Bolt"
 type = "Instant"
@@ -230,7 +247,7 @@ mtg::State state_of(const mtg::Catalog& catalog, const Board& board) {
 }
 
 // What player A, whose program holds what the board says, does on the board,
-// after tapping the lands it pays with: they are listed after the move, as in
+// after tapping the sources it pays with: they are listed after the move, as in
 // "cast Ogre (Mountain Mountain Mountain)". The deck is what is out and held.
 std::string choice(const Board& board) {
     const mtg::Catalog catalog = mtg::read_catalog(card_file);
@@ -270,14 +287,41 @@ mtg::Mana red() { return {.generic = 0, .coloured = {0, 0, 0, 1, 0}}; }
 
 }  // namespace
 
-TEST_CASE("the program casts creatures and plays lands as chapter 5 says") {
+TEST_CASE("the program casts creatures and plays lands as chapter 6 says") {
     const auto [says, board, expected] = GENERATE(values<Case>({
-        {"a land is played before a creature that could be cast",
+        {"the ordinary land drop comes after the creatures",
          {.hand = {"Mountain", "Kite", "Ogre"}},
-         "play Mountain"},
-        {"a land is played in the first main phase too",
+         "cast Kite"},
+        {"and waits for the second main",
          {.hand = {"Mountain", "Ogre"}, .phase = mtg::Phase::first_main},
-         "play Mountain"},
+         "pass"},
+        {"a land is played for the creature that needs it",
+         {.hand = {"Mountain", "Forest", "Cub"}},
+         "play Forest"},
+        {"a mana creature pays like any source",
+         {.own = {"Forest", "Elves"}, .hand = {"Bears"}},
+         "cast Bears (Elves Forest)"},
+        {"but not one that is new this turn",
+         {.own = {"Forest", "Elves+"}, .hand = {"Bears"}, .lands_played = 1},
+         "pass"},
+        {"one ability may add all a cost needs",
+         {.own = {"Grove"}, .hand = {"Bears"}},
+         "cast Bears (Grove)"},
+        {"a mana spell is cast for a creature that does not count without it",
+         {.own = {"Swamp"}, .hand = {"Rite", "Shade"}},
+         "cast Rite (Swamp)"},
+        {"and not for one that does",
+         {.own = {"Swamp", "Swamp"}, .hand = {"Rite", "Shade"}},
+         "cast Shade (Swamp Swamp)"},
+        {"nor on the opponent's turn",
+         {.own = {"Swamp"}, .hand = {"Rite", "Shade"}, .own_turn = false, .lands_played = 1},
+         "pass"},
+        {"a land is played before attacking for a pump",
+         {.own = {"Jackal"}, .hand = {"Forest", "Growth"}, .phase = mtg::Phase::first_main},
+         "play Forest"},
+        {"but not with no creature that can attack",
+         {.own = {"Jackal+"}, .hand = {"Forest", "Growth"}, .phase = mtg::Phase::first_main},
+         "pass"},
         {"no land is wanted once all can be paid for",
          {.own = {"Mountain"}, .hand = {"Mountain", "Jackal"}},
          "cast Jackal (Mountain)"},
@@ -294,6 +338,12 @@ TEST_CASE("the program casts creatures and plays lands as chapter 5 says") {
         {"a land that makes two colours matches both",
          {.hand = {"Mountain", "Taiga", "Jackal", "Cub"}},
          "play Taiga"},
+        {"a land is wanted for an instant in the deck",
+         {.own = {"Mountain"}, .hand = {"Forest", "Growth"}},
+         "play Forest"},
+        {"the best land counts the instants held",
+         {.hand = {"Forest", "Mountain", "Bolt"}},
+         "play Mountain"},
         {"creatures wait for the second main",
          {.own = {"Mountain"}, .hand = {"Jackal"}, .phase = mtg::Phase::first_main},
          "pass"},

@@ -207,8 +207,11 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll casting $ \state ->
       forAll (listOf anyCard) $ \own ->
         cover 20 (length (casts own state) > 1) "several are cast" $
-          cover 0.5 (strands own (afterLand own state)) "tapping the first lands that do would strand one" $
-            mana_1_3 own state
+          cover 0.5 (strands own state) "tapping the first sources that do would strand one" $
+            cover 5 (any isRitual (casts own state)) "a spell that adds mana is cast" $
+              cover 5 (landFirst own state) "a land is played first" $
+                cover 5 (any (isCreature . permanentCard) (battlefield (active state))) "a creature makes mana" $
+                  mana_1_3 own state
 
   -- Spec: "The mana a cast does not spend stays in the pool, and a cast taps nothing."
   -- Why: MANA-2; what a payment does not use stays as it was.
@@ -525,7 +528,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       Cast {} -> True
       Activate {} -> True
       _ -> False
-    -- The creatures the strategy casts from here, the opponent passing.
+    -- The spells the strategy casts from here, the opponent passing.
     casts own state = follow state
       where
         follow from
@@ -536,26 +539,28 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
               move -> continue move
           where
             continue move = either (const []) follow (apply creatureGame move from)
-    afterLand own state = case (chooses (greedy own) state, apply creatureGame (chooses (greedy own) state) state) of
-      (PlayLand _, Right next) -> next
-      _ -> state
-    -- Whether tapping for each the first land that makes each mana fails.
+    isRitual card = case kind card of
+      Instant (AddMana _) -> True
+      _ -> False
+    -- Whether tapping for each the first source that makes each mana fails.
     strands own state =
       let wanted card =
             map Just (pips (manaCost card))
               <> replicate (fromIntegral (generic (manaCost card))) Nothing
-          tap lands mana = do
-            left <- lands
-            first : _ <- Just (filter (\l -> maybe True (`Set.member` makes l) mana) (sort left))
-            pure (delete first left)
+          tap left mana = do
+            from <- left
+            first : _ <- Just (filter (\l -> maybe True (`Set.member` makes l) mana) (sort from))
+            pure (delete first from)
           untapped =
             [ permanentCard there
             | there <- battlefield (active state)
-            , not (tapped there)
-            , kind (permanentCard there) == Land
+            , mayPay [TapSelf] there
             ]
-       in null (foldl' tap (Just untapped) (concatMap wanted (casts own state)))
+       in null (foldl' tap (Just untapped) (concatMap wanted (filter isCreature (casts own state))))
 
+    landFirst own state = case chooses (greedy own) state of
+      PlayLand _ -> True
+      _ -> False
     playsLand own state = case chooses (greedy (cards own)) state of
       PlayLand _ -> True
       _ -> False

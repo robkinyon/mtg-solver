@@ -1036,7 +1036,6 @@ fn read_card(node: &Node) -> (card: Option<Card>)
             _ => None,
         },
         Kind::Instant => match read_one_effect(find_field(entries, "effect")) {
-            Some(Deed::AddMana(_)) => None,
             Some(effect) => {
                 let abilities: Vec<Skill> = Vec::new();
                 assert(skills(abilities@) =~= Seq::empty());

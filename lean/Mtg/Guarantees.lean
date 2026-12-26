@@ -248,7 +248,7 @@ theorem play_3_2 : Spec.PLAY_3_2 := by
       = strategies otherA otherB other.acting := by
     rw [← mover]
     cases side : state.acting <;> rw [← mover, side] at deck <;>
-      simp only [strategies, creaturesOf, deck]
+      simp only [strategies, spellsOf, deck]
   have chooses : ∀ (strategy : Strategy View Move) (view : View) (first second : List Move)
       (some : first ≠ []) (also : second ≠ []), first = second →
       (strategy view first some).val = (strategy view second also).val := by
@@ -326,6 +326,10 @@ theorem Card.named {data : Data} {card : Card} (read : Card.ofData? data = some 
     all_goals
       first
         | (cases read; rfl)
+        | (simp only [Option.bind_eq_some_iff] at read
+           obtain ⟨_, _, read⟩ := read
+           cases read
+           rfl)
         | (simp only [Option.bind_eq_some_iff] at read
            obtain ⟨_, _, _, _, read⟩ := read
            cases read
@@ -490,93 +494,34 @@ a later one unpayable".
 Why: the strategy chooses creatures by what can be paid together, so making mana must not undo
 that. -/
 theorem mana_1_3 : Spec.MANA_1_3 := by
-  intro own state next noLand
+  intro own state next inert
   have ready : Ready state := ⟨next.phase, next.own, next.priority, next.stack, next.alive,
-    next.settled, next.names, next.distinct, next.numbered, next.sturdy, next.harmless⟩
+    next.settled, next.names, next.distinct, next.numbered, next.sturdy, inert, next.harmless⟩
   have drained := next.pool
-  have steady := ready.steady (own := own) (ready.no_land noLand) drained
-  clear next noLand
+  clear next inert
+  -- With the first creature's lands played or not needed, mana is made and the rest follow.
+  have cast : ∀ (cards : List Card) (state : State), Ready state →
+      chosen .nothing state.view = cards →
+      payable (combined cards) (state.player state.acting).pool
+        (offers (sources (state.player state.acting).battlefield)) = true →
+      Spec.Casts own state cards := by
+    intro cards
+    induction cards with
+    | nil => exact fun state _ _ _ => .done _
+    | cons card rest ih => exact fun state => makes_and_casts ih state
   generalize same : chosen .nothing state.view = cards
-  induction cards generalizing state with
+  cases cards with
   | nil => exact .done _
-  | cons card rest ih =>
-    -- The mana for the first, one land at a time.
-    have making : ∀ wanting (now : State),
-        (still card.cost (now.player now.acting).pool).total = wanting → Ready now →
-        chosen .nothing now.view = card :: rest → Steady now →
-        (now.player now.acting).pool.length
-          + (still card.cost (now.player now.acting).pool).total = card.cost.total →
-        payable ⟨(still card.cost (now.player now.acting).pool).generic + (combined rest).generic,
-          (still card.cost (now.player now.acting).pool).colored ++ (combined rest).colored⟩
-          (sources (untappedLands (now.player now.acting).battlefield)) = true →
-        Spec.Casts own now (card :: rest) := by
-      intro wanting
-      induction wanting with
-      | zero =>
-        intro now none ready first steady part can
-        obtain ⟨now', onward, ready, first, noLand, pool, steady, can⟩ :=
-          lands_first (own := own) ready first steady can
-        rw [← pool] at none part can
-        refine onward _ ?_
-        have made : still card.cost (now'.player now'.acting).pool = ⟨0, []⟩ := by
-          revert none
-          generalize still card.cost (now'.player now'.acting).pool = cost
-          intro none
-          obtain ⟨generic, colored⟩ := cost
-          simp only [ManaCost.total, Nat.add_eq_zero_iff, List.length_eq_zero_iff] at none
-          rw [none.1, none.2]
-        rw [made] at can part
-        obtain ⟨spent, put, passed, after, choice, applied, idle, one, two, ready', next,
-          empty, hand, _, played, allowed⟩ := casts_creature (own := own) ready first noLand
-            (by simpa [ManaCost.total] using part) made (by simpa using can)
-        refine .cast choice applied idle one two (ih _ ready' empty ?_ next)
-        refine steady.imp (fun all => ?_) (fun dry other inHand => ?_)
-        · have among : card ∈ (creatureCards now'.view).mergeSort castsFirst := by
-            simp [← all, first]
-          have held := List.mem_filter.mp (List.mem_mergeSort.mp among)
-          rw [next, show creatureCards after.view
-              = ((now'.player now'.acting).hand.erase card).filter Card.isCreature from
-              congrArg (List.filter Card.isCreature) hand,
-            sorted_erase (hand := (now'.player now'.acting).hand) held.1 held.2 ready.names,
-            show (now'.player now'.acting).hand.filter Card.isCreature
-              = creatureCards now'.view from rfl, ← all, first, List.erase_cons_head]
-        · rw [played, allowed]
-          exact dry other (List.mem_of_mem_erase (hand ▸ inHand))
-      | succ wanting more =>
-        intro now total ready first steady part can
-        obtain ⟨now', onward, ready, first, noLand, pool, steady, can⟩ :=
-          lands_first (own := own) ready first steady can
-        rw [← pool] at total part can
-        refine onward _ ?_
-        obtain ⟨number, ability, after, choice, applied, ready', next, hand, played, allowed,
-          longer, one, rest_can⟩ := makes_mana (own := own) ready first noLand part (by omega) can
-        refine .make choice applied (more _ ?_ ready' next ?_ ?_ rest_can)
-        · omega
-        · refine steady.imp (fun all => ?_) (fun dry other inHand => ?_)
-          · rw [next, ← first, all]
-            exact congrArg (fun hand => (hand.filter Card.isCreature).mergeSort castsFirst)
-              hand.symm
-          · rw [played, allowed]
-            exact dry other (hand ▸ inHand)
-        · omega
-    have nothing : still card.cost (state.player state.acting).pool = card.cost := by
-      simp [still, drained]
-    have picked := ready.chosen_eq.symm.trans same
-    have empty : available state.view.battlefield state.view.pool
-        = sources (untappedLands (state.player state.acting).battlefield) := by
-      show (state.player state.acting).pool.map ([·]) ++ _ = _
-      rw [drained]
-      rfl
-    rw [empty] at picked
-    have all := pick_payable (sources (untappedLands (state.player state.acting).battlefield)) []
-      (cards := (creatureCards state.view).mergeSort castsFirst)
-      (by simp [payable, combined, ManaCost.total, covers])
-    rw [picked, List.nil_append] at all
-    refine making _ state rfl ready same steady ?_ ?_
-    · rw [nothing, drained]
-      exact Nat.zero_add _
-    · rw [nothing]
-      simpa [combined] using all
+  | cons card rest =>
+    have together : counts state.view (sources state.view.battlefield)
+        (combined (card :: rest)) = true := by
+      have all := pick_payable (counts state.view (sources state.view.battlefield)) []
+        ((creatureCards state.view).mergeSort castsFirst)
+        (counts_now (payable_nothing _ _))
+      rwa [← ready.chosen_eq, same, List.nil_append] at all
+    obtain ⟨now, onward, ready', first, affords⟩ :=
+      lands_first (own := own) ready same drained together
+    exact onward _ (cast _ now ready' first affords)
 
 /-- Spec: MANA-2.1, "the mana a cast does not spend stays in the pool, and a cast taps nothing".
 Why: ties the spending of the clauses above to what casting does. -/
@@ -634,9 +579,11 @@ theorem pay_parts (cost : Cost) (permanent : Permanent) (pool : List Color) (pai
   exact ⟨ready, once⟩
 
 /-- Spec: chapter 6, "resolve".
-Why: resolving an object moves no mana. -/
-theorem State.resolve_pool (state : State) (object : Object) (side : Side) :
-    ((state.resolve object).player side).pool = (state.player side).pool := by
+Why: resolving an object adds no mana to a pool, unless it is a mana spell. -/
+theorem State.resolve_pool (state : State) (object : Object) (side : Side)
+    (quiet : ∀ controller card target, object = .spell controller card target →
+      card.effect.elim [] Effect.adds = []) :
+    ((state.resolve object).player side).pool.length = (state.player side).pool.length := by
   have updated : ∀ (from_ : State) (controller : Side) (change : Player → Player),
       (∀ player, (change player).pool = player.pool) →
       (from_.player side).pool = (state.player side).pool →
@@ -653,17 +600,36 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side) :
     fun effect target => ((State.attempt_kept state effect target).2.2.2.2 side).pool
   unfold State.resolve
   cases object with
-  | ability => exact tried _ _
+  | ability => exact congrArg List.length (tried _ _)
   | spell controller card target =>
     simp only
     split
     · have := updated state controller (fun player => { player with
         battlefield := player.battlefield ++ [.entering state.number card] })
         (fun _ => rfl) rfl
-      cases side <;> exact this
-    · refine updated _ controller _ (fun _ => rfl) ?_
+      cases side <;> exact congrArg List.length this
+    · have graveyard : ∀ after : State,
+          (after.player side).pool.length = (state.player side).pool.length →
+          ((after.update controller fun player => { player with
+            graveyard := player.graveyard ++ [card] }).player side).pool.length
+            = (state.player side).pool.length := by
+        intro after same
+        rw [State.update_player]
+        split
+        · rename_i mine
+          exact mine ▸ same
+        · exact same
+      apply graveyard
       split
-      · exact tried _ _
+      · rename_i colors has
+        have none : colors = [] := by simpa [has, Effect.adds] using quiet _ _ _ rfl
+        rw [State.update_player]
+        split
+        · rename_i mine
+          rw [← mine, none]
+          exact (sorted_same _).length_eq
+        · rfl
+      · exact congrArg List.length (tried _ _)
       · rfl
 
 /-- Spec: MANA-4, "mana is made only by paying an ability's cost".
@@ -671,7 +637,10 @@ Why: a move that is no mana ability's use leaves no pool larger. -/
 theorem State.pool_shrinks {state next : State} {move : Move}
     (moved : state.apply move = .next next)
     (other : ∀ number ability spent target, move = .activate number ability spent target →
-      ability.isMana = false) (side : Side) :
+      ability.isMana = false)
+    (quiet : move = .pass → ∀ controller card target rest,
+      state.stack = .spell controller card target :: rest → card.effect.elim [] Effect.adds = [])
+    (side : Side) :
     (next.player side).pool.length ≤ (state.player side).pool.length := by
   have stays : ∀ {before : State} {to : Side} {passed : Bool},
       (before.player side).pool.length ≤ (state.player side).pool.length →
@@ -725,7 +694,7 @@ theorem State.pool_shrinks {state next : State} {move : Move}
       pool := spent.foldl List.erase player.pool }) fun player => fewer _ _
     cases side <;> exact this
   | activate number ability spent target =>
-    have quiet := other number ability spent target rfl
+    have silent := other number ability spent target rfl
     simp only [State.apply] at moved
     split at moved
     case h_2 =>
@@ -737,8 +706,8 @@ theorem State.pool_shrinks {state next : State} {move : Move}
     have shorter : used.pool.length ≤ (state.player state.acting).pool.length := by
       have same : used.pool = paid.pool := by
         rw [pooled]
-        unfold Ability.isMana at quiet
-        cases effect : ability.effect <;> rw [effect] at quiet <;> first | rfl | cases quiet
+        unfold Ability.isMana at silent
+        cases effect : ability.effect <;> rw [effect] at silent <;> first | rfl | cases silent
       have := (pay_parts _ _ _ _ among).2.2.2.1.length_eq
       rw [List.length_append] at this
       rw [same]
@@ -759,9 +728,10 @@ theorem State.pool_shrinks {state next : State} {move : Move}
     split at moved
     · exact stays here moved
     · split at moved
-      · rename_i top rest _
-        refine stays (Nat.le_of_eq (congrArg List.length ?_)) moved
-        rw [State.resolve_pool]
+      · rename_i top rest stacked
+        refine stays (Nat.le_of_eq ?_) moved
+        rw [State.resolve_pool _ _ _ fun controller card target spell =>
+          quiet rfl controller card target rest (spell ▸ stacked)]
         cases side <;> rfl
       · exact ended moved
     · cases moved
@@ -906,8 +876,9 @@ theorem mana_4_1 : Spec.MANA_4_1 := by
       | some aimed =>
         exact stacked.trans (congrArg (_ :: ·) (State.update_rest state _ _).2.2.2.2.2.1)
     all_goals rw [ours]
-  · intro state next move moved other
-    exact Nat.add_le_add (State.pool_shrinks moved other .a) (State.pool_shrinks moved other .b)
+  · intro state next move moved other quiet
+    exact Nat.add_le_add (State.pool_shrinks moved other quiet .a)
+      (State.pool_shrinks moved other quiet .b)
 
 /-! ## Turns and plays -/
 
@@ -1318,6 +1289,12 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
                 · exact less
               refine buried _ ?_
               split
+              · rw [State.update_player]
+                split
+                · rename_i mine
+                  rw [← mine]
+                  cases side <;> exact .refl _
+                · cases side <;> exact .refl _
               · exact kept _ _ side
               · cases side <;> exact .refl _
         · exact .inl (ended (fun _ => rfl) moved)
@@ -1416,7 +1393,8 @@ theorem spell_2_1 : Spec.SPELL_2_1 := by
     obtain ⟨_, _, same, _, creature, other⟩ := State.casts_shape casting
     cases same
     cases kind : card.isCreature
-    · obtain ⟨effect, chosen, _, same, member⟩ := other kind
+    · obtain ⟨effect, _, ⟨_, none⟩ | ⟨chosen, same, member⟩⟩ := other kind
+      · cases none
       cases same
       exact among effect member
     · cases (creature kind).2
@@ -1610,15 +1588,17 @@ theorem spell_4_1 : Spec.SPELL_4_1 := by
   intro state controller card effect target illegal
   have nothing : state.attempt effect target = state := by
     simp [State.attempt, illegal]
-  refine ⟨nothing, fun noncreature has => ?_⟩
-  simp only [State.resolve, noncreature, Bool.false_eq_true, ↓reduceIte, has, nothing]
+  refine ⟨nothing, fun noncreature has harms => ?_⟩
+  cases effect with
+  | addMana colors => exact absurd rfl (harms colors)
+  | _ => simp only [State.resolve, noncreature, Bool.false_eq_true, ↓reduceIte, has, nothing]
 
 /-! ## Holding mana -/
 
 /-- Spec: HOLD-1.1, "a strategy that holds mana makes no move that leaves it unpayable".
 Why: held mana that could be spent is not held. -/
 theorem hold_1_1 : Spec.HOLD_1_1 := by
-  intro own hold state next move spends moved me after payable_before
+  intro own hold state next settled move spends moved me after payable_before
   have legal : move ∈ state.moves := Subtype.property _
   have priority : ∃ passed, state.stage = .priority passed := by
     rcases spends with ⟨card, spent, target, same⟩ | ⟨number, ability, spent, target, same⟩
@@ -1649,44 +1629,37 @@ theorem hold_1_1 : Spec.HOLD_1_1 := by
       rw [Option.or_eq_none_iff] at found
       exact absurd (decide_eq_true (rfl : Move.pass = .pass))
         (List.find?_eq_none.mp found.2 .pass pass)
-  -- State-based actions take no land.
-  have lands : ∀ (battlefield : List Permanent) (pool : List Color),
-      available (battlefield.filter (!·.dies)) pool = available battlefield pool := by
-    intro battlefield pool
-    have same : untappedLands (battlefield.filter (!·.dies)) = untappedLands battlefield := by
-      unfold untappedLands
-      rw [List.filter_filter]
-      congr 1
-      refine List.filter_congr fun permanent _ => ?_
-      cases land : permanent.card.isLand
-      · simp
-      have alive : permanent.dies = false := by
-        unfold Permanent.dies Card.isCreature
-        unfold Card.isLand at land
-        cases kind : permanent.card.kind <;> simp [kind] at land ⊢
-      simp [alive]
-    simp only [available, same]
+  -- State-based actions take nothing when nothing was due to die.
   have finished : ∀ (before : State) (battlefield : List Permanent) (pool : List Color),
       (before.player state.acting).battlefield = battlefield →
-      (before.player state.acting).pool = pool →
+      (before.player state.acting).pool = pool → (∀ p ∈ battlefield, p.dies = false) →
       before.grant state.acting false = .next next →
-      payable hold (available battlefield pool) = true →
-        payable hold (available after.battlefield after.pool) = true := by
-    intro before battlefield pool field pooled done can
+      payable hold pool (offers (sources battlefield)) = true →
+        payable hold after.pool (offers (sources after.battlefield)) = true := by
+    intro before battlefield pool field pooled fine done can
     obtain ⟨_, _, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
     have now : after = (before.player state.acting).sweep := players _
+    have kept : (before.player state.acting).battlefield.filter (!·.dies) = battlefield := by
+      rw [field]
+      exact List.filter_eq_self.mpr fun p member => by simp [fine p member]
     rw [now]
-    show payable hold (available ((before.player state.acting).battlefield.filter _)
-      (before.player state.acting).pool) = true
-    rw [lands, field, pooled]
+    show payable hold (before.player state.acting).pool
+      (offers (sources ((before.player state.acting).battlefield.filter _))) = true
+    rw [kept, pooled]
     exact can
+  have mine : ∀ p ∈ me.battlefield, p.dies = false := fun p member =>
+    settled p (by
+      show p ∈ state.a.battlefield ++ state.b.battlefield
+      cases side : state.acting <;> simp only [me, side, State.player] at member
+      · exact List.mem_append_left _ member
+      · exact List.mem_append_right _ member)
   unfold keeps at kept
   rw [show state.view.battlefield = me.battlefield from rfl,
     show state.view.pool = me.pool from rfl, payable_before] at kept
   rcases spends with ⟨card, spent, target, same⟩ | ⟨number, ability, spent, target, same⟩
   · rw [same] at kept moved
     simp only [Bool.not_true, Bool.false_or] at kept
-    refine finished _ me.battlefield (spent.foldl List.erase me.pool) ?_ ?_ moved kept
+    refine finished _ me.battlefield (spent.foldl List.erase me.pool) ?_ ?_ mine moved kept
     · cases side : state.acting <;> simp [me, State.update, State.player, side]
     · cases side : state.acting <;> simp [me, State.update, State.player, side]
   · rw [same] at kept moved
@@ -1698,8 +1671,31 @@ theorem hold_1_1 : Spec.HOLD_1_1 := by
       exact payable_before
     rename_i permanent used found done
     rw [show useAbility me.battlefield me.pool number ability spent = some used from done] at kept
-    refine finished _ used.battlefield used.pool ?_ ?_ moved kept
+    refine finished _ used.battlefield used.pool ?_ ?_ ?_ moved kept
     · cases target <;> cases side : state.acting <;> simp [State.update, State.player, side]
     · cases target <;> cases side : state.acting <;> simp [State.update, State.player, side]
+    · obtain ⟨front, old, back, paid, split, _, among, _, _, left⟩ :=
+        useAbility_some (show useAbility me.battlefield me.pool number ability spent = some used
+          from done)
+      have others : ∀ p ∈ front ++ back, p.dies = false := fun p member => mine p (by
+        rw [split]
+        rcases List.mem_append.mp member with early | late
+        · exact List.mem_append_left _ early
+        · exact List.mem_append_right _ (List.mem_cons_of_mem _ late))
+      rcases left with ⟨_, field, _⟩ | ⟨now, source, field, _⟩
+      · rw [field]
+        exact others
+      · rw [field]
+        intro p member
+        rcases List.mem_append.mp member with early | late
+        · exact others p (List.mem_append_left _ early)
+        rcases List.mem_cons.mp late with rfl | later
+        · have was := mine old (split ▸ List.mem_append_right _ List.mem_cons_self)
+          have shape := (pay_parts _ _ _ _ among).2.2.1
+          rw [source] at shape
+          split at shape
+          · cases shape
+          split at shape <;> cases shape <;> exact was
+        · exact others p (List.mem_append_right _ later)
 
 end Mtg

@@ -65,8 +65,14 @@ TEST_CASE("a card is read from its table") {
                               "type = \"Instant\"",
                               "mana_cost = \"R\"",
                               "effect = [{ damage = 3, target = \"any\" }]",
+                          }) +
+                          card({
+                              "name = \"Rite\"",
+                              "type = \"Instant\"",
+                              "mana_cost = \"B\"",
+                              "effect = [{ add_mana = \"BBB\" }]",
                           }));
-    REQUIRE(cards.size() == 3);
+    REQUIRE(cards.size() == 4);
     const auto named = [&cards](std::string_view name) {
         return *std::ranges::find(cards, name, &mtg::CardInfo::name);
     };
@@ -84,6 +90,7 @@ TEST_CASE("a card is read from its table") {
     CHECK(named("Zap").effect == mtg::Effect{mtg::Damage{3}});
     // A card's colours default to those of its cost.
     CHECK(named("Zap").colours == mtg::colour(3));
+    CHECK(named("Rite").effect == mtg::Effect{mtg::AddMana{{2, 2, 2}}});
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {
@@ -115,7 +122,6 @@ TEST_CASE("a card file that breaks a rule is refused") {
         land("power = 1"),
         instant(""),
         instant("effect = []"),
-        instant("effect = [{ add_mana = \"R\" }]"),
         instant("effect = [{ damage = 0, target = \"any\" }]"),
         instant("effect = [{ damage = 1, target = \"creature\" }]"),
         instant("effect = [{ damage = 1 }]"),

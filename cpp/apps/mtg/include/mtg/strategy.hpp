@@ -12,8 +12,8 @@
 
 namespace mtg {
 
-// The creatures to cast now, in the order to cast them, out of those held and
-// with the lands untapped, leaving the held cost payable.
+// The creatures to cast now, in the order to cast them: those held that count,
+// each with those already chosen, leaving the held cost payable.
 std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view, const Mana& held);
 
 // The strategy of chapter 6, for the player with the deck, holding a cost back:

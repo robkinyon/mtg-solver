@@ -402,6 +402,12 @@ void affect(State& state, const Effect& effect, const Target& target) {
     }
 }
 
+void add_to(ManaPool& pool, const AddMana& mana) {
+    for (const std::size_t added : mana.colours) {
+        ++pool.at(added);
+    }
+}
+
 // Carries out the top of the stack.
 void resolve(const Catalog& catalog, State& state) {
     const StackObject object = state.stack.back();
@@ -414,9 +420,12 @@ void resolve(const Catalog& catalog, State& state) {
     }
     const std::optional<Effect> effect =
         object.ability ? std::optional{info.abilities.at(*object.ability).effect} : info.effect;
-    // A spell or ability whose target is no longer legal does nothing.
-    // Every instant and every ability put here has an effect and a target.
-    if (effect && object.target && legal_target(catalog, state, *effect, *object.target)) {
+    // Every instant and every ability put here has an effect: a spell that adds
+    // mana, which has no target, or one with a target, which does nothing if it
+    // is no longer legal.
+    if (const auto* mana = effect ? std::get_if<AddMana>(&*effect) : nullptr) {
+        add_to(own.pool, *mana);
+    } else if (effect && object.target && legal_target(catalog, state, *effect, *object.target)) {
         affect(state, *effect, *object.target);
     }
     if (!object.ability) {
@@ -484,9 +493,7 @@ struct Doing {
             own.battlefield.erase(source);
         }
         if (const auto* mana = std::get_if<AddMana>(&ability.effect)) {
-            for (const std::size_t added : mana->colours) {
-                ++own.pool.at(added);
-            }
+            add_to(own.pool, *mana);
         } else {
             state.stack.push_back({
                 .controller = state.priority,

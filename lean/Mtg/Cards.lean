@@ -123,6 +123,11 @@ structure Ability where
   spends : cost.uses = true
 deriving DecidableEq
 
+/-- The mana the effect adds. -/
+def Effect.adds : Effect → List Color
+  | .addMana colors => colors
+  | _ => []
+
 /-- One whose effect adds mana does not use the stack. -/
 def Ability.isMana (ability : Ability) : Bool := ability.effect matches .addMana _
 
@@ -173,12 +178,9 @@ def Card.isLand (card : Card) : Bool := card.kind matches .land
 
 def Card.isCreature (card : Card) : Bool := card.kind matches .creature
 
-/-- The colours of mana it can make, each once: those of its mana abilities. -/
+/-- The colours of mana it can make, each once: those of its mana abilities and its effect. -/
 def Card.makes (card : Card) : List Color :=
-  Color.set (card.abilities.flatMap fun ability =>
-    match ability.effect with
-    | .addMana colors => colors
-    | _ => [])
+  Color.set (card.abilities.flatMap (·.effect.adds) ++ card.effect.elim [] Effect.adds)
 
 /-! ## Card order -/
 
@@ -340,7 +342,6 @@ def Card.ofData? (data : Data) : Option Card := do
     return { card with power, toughness }
   | .instant =>
     let effect ← field? entries "effect" >>= oneEffect?
-    guard (!(effect matches .addMana _))
     return { card with effect := some effect }
 
 /-- The cards of a file, in card order; `none` if the file is refused. A file with no `card` key

@@ -11,7 +11,7 @@ import Data.Containers.ListUtils (nubOrd)
 import Data.List (delete, genericLength, sort, sortOn, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe, maybeToList)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Mtg.Card
@@ -25,7 +25,7 @@ greedy :: [Card] -> Strategy View Move
 greedy = holding (ManaCost 0 [])
 
 -- | The same, but paying for everything only in ways that leave this cost
--- payable by the untapped lands.
+-- payable by the untapped sources.
 holding :: ManaCost -> [Card] -> Strategy View Move
 holding held own = Strategy $ \name seen choices ->
   let wanted = intent held own seen
@@ -42,13 +42,10 @@ intent held own seen = case seenWindow seen of
       then Pass
       else
         fromMaybe Pass . listToMaybe $
-          mapMaybe
-            (listToMaybe . mapMaybe (perform held seen))
-            [finish, answer, clear]
+          mapMaybe performFirst [finish, answer, clear]
+            <> readyPump
+            <> mapMaybe performFirst [pump, manaSpells, creatures, burn]
             <> land own seen
-            <> mapMaybe
-              (listToMaybe . mapMaybe (perform held seen))
-              [pump, creatures, burn]
   where
     them = other (mySide seen)
     now = seenPhase seen
@@ -56,13 +53,23 @@ intent held own seen = case seenWindow seen of
     handCards = sort (knownCards (myHand seen))
     instants = [(card, effect) | card <- nubOrd handCards, Instant effect <- [kind card]]
     mine = inCardOrder (myBattlefield seen)
-    spell card aim = Plan (manaCost card) (ManaCost 0 []) Nothing (\spent -> Cast card spent aim)
+    performFirst = listToMaybe . mapMaybe (perform held seen)
+    spell card aim =
+      Plan (manaCost card) (ManaCost 0 []) (manaCost card) [card] Nothing (\spent -> Cast card spent aim)
     ability source used@(Ability price _) aim =
       Plan
         (manaIn price)
         (ManaCost 0 [])
-        (Just (number source))
+        (manaIn price)
+        []
+        -- It makes no mana for itself if it has to tap, nor keeps what is held
+        -- payable if it is about to be gone.
+        ( if TapSelf `elem` price || (SacrificeSelf `elem` price && totalCost held > 0)
+            then Just (number source)
+            else Nothing
+        )
         (\spent -> Activate (number source) used spent aim)
+    counts cost = isJust (landsFor held seen Nothing [] cost cost)
     abilitiesOf from =
       [ (source, used, effect)
       | source <- from
@@ -111,6 +118,14 @@ intent held own seen = case seenWindow seen of
           _ -> False
       ]
 
+    -- 4. The lands for a pump, before attacking.
+    readyPump =
+      [ PlayLand card
+      | myTurn seen && now == FirstMain && any mayAttack (myBattlefield seen)
+      , cost <- take 1 [manaCost card | (card, Pump _ _) <- instants, counts (manaCost card)]
+      , lands <- maybeToList (landsFor held seen Nothing [] cost cost)
+      , card <- take 1 lands
+      ]
     -- 5. A pump in the declare blockers step.
     pump =
       if now == DeclareBlockers && quiet
@@ -121,24 +136,37 @@ intent held own seen = case seenWindow seen of
           ]
         else []
 
-    -- 6. Creatures in the second main, one at a time: the first of those chosen,
-    -- keeping the others payable.
-    creatures =
-      [ (spell first Nothing) {later = combined (map manaCost others)}
-      | now == SecondMain && quiet && myTurn seen
-      , first : others <- [chosen]
+    -- 6. A spell that adds mana, if a creature would then count, which the mana
+    -- it is paid with must leave so.
+    manaSpells =
+      [ (spell card Nothing) {later = rest}
+      | now == SecondMain && quiet
+      , (card, AddMana made) <- instants
+      , rest <-
+          take
+            1
+            [ rest
+            | creature <- creatureOrder
+            , not (counts (manaCost creature))
+            , let rest = foldl' pay (manaCost creature) made
+            , isJust (landsFor held seen Nothing [card] (manaCost card) (combined [manaCost card, rest]))
+            ]
       ]
-    chosen =
-      foldl'
-        choose
-        []
-        (sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) (filter isCreature handCards))
-    choose picked creature =
-      if payable held (combined (map manaCost (creature : picked))) (map snd (manaLands seen)) (myPool seen)
-        then picked <> [creature]
-        else picked
 
-    -- 7. Burn in the second main.
+    -- 7. Creatures in the second main, one at a time: the first of those chosen,
+    -- keeping the others payable, the lands for all of them first.
+    creatures =
+      [ (spell first Nothing) {later = rest, together = combined [manaCost first, rest], chosen = picked}
+      | now == SecondMain && quiet && myTurn seen
+      , picked@(first : others) <- [foldl' choose [] creatureOrder]
+      , let rest = combined (map manaCost others)
+      ]
+    creatureOrder =
+      sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) (filter isCreature handCards)
+    choose picked creature =
+      if counts (combined (map manaCost (creature : picked))) then picked <> [creature] else picked
+
+    -- 8. Burn in the second main.
     burn =
       if now == SecondMain && quiet
         then
@@ -198,67 +226,113 @@ data Plan = Plan
   { due :: ManaCost
   , later :: ManaCost
   -- ^ What is to be paid after it, which must stay payable.
+  , together :: ManaCost
+  -- ^ What the lands played for it are to pay.
+  , chosen :: [Card]
+  -- ^ The cards held that it is for.
   , source :: Maybe Natural
-  -- ^ The permanent whose ability it is, which pays no mana for it.
+  -- ^ A permanent that makes no mana for it.
   , using :: [Colour] -> Move
   }
 
--- | The next move towards using it, if it can be paid for: the cast or
--- activation once the pool allows, and until then tapping a land.
+-- | The next move towards using it, if it counts: a land it needs, then mana,
+-- then the cast or activation.
 perform :: ManaCost -> View -> Plan -> Maybe Move
 perform held seen plan =
-  if not (payable held (combined [due plan, later plan]) (map snd lands) (myPool seen))
-    then Nothing
-    else case enough of
-      spent : _ -> Just (using plan spent)
-      [] ->
-        -- Each letter in the order of the colours, then any mana, from the first
-        -- land in card order that leaves the rest payable. One of the mana made now
-        -- goes to what this cost still lacks, if anything, and not to what is
-        -- later.
-        let short = foldl' pay (due plan) (myPool seen)
-            total = combined [due plan, later plan]
-            (wanted, owed, others) = case pips short of
-              letter : _ -> ([letter], total {pips = delete letter (pips total)}, delete)
-              [] ->
-                if generic short > 0
-                  then (everyColour, total {generic = generic total - 1}, delete)
-                  else (everyColour, total, const id)
-         in listToMaybe
-              [ Activate (number there) (Ability [TapSelf] (AddMana made)) [] Nothing
-              | (there, _) <- lands
-              , colour <- wanted
-              , made <- tapMana (permanentCard there)
-              , colour `elem` made
-              , payable
-                  held
-                  owed
-                  [options | (land', options) <- lands, number land' /= number there]
-                  (others colour made <> myPool seen)
-              ]
+  landsFor held seen (source plan) (chosen plan) (together plan) (combined [due plan, later plan])
+    >>= \case
+      first : _ -> Just (PlayLand first)
+      [] -> make (due plan) (myPool seen) []
   where
-    lands = [both | both@(there, _) <- manaLands seen, Just (number there) /= source plan]
-    enough =
-      [ spent
-      | spent <- payments (due plan) (myPool seen)
-      , payable held (later plan) (map snd lands) (myPool seen \\ spent)
-      ]
+    lands = sourcesBut (source plan) seen
+    -- What is still owed of its cost: each letter in the order of the colours,
+    -- then any mana, is set aside from the pool, or else made by the first
+    -- ability that leaves the rest payable.
+    make left floating aside = case sort (pips left) of
+      letter : _ ->
+        if letter `elem` floating
+          then make left {pips = delete letter (pips left)} (delete letter floating) (letter : aside)
+          else tap [letter]
+      [] ->
+        if generic left == 0
+          then Just (using plan (sort aside))
+          else
+            let less = left {generic = generic left - 1}
+             in case [ colour
+                     | colour <- everyColour
+                     , colour `elem` floating
+                     , payable held (combined [less, later plan]) (map snd lands) (delete colour floating)
+                     ] of
+                  colour : _ -> make less (delete colour floating) (colour : aside)
+                  [] -> tap everyColour
+      where
+        tap wanted =
+          listToMaybe
+            [ Activate (number there) (Ability [TapSelf] (AddMana made)) [] Nothing
+            | (there, options) <- lands
+            , made <- options
+            , colour <- wanted
+            , colour `elem` made
+            , payable
+                held
+                (combined [beyond, later plan])
+                [rest | (land', rest) <- lands, number land' /= number there]
+                (delete colour made <> floating)
+            ]
+        -- What is left beyond the symbol the new mana is for.
+        beyond = case pips left of
+          [] -> left {generic = generic left - 1}
+          letters -> left {pips = drop 1 (sort letters)}
 
--- | The untapped lands that make mana by tapping, in card order, each with what
--- it can add.
-manaLands :: View -> [(Permanent, [[Colour]])]
-manaLands seen =
+-- | The lands to play first so that the cost can be paid, if it counts: as few
+-- as will, then those with which the most other spells held are payable, then
+-- the earliest. They pay what is to be paid together, and leave the total
+-- payable with the land plays then left.
+landsFor :: ManaCost -> View -> Maybe Natural -> [Card] -> ManaCost -> ManaCost -> Maybe [Card]
+landsFor held seen but own together' total =
+  listToMaybe
+    [ best
+    | n <- [0 .. plays]
+    , best <- take 1 (sortOn (Down . others) (nubOrd (filter (fits (plays - n)) (ofSize n usable))))
+    ]
+  where
+    plays = fromIntegral (myAllowance seen) - fromIntegral (myLandsPlayed seen) :: Int
+    -- The lands held that could be played now.
+    usable =
+      if myTurn seen && mainPhase (seenPhase seen) && null (seenStack seen)
+        then sort [card | card <- knownCards (myHand seen), kind card == Land, not (null (tapMana card))]
+        else []
+    standing = map snd (sourcesBut but seen)
+    paid owed extra = payable held owed (standing <> map tapMana extra) (myPool seen)
+    fits spare set =
+      paid together' set
+        && any (any (paid total . (set <>)) . (`ofSize` (usable \\ set))) [0 .. spare]
+    others set =
+      length (filter (\card -> kind card /= Land && paid (manaCost card) set) (knownCards (myHand seen) \\ own))
+
+-- | Every way of taking so many of these, in order.
+ofSize :: Int -> [a] -> [[a]]
+ofSize 0 _ = [[]]
+ofSize _ [] = []
+ofSize n (first : rest) = map (first :) (ofSize (n - 1) rest) <> ofSize n rest
+
+-- | The untapped permanents that may tap for mana now, in card order, each with
+-- what each such ability of its adds.
+sources :: View -> [(Permanent, [[Colour]])]
+sources seen =
   [ (there, options)
   | there <- inCardOrder (myBattlefield seen)
-  , kind (permanentCard there) == Land
-  , not (tapped there)
+  , mayPay [TapSelf] there
   , let options = tapMana (permanentCard there)
   , not (null options)
   ]
 
--- | Whether the lands, each with what it can add, and the pool can pay the cost
--- due while lands alone, no mana of which is also counted as due, pay the one
--- held.
+sourcesBut :: Maybe Natural -> View -> [(Permanent, [[Colour]])]
+sourcesBut but seen = [both | both@(there, _) <- sources seen, Just (number there) /= but]
+
+-- | Whether the sources, each with what it can add, and the pool can pay the
+-- cost due while sources alone, no mana of which is also counted as due, pay the
+-- one held.
 payable :: ManaCost -> ManaCost -> [[[Colour]]] -> [Colour] -> Bool
 payable held owed lands mana =
   any (\(kept, rest) -> paid kept && paid rest) (foldl' tap [(held, foldl' pay owed mana)] lands)
@@ -281,29 +355,27 @@ pay (ManaCost anyColour letters) colour =
     then ManaCost anyColour (delete colour letters)
     else ManaCost (anyColour - min 1 anyColour) letters
 
--- | 4. In a main phase of its own turn: the land to play, if one is wanted.
+-- | 9. In its own second main: the land to play, if one is wanted.
 land :: [Card] -> View -> [Move]
 land own seen =
   if myTurn seen
-    && mainPhase (seenPhase seen)
+    && seenPhase seen == SecondMain
     && null (seenStack seen)
     && myLandsPlayed seen < myAllowance seen
-    -- Mana in the pool is part of a cast or activation under way (601.2), which
-    -- nothing comes between.
-    && null (myPool seen)
     && wanted
     then [PlayLand card | (_, card) <- take 1 (sortOn fst [((Down (score card), card), card) | card <- usable])]
     else []
   where
-    held = [card | card <- knownCards (myHand seen), isCreature card]
-    usable = [card | card <- knownCards (myHand seen), kind card == Land, not (Set.null (makes card))]
+    spells = filter ((/= Land) . kind)
+    held = spells (knownCards (myHand seen))
+    usable = [card | card <- knownCards (myHand seen), kind card == Land, not (null (tapMana card))]
     letters = concatMap (pips . manaCost) held
-    untapped = map snd (manaLands seen)
+    untapped = map snd (sources seen)
     canPay cost = payable (ManaCost 0 []) cost untapped []
-    -- A creature of the deck could not be paid for, or those held together.
+    -- A spell of the deck could not be paid for, or those held together.
     wanted =
       not
-        ( all (canPay . manaCost) (nubOrd (filter isCreature own))
+        ( all (canPay . manaCost) (nubOrd (spells own))
             && canPay (combined (map manaCost held))
         )
     score :: Card -> Natural

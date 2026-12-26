@@ -164,9 +164,10 @@ inline Colours makes(const Ability& ability) {
     return made;
 }
 
-// The colours of mana the card's abilities make.
+// The colours of mana the card makes: by its mana abilities and, for an instant,
+// its effect.
 inline Colours makes(const CardInfo& card) {
-    Colours made = 0;
+    Colours made = card.effect ? makes(Ability{.cost = {}, .effect = *card.effect}) : Colours{0};
     for (const Ability& ability : card.abilities) {
         made |= makes(ability);
     }

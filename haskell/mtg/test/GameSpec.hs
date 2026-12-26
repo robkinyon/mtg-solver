@@ -168,7 +168,6 @@ cardFile = do
           , entry "a" "Instant" "0" []
           , spell []
           , spell [[("damage", I 1), ("target", S "any")], [("damage", I 1), ("target", S "any")]]
-          , spell [add]
           , entry "a" "Instant" "0" [("effect", L [I 1])]
           , ability' [] add
           , ability' [T [("mana", S "R")]] add
@@ -213,7 +212,7 @@ cardFile = do
         "the key \"effect\" is not allowed", "the key \"extra\" is not allowed", "not a list",
         "not a table", "a land with a mana cost", "the key \"power\" is not allowed",
         "the key \"effect\" is missing", "not exactly one effect", "not exactly one effect",
-        "an instant that adds mana", "not a table", "an ability that neither taps nor sacrifices",
+        "not a table", "an ability that neither taps nor sacrifices",
         "an ability that neither taps nor sacrifices", "not true", "not true or false",
         "not a cost", "not a cost", "not a table", "not colour letters", "not an effect",
         "not 1 to 20 letters", "not 1 to 20 letters", "the key \"target\" is not allowed",
@@ -543,24 +542,28 @@ strategy = do
     choose' (state [onField 0 (creature "bear" 2 2)]) `shouldBe` Cast zap [] (Just (AtPermanent 1))
     choose' (state []) `shouldBe` Pass
 
-  it "4: plays a land for a creature of its deck that could not be paid for" $ do
+  it "4: plays a land for a creature or instant of its deck that could not be paid for" $ do
     intentOf [twoRed] (board [mountain] [onField 0 mountain] []) `shouldBe` PlayLand mountain
     intentOf [oneRed] (board [mountain] [onField 0 mountain] []) `shouldBe` Pass
     intentOf [] (board [mountain] [] []) `shouldBe` Pass
+    intentOf [instantCard "rr" [Red, Red] (Damage 1)] (board [mountain] [onField 0 mountain] []) `shouldBe` PlayLand mountain
     intentOf [twoRed] (board [landCard "Barrens" []] [] []) `shouldBe` Pass
 
-  it "4: judges by the untapped lands at every choice, but plays no land while the pool holds mana" $ do
+  it "4: judges by the untapped lands at every choice" $ do
     let spent = board [mountain] [(onField 0 mountain) {tapped = True}] []
     intentOf [oneRed] spent `shouldBe` PlayLand mountain
-    intentOf [oneRed] spent {active = (active spent) {pool = [Red]}} `shouldBe` Pass
 
   it "4: plays the land that lets most be cast, then matches most letters, then the first" $ do
+    -- Pump spells, which no step but the last plays a land for here.
     let first' hand' = intentOf [] (board hand' [] [])
-        green = creature' "g" (ManaCost 0 [Green]) 1
-    first' [mountain, forest, taiga, creature' "1g" (ManaCost 1 [Green]) 1, oneRed] `shouldBe` PlayLand taiga
-    first' [mountain, forest, green, oneRed] `shouldBe` PlayLand forest
-    -- One creature that can be cast outweighs any number of matched letters.
-    first' [mountain, forest, green, creature' "rr" (ManaCost 0 [Red, Red]) 1] `shouldBe` PlayLand forest
+        pump name anyColour letters = (instantCard name letters (Pump 1 1)) {manaCost = ManaCost anyColour letters}
+        oneR = pump "r" 0 [Red]
+        green = pump "g" 0 [Green]
+        twoR = creature' "rr" (ManaCost 0 [Red, Red]) 1
+    first' [mountain, forest, taiga, pump "1g" 1 [Green], oneR] `shouldBe` PlayLand taiga
+    first' [mountain, forest, green, oneR] `shouldBe` PlayLand forest
+    -- One spell that can be cast outweighs any number of matched letters.
+    first' [mountain, forest, green, twoR] `shouldBe` PlayLand forest
 
   it "5: pumps its first attacker, or its first blocker, in the declare blockers step" $ do
     let growth = instantCard "growth" [] (Pump 3 3)

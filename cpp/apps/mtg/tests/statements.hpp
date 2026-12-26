@@ -16,6 +16,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -674,28 +675,31 @@ inline bool MANA_1_2(const Rules& rules, const State& state, const Move& move) {
                                        std::less_equal{});
 }
 
-inline bool makes_one_mana(const mtg::Ability& ability) {
-    const auto* mana = std::get_if<mtg::AddMana>(&ability.effect);
-    return mana != nullptr && mana->colours.size() == 1;
+inline bool adds_mana(const mtg::Effect& effect) {
+    return std::holds_alternative<mtg::AddMana>(effect);
 }
 
 // Starting from an empty pool, every creature the strategy chooses is cast: no
 // mana it makes for one leaves a later one unpayable. Both players play out a
-// second main phase by the programs, choosing once any land is down. Nobody holds
-// an instant or has an ability but to make mana, which would spend the mana on
-// something else. Nor does a land make several mana at once: the chapter does not
-// say how the strategy counts them, and it counts such a land as one.
+// second main phase by the programs. Nobody holds an instant but to add mana or
+// has an ability but to make mana, which would spend the mana on something else.
+// What is chosen is chosen at the start, with the lands that may be played, and
+// again after each spell that adds mana, which gives more to choose with.
 inline bool MANA_1_3(const Matchup& matchup, State state) {
+    const auto only_adds_mana = [&](Card card) {
+        const std::optional<mtg::Effect>& effect = matchup.catalog.at(card).effect;
+        return !effect || adds_mana(*effect);
+    };
     const bool spent_otherwise =
         std::ranges::any_of(permanents(state),
                             [&](const auto& both) {
                                 return !std::ranges::all_of(
-                                    matchup.catalog.at(both.second.card).abilities, makes_one_mana);
+                                    matchup.catalog.at(both.second.card).abilities, adds_mana,
+                                    &mtg::Ability::effect);
                             }) ||
         std::ranges::any_of(state.sides, [&](const Side& side) {
-            return std::ranges::any_of(side.hand, [&](const HandCard& card) {
-                return matchup.catalog.at(std::get<Card>(card)).type == mtg::CardType::instant;
-            });
+            return !std::ranges::all_of(side.hand, only_adds_mana,
+                                        [](const HandCard& card) { return std::get<Card>(card); });
         });
     if (spent_otherwise || state.phase != Phase::second_main || !state.stack.empty() ||
         state.priority != state.active || mover(state).pool != mtg::ManaPool{}) {
@@ -703,20 +707,26 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
     }
     const Rules rules{matchup.catalog};
     state.passed = false;
-    Move move = choice(matchup, state);
-    while (std::holds_alternative<PlayLand>(move)) {
-        state = following(rules, state, move);
-        move = choice(matchup, state);
-    }
+    const Player player = state.active;
     std::vector<Card> chosen = mtg::chosen_creatures(matchup.catalog, rules.view(state), {});
     std::vector<Card> cast;
-    const Player player = state.active;
+    bool added = false;  // a spell that adds mana is on the stack
+    Move move{Pass{}};
     for (std::optional<State> now = state; now && now->phase == Phase::second_main;
          now = next(rules, *now, move)) {
+        if (added && now->stack.empty() && now->priority == player) {
+            chosen = mtg::chosen_creatures(matchup.catalog, rules.view(*now), {});
+            chosen.insert(chosen.end(), cast.begin(), cast.end());
+            added = false;
+        }
         move = choice(matchup, *now);
         const auto* spell = std::get_if<Cast>(&move);
         if (spell != nullptr && now->priority == player) {
-            cast.push_back(spell->card);
+            if (matchup.catalog.at(spell->card).effect) {
+                added = true;
+            } else {
+                cast.push_back(spell->card);
+            }
         }
     }
     std::ranges::sort(chosen);
@@ -1241,54 +1251,51 @@ inline bool DECK_3_1(const Matchup& matchup, const std::array<Library, 2>& libra
     return holds;
 }
 
-// Whether each of the colours wanted can be given its own of the lands, one that
-// makes it: tries every way of giving them out.
-// NOLINTNEXTLINE(misc-no-recursion)
-inline bool each_gets_a_land(std::vector<mtg::Colours> lands,
-                             std::span<const mtg::Colours> wanted) {
-    if (wanted.empty()) {
-        return true;
-    }
-    for (std::size_t land = 0; land < lands.size(); ++land) {
-        if ((lands.at(land) & wanted.front()) != 0) {
-            std::vector<mtg::Colours> rest = lands;
-            rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(land));
-            if (each_gets_a_land(rest, wanted.subspan(1))) {
-                return true;
-            }
+// Whether the mana holds each colour letter of the cost, and its total.
+inline bool covers(const mtg::ManaPool& mana, const mtg::Mana& cost) {
+    std::size_t sum = 0;
+    for (std::size_t index = 0; index < mana.size(); ++index) {
+        if (mana.at(index) < cost.coloured.at(index)) {
+            return false;
         }
+        sum += mana.at(index);
     }
-    return false;
+    return sum >= mtg::total(cost);
 }
 
-// What a cost wants of lands: a colour for each letter, any for the rest.
-inline std::vector<mtg::Colours> wanted_by(const mtg::Mana& cost) {
-    std::vector<mtg::Colours> wanted;
-    for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
-        wanted.insert(wanted.end(), cost.coloured.at(index), mtg::colour(index));
-    }
-    wanted.insert(wanted.end(), cost.generic, mtg::any_colour);
-    return wanted;
-}
-
-// Whether the untapped lands of a side can pay the cost, by their mana abilities
-// whose one cost is tapping.
-inline bool lands_can_pay(const Catalog& catalog, const Side& side, const mtg::Mana& cost) {
-    std::vector<mtg::Colours> lands;
+// Whether the pool of a side, with one ability of each of some of its sources,
+// can pay the cost. A source is an untapped permanent with a mana ability whose
+// one cost is tapping, which a creature has had since its turn began. Every
+// choice of abilities is tried, by the pools they give.
+inline bool sources_can_pay(const Catalog& catalog, const Side& side, const mtg::Mana& cost) {
+    const std::size_t all = mtg::total(cost);  // no colour is wanted more often
+    std::set<mtg::ManaPool> pools{side.pool};
     for (const Permanent& permanent : side.battlefield) {
         const mtg::CardInfo& info = catalog.at(permanent.card);
-        if (!mtg::is_land(info) || permanent.tapped) {
+        if (permanent.tapped || (mtg::is_creature(info) && !permanent.since_turn_began)) {
             continue;
         }
-        mtg::Colours made = 0;
+        std::set<mtg::ManaPool> tapped;
         for (const mtg::Ability& ability : info.abilities) {
-            if (ability.cost == mtg::Cost{mtg::TapThis{}}) {
-                made |= mtg::makes(ability);
+            const auto* mana = std::get_if<mtg::AddMana>(&ability.effect);
+            if (mana == nullptr || ability.cost != mtg::Cost{mtg::TapThis{}}) {
+                continue;
+            }
+            for (mtg::ManaPool pool : pools) {
+                for (const std::size_t added : mana->colours) {
+                    if (pool.at(added) < all) {
+                        ++pool.at(added);
+                    }
+                }
+                tapped.insert(pool);
             }
         }
-        lands.push_back(made);
+        if (!tapped.empty()) {
+            pools = std::move(tapped);
+        }
     }
-    return each_gets_a_land(lands, wanted_by(cost));
+    return std::ranges::any_of(pools,
+                               [&](const mtg::ManaPool& pool) { return covers(pool, cost); });
 }
 
 // If a held cost can be paid before the strategy casts or activates, it can be
@@ -1300,11 +1307,11 @@ inline bool HOLD_1_1(const Matchup& matchup, const State& state, const mtg::Mana
     const std::vector<Move> moves = rules.legal_moves(state);
     const Move move = moves.at(program(rules.view(state), moves));
     if ((!std::holds_alternative<Cast>(move) && !std::holds_alternative<Activate>(move)) ||
-        !lands_can_pay(matchup.catalog, side_of(state, player), held)) {
+        !sources_can_pay(matchup.catalog, side_of(state, player), held)) {
         return true;
     }
     const std::optional<State> after = next(rules, state, move);
-    return !after || lands_can_pay(matchup.catalog, side_of(*after, player), held);
+    return !after || sources_can_pay(matchup.catalog, side_of(*after, player), held);
 }
 
 // In a run of any length, entry n is the winner of game n.

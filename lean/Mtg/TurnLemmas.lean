@@ -82,8 +82,9 @@ theorem State.casts_shape {state : State} {sorcery : Bool} {card : Card} {move :
     ∃ spent target, move = .cast card spent target ∧
       spent ∈ spends card.cost (state.player state.acting).pool ∧
       (card.isCreature = true → sorcery = true ∧ target = none) ∧
-      (card.isCreature = false → ∃ effect aimed, card.effect = some effect ∧
-        target = some aimed ∧ aimed ∈ state.targets effect) := by
+      (card.isCreature = false → ∃ effect, card.effect = some effect ∧
+        (((∃ colors, effect = .addMana colors) ∧ target = none) ∨
+          ∃ aimed, target = some aimed ∧ aimed ∈ state.targets effect)) := by
   have paid : ∀ paid ∈ pay card.castCost none (state.player state.acting).pool,
       paid.spent ∈ spends card.cost (state.player state.acting).pool := by
     intro paid member
@@ -103,11 +104,15 @@ theorem State.casts_shape {state : State} {sorcery : Bool} {card : Card} {move :
   · rename_i other
     split at member
     · cases member
-    · rename_i effect has
+    · rename_i colors has
+      obtain ⟨way, among, rfl⟩ := List.mem_map.mp member
+      exact ⟨_, _, rfl, paid way among, fun yes => absurd yes other,
+        fun _ => ⟨_, has, .inl ⟨⟨colors, rfl⟩, rfl⟩⟩⟩
+    · rename_i effect _ has
       obtain ⟨way, among, member⟩ := List.mem_flatMap.mp member
       obtain ⟨aimed, legal, rfl⟩ := List.mem_map.mp member
       exact ⟨_, _, rfl, paid way among, fun yes => absurd yes other,
-        fun _ => ⟨effect, aimed, has, rfl, legal⟩⟩
+        fun _ => ⟨effect, has, .inr ⟨aimed, rfl, legal⟩⟩⟩
 
 /-- Spec: chapter 6, "activate an ability of a permanent the player controls, if its cost can be
 paid".
@@ -998,15 +1003,21 @@ theorem State.resolve_keeps (state : State) (object : Object) :
             out.b.value state.blocks = s.b.value state.blocks := by
         intro s
         cases controller <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      have tried : ∀ (s : State), (s = state ∨ ∃ effect aimed, s = state.attempt effect aimed) →
+      have tried : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt effect aimed) ∨
+            ∃ pool : List Color → List Color,
+              s = state.update controller fun player => { player with pool := pool player.pool }) →
           s.turn = state.turn ∧ s.phase = state.phase ∧ s.blocks = state.blocks ∧
           s.stack = state.stack ∧ s.a.library = state.a.library ∧
           s.b.library = state.b.library ∧ s.a.value state.blocks ≤ state.a.value state.blocks ∧
           s.b.value state.blocks ≤ state.b.value state.blocks := by
-        rintro s (rfl | ⟨effect, aimed, rfl⟩)
+        rintro s (rfl | ⟨effect, aimed, rfl⟩ | ⟨pool, rfl⟩)
         · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
         · exact State.attempt_keeps state effect aimed
-      have kind : ∀ (s : State), (s = state ∨ ∃ effect aimed, s = state.attempt effect aimed) →
+        · cases controller <;>
+            exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
+      have kind : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt effect aimed) ∨
+            ∃ pool : List Color → List Color,
+              s = state.update controller fun player => { player with pool := pool player.pool }) →
           let out := s.update controller fun player =>
             { player with graveyard := player.graveyard ++ [card] }
           out.turn = state.turn ∧ out.phase = state.phase ∧ out.blocks = state.blocks ∧
@@ -1026,7 +1037,9 @@ theorem State.resolve_keeps (state : State) (object : Object) :
         omega
       apply kind
       split
-      · exact .inr ⟨_, _, rfl⟩
+      · rename_i colors _
+        exact .inr (.inr ⟨fun pool => Color.sorted (colors ++ pool), rfl⟩)
+      · exact .inr (.inl ⟨_, _, rfl⟩)
       · exact .inl rfl
 
 /-- Spec: PLAY-2.1, "every legal move that does not end the game lowers the count"; SAFE-2.

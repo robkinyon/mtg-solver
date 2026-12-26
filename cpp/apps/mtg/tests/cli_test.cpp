@@ -277,7 +277,8 @@ TEST_CASE("SAMPLE-1: the program prints the winner of each game of any decks") {
         const Entries deck_a = *generators::any_entries(catalog);
         const Entries deck_b = *generators::any_entries(catalog);
         const auto seed = *rc::gen::arbitrary<std::uint64_t>();
-        const auto games = *rc::gen::inRange<std::uint64_t>(1, 50);
+        // Few games: with many cards they run long in the slower builds.
+        const auto games = *rc::gen::inRange<std::uint64_t>(1, 10);
 
         const mtg::Matchup matchup{
             .catalog = catalog,

@@ -15,104 +15,10 @@
 #include <variant>
 #include <vector>
 
+#include "mana.hpp"
+
 namespace mtg {
 namespace {
-
-// An ability that the strategy uses a land's mana by: one that adds mana and
-// whose one cost is tapping.
-bool taps_for_mana(const Ability& ability) {
-    return is_mana_ability(ability) && ability.cost == Cost{TapThis{}};
-}
-
-// The colours of mana a land is used for.
-Colours usable(const CardInfo& card) {
-    Colours made = 0;
-    for (const Ability& ability : card.abilities) {
-        if (taps_for_mana(ability)) {
-            made |= makes(ability);
-        }
-    }
-    return made;
-}
-
-// An untapped land: its number, its card and what it makes.
-struct Land {
-    std::size_t number;
-    Card card;
-    Colours makes;
-};
-
-// The untapped lands that make mana, in card order, those of one card by number.
-std::vector<Land> untapped_lands(const Catalog& catalog, const View& view) {
-    std::vector<Land> lands;
-    for (const Permanent& permanent : view.own.battlefield) {
-        const CardInfo& info = catalog.at(permanent.card);
-        if (is_land(info) && !permanent.tapped && usable(info) != 0) {
-            lands.push_back(
-                {.number = permanent.number, .card = permanent.card, .makes = usable(info)});
-        }
-    }
-    std::ranges::sort(lands, {},
-                      [](const Land& land) { return std::pair{land.card, land.number}; });
-    return lands;
-}
-
-// Whether each colour letter of the cost can be given its own land that makes
-// it, with lands over for the generic part.
-bool can_pay(std::span<const Land> lands, const Mana& cost) {
-    // By Hall's theorem: for every set of colours, there are as many lands making
-    // one of the set as there are letters of the set; and the lands that make any
-    // colour are as many as the whole cost.
-    for (Colours set = 1; set <= any_colour; ++set) {
-        std::size_t needed = set == any_colour ? cost.generic : 0;
-        for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
-            needed += (set & colour(index)) != 0 ? cost.coloured.at(index) : 0;
-        }
-        const auto making = std::ranges::count_if(
-            lands, [set](const Land& land) { return (land.makes & set) != 0; });
-        if (std::cmp_less(making, needed)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// The mana of the pool that goes to a cost: of each colour up to its letters,
-// and for the generic part any other, the first colours first.
-ManaPool taken(const ManaPool& pool, const Mana& cost) {
-    ManaPool result{};
-    for (std::size_t index = 0; index < pool.size(); ++index) {
-        result.at(index) = std::min(pool.at(index), cost.coloured.at(index));
-    }
-    std::size_t generic = cost.generic;
-    for (std::size_t index = 0; index < pool.size(); ++index) {
-        const std::size_t more = std::min(pool.at(index) - result.at(index), generic);
-        result.at(index) += more;
-        generic -= more;
-    }
-    return result;
-}
-
-// What is still to be paid of a cost when the mana has gone to it.
-Mana less(Mana cost, const ManaPool& mana) {
-    for (std::size_t index = 0; index < mana.size(); ++index) {
-        const std::size_t letter = std::min(mana.at(index), cost.coloured.at(index));
-        cost.coloured.at(index) -= letter;
-        cost.generic -= std::min(mana.at(index) - letter, cost.generic);
-    }
-    return cost;
-}
-
-// What is still to be paid for the creatures, to be cast in this order: the mana
-// in the pool was made for the first, so none of it counts towards another.
-Mana still_due(const Catalog& catalog, std::span<const Card> creatures, const ManaPool& pool) {
-    const Mana first = catalog.at(creatures.front()).cost;
-    Mana due = less(first, taken(pool, first));
-    for (const Card card : creatures.subspan(1)) {
-        add(due, catalog.at(card).cost);
-    }
-    return due;
-}
 
 // The cards held, each as often as it is held, in card order.
 std::vector<std::size_t> held_counts(const Catalog& catalog, const View& view) {
@@ -123,46 +29,57 @@ std::vector<std::size_t> held_counts(const Catalog& catalog, const View& view) {
     return counts;
 }
 
-// Whether some creature of the deck could not be paid for with the untapped
-// lands, or those held could not all be paid for at once.
+// The spells held, each as often as it is held: every card but the lands.
+std::vector<std::size_t> held_spells(const Catalog& catalog, const View& view) {
+    std::vector<std::size_t> counts = held_counts(catalog, view);
+    for (Card card = 0; card < catalog.size(); ++card) {
+        counts.at(card) = is_land(catalog.at(card)) ? 0 : counts.at(card);
+    }
+    return counts;
+}
+
+// Whether a spell of the deck, or all those held together, could not be paid from
+// the sources.
 bool land_wanted(const Catalog& catalog, const Cards& deck, const View& view) {
-    const std::vector<Land> lands = untapped_lands(catalog, view);
-    const std::vector<std::size_t> hand = held_counts(catalog, view);
+    const Means means = means_of(catalog, view);
+    const std::vector<std::size_t> hand = held_spells(catalog, view);
     Mana held;
     for (Card card = 0; card < catalog.size(); ++card) {
         const CardInfo& info = catalog.at(card);
-        if (!is_creature(info)) {
+        if (is_land(info)) {
             continue;
         }
-        if (deck.at(card) > 0 && !can_pay(lands, info.cost)) {
+        if (deck.at(card) > 0 && !payable(means.sources, {}, info.cost)) {
             return true;
         }
         add(held, info.cost, hand.at(card));
     }
-    return !can_pay(lands, held);
+    return !payable(means.sources, {}, held);
 }
 
 // How good it would be to have the land on the battlefield: a * (d + 1) + m.
 std::size_t land_score(const Catalog& catalog, const View& view, Card land) {
-    std::vector<Land> lands = untapped_lands(catalog, view);
-    lands.push_back({.number = 0, .card = land, .makes = usable(catalog.at(land))});
-    const std::vector<std::size_t> hand = held_counts(catalog, view);
-    std::size_t affordable = 0;  // a: creatures held that could each be paid for
-    Mana held;                   // the costs of the creatures held
+    std::vector<Source> sources = means_of(catalog, view).sources;
+    sources.push_back({.card = land, .taps = taps_of(catalog.at(land))});
+    const std::vector<std::size_t> hand = held_spells(catalog, view);
+    std::size_t affordable = 0;  // a: spells held that could each be paid for
+    Mana held;                   // the costs of the spells held
     for (Card card = 0; card < catalog.size(); ++card) {
-        const CardInfo& info = catalog.at(card);
+        const Mana& cost = catalog.at(card).cost;
         const std::size_t copies = hand.at(card);
-        if (!is_creature(info) || copies == 0) {
+        if (copies == 0) {
             continue;
         }
-        affordable += can_pay(lands, info.cost) ? copies : 0;
-        add(held, info.cost, copies);
+        affordable += payable(sources, {}, cost) ? copies : 0;
+        add(held, cost, copies);
     }
     std::size_t matched = 0;  // m
     for (std::size_t index = 0; index < held.coloured.size(); ++index) {
-        const auto sources = std::ranges::count_if(
-            lands, [index](const Land& source) { return (source.makes & colour(index)) != 0; });
-        matched += std::min(static_cast<std::size_t>(sources), held.coloured.at(index));
+        const auto adding = std::ranges::count_if(sources, [index](const Source& source) {
+            return std::ranges::any_of(source.taps,
+                                       [index](const Tap& tap) { return tap.adds.at(index) > 0; });
+        });
+        matched += std::min(static_cast<std::size_t>(adding), held.coloured.at(index));
     }
     return (affordable * (letters(held) + 1)) + matched;
 }
@@ -174,8 +91,8 @@ std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
     std::pair<std::size_t, std::size_t> best_rank;  // the score, then card order
     for (const auto& [index, move] : moves | std::views::enumerate) {
         const auto* play = std::get_if<PlayLand>(&move);
-        // A land with no mana ability is not played.
-        if (play == nullptr || makes(catalog.at(play->card)) == 0) {
+        // A land with no ability that taps for mana is not played.
+        if (play == nullptr || taps_of(catalog.at(play->card)).empty()) {
             continue;
         }
         const std::pair rank{land_score(catalog, view, play->card), SIZE_MAX - play->card};
@@ -189,9 +106,10 @@ std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
 
 // A spell or ability the strategy means to use.
 struct Intent {
-    Move use;   // a Cast or an Activate, still without its mana
-    Mana cost;  // its own
-    Mana also;  // what must stay payable besides
+    Move use;                         // a Cast or an Activate, still without its mana
+    Mana cost;                        // its own
+    Mana also;                        // what must stay payable besides
+    std::vector<std::size_t> others;  // the spells held besides
     std::optional<std::size_t> source = std::nullopt;  // a permanent it taps or sacrifices
 };
 
@@ -200,7 +118,11 @@ struct Intent {
 class Choice {
    public:
     Choice(const Catalog& catalog, const View& view, const Mana& held)
-        : catalog_{catalog}, view_{view}, held_{held}, lands_{untapped_lands(catalog, view)} {}
+        : catalog_{catalog},
+          view_{view},
+          held_{held},
+          means_{means_of(catalog, view)},
+          hand_{held_spells(catalog, view)} {}
 
     // 1. Damage that takes the opponent's last life.
     [[nodiscard]] std::optional<Move> finish() const {
@@ -238,6 +160,35 @@ class Choice {
         });
     }
 
+    // Whether the player has a creature that can attack. One tapped for the mana
+    // that is in the pool still counts, so that the choice to pay is not undone
+    // by paying.
+    [[nodiscard]] bool can_attack() const {
+        return std::ranges::any_of(view_.own.battlefield, [&](const Permanent& one) {
+            const CardInfo& info = catalog_.at(one.card);
+            const bool paying = view_.own.pool != ManaPool{} && !taps_of(info).empty();
+            return is_creature(info) && one.since_turn_began && (!one.tapped || paying);
+        });
+    }
+
+    // 4. The lands the first pump spell held that counts needs.
+    [[nodiscard]] std::optional<Move> ready_pump() const {
+        for (Card card = 0; card < catalog_.size(); ++card) {
+            const CardInfo& info = catalog_.at(card);
+            if (hand_.at(card) == 0 || !info.effect ||
+                !std::holds_alternative<Pump>(*info.effect)) {
+                continue;
+            }
+            Mana cost = info.cost;
+            add(cost, held_);
+            if (const auto lands = lands_needed(catalog_, means_, cost, but(card))) {
+                return lands->empty() ? std::nullopt
+                                      : std::optional<Move>{PlayLand{lands->front()}};
+            }
+        }
+        return std::nullopt;
+    }
+
     // 5. The first pump spell held, on the first of the player's attackers on
     // their own turn, and otherwise of their blockers.
     [[nodiscard]] std::optional<Move> pump() const {
@@ -258,24 +209,51 @@ class Choice {
         });
     }
 
-    // 6. The first of the creatures chosen.
+    // 6. The first instant held that adds mana and after which some creature
+    // held that does not count now would.
+    [[nodiscard]] std::optional<Move> mana_spell() const {
+        for (Card card = 0; card < catalog_.size(); ++card) {
+            const CardInfo& info = catalog_.at(card);
+            const auto* added = info.effect ? std::get_if<AddMana>(&*info.effect) : nullptr;
+            if (hand_.at(card) == 0 || added == nullptr) {
+                continue;
+            }
+            Mana cost = info.cost;
+            add(cost, held_);
+            const auto lands = lands_needed(catalog_, means_, cost, but(card));
+            if (lands && gains(after_casting(means_, *lands, info.cost, held_, *added))) {
+                return towards({
+                    .use = Cast{.card = card},
+                    .cost = info.cost,
+                    .also = held_,
+                    .others = but(card),
+                });
+            }
+        }
+        return std::nullopt;
+    }
+
+    // 7. The first of the creatures chosen.
     [[nodiscard]] std::optional<Move> creatures() const {
         const std::vector<Card> chosen = chosen_creatures(catalog_, view_, held_);
         if (chosen.empty()) {
             return std::nullopt;
         }
         Mana later = held_;
+        std::vector<std::size_t> others = but(chosen.front());
         for (const Card card : std::span{chosen}.subspan(1)) {
             add(later, catalog_.at(card).cost);
+            --others.at(card);
         }
         return towards({
             .use = Cast{.card = chosen.front()},
             .cost = catalog_.at(chosen.front()).cost,
             .also = later,
+            .others = others,
         });
     }
 
-    // 7. The first damage spell held, at the strongest creature it can kill, or
+    // 8. The first damage spell held, at the strongest creature it can kill, or
     // else at the opponent.
     [[nodiscard]] std::optional<Move> burn() const {
         return first_spell([this](const Effect& effect) -> std::optional<Target> {
@@ -288,6 +266,27 @@ class Choice {
     }
 
    private:
+    // The spells held but one of the card.
+    [[nodiscard]] std::vector<std::size_t> but(Card card) const {
+        std::vector<std::size_t> others = hand_;
+        --others.at(card);
+        return others;
+    }
+
+    // Whether some creature held counts with the means that does not count now.
+    [[nodiscard]] bool gains(const Means& then) const {
+        for (Card card = 0; card < catalog_.size(); ++card) {
+            const CardInfo& info = catalog_.at(card);
+            Mana cost = info.cost;
+            add(cost, held_);
+            if (is_creature(info) && hand_.at(card) > 0 && !counts(means_, cost) &&
+                counts(then, cost)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The strongest of the opponent's creatures that the effect destroys or can
     // kill: highest power, then card order, then lowest number.
     [[nodiscard]] std::optional<Target> strongest_prey(const Effect& effect) const {
@@ -318,12 +317,11 @@ class Choice {
     }
 
     // Towards casting the first instant held, in card order, that aim gives a
-    // target and that can be paid for.
+    // target and that counts.
     [[nodiscard]] std::optional<Move> first_spell(const auto& aim) const {
-        const std::vector<std::size_t> hand = held_counts(catalog_, view_);
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            if (hand.at(card) == 0 || !info.effect) {
+            if (hand_.at(card) == 0 || !info.effect) {
                 continue;
             }
             if (const std::optional<Target> target = aim(*info.effect)) {
@@ -335,6 +333,7 @@ class Choice {
                             },
                         .cost = info.cost,
                         .also = held_,
+                        .others = but(card),
                     })) {
                     return move;
                 }
@@ -344,7 +343,7 @@ class Choice {
     }
 
     // Towards activating the first ability of the permanents that aim gives a
-    // target and whose cost can be paid.
+    // target and that counts.
     [[nodiscard]] std::optional<Move> first_ability(const std::vector<Permanent>& permanents,
                                                     const auto& aim) const {
         for (const Permanent& permanent : permanents) {
@@ -364,6 +363,7 @@ class Choice {
                                 },
                             .cost = mana_of(ability.cost),
                             .also = held_,
+                            .others = hand_,
                             .source = permanent.number,
                         })) {
                         return move;
@@ -374,64 +374,56 @@ class Choice {
         return std::nullopt;
     }
 
-    // The next move towards using what is meant to be: tapping a land for its
-    // next mana, or using it once the pool has it all. Nothing if its cost and
-    // what must stay payable cannot both be paid.
+    // The next move towards using what is meant to be: playing a land it needs,
+    // activating a source for its next mana, or using it once the pool has it
+    // all. Nothing if it and what must stay payable do not count together.
     [[nodiscard]] std::optional<Move> towards(Intent intent) const {
-        std::vector<Land> lands = lands_;
-        std::erase_if(lands, [&](const Land& land) { return land.number == intent.source; });
-        const ManaPool made = taken(view_.own.pool, intent.cost);
-        const Mana unmade = less(intent.cost, made);
-        Mana due = unmade;
+        const Means means = without(means_, intent.source);
+        Mana due = intent.cost;
         add(due, intent.also);
-        if (!can_pay(lands, due)) {
+        const auto lands = lands_needed(catalog_, means, due, intent.others);
+        if (!lands) {
             return std::nullopt;
         }
-        if (total(unmade) == 0) {
-            if (auto* cast = std::get_if<Cast>(&intent.use)) {
-                cast->mana = made;
-            } else {
-                std::get<Activate>(intent.use).mana = made;
-            }
-            return intent.use;
+        if (!lands->empty()) {
+            return PlayLand{lands->front()};
         }
-        // The next mana: the first colour letter not made, and else a generic one.
-        Colours wanted = any_colour;
-        std::size_t* unpaid = &due.generic;
-        for (std::size_t index = unmade.coloured.size(); index-- > 0;) {
-            if (unmade.coloured.at(index) > 0) {
-                wanted = colour(index);
-                unpaid = &due.coloured.at(index);
-            }
+        const auto next = next_payment(means, intent.cost, intent.also);
+        if (const auto* activation = std::get_if<Activation>(&next)) {
+            return Activate{
+                .number = means.sources.at(activation->source).number,
+                .ability = activation->tap.ability,
+            };
         }
-        --*unpaid;
-        // The first land that makes it and leaves the rest payable. There is one,
-        // as all that was due was payable.
-        for (std::size_t index = 0;; ++index) {
-            const Land land = lands.at(index);
-            std::vector<Land> rest = lands;
-            rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(index));
-            if ((land.makes & wanted) != 0 && can_pay(rest, due)) {
-                // Abilities are in order, so the first that adds what is wanted
-                // adds the earliest colour it can.
-                const std::vector<Ability>& abilities = catalog_.at(land.card).abilities;
-                const auto ability = std::ranges::find_if(abilities, [wanted](const Ability& one) {
-                    return taps_for_mana(one) && (makes(one) & wanted) != 0;
-                });
-                return Activate{
-                    .number = land.number,
-                    .ability = static_cast<std::size_t>(ability - abilities.begin()),
-                };
-            }
+        if (auto* cast = std::get_if<Cast>(&intent.use)) {
+            cast->mana = std::get<ManaPool>(next);
+        } else {
+            std::get<Activate>(intent.use).mana = std::get<ManaPool>(next);
         }
+        return intent.use;
     }
 
     // Both outlive the choice, which is made for one move.
     const Catalog& catalog_;  // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
     const View& view_;        // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
     Mana held_;
-    std::vector<Land> lands_;
+    Means means_;
+    std::vector<std::size_t> hand_;  // the spells held
 };
+
+// The steps of the second main with the stack empty, but for the land. Creatures
+// are cast on one's own turn only, so mana spells for them are too; burn works in
+// either player's.
+std::optional<Move> in_second_main(const Choice& choice, bool own_turn) {
+    std::optional<Move> move;
+    if (own_turn) {
+        move = choice.mana_spell();
+        if (!move) {
+            move = choice.creatures();
+        }
+    }
+    return move ? move : choice.burn();
+}
 
 // The attackers and blockers not yet paired, each the first in card order.
 std::optional<Block> next_block(const Catalog& catalog, const View& view) {
@@ -474,37 +466,28 @@ std::size_t with_priority(const Catalog& catalog, const Cards& deck, const Mana&
     if (!move && (!view.stack.empty() || under_attack)) {
         move = choice.answer();
     }
-    const bool own_main = own_turn && view.stack.empty();
-    if (!move && own_main && view.phase == Phase::first_main) {
-        const bool can_attack =
-            std::ranges::any_of(view.own.battlefield, [&](const Permanent& one) {
-                return is_creature(catalog.at(one.card)) && !one.tapped && one.since_turn_began;
-            });
+    const bool own_first = own_turn && view.stack.empty() && view.phase == Phase::first_main;
+    if (!move && own_first && choice.can_attack()) {
         const bool can_block = std::ranges::any_of(view.theirs.battlefield, [&](const auto& one) {
             return is_creature(catalog.at(one.card)) && !one.tapped;
         });
-        if (can_attack && can_block) {
+        if (can_block) {
             move = choice.answer();
         }
-    }
-    // Mana made and the cast it is for are one action (601.2), so no land comes
-    // between them.
-    if (!move && is_main(view.phase) && view.own.pool == ManaPool{} &&
-        land_wanted(catalog, deck, view)) {
-        if (const auto land = best_land(catalog, view, moves)) {
-            return *land;
+        if (!move) {
+            move = choice.ready_pump();
         }
     }
     if (!move && view.phase == Phase::declare_blockers && view.stack.empty()) {
         move = choice.pump();
     }
-    // Creatures are cast on one's own turn only; burn works in either player's.
-    const bool second_main = view.stack.empty() && view.phase == Phase::second_main;
-    if (!move && second_main && own_turn) {
-        move = choice.creatures();
-    }
-    if (!move && second_main) {
-        move = choice.burn();
+    if (!move && view.stack.empty() && view.phase == Phase::second_main) {
+        move = in_second_main(choice, own_turn);
+        if (!move && own_turn && land_wanted(catalog, deck, view)) {
+            if (const auto land = best_land(catalog, view, moves)) {
+                return *land;
+            }
+        }
     }
     return move ? index_of(*move) : pass;
 }
@@ -512,7 +495,7 @@ std::size_t with_priority(const Catalog& catalog, const Cards& deck, const Mana&
 }  // namespace
 
 std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view, const Mana& held) {
-    const std::vector<Land> lands = untapped_lands(catalog, view);
+    const Means means = means_of(catalog, view);
     const std::vector<std::size_t> hand = held_counts(catalog, view);
     std::vector<Card> order;
     for (Card card = 0; card < catalog.size(); ++card) {
@@ -526,16 +509,17 @@ std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view, con
         return std::pair{SIZE_MAX - catalog.at(card).power, total(catalog.at(card).cost)};
     });
     std::vector<Card> chosen;
+    Mana due = held;  // for all that is chosen
     for (const Card card : order) {
-        // Once one copy cannot be paid for, no other can.
+        // Once one copy does not count, no other does.
         for (std::size_t copy = 0; copy < hand.at(card); ++copy) {
-            chosen.push_back(card);
-            Mana due = still_due(catalog, chosen, view.own.pool);
-            add(due, held);
-            if (!can_pay(lands, due)) {
-                chosen.pop_back();
+            Mana with = due;
+            add(with, catalog.at(card).cost);
+            if (!counts(means, with)) {
                 break;
             }
+            due = with;
+            chosen.push_back(card);
         }
     }
     return chosen;

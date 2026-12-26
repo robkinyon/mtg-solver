@@ -478,9 +478,14 @@ affect effect aim state = case aim of
 resolve :: Object -> State -> State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
+    Instant (AddMana made) -> onPlayer side (discarded card . gain made) state
     Instant effect -> onPlayer side (discarded card) (affect effect aim state)
     _ -> arrive side card state
   Activated _ effect -> affect effect aim state
+
+-- | Adds mana to the player's pool.
+gain :: [Colour] -> Player -> Player
+gain made player = player {pool = sort (made <> pool player)}
 
 -- | Puts a card in the player's graveyard.
 discarded :: Card -> Player -> Player
@@ -566,9 +571,7 @@ plays side state = lands <> activations <> casts
       , ability@(Ability price effect) <- nubOrd (abilities (permanentCard own))
       , mayPay price own
       , spent <- payments (manaIn price) (pool player)
-      , aim <- case effect of
-          AddMana _ -> [Nothing]
-          _ -> map Just (targets effect state)
+      , aim <- aims effect
       ]
     casts =
       [ Cast card spent aim
@@ -576,9 +579,13 @@ plays side state = lands <> activations <> casts
       , aim <- case kind card of
           Land -> []
           Creature -> [Nothing | sorcery]
-          Instant effect -> map Just (targets effect state)
+          Instant effect -> aims effect
       , spent <- payments (manaCost card) (pool player)
       ]
+    -- What an effect may be aimed at; adding mana takes no target.
+    aims = \case
+      AddMana _ -> [Nothing]
+      effect -> map Just (targets effect state)
 
 -- | Makes a legal move.
 make :: Move -> State -> Either Side State
@@ -596,7 +603,7 @@ make move state = case move of
         gone = bury (\own -> SacrificeSelf `elem` price && number own == source)
         paid = onPlayer mine (gone . onNumber source pay . spend spent) state
      in keep $ case effect of
-          AddMana made -> onPlayer mine (\player -> player {pool = sort (made <> pool player)}) paid
+          AddMana made -> onPlayer mine (gain made) paid
           -- The source was on the battlefield when the ability was activated.
           _ ->
             foldr

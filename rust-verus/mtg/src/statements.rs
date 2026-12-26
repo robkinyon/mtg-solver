@@ -602,7 +602,8 @@ pub open spec fn after_using(
 /// MANA-4.1: an ability is legal only when every part of its cost can be paid;
 /// activating it pays exactly those parts and, for a mana ability, adds its
 /// mana, changing nothing else; another goes on the stack. No other move adds
-/// mana.
+/// mana, but for the pass that resolves a mana spell, which adds it to its
+/// caster's pool.
 pub open spec fn MANA_4_1() -> bool {
     &&& forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>|
         playable(s) && #[trigger] legal(s, Move::Activate(number, ability, spend, target)) ==> {
@@ -629,16 +630,30 @@ pub open spec fn MANA_4_1() -> bool {
         }
     &&& forall|s: State, m: Move, side: Side, k: int|
         #![trigger apply(s, m), s.player(side).pool.at(k)]
-        playable(s) && legal(s, m) && !(m is Activate) && 0 <= k < 5 ==> (apply(s, m)
-            matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(k))
+        playable(s) && legal(s, m) && !(m is Activate) && !resolves_mana(s, m) && 0 <= k < 5 ==> (
+        apply(s, m) matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(
+            k,
+        ))
+    &&& forall|s: State, side: Side, k: int|
+        #![trigger apply(s, Move::Pass), s.player(side).pool.at(k)]
+        playable(s) && legal(s, Move::Pass) && resolves_mana(s, Move::Pass) && 0 <= k < 5 ==> (apply(
+            s,
+            Move::Pass,
+        ) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase != s.phase {
+            0
+        } else if side == s.stack.last().controller {
+            s.player(side).pool.at(k) + effect_of_item(s.cards, s.stack.last())->AddMana_0.at(k)
+        } else {
+            s.player(side).pool.at(k)
+        })
 }
 
-/// Every mana ability that only taps makes one mana.
-pub open spec fn single_mana(cards: Seq<Face>) -> bool {
-    forall|c: int, a: int|
-        0 <= c < cards.len() && 0 <= a < cards[c].abilities.len() && (#[trigger] cards[c].abilities[
-        a]).cost == seq![Part::Tap] ==> (cards[c].abilities[a].effect matches Effect::AddMana(mana)
-            ==> mana_total(mana) == 1)
+/// Whether the move is the pass on which a mana spell resolves.
+pub open spec fn resolves_mana(s: State, m: Move) -> bool {
+    &&& m is Pass
+    &&& s.passed
+    &&& s.stack.len() > 0
+    &&& effect_of_item(s.cards, s.stack.last()) is AddMana
 }
 
 /// What the move towards the first creature of a plan leaves, once a creature
@@ -680,11 +695,11 @@ pub open spec fn cast_by(held: ManaCost, s: State) -> Seq<nat>
 }
 
 /// MANA-1.3: from an empty pool, every creature the strategy chooses is cast, in
-/// the order chosen, when each mana ability it uses makes one mana. (It chooses
-/// them in the second main phase with the stack empty.)
+/// the order chosen. (It chooses them in the second main phase with the stack
+/// empty.)
 pub open spec fn MANA_1_3() -> bool {
     forall|held: ManaCost, s: State|
-        playable(s) && single_mana(s.cards) && s.priority == Some(s.active) && s.phase is SecondMain
+        playable(s) && s.priority == Some(s.active) && s.phase is SecondMain
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() ==> #[trigger] cast_by(
             held,
             s,
@@ -987,7 +1002,7 @@ pub open spec fn SPELL_3_2() -> bool {
 pub open spec fn SPELL_4_1() -> bool {
     forall|s: State, m: Move|
         playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
-            && !has_legal_target(s, s.stack.last()) ==> {
+            && !has_legal_target(s, s.stack.last()) && !(effect_of_item(s.cards, s.stack.last()) is AddMana) ==> {
             let item = s.stack.last();
             let owner = s.player(item.controller);
             let popped = State {
@@ -1011,22 +1026,26 @@ pub open spec fn SPELL_4_1() -> bool {
 
 // ---- Holding mana back. ----
 
-/// Whether the untapped lands of `side` can pay `held`.
-pub open spec fn can_hold(s: State, side: Side, held: ManaCost) -> bool {
-    payable(colours_of(s.cards), untapped_lands(s.cards, s.player(side).battlefield), held)
+/// Whether the player to move can pay `held`: with their pool and one mana
+/// ability of each of some sources.
+pub open spec fn can_hold(s: State, held: ManaCost) -> bool {
+    payable(sources(view(s), None), rest(held, s.player(s.actor()).pool))
 }
 
 /// HOLD-1.1: if a held cost can be paid before the strategy casts or activates,
 /// it can be paid after.
 pub open spec fn HOLD_1_1() -> bool {
     forall|held: ManaCost, s: State|
-        playable(s) && s.priority is Some && #[trigger] can_hold(s, s.actor(), held) && (choice(
+        playable(s) && s.priority is Some && #[trigger] can_hold(s, held) && (choice(
             held,
             view(s),
         ) is Cast || choice(held, view(s)) is Activate) ==> (apply(
             s,
             choice(held, view(s)),
-        ) matches Step::Next(t) ==> can_hold(t, s.actor(), held))
+        ) matches Step::Next(t) ==> payable(
+            sources(Sight { me: s.actor(), game: t }, None),
+            rest(held, t.player(s.actor()).pool),
+        ))
 }
 
 // ---- Sampling. ----

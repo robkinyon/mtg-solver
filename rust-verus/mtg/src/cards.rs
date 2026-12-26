@@ -196,11 +196,13 @@ pub open spec fn ability_order() -> spec_fn(Ability, Ability) -> bool {
     |a: Ability, b: Ability| lex_le(ability_key(a), ability_key(b))
 }
 
-/// Whether some mana ability of the card adds mana of colour `k`.
+/// Whether the card adds mana of colour `k`, by a mana ability or, an instant,
+/// by its effect.
 pub open spec fn can_make(c: Face, k: int) -> bool {
-    exists|i: int|
+    ||| exists|i: int|
         0 <= i < c.abilities.len() && (#[trigger] c.abilities[i].effect matches Effect::AddMana(m)
             && m.at(k) > 0)
+    ||| c.effect matches Some(Effect::AddMana(m)) && m.at(k) > 0
 }
 
 pub open spec fn kind_rank(kind: Kind) -> int {
@@ -589,7 +591,6 @@ pub open spec fn typed(
             _ => None,
         },
         Kind::Instant => match one_effect(field(t, "effect"@)) {
-            Some(Effect::AddMana(_)) => None,
             Some(effect) => Some(Face { effect: Some(effect), ..bare }),
             None => None,
         },

@@ -679,6 +679,12 @@ pub open spec fn spent(s: State, item: StackItem<nat>) -> State {
     }
 }
 
+/// `mana` goes into the player's pool.
+pub open spec fn add_mana(s: State, side: Side, mana: Five<nat>) -> State {
+    let p = s.player(side);
+    s.with(side, Player { pool: five(|k: int| p.pool.at(k) + mana.at(k)), ..p })
+}
+
 /// The object put on the stack last resolves, and the player whose turn it is
 /// receives priority.
 pub open spec fn resolve(s: State) -> State {
@@ -687,10 +693,14 @@ pub open spec fn resolve(s: State) -> State {
     if creature_spell(s.cards, item) {
         arrive(s, item.controller, item.card)
     } else {
-        let after = if has_legal_target(s, item) {
-            affect(s, effect_of_item(s.cards, item), item.target->0)
-        } else {
-            s
+        let after = match effect_of_item(s.cards, item) {
+            // A mana spell: the mana goes into its caster's pool.
+            Effect::AddMana(mana) => add_mana(s, item.controller, mana),
+            effect => if has_legal_target(s, item) {
+                affect(s, effect, item.target->0)
+            } else {
+                s
+            },
         };
         spent(after, item)
     }
@@ -928,10 +938,7 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
             let p = pay(me, used.cost, i, spend);
             match used.effect {
                 // A mana ability does not use the stack.
-                Effect::AddMana(mana) => {
-                    let pool = five(|k: int| p.pool.at(k) + mana.at(k));
-                    Step::Next(kept.with(side, Player { pool, ..p }))
-                },
+                Effect::AddMana(mana) => Step::Next(add_mana(kept.with(side, p), side, mana)),
                 _ => {
                     let item = StackItem { controller: side, card, ability: Some(ability), target };
                     Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
@@ -1147,45 +1154,41 @@ pub open spec fn count(s: State) -> (nat, nat) {
     (((draws * 12 + phases_left(s.phase)) * 2 + waiting) as nat, 2 * resources(s) + fresh)
 }
 
-// ---- Paying with lands, as the strategy plans it. ----
+// ---- Paying from sources, as the strategy plans it. ----
 
-/// The set of lands `tap`, so many of each card, can pay `cost`: it has as many
-/// lands as the total, and `letters` gives each colour letter its own land that
-/// makes that colour.
-pub open spec fn assigns(
-    colours: Seq<Five<bool>>,
-    tap: Seq<nat>,
-    cost: ManaCost,
-    letters: Five<Seq<nat>>,
-) -> bool {
-    &&& forall|k: int|
-        #![trigger letters.at(k)]
-        0 <= k < 5 ==> {
-            &&& letters.at(k).len() == colours.len()
-            &&& total(letters.at(k)) == cost.pips.at(k)
-            &&& forall|c: int|
-                0 <= c < colours.len() && #[trigger] letters.at(k)[c] > 0 ==> colours[c].at(k)
-        }
-    &&& forall|c: int|
-        0 <= c < colours.len() ==> letters.w[c] + letters.u[c] + letters.b[c] + letters.r[c]
-            + letters.g[c] <= #[trigger] tap[c]
+pub open spec fn smaller(a: nat, b: nat) -> nat {
+    if a < b {
+        a
+    } else {
+        b
+    }
 }
 
-pub open spec fn lands_pay(colours: Seq<Five<bool>>, tap: Seq<nat>, cost: ManaCost) -> bool {
-    &&& tap.len() == colours.len()
-    &&& total(tap) == cost.total()
-    &&& exists|letters: Five<Seq<nat>>| assigns(colours, tap, cost, letters)
+/// What is left of `cost` once the mana in `pool` is counted against it.
+pub open spec fn rest(cost: ManaCost, pool: Five<nat>) -> ManaCost {
+    let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
+    let spare = (mana_total(pool) - mana_total(used)) as nat;
+    ManaCost {
+        generic: (cost.generic - smaller(cost.generic, spare)) as nat,
+        pips: five(|k: int| (cost.pips.at(k) - used.at(k)) as nat),
+    }
 }
 
-/// Whether `tap` is a set of the lands `lands`.
-pub open spec fn within(tap: Seq<nat>, lands: Seq<nat>) -> bool {
-    &&& tap.len() == lands.len()
-    &&& forall|c: int| 0 <= c < tap.len() ==> #[trigger] tap[c] <= lands[c]
-}
-
-/// Whether some set of `lands` can pay `cost`.
-pub open spec fn payable(colours: Seq<Five<bool>>, lands: Seq<nat>, cost: ManaCost) -> bool {
-    exists|tap: Seq<nat>| within(tap, lands) && #[trigger] lands_pay(colours, tap, cost)
+/// Whether `cost` is paid by one ability of each of some sources; `sources`
+/// lists what each ability of each source would add.
+pub open spec fn payable(sources: Seq<Seq<Five<nat>>>, cost: ManaCost) -> bool
+    decreases sources.len(),
+{
+    if sources.len() == 0 {
+        cost.total() == 0
+    } else {
+        ||| payable(sources.drop_first(), cost)
+        ||| exists|a: int|
+            0 <= a < sources[0].len() && payable(
+                sources.drop_first(),
+                rest(cost, #[trigger] sources[0][a]),
+            )
+    }
 }
 
 // ---- The deal. ----

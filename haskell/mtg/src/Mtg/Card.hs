@@ -122,9 +122,13 @@ data Card = Card
 isCreature :: Card -> Bool
 isCreature card = kind card == Creature
 
--- | The colours of mana its mana abilities add.
+-- | The colours of mana its mana abilities add, or it adds as an instant.
 makes :: Card -> Set Colour
-makes card = Set.fromList (concat [made | Ability _ (AddMana made) <- abilities card])
+makes card = Set.fromList (concat ([made | Ability _ (AddMana made) <- abilities card] <> spelled))
+  where
+    spelled = case kind card of
+      Instant (AddMana made) -> [made]
+      _ -> []
 
 -- | What each ability adds whose one cost is tapping.
 tapMana :: Card -> [[Colour]]
@@ -203,9 +207,7 @@ readCard entry = do
     "Instant" -> do
       onlyKeys ("effect" : common) entry
       effect <- required "effect" oneEffect entry
-      case effect of
-        AddMana _ -> Left "an instant that adds mana"
-        _ -> Right (card (Instant effect) [] 0 0 colouring)
+      pure (card (Instant effect) [] 0 0 colouring)
     _ -> Left "not a type"
 
 readAbility :: Reader Ability

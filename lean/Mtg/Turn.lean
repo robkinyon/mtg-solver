@@ -17,23 +17,6 @@ open TurnGame
 
 deriving instance DecidableEq for TurnGame.Side
 
-/-! ## Can lands pay?
-
-A source of mana is given by the colours it can give: an untapped land by those it makes, a mana
-in a pool by its own. Some sources can pay a cost when each colour letter can be given its own
-source of that colour, with further ones for the generic part. -/
-
-/-- Whether each colour letter can be given its own source. Like sources are interchangeable, so
-each kind is tried once. -/
-def covers : List Color → List (List Color) → Bool
-  | [], _ => true
-  | color :: colored, sources =>
-    sources.eraseDups.any fun source =>
-      decide (color ∈ source) && covers colored (sources.erase source)
-
-def payable (cost : ManaCost) (sources : List (List Color)) : Bool :=
-  decide (cost.total ≤ sources.length) && covers cost.colored sources
-
 /-! ## Permanents -/
 
 /-- One thing on a battlefield. -/
@@ -478,6 +461,8 @@ def State.resolve (state : State) : Object → State
         number := state.number + 1 }
     else
       let after := match card.effect, target with
+        | some (.addMana colors), _ => state.update controller fun player =>
+            { player with pool := Color.sorted (colors ++ player.pool) }
         | some effect, some target => state.attempt effect target
         | _, _ => state
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
@@ -505,7 +490,7 @@ deriving DecidableEq
 def Card.castCost (card : Card) : Cost := [.mana card.cost]
 
 /-- The casts of a card held. A creature is cast only when a land could be played; an instant
-whenever it has a legal target. -/
+whenever it has a legal target, or adds mana. -/
 def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
   let paid := pay card.castCost none (state.player state.acting).pool
   if card.isCreature then
@@ -513,6 +498,7 @@ def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
   else
     match card.effect with
     | none => []
+    | some (.addMana _) => paid.map fun paid => .cast card paid.spent none
     | some effect => paid.flatMap fun paid =>
         (state.targets effect).map fun target => .cast card paid.spent (some target)
 

@@ -113,6 +113,35 @@ Player expected_winner(const std::vector<Card>& library_a, const std::vector<Car
     return end_b.wins ? Player::b : Player::a;
 }
 
+// Whether each of the colours wanted can be given its own of the lands, one that
+// makes it: tries every way of giving them out.
+// NOLINTNEXTLINE(misc-no-recursion)
+bool each_gets_a_land(std::vector<mtg::Colours> lands, std::span<const mtg::Colours> wanted) {
+    if (wanted.empty()) {
+        return true;
+    }
+    for (std::size_t land = 0; land < lands.size(); ++land) {
+        if ((lands.at(land) & wanted.front()) != 0) {
+            std::vector<mtg::Colours> rest = lands;
+            rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(land));
+            if (each_gets_a_land(rest, wanted.subspan(1))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// What a cost wants of lands: a colour for each letter, any for the rest.
+std::vector<mtg::Colours> wanted_by(const mtg::Mana& cost) {
+    std::vector<mtg::Colours> wanted;
+    for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
+        wanted.insert(wanted.end(), cost.coloured.at(index), mtg::colour(index));
+    }
+    wanted.insert(wanted.end(), cost.generic, mtg::any_colour);
+    return wanted;
+}
+
 // What the program casts next and the lands it taps first, as how many of each
 // card: nothing if it casts nothing.
 struct Casting {
@@ -142,13 +171,13 @@ std::optional<Casting> plain_cast(const mtg::Catalog& catalog, const Cards& hand
         for (const Card land : mtg::in_card_order(lands)) {
             makes.push_back(mtg::makes(catalog.at(land)));
         }
-        return statements::each_gets_a_land(makes, due);
+        return each_gets_a_land(makes, due);
     };
     std::optional<Card> first;
     std::vector<mtg::Colours> due;  // of all the chosen, the first one's at the front
     for (const Card card : creatures) {
         std::vector<mtg::Colours> with = due;
-        const std::vector<mtg::Colours> more = statements::wanted_by(catalog.at(card).cost);
+        const std::vector<mtg::Colours> more = wanted_by(catalog.at(card).cost);
         with.insert(with.end(), more.begin(), more.end());
         if (payable(untapped, with)) {
             due = with;
@@ -257,7 +286,8 @@ TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
         for (mtg::CardInfo& card : catalog) {
             std::erase_if(card.abilities, [&](const mtg::Ability& ability) {
                 return !mtg::is_land(card) || ability.cost != mtg::Cost{mtg::TapThis{}} ||
-                       !statements::makes_one_mana(ability);
+                       !statements::adds_mana(ability.effect) ||
+                       std::get<mtg::AddMana>(ability.effect).colours.size() != 1;
             });
         }
         // With no land play left and no mana made, as at the start of a second
@@ -410,6 +440,28 @@ TEST_CASE("COMBAT: damage is dealt at once, then the dead leave") {
     }));
 }
 
+namespace {
+
+// The abilities that add mana are never on the stack: what resolves is a spell,
+// which adds to its caster's pool and goes to their graveyard.
+void check_mana_added(const Rules& rules, const State& state, const mtg::AddMana& mana) {
+    const mtg::StackObject top = state.stack.back();
+    State expected = state;
+    expected.stack.pop_back();
+    expected.passed = false;
+    expected.priority = state.active;
+    Side& own = expected.sides.at(std::to_underlying(top.controller));
+    for (const std::size_t added : mana.colours) {
+        ++own.pool.at(added);
+    }
+    own.graveyard.push_back(top.card);
+    const statements::Outcome outcome = rules.apply(state, mtg::Pass{});
+    // In parentheses: whole() holds pointers, which cannot be printed.
+    RC_ASSERT((statements::whole(std::get<State>(outcome)) == statements::whole(expected)));
+}
+
+}  // namespace
+
 TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
     CHECK(rc::check([] {
         Position position = *any_position();
@@ -422,6 +474,10 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
         RC_PRE((top.ability || info.effect));
         const mtg::Effect effect =
             top.ability ? info.abilities.at(*top.ability).effect : *info.effect;
+        if (const auto* mana = std::get_if<mtg::AddMana>(&effect)) {
+            check_mana_added(rules, state, *mana);
+            return;
+        }
         const mtg::Target target = *top.target;
         RC_PRE(statements::legal_target(catalog, state, effect, target));
         const statements::Outcome outcome = rules.apply(state, mtg::Pass{});

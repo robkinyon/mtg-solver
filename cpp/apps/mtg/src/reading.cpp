@@ -14,7 +14,6 @@
 #include <system_error>
 #include <toml++/toml.hpp>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace mtg {
@@ -278,9 +277,6 @@ CardInfo read_card(const toml::table& table) {
     } else {
         allow(table, {"name", "type", "mana_cost", "colors", "effect"});
         card.effect = read_only_effect(required(table, "effect"));
-        if (std::holds_alternative<AddMana>(*card.effect)) {
-            throw std::invalid_argument{"an instant does not add mana"};
-        }
     }
     if (const toml::node* abilities = table.get("ability")) {
         for (const toml::table* ability : tables_of(*abilities)) {

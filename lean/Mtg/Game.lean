@@ -41,14 +41,14 @@ def opening (deckA deckB : Deck) (seed : UInt64) (number : Nat) : State :=
   .start first (library deckA deckB seed number first)
     (library deckA deckB seed number first.other)
 
-/-- The creature cards of a deck, each once. -/
-def creaturesOf (deck : Deck) : List Card :=
-  (deck.cards.filter Card.isCreature).eraseDups
+/-- The spells of a deck, its creatures and instants, each once. -/
+def spellsOf (deck : Deck) : List Card :=
+  (deck.cards.filter (!·.isLand)).eraseDups
 
 /-- Each side plays the one strategy, knowing its own deck and holding nothing. -/
 def strategies (deckA deckB : Deck) : Side → Strategy View Move
-  | .a => strategy (creaturesOf deckA) .nothing
-  | .b => strategy (creaturesOf deckB) .nothing
+  | .a => strategy (spellsOf deckA) .nothing
+  | .b => strategy (spellsOf deckB) .nothing
 
 /-- The winner of game `number`.
 

@@ -332,35 +332,44 @@ mana_1_2 state =
 
 -- | MANA-1.3: Starting from an empty pool, every creature the strategy chooses
 -- is cast: no mana it makes for one leaves a later one unpayable. (It chooses
--- once any land is played, in its second main phase with an empty stack; the
+-- in its second main phase with an empty stack, counting the lands it may still
+-- play, and chooses again once a spell that adds mana has resolved; the
 -- opponent here only passes.)
 mana_1_3 :: [Card] -> State -> Bool
-mana_1_3 own state =
-  not (null (pool player)) || case (chooses (greedy own) state, apply creatureGame (chooses (greedy own) state) state) of
-    (PlayLand _, Right next) -> mana_1_3 own next
-    _ -> sort chosen == sort (casts state)
+mana_1_3 own state = not (null (pool (active state))) || follows state
   where
     me = activeSide state
+    follows from = case casts from of
+      (_, Just later) -> follows later
+      (cast, Nothing) -> sort (chosen from) == sort cast
+    -- The creatures cast from here, up to the first spell that adds mana, and
+    -- the state once that has resolved.
     casts from
       | toMove creatureGame from /= me = continue Pass
       | otherwise = case chooses (greedy own) from of
-          Pass | null (stack from) -> []
-          move@(Cast card _ _) -> card : continue move
+          Pass | null (stack from) -> ([], Nothing)
+          move@(Cast card _ _)
+            | isCreature card -> let (more, after) = continue move in (card : more, after)
+            | Instant (AddMana _) <- kind card -> ([], either (const Nothing) (Just . settle) (apply creatureGame move from))
           move -> continue move
       where
-        continue move = either (const []) casts (apply creatureGame move from)
-    player = active state
-    lands =
-      [ permanentCard there
-      | there <- battlefield player
-      , not (tapped there)
-      , kind (permanentCard there) == Land
-      ]
-    held = [card | phase state == SecondMain, card <- knownCards (hand player), isCreature card]
-    chosen = foldl' choose [] (sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) held)
-    choose picked card
-      | payable (combined (map manaCost (card : picked))) lands = picked <> [card]
-      | otherwise = picked
+        continue move = either (const ([], Nothing)) casts (apply creatureGame move from)
+    settle from
+      | null (stack from) = from
+      | otherwise = either (const from) settle (apply creatureGame Pass from)
+    chosen from = foldl' choose [] (sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) held)
+      where
+        player = active from
+        held = [card | phase from == SecondMain, card <- knownCards (hand player), isCreature card]
+        lands = [card | card <- knownCards (hand player), kind card == Land, not (null (tapMana card))]
+        plays = fromIntegral (allowance player) - fromIntegral (landsPlayed player) :: Int
+        counts price =
+          any
+            (payable price (pool player) . (standing player <>))
+            [some | some <- subsequences lands, length some <= plays]
+        choose picked card
+          | counts (combined (map manaCost (card : picked))) = picked <> [card]
+          | otherwise = picked
 
 -- | MANA-2.1: The mana a cast does not spend stays in the pool, and a cast taps
 -- nothing.
@@ -719,8 +728,8 @@ spell_4_1 state = case (window state, stack state) of
         (battlefields state)
 
 -- | HOLD-1.1: If a held cost can be paid before the strategy casts or
--- activates, it can be paid after. (By the untapped lands, since a pool empties
--- before the other player's turn.)
+-- activates, it can be paid after. (By what may then tap for mana, since a pool
+-- empties before the other player's turn.)
 hold_1_1 :: ManaCost -> [Card] -> State -> Bool
 hold_1_1 held own state = case (move, apply creatureGame move state) of
   (Cast {}, Right next) -> keeps next
@@ -730,23 +739,20 @@ hold_1_1 held own state = case (move, apply creatureGame move state) of
     me = toMove creatureGame state
     move = chooses (holding held own) state
     keeps next = not (canHold state) || canHold next
-    canHold from =
-      payable
-        held
-        [ permanentCard there
-        | there <- battlefield (playerOf me from)
-        , not (tapped there)
-        , kind (permanentCard there) == Land
-        ]
+    canHold from = payable held [] (standing (playerOf me from))
 
--- | Whether the lands can pay the cost: each that makes mana by tapping does so
--- in one of its ways, and together that is as much mana as the cost's total,
--- its letters among it.
-payable :: ManaCost -> [Card] -> Bool
-payable price lands =
+-- | Whether the cost can be paid: each card that makes mana by tapping does so
+-- in one of its ways, and with the mana floating that is as much as the cost's
+-- total, its letters among it.
+payable :: ManaCost -> [Colour] -> [Card] -> Bool
+payable price floating from =
   any
-    (\chosen -> let made = concat chosen in genericLength made >= totalCost price && null (pips price \\ made))
-    (mapM tapMana (filter (not . null . tapMana) lands))
+    (\taken -> let made = concat taken <> floating in genericLength made >= totalCost price && null (pips price \\ made))
+    (mapM tapMana (filter (not . null . tapMana) from))
+
+-- | The player's permanents that may tap for mana.
+standing :: Player -> [Card]
+standing player = [permanentCard there | there <- battlefield player, mayPay [TapSelf] there]
 
 -- | The ways of paying the cost from the pool: as much mana as its total, its
 -- letters among it.

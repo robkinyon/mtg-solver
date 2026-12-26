@@ -997,7 +997,7 @@ pub fn ability_key_of(skill: &Skill) -> (key: Vec<i128>)
     key
 }
 
-/// Whether some mana ability of the card adds mana of each colour.
+/// Whether some ability or the effect of the card adds mana of each colour.
 pub fn made_by(card: &Card) -> (made: Five<bool>)
     ensures
         forall|k: int| 0 <= k < 5 ==> #[trigger] made.at(k) == can_make(card@, k),
@@ -1032,6 +1032,15 @@ pub fn made_by(card: &Card) -> (made: Five<bool>)
             assert(made.at(k) == (old_made.at(k) || now));
         }
         i += 1;
+    }
+    if let Some(crate::load::Deed::AddMana(m)) = card.effect {
+        made = Five {
+            w: made.w || m.w > 0,
+            u: made.u || m.u > 0,
+            b: made.b || m.b > 0,
+            r: made.r || m.r > 0,
+            g: made.g || m.g > 0,
+        };
     }
     made
 }

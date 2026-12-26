@@ -324,13 +324,13 @@ def MANA_1_2 : Prop :=
     .cast card spent target ∈ state.moves →
       ∀ color, card.cost.colored.count color ≤ spent.count color
 
-/-- The move the strategy of a player with the creature cards `own`, holding nothing, makes. -/
+/-- The move the strategy of a player with the spells `own`, holding nothing, makes. -/
 noncomputable def played (own : List Card) (state : State) : Move :=
   creatureGame.choice (fun _ => strategy own .nothing) state
 
 /-- From `state`, the strategy casts these creatures, one after another, with nothing but mana
 abilities used before each, and lands played only while the pool is empty, never between the mana
-for a creature and its cast. Each is left to resolve: the strategy passes, and so, it is
+for a creature and its cast. The lands they need are among these. Each is left to resolve: the strategy passes, and so, it is
 supposed, does the opponent. -/
 inductive Casts (own : List Card) : State → List Card → Prop where
   | done (state : State) : Casts own state []
@@ -374,9 +374,10 @@ structure CreaturesNext (state : State) : Prop where
       ∃ ability ∈ card.abilities, ability.effect = .damage amount) →
         amount < (state.player state.acting.other).life
 
+/-- No instant held adds mana: one that did would be cast first, and could change the choice. -/
 def MANA_1_3 : Prop :=
   ∀ (own : List Card) (state : State), CreaturesNext state →
-    (∀ land, played own state ≠ .land land) →
+    (∀ card ∈ (state.player state.acting).hand, card.effect.elim [] Effect.adds = []) →
       Casts own state (chosen .nothing state.view)
 
 /-- The battlefields are as they were: a state where creatures were due to die would lose them
@@ -395,7 +396,7 @@ def MANA_3_1 : Prop :=
     next.phase ≠ state.phase → next.a.pool = [] ∧ next.b.pool = []
 
 /-- First, what paying any cost list comes to: every part is paid, and no more. Then, what a
-legal use of an ability does. The last part is MANA-4: no other move adds mana. -/
+legal use of an ability does. The last part is MANA-4: no other move adds mana, but for the resolving of a mana spell. -/
 def MANA_4_1 : Prop :=
   (∀ (cost : Cost) (permanent : Permanent) (pool : List Color) (paid : Paid),
     paid ∈ pay cost (some permanent) pool →
@@ -439,6 +440,10 @@ def MANA_4_1 : Prop :=
   ∀ (state next : State) (move : Move), state.apply move = .next next →
     (∀ number ability spent target, move = .activate number ability spent target →
       ability.isMana = false) →
+    -- Nor does the move resolve a spell that adds mana.
+    (move = .pass → ∀ controller card target rest,
+      state.stack = .spell controller card target :: rest →
+        card.effect.elim [] Effect.adds = []) →
       next.a.pool.length + next.b.pool.length ≤ state.a.pool.length + state.b.pool.length
 
 /-! ## Turns and plays -/
@@ -590,22 +595,25 @@ def SPELL_4_1 : Prop :=
     state.legal effect target = false →
       state.resolve (.ability controller card effect target) = state ∧
       (card.isCreature = false → card.effect = some effect →
+        -- A mana spell has no target.
+        (∀ colors, effect ≠ .addMana colors) →
         state.resolve (.spell controller card (some target))
           = state.update controller fun player =>
               { player with graveyard := player.graveyard ++ [card] })
 
 /-! ## Holding mana -/
 
-/-- What can still be paid is what the pool and the untapped lands can give (`available`). -/
+/-- What can still be paid is what the pool and the sources can give (`payable`). The creatures
+among the sources are still there afterwards when none was due to die (`Settled`). -/
 def HOLD_1_1 : Prop :=
-  ∀ (own : List Card) (hold : ManaCost) (state next : State),
+  ∀ (own : List Card) (hold : ManaCost) (state next : State), Settled state →
     let move := creatureGame.choice (fun _ => strategy own hold) state
     ((∃ card spent target, move = .cast card spent target) ∨
       ∃ number ability spent target, move = .activate number ability spent target) →
     state.apply move = .next next →
       let me := state.player state.acting
       let after := next.player state.acting
-      payable hold (available me.battlefield me.pool) = true →
-        payable hold (available after.battlefield after.pool) = true
+      payable hold me.pool (offers (sources me.battlefield)) = true →
+        payable hold after.pool (offers (sources after.battlefield)) = true
 
 end Mtg.Spec

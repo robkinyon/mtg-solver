@@ -313,16 +313,17 @@ TEST_CASE("MANA_1_3") {
     CHECK(rc::check([] {
         Position position = *any_position();
         generators::about_to_cast(position);
-        // Nothing that would spend the mana on anything but creatures.
+        // Nothing that would spend the mana on anything but creatures and more
+        // mana.
         for (mtg::CardInfo& card : position.matchup.catalog) {
             std::erase_if(card.abilities, [](const mtg::Ability& ability) {
-                return !statements::makes_one_mana(ability);
+                return !statements::adds_mana(ability.effect);
             });
         }
         for (Side& side : position.rest.sides) {
             std::erase_if(side.hand, [&](const mtg::HandCard& card) {
-                return position.matchup.catalog.at(std::get<Card>(card)).type ==
-                       mtg::CardType::instant;
+                const auto& effect = position.matchup.catalog.at(std::get<Card>(card)).effect;
+                return effect && !statements::adds_mana(*effect);
             });
         }
         const mtg::State state = state_of(position);
@@ -582,7 +583,7 @@ TEST_CASE("HOLD_1_1") {
             static_cast<std::size_t>(generators::between(0, 2));
         const mtg::State state = state_of(position);
         RC_PRE(
-            statements::lands_can_pay(position.matchup.catalog, statements::acting(state), held));
+            statements::sources_can_pay(position.matchup.catalog, statements::acting(state), held));
         RC_ASSERT(statements::HOLD_1_1(position.matchup, state, held));
     }));
 }

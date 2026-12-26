@@ -80,6 +80,11 @@ inline Node any_effect_node() {
     return table(std::move(fields));
 }
 
+// Mana for a spell to add.
+inline Node any_add_mana_node() {
+    return table({quoted("add_mana", one_of({"R", "G", "RR", "GG", "RG", "BBB", "WUBRG"}))});
+}
+
 // The tap, sacrifice and mana items of a cost, one of the first two at least.
 inline Node any_cost_node() {
     std::vector<Node> items{
@@ -116,7 +121,8 @@ inline Node any_card(const std::string& name, mtg::CardType type) {
         fields.push_back(quoted("mana_cost", "0"));
         for (auto taps = *rc::gen::weightedElement<int>({{1, 0}, {6, 1}, {2, 2}}); taps > 0;
              --taps) {
-            abilities.push_back(tap_for(one_of({"R", "G", "R", "G", "R", "G", "W", "B", "RG"})));
+            abilities.push_back(
+                tap_for(one_of({"R", "G", "R", "G", "R", "G", "W", "B", "RG", "GG", "RRR", "BG"})));
         }
         if (between(0, 5) == 0) {
             abilities.push_back(
@@ -148,14 +154,15 @@ inline Node any_card(const std::string& name, mtg::CardType type) {
                                                  {{1, 0}, {4, 1}, {4, 2}, {3, 3}, {1, 20}})));
         for (auto count = *rc::gen::weightedElement<int>({{3, 0}, {2, 1}, {1, 2}}); count > 0;
              --count) {
-            abilities.push_back(between(0, 4) == 0
-                                    ? tap_for(one_of({"R", "G"}))
+            abilities.push_back(between(0, 3) == 0
+                                    ? tap_for(one_of({"R", "G", "R", "G", "GG", "RRR"}))
                                     : ability_node(any_cost_node(), any_effect_node()));
         }
     } else {
         fields.push_back(quoted("type", "Instant"));
         fields.push_back(quoted("mana_cost", cost_of({"0", "R", "G", "R", "G", "1R", "B", "1B"})));
-        fields.push_back(array("effect", {any_effect_node()}));
+        fields.push_back(
+            array("effect", {between(0, 3) == 0 ? any_add_mana_node() : any_effect_node()}));
     }
     if (between(0, 4) == 0) {
         fields.push_back(quoted("colors", one_of({"", "R", "G", "B", "RB", "WUBRG"})));
@@ -454,15 +461,16 @@ inline void push_object(mtg::State& state, const mtg::Catalog& catalog) {
     mtg::StackObject object = *rc::gen::elementOf(choices);
     object.controller = *rc::gen::element(mtg::Player::a, mtg::Player::b);
     const mtg::CardInfo& info = catalog.at(object.card);
-    if (object.ability || info.effect) {
-        const mtg::Effect& effect =
-            object.ability ? info.abilities.at(*object.ability).effect : *info.effect;
+    const std::optional<mtg::Effect> effect =
+        object.ability ? std::optional{info.abilities.at(*object.ability).effect} : info.effect;
+    // A spell that adds mana aims at nothing.
+    if (effect && !statements::adds_mana(*effect)) {
         // A number no permanent has, among the targets.
         std::vector<mtg::Target> targets{state.next_number + 1};
         for (const auto& [player, permanent] : statements::permanents(state)) {
             targets.emplace_back(permanent.number);
         }
-        if (std::holds_alternative<mtg::Damage>(effect)) {
+        if (std::holds_alternative<mtg::Damage>(*effect)) {
             targets.emplace_back(mtg::Player::a);
             targets.emplace_back(mtg::Player::b);
         }
@@ -739,7 +747,7 @@ inline void about_to_fight(Position& position) {
 
 // Makes the position one where its player is likely to cast creatures: in a
 // second main phase of their own with the stack and pools empty, with lands
-// untapped and more creatures held.
+// untapped, and more creatures, lands and spells that add mana held.
 inline void about_to_cast(Position& position) {
     mtg::State& state = position.rest;
     state.phase = mtg::Phase::second_main;
@@ -757,9 +765,12 @@ inline void about_to_cast(Position& position) {
     const mtg::Catalog& catalog = position.matchup.catalog;
     for (mtg::Card card = 0; card < catalog.size(); ++card) {
         for (auto copies = between(0, 2); copies > 0; --copies) {
-            if (mtg::is_land(catalog.at(card))) {
+            const mtg::CardInfo& info = catalog.at(card);
+            const bool wanted = mtg::is_land(info) || mtg::is_creature(info) ||
+                                (info.effect && statements::adds_mana(*info.effect));
+            if (mtg::is_land(info) && between(0, 3) != 0) {
                 own.battlefield.push_back({.number = state.next_number++, .card = card});
-            } else if (mtg::is_creature(catalog.at(card))) {
+            } else if (wanted) {
                 own.hand.emplace_back(card);
             }
         }

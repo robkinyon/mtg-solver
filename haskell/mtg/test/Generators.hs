@@ -86,7 +86,7 @@ fileCost = do
 
 -- | A mana ability's letters: mostly one.
 made :: Gen [Colour]
-made = sort <$> frequency [(6, between 1 1 colour), (1, between 2 3 colour)]
+made = sort <$> frequency [(4, between 1 1 colour), (1, between 2 3 colour)]
 
 -- | An ability a card file can give.
 ability :: Gen Ability
@@ -131,7 +131,7 @@ creature =
 instant :: Gen Card
 instant = do
   name <- elements cardNames
-  effect <- harm
+  effect <- frequency [(4, harm), (1, AddMana <$> made)]
   due <- manaCosts 1 1
   Card name (Instant effect) due [] 0 0 <$> colourSet 0 2
 
@@ -290,6 +290,8 @@ objects pool'@(Pool _ creatures instants) there =
           <> [ do
                  card <- elements instants
                  case kind card of
+                   -- Adding mana takes no target.
+                   Instant (AddMana _) -> pure (Object caster' (Spell card) Nothing)
                    Instant effect -> Object caster' (Spell card) . Just <$> aim effect
                    _ -> pure (Object caster' (Spell card) Nothing)
              | not (null instants)
@@ -382,8 +384,10 @@ poolFrom listed =
     (filter isCreature listed)
     [card | card@Card {kind = Instant _} <- listed]
 
--- | A state where the mover has several cheap creatures, and untapped lands of
--- one and two colours for them, so that which lands make which mana matters.
+-- | A state where the mover has several cheap creatures, and untapped lands and
+-- creatures that make mana for them, one or two at once and by one ability or
+-- more, so that which of them make which mana matters. Now and then a spell that
+-- adds mana is held, and a land to play.
 casting :: Gen State
 casting = do
   side <- elements [A, B]
@@ -397,21 +401,42 @@ casting = do
       -- Those that any colour pays for are the stronger, so are paid first.
       cheap =
         oneof
-          [creature' (ManaCost 1 []) 2, elements [[Red], [Green]] >>= \letters -> creature' (ManaCost 0 letters) 1]
-      -- Now and then a land makes two mana at once.
-      source colourings =
-        Card (Text.pack (concatMap show colourings)) Land (ManaCost 0 []) <$> ways colourings <*> pure 0 <*> pure 0 <*> pure Set.empty
+          [ creature' (ManaCost 1 []) 2
+          , elements [[Red], [Green]] >>= \letters -> creature' (ManaCost 0 letters) 1
+          , creature' (ManaCost 2 [Red]) 1
+          ]
+      source kind' colourings =
+        Card (Text.pack (concatMap show colourings)) kind' (ManaCost 0 []) <$> ways colourings <*> pure 0 <*> pure 1 <*> pure Set.empty
       ways colourings =
         frequency
           [ (6, pure (map manaAbility colourings))
-          , (1, pure [Ability [TapSelf] (AddMana (take 2 (colourings <> colourings)))])
+          , (1, pure [Ability [TapSelf] (AddMana (sort (take 2 (colourings <> colourings))))])
+          , (1, pure (sort (Ability [TapSelf] (AddMana (sort (take 2 (colourings <> colourings)))) : map manaAbility colourings)))
           ]
-  held <- between 2 4 (Known <$> cheap)
-  lands <- between 2 4 (elements [[Red], [Green], [Red, Green]] >>= source)
+      colourings' = elements [[Red], [Green], [Red, Green]]
+      ritual = do
+        adds <- between 2 3 (elements [Red, Green])
+        due <- elements [ManaCost 0 [Red], ManaCost 1 []]
+        pure (Card (Text.pack "ritual") (Instant (AddMana (sort adds))) due [] 0 0 Set.empty)
+  creatures <- between 2 4 cheap
+  rituals <- frequency [(2, pure []), (1, between 1 1 ritual)]
+  inHand <- frequency [(2, pure []), (1, between 1 2 (colourings' >>= source Land))]
+  lands <- between 1 4 (colourings' >>= source Land)
+  makers <- frequency [(2, pure []), (1, between 1 2 (colourings' >>= source Creature))]
+  standing <- mapM (\card -> (,) card <$> frequency [(4, pure True), (1, pure False)]) (lands <> makers)
   theirs <- pools >>= player
   turn <- upTo 1 30
-  let mine = Player 20 held [] [Permanent n made' False True 0 (0, 0) Out | (n, made') <- zip [0 ..] lands] [] [] 1 1
-      (final, other') = numbered (fromIntegral (length lands)) theirs
+  let mine =
+        Player
+          20
+          (map Known (creatures <> rituals <> inHand))
+          []
+          [Permanent n card False had 0 (0, 0) Out | (n, (card, had)) <- zip [0 ..] standing]
+          []
+          []
+          1
+          0
+      (final, other') = numbered (fromIntegral (length standing)) theirs
   pure (State side mine other' turn now (Priority side False) [] final False)
 
 -- | The same with mana in the pool to cast them with.
@@ -421,19 +446,18 @@ pooled = do
   floating <- mana 1 5
   pure state {active = (active state) {pool = floating}}
 
--- | A state as a main phase of the mover's turn begins: nothing of theirs
--- tapped, no mana, no land played and an allowance of one.
+-- | A state as the mover's second main phase begins, where lands are played:
+-- nothing of theirs tapped, no mana, no land played and an allowance of one.
 turnStarts :: Gen State
 turnStarts = do
   state <- fileStates
-  now <- elements [FirstMain, SecondMain]
   let mine = active state
       untapped = [own {tapped = False, ready = True, combat = Out} | own <- battlefield mine]
   pure
     state
       { active = mine {battlefield = untapped, pool = [], allowance = 1, landsPlayed = 0}
       , inactive = (inactive state) {pool = []}
-      , phase = now
+      , phase = SecondMain
       , window = Priority (activeSide state) False
       , stack = []
       }

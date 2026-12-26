@@ -41,31 +41,35 @@ Why: the default strategy holds nothing. -/
 theorem ManaCost.add_nothing (cost : ManaCost) : cost.add .nothing = cost := by
   simp [ManaCost.add, ManaCost.nothing]
 
+/-! ## Choosing what can be paid
+
+`can` is whichever test of a cost is being used; the facts hold of any. -/
+
 /-- Spec: chapter 5, "choose each one whose cost, combined with those already chosen, can be
 paid".
 Why: what is chosen can be paid all together. -/
-theorem pick_payable (mana : List (List Color)) (before cards : List Card)
-    (can : payable (combined before) mana = true) :
-    payable (combined (before ++ pick mana .nothing before cards)) mana = true := by
+theorem pick_payable (can : ManaCost → Bool) (before cards : List Card)
+    (able : can (combined before) = true) :
+    can (combined (before ++ pick can before cards)) = true := by
   induction cards generalizing before with
-  | nil => simpa [pick] using can
+  | nil => simpa [pick] using able
   | cons card cards ih =>
-    rw [pick, ManaCost.add_nothing]
+    rw [pick]
     split
     · next pays => simpa using ih _ pays
-    · exact ih _ can
+    · exact ih _ able
 
 /-- Spec: chapter 5, the same.
 Why: everything before the first creature chosen could not be paid for alone. -/
-theorem pick_cons {mana : List (List Color)} {cards rest : List Card} {card : Card}
-    (picked : pick mana .nothing [] cards = card :: rest) :
+theorem pick_cons {can : ManaCost → Bool} {cards rest : List Card} {card : Card}
+    (picked : pick can [] cards = card :: rest) :
     ∃ before after, cards = before ++ card :: after ∧
-      (∀ other ∈ before, payable (combined [other]) mana = false) ∧
-      payable (combined [card]) mana = true ∧ rest = pick mana .nothing [card] after := by
+      (∀ other ∈ before, can (combined [other]) = false) ∧
+      can (combined [card]) = true ∧ rest = pick can [card] after := by
   induction cards with
   | nil => cases picked
   | cons first cards ih =>
-    rw [pick, ManaCost.add_nothing, List.nil_append] at picked
+    rw [pick, List.nil_append] at picked
     split at picked
     · next pays =>
       cases picked
@@ -77,87 +81,180 @@ theorem pick_cons {mana : List (List Color)} {cards rest : List Card} {card : Ca
       · exact Bool.eq_false_iff.mpr cannot
       · exact none other later
 
-/-- Spec: chapter 5, "the combined cost of several creatures".
-Why: what pays for several creatures pays for the first of them. -/
-theorem payable_prefix {first second : List Card} {mana : List (List Color)}
-    (can : payable (combined (first ++ second)) mana = true) :
-    payable (combined first) mana = true := by
-  obtain ⟨enough, given⟩ := (payable_iff _ _).mp can
-  have colors : (combined (first ++ second)).colored
-      = (combined first).colored ++ (combined second).colored := List.flatMap_append
-  rw [colors] at given
-  obtain ⟨own, spare, divided, _, mine, _⟩ := given.split
-  refine (payable_iff _ _).mpr ⟨?_, (mine.spare spare).perm divided.symm⟩
-  simp only [combined, ManaCost.total, List.map_append, List.sum_append_nat,
-    List.flatMap_append, List.length_append] at enough ⊢
-  omega
-
-/-- Spec: chapter 5, "lands can pay a cost"; MANA-1.3.
-Why: more sources, a land or mana in the pool, take away nothing that could be paid. -/
-theorem payable_more {cost : ManaCost} {lands more spare : List (List Color)}
-    (same : more.Perm (lands ++ spare)) (can : payable cost lands = true) :
-    payable cost more = true := by
-  obtain ⟨enough, given⟩ := (payable_iff _ _).mp can
-  refine (payable_iff _ _).mpr ⟨?_, (given.spare spare).perm same.symm⟩
-  rw [same.length_eq, List.length_append]
-  omega
-
 /-- Spec: MANA-1.3, "no mana it makes for one leaves a later one unpayable".
-Why: once a land is tapped for a colour there is less to choose from, but if all that was chosen
-can still be paid, the choice comes out the same. -/
-theorem pick_same {more less : List (List Color)}
-    (weaker : ∀ cost, payable cost less = true → payable cost more = true)
+Why: once mana is made or a creature paid for there is less to choose from, but if all that was
+chosen can still be paid, the choice comes out the same. `paid` is what has been cast. -/
+theorem pick_same {more less : ManaCost → Bool} (paid : List Card)
+    (weaker : ∀ cards, less (combined cards) = true → more (combined (paid ++ cards)) = true)
+    (first : ∀ front back, less (combined (front ++ back)) = true → less (combined front) = true)
     (cards before : List Card)
-    (can : payable (combined (before ++ pick more .nothing before cards)) less = true) :
-    pick less .nothing before cards = pick more .nothing before cards := by
+    (able : less (combined (before ++ pick more (paid ++ before) cards)) = true) :
+    pick less before cards = pick more (paid ++ before) cards := by
   induction cards generalizing before with
   | nil => rfl
   | cons card cards ih =>
-    rw [pick, ManaCost.add_nothing] at can
-    rw [pick, pick, ManaCost.add_nothing]
-    by_cases whole : payable (combined (before ++ [card])) more = true
-    · rw [ite_eq_left whole] at can ⊢
-      have all : payable (combined ((before ++ [card])
-          ++ pick more .nothing (before ++ [card]) cards)) less = true := by simpa using can
-      rw [ite_eq_left (payable_prefix all)]
+    rw [pick] at able
+    rw [pick, pick]
+    by_cases whole : more (combined (paid ++ before ++ [card])) = true
+    · rw [ite_eq_left whole] at able ⊢
+      rw [List.append_assoc] at able ⊢
+      have all : less (combined ((before ++ [card])
+          ++ pick more (paid ++ (before ++ [card])) cards)) = true := by simpa using able
+      rw [ite_eq_left (first _ _ all)]
       exact congrArg _ (ih _ all)
-    · rw [ite_eq_right whole] at can ⊢
-      rw [ite_eq_right (mt (weaker _) whole)]
-      exact ih _ can
+    · rw [ite_eq_right whole] at able ⊢
+      rw [ite_eq_right fun could => whole (List.append_assoc .. ▸ weaker _ could)]
+      exact ih _ able
 
-/-- Spec: MANA-1.3, "every creature the strategy chooses is cast".
-Why: once a creature is paid for, choosing again from what is left gives the rest of the same
-choice. -/
-theorem pick_after {card : Card} {mana spent left : List (List Color)}
-    (within : (spent ++ left).Perm mana) (length : spent.length = card.cost.total)
-    (paid : Given card.cost.colored spent) (cards before : List Card)
-    (can : payable (combined (before ++ pick mana .nothing (card :: before) cards)) left = true) :
-    pick mana .nothing (card :: before) cards = pick left .nothing before cards := by
-  induction cards generalizing before with
-  | nil => rfl
-  | cons other cards ih =>
-    have added : payable (combined (before ++ [other])) left = true →
-        payable (combined (card :: before ++ [other])) mana = true := by
-      intro rest
-      obtain ⟨enough, given⟩ := (payable_iff _ _).mp rest
-      have size := within.length_eq
-      rw [List.length_append, length] at size
-      refine (payable_iff _ _).mpr ⟨?_, (paid.join given).perm within⟩
-      simp only [combined, ManaCost.total, List.cons_append, List.map_cons, List.sum_cons,
-        List.flatMap_cons, List.length_append] at enough size ⊢
-      omega
-    rw [pick, ManaCost.add_nothing] at can
-    rw [pick, pick, ManaCost.add_nothing, ManaCost.add_nothing]
-    by_cases whole : payable (combined (card :: before ++ [other])) mana = true
-    · rw [ite_eq_left whole] at can ⊢
-      have all : payable (combined ((before ++ [other])
-          ++ pick mana .nothing (card :: (before ++ [other])) cards)) left = true := by
-        simpa using can
-      rw [ite_eq_left (payable_prefix all)]
-      exact congrArg _ (ih _ all)
-    · rw [ite_eq_right whole] at can ⊢
-      rw [ite_eq_right (mt added whole)]
-      exact ih _ can
+/-! ## What counts -/
+
+/-- Spec: chapter 6, "playable".
+Why: cards picked from a list can be picked from it however it is listed. -/
+theorem sublist_listed {chosen cards other : List Card} (sub : chosen.Sublist cards)
+    (same : cards.Perm other) :
+    ∃ listed : List Card, listed.Perm chosen ∧ listed.Sublist other := by
+  induction same generalizing chosen with
+  | nil => exact ⟨chosen, .rfl, sub⟩
+  | cons card _ ih =>
+    rcases List.sublist_cons_iff.mp sub with without | ⟨rest, rfl, within⟩
+    · obtain ⟨listed, same, within⟩ := ih without
+      exact ⟨listed, same, within.cons _⟩
+    · obtain ⟨listed, same, within⟩ := ih within
+      exact ⟨card :: listed, same.cons _, within.cons_cons _⟩
+  | swap first second rest =>
+    rcases List.sublist_cons_iff.mp sub with without | ⟨others, rfl, within⟩
+    · rcases List.sublist_cons_iff.mp without with neither | ⟨others, rfl, within⟩
+      · exact ⟨chosen, .rfl, (neither.cons _).cons _⟩
+      · exact ⟨first :: others, .rfl, (within.cons _).cons_cons _⟩
+    · rcases List.sublist_cons_iff.mp within with neither | ⟨more, rfl, within⟩
+      · exact ⟨second :: others, .rfl, (neither.cons_cons _).cons _⟩
+      · exact ⟨first :: second :: more, .swap .., (‹more.Sublist rest›.cons_cons _).cons_cons _⟩
+  | trans _ _ one two =>
+    obtain ⟨first, same, within⟩ := one sub
+    obtain ⟨second, again, within⟩ := two within
+    exact ⟨second, again.trans same, within⟩
+
+/-- Spec: chapter 6, "playable".
+Why: the sets looked at are those of so many cards, kept in order. -/
+theorem mem_picks {n : Nat} {cards chosen : List Card} :
+    chosen ∈ picks n cards ↔ chosen.Sublist cards ∧ chosen.length = n := by
+  induction cards generalizing n chosen with
+  | nil =>
+    cases n with
+    | zero => simp [picks]
+    | succ n =>
+      simp only [picks, List.not_mem_nil, List.sublist_nil, false_iff, not_and]
+      rintro rfl
+      simp
+  | cons card rest ih =>
+    cases n with
+    | zero =>
+      simp only [picks, List.mem_singleton, List.length_eq_zero_iff]
+      exact ⟨fun none => ⟨none ▸ List.nil_sublist _, none⟩, And.right⟩
+    | succ n =>
+      simp only [picks, List.mem_append, List.mem_map, ih, List.sublist_cons_iff]
+      constructor
+      · rintro (⟨others, ⟨sub, length⟩, rfl⟩ | ⟨sub, length⟩)
+        · exact ⟨.inr ⟨others, rfl, sub⟩, by simp [length]⟩
+        · exact ⟨.inl sub, length⟩
+      · rintro ⟨sub | ⟨others, rfl, sub⟩, length⟩
+        · exact .inr ⟨sub, length⟩
+        · exact .inl ⟨others, ⟨sub, by simpa using length⟩, rfl⟩
+
+/-- Spec: chapter 6, "playable".
+Why: the sets looked at. -/
+theorem mem_landSets {view : View} {lands : List Card} :
+    lands ∈ landSets view ↔
+      lands.Sublist (playable view) ∧ lands.length ≤ view.allowance - view.landsPlayed := by
+  simp only [landSets, List.mem_flatMap, List.mem_range, mem_picks]
+  constructor
+  · rintro ⟨n, small, sub, rfl⟩
+    exact ⟨sub, by omega⟩
+  · rintro ⟨sub, few⟩
+    have := sub.length_le
+    exact ⟨_, by omega, sub, rfl⟩
+
+/-- Spec: chapter 6, "a spell or ability counts".
+Why: what counting means, whatever the order the lands are listed in. -/
+theorem counts_iff (view : View) (from_ : List Permanent) (cost : ManaCost) :
+    counts view from_ cost = true ↔
+      ∃ lands : List Card, (∃ listed : List Card, listed.Perm lands ∧ listed.Sublist (playable view)) ∧
+        lands.length ≤ view.allowance - view.landsPlayed ∧
+        payable cost view.pool (offers from_ ++ lands.map Card.yields) = true := by
+  simp only [counts, List.any_eq_true, mem_landSets, payableWith]
+  constructor
+  · rintro ⟨lands, ⟨sub, few⟩, can⟩
+    exact ⟨lands, ⟨lands, .rfl, sub⟩, few, can⟩
+  · rintro ⟨lands, ⟨listed, same, sub⟩, few, can⟩
+    exact ⟨listed, ⟨sub, same.length_eq ▸ few⟩,
+      payable_offers ((same.symm.map _).append_left _) can⟩
+
+/-- Spec: chapter 6, "a spell or ability counts".
+Why: what needs no land counts. -/
+theorem counts_now {view : View} {from_ : List Permanent} {cost : ManaCost}
+    (can : payable cost view.pool (offers from_) = true) : counts view from_ cost = true :=
+  (counts_iff ..).mpr ⟨[], ⟨[], .rfl, List.nil_sublist _⟩, Nat.zero_le _, by simpa using can⟩
+
+/-- Spec: chapter 6, "as few as will pay".
+Why: with nothing to be paid but from what is there, no land is played; otherwise the plan for a
+cost that counts begins with a land in hand. -/
+theorem lands_planned {view : View} {from_ : List Permanent} {cost : ManaCost}
+    (others : List Card) (can : counts view from_ cost = true) :
+    (payable cost view.pool (offers from_) = true ∧
+        landsFor view from_ others cost = some []) ∨
+      (payable cost view.pool (offers from_) ≠ true ∧ ∃ land rest,
+        landsFor view from_ others cost = some (land :: rest) ∧
+          (land :: rest).Sublist (playable view) ∧
+          (land :: rest).length ≤ view.allowance - view.landsPlayed ∧
+          payableWith view from_ (land :: rest) cost = true) := by
+  have bare : payableWith view from_ [] cost = payable cost view.pool (offers from_) := by
+    simp [payableWith]
+  -- The plan is one of the sets that pay, as small as the first of them.
+  have planned : ∀ fewest more, (landSets view).filter (payableWith view from_ · cost)
+        = fewest :: more →
+      ∃ lands, landsFor view from_ others cost = some lands ∧
+        lands ∈ fewest :: more ∧ lands.length = fewest.length := by
+    intro fewest more paying
+    unfold landsFor
+    simp only [paying, List.head?_cons, Option.bind_some]
+    have among : fewest ∈ (fewest :: more).filter (·.length = fewest.length) :=
+      List.mem_filter.mpr ⟨List.mem_cons_self, decide_eq_true rfl⟩
+    generalize order : (fun first second : List Card => decide
+      (others.countP (fun other => payableWith view from_ second other.cost)
+        ≤ others.countP fun other => payableWith view from_ first other.cost)) = le
+    cases sorted : ((fewest :: more).filter (·.length = fewest.length)).mergeSort le with
+    | nil =>
+      have := List.mem_mergeSort (le := le).mpr among
+      rw [sorted] at this
+      cases this
+    | cons lands rest =>
+      have member : lands ∈ ((fewest :: more).filter (·.length = fewest.length)).mergeSort le :=
+        sorted ▸ List.mem_cons_self
+      obtain ⟨inside, length⟩ := List.mem_filter.mp (List.mem_mergeSort.mp member)
+      exact ⟨lands, rfl, inside, of_decide_eq_true length⟩
+  obtain ⟨some_, listed, pays⟩ := List.any_eq_true.mp can
+  cases paying : (landSets view).filter (payableWith view from_ · cost) with
+  | nil => exact absurd pays (List.filter_eq_nil_iff.mp paying _ listed)
+  | cons fewest more =>
+    obtain ⟨lands, plan, inside, length⟩ := planned _ _ paying
+    rw [← paying] at inside
+    obtain ⟨looked, able⟩ := List.mem_filter.mp inside
+    by_cases now : payable cost view.pool (offers from_) = true
+    · refine .inl ⟨now, ?_⟩
+      have starts : ∃ others, landSets view = [] :: others := by
+        refine ⟨(landSets view).tail, ?_⟩
+        simp [landSets, List.range_succ_eq_map, picks]
+      obtain ⟨rest, starts⟩ := starts
+      rw [starts, List.filter_cons_of_pos (p := fun lands => payableWith view from_ lands cost)
+        (bare.trans now)] at paying
+      obtain ⟨rfl, _⟩ := List.cons.inj paying
+      rw [plan, List.length_eq_zero_iff.mp length]
+    · refine .inr ⟨now, ?_⟩
+      cases lands with
+      | nil => exact absurd (bare.symm.trans able) now
+      | cons land rest =>
+        obtain ⟨sub, few⟩ := mem_landSets.mp looked
+        exact ⟨land, rest, plan, sub, few, able⟩
 
 /-- Spec: chapter 5, "go through the creature cards held"; MANA-1.3.
 Why: casting a creature takes it from the order of those looked at and leaves the others in
@@ -181,6 +278,31 @@ theorem sorted_erase {hand : List Card} {card : Card} {looks : Card → Bool} (h
   · exact List.mem_of_mem_erase (List.mem_filter.mp (List.mem_mergeSort.mp inA)).1
   · exact (List.mem_filter.mp (List.mem_mergeSort.mp (List.mem_of_mem_erase inB))).1
 
+/-- Spec: chapter 5, "the combined cost of several creatures".
+Why: what counts for several creatures counts for the first of them. -/
+theorem counts_prefix {view : View} {from_ : List Permanent} {front back : List Card}
+    (can : counts view from_ (combined (front ++ back)) = true) :
+    counts view from_ (combined front) = true := by
+  obtain ⟨lands, among, few, able⟩ := (counts_iff ..).mp can
+  refine (counts_iff ..).mpr ⟨lands, among, few, payable_mono (fun color => ?_) ?_ able⟩
+  · simp only [combined, List.flatMap_append, List.count_append]
+    omega
+  · simp only [combined, ManaCost.total, List.map_append, List.sum_append_nat,
+      List.flatMap_append, List.length_append]
+    omega
+
+/-- Spec: chapter 5, "the combined cost of several creatures".
+Why: it does not matter in which order the cards are added up. -/
+theorem counts_listed {view : View} {from_ : List Permanent} {first second : List Card}
+    (same : first.Perm second) (can : counts view from_ (combined first) = true) :
+    counts view from_ (combined second) = true := by
+  obtain ⟨lands, among, few, able⟩ := (counts_iff ..).mp can
+  refine (counts_iff ..).mpr ⟨lands, among, few, payable_mono (fun color => ?_) ?_ able⟩
+  · exact Nat.le_of_eq ((same.symm.flatMap_right _).count_eq _)
+  · exact Nat.le_of_eq (by
+      simp only [combined, ManaCost.total, (same.map _).sum_nat,
+        (same.flatMap_right _).length_eq])
+
 /-! ## The strategy in a second main -/
 
 /-- What `Spec.CreaturesNext` says, the pool aside: it stays so while mana is being made. -/
@@ -198,6 +320,7 @@ structure Ready (state : State) : Prop where
     permanent.number < state.number
   sturdy : ∀ card ∈ (state.player state.acting).hand, card.isCreature = true →
     card.toughness ≠ 0
+  inert : ∀ card ∈ (state.player state.acting).hand, card.effect.elim [] Effect.adds = []
   harmless : ∀ card ∈ (state.player state.acting).hand
       ++ (state.player state.acting).battlefield.map (·.card),
     ∀ amount, (card.effect = some (.damage amount) ∨
@@ -207,9 +330,7 @@ structure Ready (state : State) : Prop where
 /-- Spec: chapter 6, "the strategy".
 Why: holding nothing, every move keeps what is held payable. -/
 theorem keeps_nothing (view : View) (move : Move) : keeps .nothing view move = true := by
-  have free : ∀ mana, payable .nothing mana = true := by
-    intro mana
-    simp [payable, ManaCost.nothing, ManaCost.total, covers]
+  have free := payable_nothing
   unfold keeps
   split <;> (try split) <;> simp [free]
 
@@ -287,77 +408,46 @@ theorem Ready.urgent {state : State} (ready : Ready state) : urgent state.view =
     simp [clearing, phase]
   simp [Mtg.urgent, finish, calm, nothing]
 
-/-- Spec: chapter 6, "4. Land".
-Why: in such a second main a land play that is to be made is the one made. -/
-theorem Ready.plays {own : List Card} {state : State} (ready : Ready state) {move : Move}
-    (land : landMove own state.view state.moves = some move) :
-    (state.player state.acting).pool = [] ∧ Spec.played own state = move ∧
-      ∃ card, move = .land card ∧ .land card ∈ state.moves ∧
-        (Move.land card).playsSource = true := by
-  have among : (state.player state.acting).pool = [] ∧ move ∈ state.moves ∧
-      move.playsSource = true := by
-    unfold landMove at land
-    split at land
-    · rename_i may
-      rw [Bool.and_eq_true, List.isEmpty_iff] at may
-      exact ⟨may.1, List.mem_filter.mp (List.mem_mergeSort.mp (List.mem_of_head? land))⟩
-    · cases land
-  have wanted : aim own .nothing state.view state.moves = .make move := by
-    obtain ⟨passed, now⟩ := ready.priority
-    have stage : state.view.stage = .priority passed := now
-    have idle : waiting state.view = false := by
-      unfold waiting
-      rw [show state.view.stack = [] from ready.stack]
-    simp [aim, stage, priorityAim, idle, ready.urgent, land]
-  have chosen := choice_wanted (own := own) (state := state)
-    ⟨move, among.2.1, by rw [wanted]; exact decide_eq_true rfl⟩
-  rw [wanted] at chosen
-  refine ⟨among.1, of_decide_eq_true chosen.2, ?_⟩
-  cases move with
-  | land card => exact ⟨card, rfl, among.2⟩
-  | _ => cases among.2.2
-
-/-- Spec: chapter 6, "4. Land".
-Why: with no land play made, there is none to make. -/
-theorem Ready.no_land {own : List Card} {state : State} (ready : Ready state)
-    (noLand : ∀ card, Spec.played own state ≠ .land card) :
-    landMove own state.view state.moves = none := by
-  cases land : landMove own state.view state.moves with
-  | none => rfl
-  | some move =>
-    obtain ⟨_, same, card, rfl, _⟩ := ready.plays land
-    exact absurd same (noLand card)
-
-/-- Spec: chapter 6, "4. Land" to "6. Creatures".
-Why: with creatures to cast and no land to play, what is wanted is the next mana for the first of
-them, or the cast. -/
+/-- Spec: chapter 6, "7. Creatures".
+Why: with creatures to cast, what is wanted is the next step towards the first of them: a land,
+a mana, or the cast. -/
 theorem Ready.aim {own : List Card} {state : State} {card : Card} {rest : List Card}
-    (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
-    (noLand : landMove own state.view state.moves = none) :
+    (ready : Ready state) (first : chosen .nothing state.view = card :: rest) :
     aim own .nothing state.view state.moves
-      = toward (combined rest) state.view (.spell card none) := by
+      = creatureAim .nothing state.view card rest := by
   obtain ⟨passed, now⟩ := ready.priority
   have stage : state.view.stage = .priority passed := now
   have idle : waiting state.view = false := by
     unfold waiting
     rw [show state.view.stack = [] from ready.stack]
-  have early : pumps state.view = [] := by
-    have phase : state.view.phase = .secondMain := ready.phase
-    simp [pumps, phase]
-  simp [Mtg.aim, stage, priorityAim, idle, ready.urgent, noLand, early, first,
-    ManaCost.add_nothing]
+  have phase : state.view.phase = .secondMain := ready.phase
+  have early : pumps state.view = [] := by simp [pumps, phase]
+  have unready : readying .nothing state.view = none := by simp [readying, phase]
+  have quiet : manaSpells .nothing state.view = [] := by
+    unfold manaSpells
+    have none : ∀ pays : Card → Bool,
+        (instants state.view).filter (fun spell => !spell.spellMana.isEmpty && pays spell)
+          = [] := by
+      intro pays
+      refine List.filter_eq_nil_iff.mpr fun spell member => ?_
+      simp only [instants, List.mem_mergeSort, List.mem_filter] at member
+      have : spell.spellMana = [] := ready.inert spell member.1
+      simp [this]
+    simp [none]
+  simp [Mtg.aim, stage, priorityAim, idle, ready.urgent, attempt, unready, early, quiet, first]
 
-/-- Spec: chapter 6, "6. Creatures".
+/-- Spec: chapter 6, "7. Creatures".
 Why: in such a second main the creatures are those picked from the creature cards held. -/
 theorem Ready.chosen_eq {state : State} (ready : Ready state) :
     chosen .nothing state.view
-      = pick (available state.view.battlefield state.view.pool) .nothing []
+      = pick (counts state.view (sources state.view.battlefield)) []
         ((creatureCards state.view).mergeSort castsFirst) := by
   have phase : state.view.phase = .secondMain := ready.phase
   have own : state.view.active = state.view.side := ready.own.symm
   have stack : state.view.stack = [] := ready.stack
   unfold chosen
   rw [ite_eq_left (by simp [phase, own, stack])]
+  simp only [ManaCost.add_nothing]
   split
   · rename_i none
     rw [none, pick]
@@ -402,341 +492,133 @@ theorem lookup_of_mem {battlefield : List Permanent}
       simp only [lookup, List.find?_cons, differs, decide_false] at this ⊢
       exact this
 
-/-- Spec: chapter 5, "tap an untapped land"; MANA-1.3.
-Why: tapping one land takes it, and nothing else, out of the untapped ones. -/
-theorem untappedLands_tap (before after : List Permanent) (land : Permanent)
-    (untapped : land ∈ untappedLands (before ++ land :: after)) :
-    (untappedLands (before ++ land :: after)).Perm
-      (land :: untappedLands (before ++ { land with tapped := true } :: after)) := by
-  have suits := (List.mem_filter.mp (List.mem_mergeSort.mp untapped)).2
-  refine (List.mergeSort_perm ..).trans (.trans ?_ ((List.mergeSort_perm ..).symm.cons land))
-  simp only [List.filter_append, List.filter_cons, suits, Bool.not_true, Bool.and_false,
-    Bool.false_eq_true, ↓reduceIte]
-  exact List.perm_middle
+/-! ## Making mana -/
 
-/-- Spec: MANA-1.3, one mana of a creature's cost.
-Why: with mana still wanted, the strategy taps a land for it, and leaves the same creatures
-chosen, one mana nearer. -/
-theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List Card}
-    (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
-    (noLand : landMove own state.view state.moves = none)
-    (part : (state.player state.acting).pool.length
-      + (still card.cost (state.player state.acting).pool).total = card.cost.total)
-    (wanting : 0 < (still card.cost (state.player state.acting).pool).total)
-    (can : payable
-      ⟨(still card.cost (state.player state.acting).pool).generic + (combined rest).generic,
-        (still card.cost (state.player state.acting).pool).colored ++ (combined rest).colored⟩
-      (sources (untappedLands (state.player state.acting).battlefield)) = true) :
-    ∃ number ability next,
-      Spec.played own state = .activate number ability [] none ∧
-      state.apply (.activate number ability [] none) = .next next ∧ Ready next ∧
-      chosen .nothing next.view = card :: rest ∧
-      (next.player next.acting).hand = (state.player state.acting).hand ∧
-      (next.player next.acting).landsPlayed = (state.player state.acting).landsPlayed ∧
-      (next.player next.acting).allowance = (state.player state.acting).allowance ∧
-      (next.player next.acting).pool.length
-        = (state.player state.acting).pool.length + 1 ∧
-      (still card.cost (next.player next.acting).pool).total + 1
-        = (still card.cost (state.player state.acting).pool).total ∧
-      payable
-        ⟨(still card.cost (next.player next.acting).pool).generic + (combined rest).generic,
-          (still card.cost (next.player next.acting).pool).colored ++ (combined rest).colored⟩
-        (sources (untappedLands (next.player next.acting).battlefield)) = true := by
-  have viewed : state.view.battlefield = (state.player state.acting).battlefield := rfl
-  have pooled_view : state.view.pool = (state.player state.acting).pool := rfl
-  obtain ⟨land, among, color, gives, taps, head, after⟩ := tapFor_finds (combined rest)
-    (still card.cost (state.player state.acting).pool)
-    (untappedLands (state.player state.acting).battlefield)
-    (fun land member => by
-      have := (List.mem_filter.mp (List.mem_mergeSort.mp member)).2
-      simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at this
-      exact this.1.2) wanting can
-  have suits := List.mem_filter.mp (List.mem_mergeSort.mp among)
-  have facts := suits.2
-  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at facts
-  obtain ⟨⟨isLand, _⟩, untapped⟩ := facts
-  have found := lookup_of_mem ready.distinct suits.1
-  obtain ⟨before, behind, split, at_, _⟩ := lookup_split found
-  have notCreature : land.card.isCreature = false := by
-    unfold Card.isLand at isLand
-    unfold Card.isCreature
-    cases kind : land.card.kind <;> simp [kind] at isLand ⊢
-  have can_tap : land.canTap = true := by
-    simp [Permanent.canTap, untapped, notCreature]
-  have has : tapAbility color ∈ land.card.abilities := by
-    simpa [Card.taps] using (List.mem_filter.mp gives).2
-  have paid : pay (tapAbility color).cost (some land) (state.player state.acting).pool
-      = [⟨some { land with tapped := true }, (state.player state.acting).pool, []⟩] := by
-    simp [tapAbility, pay, payFrom, Component.pay, can_tap, Option.filter]
-  have legal : .activate land.number (tapAbility color) [] none ∈ state.moves := by
-    obtain ⟨passed, now⟩ := ready.priority
-    unfold State.moves
-    rw [now]
-    refine State.mem_priorityMoves.mpr (.inr (.inr (.inl ⟨land.number,
-      List.mem_map_of_mem suits.1, ?_⟩)))
-    unfold State.uses
-    simp only [found]
-    refine List.mem_flatMap.mpr ⟨_, has, List.mem_flatMap.mpr ⟨_, paid ▸ List.mem_singleton_self _,
-      ?_⟩⟩
-    exact List.mem_singleton_self _
-  have wanted : aim own .nothing state.view state.moves
-      = .make (.activate land.number (tapAbility color) [] none) := by
-    rw [ready.aim first noLand]
-    unfold toward
-    rw [show (Use.spell card none).cost = card.cost from rfl,
-      show (Use.spell card none).lands state.view
-        = untappedLands (state.player state.acting).battlefield from rfl, pooled_view, taps]
-  have choice : Spec.played own state = .activate land.number (tapAbility color) [] none := by
-    have chosen := choice_wanted (own := own) (state := state)
-      ⟨_, legal, by rw [wanted]; exact decide_eq_true rfl⟩
-    rw [wanted] at chosen
-    exact of_decide_eq_true chosen.2
-  -- What the use leaves.
-  let tapped : Permanent := { land with tapped := true }
-  let me : Player := { state.player state.acting with
-    battlefield := before ++ tapped :: behind
-    pool := Color.sorted ([color] ++ (state.player state.acting).pool)
-    graveyard := (state.player state.acting).graveyard ++ [] }
-  let used : State := state.update state.acting fun _ => me
-  let next : State := { used with stage := .priority false }
-  have shape : next.turn = state.turn ∧ next.phase = state.phase ∧
-      next.active = state.active ∧ next.acting = state.acting ∧ next.stack = state.stack ∧
-      next.number = state.number ∧ next.player next.acting = me ∧
-      next.player state.acting.other = state.player state.acting.other := by
-    simp only [next, used]
-    cases side : state.acting <;> simp [State.update, State.player, Side.other, side]
-  obtain ⟨_, phased, activated, acting, stacked, numbered, mine, theirs⟩ := shape
-  have settled : Spec.Settled used := by
-    intro permanent member
-    have old : ∀ p ∈ (state.player state.acting).battlefield, p.dies = false := fun p inside =>
-      ready.settled p (by
-        cases side : state.acting <;> rw [side] at inside
-        · exact List.mem_append_left _ inside
-        · exact List.mem_append_right _ inside)
-    have new : ∀ p ∈ before ++ tapped :: behind, p.dies = false := by
-      intro p inside
-      rcases List.mem_append.mp inside with early | late
-      · exact old p (split ▸ List.mem_append_left _ early)
-      rcases List.mem_cons.mp late with rfl | later
-      · exact old land suits.1
-      · exact old p (split ▸ List.mem_append_right _ (List.mem_cons_of_mem _ later))
-    simp only [used, Spec.permanents, List.mem_append] at member
-    cases side : state.acting <;> rw [side] at member <;>
-      simp only [State.update] at member <;> rcases member with inside | inside
-    · exact new _ inside
-    · exact ready.settled _ (List.mem_append_right _ inside)
-    · exact ready.settled _ (List.mem_append_left _ inside)
-    · exact new _ inside
-  have alive : used.a.life ≠ 0 ∧ used.b.life ≠ 0 := by
-    have := ready.alive
-    cases side : state.acting <;> simp only [used, side, State.update, me, State.player] <;>
-      exact this
-  have applied : state.apply (.activate land.number (tapAbility color) [] none) = .next next := by
-    have use : useAbility (state.player state.acting).battlefield
-          (state.player state.acting).pool land.number (tapAbility color) []
-        = some ⟨before ++ tapped :: behind, [], Color.sorted
-            ([color] ++ (state.player state.acting).pool)⟩ := by
-      have set : (state.player state.acting).battlefield.set
-            (place (state.player state.acting).battlefield land.number) tapped
-          = before ++ tapped :: behind := by
-        rw [at_, split, List.set_append_right _ _ (Nat.le_refl _)]
-        simp
-      simp only [useAbility, found, paid, Option.bind_eq_bind, Option.bind_some,
-        List.find?_cons, decide_true]
-      show some (Used.mk _ _ _) = _
-      rw [← set]
-      rfl
-    have replaced : (state.update state.acting fun player => { player with
-          battlefield := before ++ tapped :: behind
-          graveyard := player.graveyard ++ []
-          pool := Color.sorted ([color] ++ (state.player state.acting).pool) }) = used := by
-      simp only [used, me]
-      cases side : state.acting <;> rfl
-    simp only [State.apply, found, use]
-    rw [replaced, State.grant_quiet alive settled]
-    have : used.acting = state.acting := by
-      simp only [used]
-      cases side : state.acting <;> simp [State.update, side]
-    show Outcome.next { used with acting := state.acting, stage := .priority false } = _
-    rw [← this]
-  have numbers : (before ++ tapped :: behind).map (·.number)
-      = (state.player state.acting).battlefield.map (·.number) := by
-    rw [split]
-    simp [tapped]
-  have cards : (before ++ tapped :: behind).map (·.card)
-      = (state.player state.acting).battlefield.map (·.card) := by
-    rw [split]
-    simp [tapped]
-  have ready' : Ready next := by
-    refine ⟨phased.trans ready.phase, by rw [acting, activated]; exact ready.own,
-      ⟨false, rfl⟩, stacked.trans ready.stack, alive, settled, ?_, ?_, ?_, ?_, ?_⟩
-    · rw [mine]
-      exact ready.names
-    · rw [mine]
-      exact numbers ▸ ready.distinct
-    · rw [mine, numbered]
-      intro permanent member
-      have : permanent.number ∈ (before ++ tapped :: behind).map (·.number) :=
-        List.mem_map_of_mem member
-      rw [numbers] at this
-      obtain ⟨old, inside, same⟩ := List.mem_map.mp this
-      exact same ▸ ready.numbered old inside
-    · rw [mine]
-      exact ready.sturdy
-    · rw [mine, acting, theirs]
-      show ∀ card ∈ (state.player state.acting).hand
-        ++ (before ++ tapped :: behind).map (·.card), _
-      rw [cards]
-      exact ready.harmless
-  have pooled : me.pool.Perm (color :: (state.player state.acting).pool) := sorted_same _
-  have less : (untappedLands (state.player state.acting).battlefield).Perm
-      (land :: untappedLands me.battlefield) := by
-    show (untappedLands (state.player state.acting).battlefield).Perm
-      (land :: untappedLands (before ++ tapped :: behind))
-    rw [split]
-    exact untappedLands_tap before behind land (split ▸ among)
-  -- What is still wanted, once the mana is in the pool.
-  have colored : (still card.cost me.pool).colored
-      = (still card.cost (state.player state.acting).pool).colored.erase color := by
-    show me.pool.foldl List.erase card.cost.colored
-      = ((state.player state.acting).pool.foldl List.erase card.cost.colored).erase color
-    rw [erased_listing
-        (pooled.trans (List.perm_append_singleton color (state.player state.acting).pool).symm),
-      List.foldl_append]
-    rfl
-  have length : me.pool.length = (state.player state.acting).pool.length + 1 := pooled.length_eq
-  have generic : (still card.cost me.pool).generic
-      = if (still card.cost (state.player state.acting).pool).colored = []
-        then (still card.cost (state.player state.acting).pool).generic - 1
-        else (still card.cost (state.player state.acting).pool).generic := by
-    have now : (still card.cost me.pool).generic
-        = card.cost.generic - (((state.player state.acting).pool.length + 1)
-          - (card.cost.colored.length
-            - ((still card.cost (state.player state.acting).pool).colored.erase color).length)) := by
-      rw [← colored, ← length]
-      rfl
-    have was : (still card.cost (state.player state.acting).pool).generic
-        = card.cost.generic - ((state.player state.acting).pool.length - (card.cost.colored.length
-          - (still card.cost (state.player state.acting).pool).colored.length)) := rfl
-    have shorter : (still card.cost (state.player state.acting).pool).colored.length
-        ≤ card.cost.colored.length := by
-      have : ∀ pool colored : List Color,
-          (pool.foldl List.erase colored).length ≤ colored.length := by
-        intro pool
-        induction pool with
-        | nil => exact fun _ => Nat.le_refl _
-        | cons other pool ih => exact fun _ => Nat.le_trans (ih _) List.length_erase_le
-      exact this _ _
-    rw [now]
-    cases letters : (still card.cost (state.player state.acting).pool).colored with
-    | nil =>
-      rw [letters] at was
-      simp only [ite_true, List.erase_nil, List.length_nil, Nat.sub_zero] at was ⊢
-      have := part
-      simp only [ManaCost.total, letters, List.length_nil] at this wanting
-      omega
-    | cons letter others =>
-      have := head letter others letters
-      subst this
-      rw [letters] at was shorter
-      simp only [reduceCtorEq, ite_false, List.erase_cons_head, List.length_cons] at was shorter ⊢
-      have := part
-      simp only [ManaCost.total, letters, List.length_cons] at this
-      omega
-  have one : (still card.cost me.pool).total + 1
-      = (still card.cost (state.player state.acting).pool).total := by
-    simp only [ManaCost.total, generic, colored]
-    cases letters : (still card.cost (state.player state.acting).pool).colored with
-    | nil =>
-      simp only [ite_true, List.erase_nil, List.length_nil, ManaCost.total, letters] at wanting ⊢
-      omega
-    | cons letter others =>
-      have := head letter others letters
-      subst this
-      simp only [reduceCtorEq, ite_false, List.erase_cons_head, List.length_cons]
-      omega
-  have now : payable ⟨(still card.cost me.pool).generic + (combined rest).generic,
-      (still card.cost me.pool).colored ++ (combined rest).colored⟩
-      (sources (untappedLands me.battlefield)) = true := by
-    rw [generic, colored]
-    have erased : (sources ((untappedLands (state.player state.acting).battlefield).erase
-        land)).Perm (sources (untappedLands me.battlefield)) := by
-      have := less.erase land
-      rw [List.erase_cons_head] at this
-      exact this.map _
-    exact (payable_perm rfl .rfl erased) ▸ after
-  have same : chosen .nothing next.view = card :: rest := by
-    have views : next.view.battlefield = me.battlefield ∧ next.view.pool = me.pool ∧
-        next.view.hand = state.view.hand := by
-      refine ⟨?_, ?_, ?_⟩
-      · exact (congrArg Player.battlefield mine :)
-      · exact (congrArg Player.pool mine :)
-      · exact (congrArg Player.hand mine :)
-    have picked : pick (available state.view.battlefield state.view.pool) .nothing []
-        ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
-      ready.chosen_eq.symm.trans first
-    have cards : creatureCards next.view = creatureCards state.view := by
-      unfold creatureCards
-      rw [views.2.2]
-    rw [ready'.chosen_eq, views.1, views.2.1, cards]
-    have weaker : ∀ cost, payable cost (available me.battlefield me.pool) = true →
-        payable cost (available state.view.battlefield state.view.pool) = true := by
-      intro cost could
-      have narrow : (available me.battlefield me.pool).Perm
-          ([color] :: ((state.player state.acting).pool.map ([·])
-            ++ sources (untappedLands me.battlefield))) :=
-        (pooled.map _).append_right _
-      have wide : (available state.view.battlefield state.view.pool).Perm
-          (land.card.taps :: ((state.player state.acting).pool.map ([·])
-            ++ sources (untappedLands me.battlefield))) :=
-        ((less.map _).append_left _).trans List.perm_middle
-      obtain ⟨enough, given⟩ := (payable_iff _ _).mp could
-      refine (payable_iff _ _).mpr ⟨?_, ((given.perm narrow).wider (wide := land.card.taps)
-        (fun c member => List.mem_singleton.mp member ▸ gives)).perm wide.symm⟩
-      rw [wide.length_eq]
-      rw [narrow.length_eq] at enough
-      exact enough
-    refine (pick_same weaker _ [] ?_).trans picked
-    rw [picked, List.nil_append]
-    obtain ⟨enough, given⟩ := (payable_iff _ _).mp now
-    refine (payable_iff _ _).mpr ⟨?_, ?_⟩
-    · have size : (combined (card :: rest)).total = card.cost.total + (combined rest).total := by
-        simp only [combined, ManaCost.total, List.map_cons, List.sum_cons, List.flatMap_cons,
-          List.length_append]
+/-- Spec: chapter 6, "mana in the pool that fits is set aside".
+Why: a letter paid from the pool leaves the rest payable from the rest. -/
+theorem payable_taken {generic : Nat} {letter : Color} {letters pool : List Color}
+    {offers : List (List (List Color))} (held : letter ∈ pool)
+    (can : payable ⟨generic, letter :: letters⟩ pool offers = true) :
+    payable ⟨generic, letters⟩ (pool.erase letter) offers = true := by
+  obtain ⟨mana, drawn, covers⟩ := (payable_iff _ _ _).mp can
+  refine (payable_iff _ _ _).mpr ⟨mana, drawn, fun color => ?_, ?_⟩
+  · have := covers.1 color
+    rw [← List.erase_append_left _ held, List.count_erase]
+    rw [List.count_cons] at this
+    split <;> simp_all <;> omega
+  · have := covers.2
+    rw [← List.erase_append_left _ held, List.length_erase_of_mem (List.mem_append_left _ held)]
+    simp only [ManaCost.total, List.length_cons] at this ⊢
+    omega
+
+/-- Spec: chapter 6, "activate the first ability that adds a fitting mana and leaves everything
+still to be paid payable".
+Why: while some source can, one is found. -/
+theorem makeMana_finds {fits : List Color → Bool} {need : ManaCost} {pool : List Color}
+    {from_ : List Permanent}
+    (can : ∃ source ∈ from_, ∃ added ∈ source.card.yields, fits added = true ∧
+      payable need (pool ++ added) (offers (from_.erase source)) = true) :
+    ∃ source ∈ from_, ∃ ability ∈ source.card.abilities, ∃ added,
+      ability.tapped? = some added ∧
+      makeMana fits need pool from_ = some (source.number, ability) ∧
+      payable need (pool ++ added) (offers (from_.erase source)) = true := by
+  unfold makeMana
+  generalize found : from_.findSome? _ = result
+  cases result with
+  | none =>
+    obtain ⟨source, among, added, gives, suits, able⟩ := can
+    obtain ⟨ability, has, taps⟩ := List.mem_filterMap.mp gives
+    have := List.findSome?_eq_none_iff.mp found source among
+    rw [Option.map_eq_none_iff, List.find?_eq_none] at this
+    have := this ability has
+    simp [taps, suits, able] at this
+  | some made =>
+    obtain ⟨source, among, gives⟩ := List.exists_of_findSome?_eq_some found
+    obtain ⟨ability, chosen, rfl⟩ := Option.map_eq_some_iff.mp gives
+    have suits := List.find?_some chosen
+    cases taps : ability.tapped? with
+    | none => simp [taps] at suits
+    | some added =>
+      simp only [taps, Bool.and_eq_true] at suits
+      exact ⟨source, among, ability, List.mem_of_find?_eq_some chosen, added, taps, rfl,
+        suits.2⟩
+
+/-- Spec: chapter 6, "when none fits, activate the first ability that adds a fitting mana".
+Why: when no mana of the pool can be set aside for generic mana, a source has some to add. -/
+theorem generic_source (others : ManaCost) (from_ : List Permanent) (pool : List Color)
+    (generic : Nat)
+    (none : Color.all.find? (fun color => decide (color ∈ pool) &&
+      payable ⟨generic + others.generic, others.colored⟩ (pool.erase color) (offers from_))
+        = Option.none)
+    (can : payable ⟨generic + 1 + others.generic, others.colored⟩ pool (offers from_) = true) :
+    ∃ source ∈ from_, ∃ added ∈ source.card.yields, (!added.isEmpty) = true ∧
+      payable ⟨generic + 1 + others.generic, others.colored⟩ (pool ++ added)
+        (offers (from_.erase source)) = true := by
+  obtain ⟨mana, drawn, covers⟩ := (payable_iff _ _ _).mp can
+  -- Every mana of the pool is wanted by the others' letters.
+  have wanted : ∀ color, pool.count color ≤ others.colored.count color := by
+    intro color
+    refine Nat.le_of_not_lt fun spare => ?_
+    have held : color ∈ pool := List.count_pos_iff.mp (by omega)
+    have listed : color ∈ Color.all := by cases color <;> simp [Color.all]
+    refine List.find?_eq_none.mp none color listed ?_
+    rw [Bool.and_eq_true, decide_eq_true_eq]
+    refine ⟨held, (payable_iff _ _ _).mpr ⟨mana, drawn, fun other => ?_, ?_⟩⟩
+    · have := covers.1 other
+      simp only at this ⊢
+      rw [List.count_append] at this ⊢
+      rw [List.count_erase]
+      split
+      · rename_i same
+        rw [beq_iff_eq] at same
+        subst same
         omega
-      rw [size, show (available me.battlefield me.pool).length
-          = me.pool.length + (sources (untappedLands me.battlefield)).length by
-        simp [available], length]
-      simp only [ManaCost.total, List.length_append] at enough one part ⊢
+      · omega
+    · have := covers.2
+      have := List.length_pos_of_mem held
+      simp only [ManaCost.total, List.length_append] at *
+      rw [List.length_erase_of_mem held]
       omega
-    · exact Given.pooled (colored := card.cost.colored) (others := (combined rest).colored) _ given
-  refine ⟨land.number, tapAbility color, next, choice, applied, ready', same, ?_⟩
-  rw [mine]
-  exact ⟨rfl, rfl, rfl, length, one, now⟩
+  have short := length_le_of_counts wanted
+  cases mana with
+  | nil =>
+    have := covers.2
+    simp only [ManaCost.total, List.append_nil] at this
+    omega
+  | cons color mana =>
+    obtain ⟨source, among, added, gives, holds, rest, left, same⟩ :=
+      drawn.source (color := color) List.mem_cons_self
+    refine ⟨source, among, added, gives, by
+      cases added with
+      | nil => cases holds
+      | cons => rfl, (payable_iff _ _ _).mpr ⟨rest, left, ?_⟩⟩
+    have again : (pool ++ color :: mana).Perm (pool ++ added ++ rest) := by
+      rw [List.append_assoc]
+      exact same.append_left _
+    exact covers.mono (fun _ => Nat.le_refl _) (Nat.le_refl _)
+      (fun color => Nat.le_of_eq (again.count_eq _)) (Nat.le_of_eq again.length_eq)
 
 /-! ## Casting -/
 
 /-- Spec: MANA-1.3, "every creature the strategy chooses is cast".
-Why: with its mana made the first creature chosen is cast, it resolves, and the rest are still
-chosen. -/
+Why: with its mana in the pool the first creature chosen is cast, it resolves, and the rest are
+still chosen. -/
 theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : List Card}
+    {paid left : List Color}
     (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
-    (noLand : landMove own state.view state.moves = none)
-    (part : (state.player state.acting).pool.length = card.cost.total)
-    (made : still card.cost (state.player state.acting).pool = ⟨0, []⟩)
-    (can : payable (combined rest)
-      (sources (untappedLands (state.player state.acting).battlefield)) = true) :
+    (wanted : aim own .nothing state.view state.moves = .perform (.spell card none) paid)
+    (pays : Spec.Pays card.cost (state.player state.acting).pool paid)
+    (split : (paid ++ left).Perm (state.player state.acting).pool)
+    (can : payable (combined rest) left
+      (offers (sources (state.player state.acting).battlefield)) = true) :
     ∃ spent put passed next,
       Spec.played own state = .cast card spent none ∧
       state.apply (.cast card spent none) = .next put ∧ Spec.played own put = .pass ∧
       put.apply .pass = .next passed ∧ passed.apply .pass = .next next ∧ Ready next ∧
-      chosen .nothing next.view = rest ∧ (next.player next.acting).pool = [] ∧
-      (next.player next.acting).hand = (state.player state.acting).hand.erase card ∧
-      (next.player next.acting).battlefield
-        = (state.player state.acting).battlefield ++ [.entering state.number card] ∧
-      (next.player next.acting).landsPlayed = (state.player state.acting).landsPlayed ∧
-      (next.player next.acting).allowance = (state.player state.acting).allowance := by
-  have picked : pick (available state.view.battlefield state.view.pool) .nothing []
+      chosen .nothing next.view = rest ∧
+      payable (combined rest) (next.player next.acting).pool
+        (offers (sources (next.player next.acting).battlefield)) = true := by
+  have picked : pick (counts state.view (sources state.view.battlefield)) []
       ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
     ready.chosen_eq.symm.trans first
   have held : card ∈ (state.player state.acting).hand ∧ card.isCreature = true := by
@@ -749,17 +631,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     unfold Card.isCreature at creature
     unfold Card.isLand
     cases kind : card.kind <;> simp [kind] at creature ⊢
-  have letters : ∀ color, card.cost.colored.count color
-      ≤ (state.player state.acting).pool.count color := by
-    intro color
-    have none : (state.player state.acting).pool.foldl List.erase card.cost.colored = [] :=
-      congrArg ManaCost.colored made
-    have := count_erased color (state.player state.acting).pool card.cost.colored
-    rw [none, List.count_nil] at this
-    omega
-  obtain ⟨listed, among, _⟩ := spends_complete (cost := card.cost)
-    (pool := (state.player state.acting).pool) (spent := (state.player state.acting).pool)
-    ⟨⟨[], by simp⟩, part, letters⟩
+  obtain ⟨listed, among, alike⟩ := spends_complete pays
   obtain ⟨passed0, stage⟩ := ready.priority
   have sorcery : (decide (state.acting = state.active) && state.phase.isMain &&
       state.stack.isEmpty) = true := by
@@ -775,37 +647,33 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     simp only [pay, Card.castCost, payFrom, Component.pay, List.mem_flatMap, List.mem_map,
       List.mem_singleton]
     exact ⟨_, ⟨listed, among, rfl⟩, by simp⟩
-  have wanted : aim own .nothing state.view state.moves = .perform (.spell card none) := by
-    rw [ready.aim first noLand]
-    unfold toward
-    rw [show (Use.spell card none).cost = card.cost from rfl,
-      show state.view.pool = (state.player state.acting).pool from rfl, made]
-    rfl
   have next : ∀ move, (aim own .nothing state.view state.moves).is move = true →
-      ∃ spent, move = .cast card spent none := by
+      ∃ spent, move = .cast card spent none ∧ Color.sorted spent = Color.sorted paid := by
     intro move suits
     rw [wanted] at suits
     cases move <;> simp [Aim.is] at suits
-    obtain ⟨rfl, rfl⟩ := suits
-    exact ⟨_, rfl⟩
+    obtain ⟨rfl, rfl, same⟩ := suits
+    exact ⟨_, rfl, same⟩
+  have sorted : Color.sorted listed = Color.sorted paid := by
+    simp only [Color.sorted, alike.count_eq]
   have chosen_move := choice_wanted (own := own) (state := state)
-    ⟨_, legal, by rw [wanted]; simp [Aim.is]⟩
-  obtain ⟨spent, choice⟩ := next _ chosen_move.2
+    ⟨_, legal, by rw [wanted]; simp [Aim.is, sorted]⟩
+  obtain ⟨spent, choice, spentSorted⟩ := next _ chosen_move.2
   have member : .cast card spent none ∈ state.moves := choice ▸ chosen_move.1
   obtain ⟨_, _, _, casting⟩ := State.cast_mem member
   obtain ⟨_, _, same, spending, _⟩ := State.casts_shape casting
   cases same
-  obtain ⟨⟨left, within⟩, size, _⟩ := mem_spends_sound spending
-  have empty : left = [] := by
-    have := within.length_eq
-    rw [List.length_append, size, part] at this
-    exact List.length_eq_zero_iff.mp (by omega)
-  subst empty
-  have drained : spent.foldl List.erase (state.player state.acting).pool = [] :=
-    (erased_perm within).eq_nil
+  obtain ⟨⟨left', within⟩, _⟩ := mem_spends_sound spending
+  have spentPaid : spent.Perm paid :=
+    (sorted_same spent).symm.trans (spentSorted ▸ sorted_same paid)
+  generalize pooled : spent.foldl List.erase (state.player state.acting).pool = remaining
+  have remains : remaining.Perm left := by
+    rw [← pooled]
+    exact (erased_perm within).trans ((List.perm_append_left_iff paid).mp
+      (((spentPaid.symm.append_right _).trans within).trans split.symm))
   -- The cast, the two passes and the creature arriving.
   let me : Player := { state.player state.acting with
-    hand := (state.player state.acting).hand.erase card, pool := [] }
+    hand := (state.player state.acting).hand.erase card, pool := remaining }
   let cast : State := state.update state.acting fun _ => me
   let put : State := { cast with
     stack := [.spell state.acting card none], stage := .priority false }
@@ -860,7 +728,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     have replaced : (state.update state.acting fun player => { player with
           hand := player.hand.erase card
           pool := spent.foldl List.erase player.pool }) = cast := by
-      simp only [cast, me, ← drained]
+      simp only [cast, me, ← pooled]
       cases side : state.acting <;> rfl
     simp only [State.apply]
     rw [replaced, ready.stack]
@@ -919,7 +787,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   obtain ⟨donePhase, doneActive, doneStack, doneNumber, doneActing, mine, theirs⟩ := shape'
   have ready' : Ready done := by
     refine ⟨donePhase.trans ready.phase, doneActing.trans doneActive.symm, ⟨false, rfl⟩,
-      doneStack.trans ready.stack, stillArrived.2, stillArrived.1, ?_, ?_, ?_, ?_, ?_⟩
+      doneStack.trans ready.stack, stillArrived.2, stillArrived.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [mine]
       exact fun a inA b inB =>
         ready.names a (List.mem_of_mem_erase inA) b (List.mem_of_mem_erase inB)
@@ -940,6 +808,8 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         exact late ▸ Nat.lt_succ_self _
     · rw [mine]
       exact fun other inside => ready.sturdy other (List.mem_of_mem_erase inside)
+    · rw [mine]
+      exact fun other inside => ready.inert other (List.mem_of_mem_erase inside)
     · rw [mine, theirs]
       intro other inside
       refine ready.harmless other ?_
@@ -950,300 +820,775 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
       rcases late with board | rfl
       · exact List.mem_append_right _ board
       · exact List.mem_append_left _ held.1
-  have views : done.view.battlefield = arrived.battlefield ∧ done.view.pool = [] ∧
+  have views : done.view.battlefield = arrived.battlefield ∧ done.view.pool = remaining ∧
       done.view.hand = (state.player state.acting).hand.erase card :=
-    ⟨congrArg Player.battlefield mine, congrArg Player.pool mine, congrArg Player.hand mine⟩
-  -- The lands are as they were: a creature has joined them.
-  have lands : untappedLands arrived.battlefield
-      = untappedLands (state.player state.acting).battlefield := by
-    show untappedLands ((state.player state.acting).battlefield
+    ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
+      (congrArg Player.hand mine :)⟩
+  -- The sources are as they were: the creature that has joined them is not yet one.
+  have same_sources : sources arrived.battlefield
+      = sources (state.player state.acting).battlefield := by
+    show sources ((state.player state.acting).battlefield
       ++ [.entering state.number card]) = _
-    simp [untappedLands, List.filter_append, Permanent.entering, notLand]
+    simp [sources, List.filter_append, Permanent.entering, Permanent.canTap, held.2]
+  have affords : payable (combined rest) done.view.pool
+      (offers (sources done.view.battlefield)) = true := by
+    rw [views.1, views.2.1, same_sources]
+    exact payable_of (fun mana drawn => ⟨mana, drawn, remains.symm.append_right _⟩) can
   have same : chosen .nothing done.view = rest := by
-    obtain ⟨before, after, sorted, none, _, kept⟩ := pick_cons picked
-    have before_view : available state.view.battlefield state.view.pool
-        = (state.player state.acting).pool.map ([·])
-          ++ sources (untappedLands (state.player state.acting).battlefield) := rfl
-    have weaker : ∀ cost, payable cost
-          (sources (untappedLands (state.player state.acting).battlefield)) = true →
-        payable cost (available state.view.battlefield state.view.pool) = true := by
-      intro cost could
-      rw [before_view]
-      exact payable_more List.perm_append_comm could
+    obtain ⟨before, after, order, none, _, kept⟩ := pick_cons picked
+    -- What counts once the creature is paid for counted with it before.
+    have weaker : ∀ cards, counts done.view (sources done.view.battlefield) (combined cards) = true →
+        counts state.view (sources state.view.battlefield) (combined ([card] ++ cards)) = true := by
+      intro cards could
+      obtain ⟨lands, ⟨listed, alike, sub⟩, few, able⟩ := (counts_iff ..).mp could
+      have lands_same : playable done.view = playable state.view := by
+        have shown : done.view.side = state.view.side ∧ done.view.active = state.view.active ∧
+            done.view.phase = state.view.phase ∧ done.view.stack = state.view.stack :=
+          ⟨doneActing.trans ready.own.symm, doneActive, donePhase, doneStack⟩
+        have kept : (done.view.hand.filter fun card => card.isLand && !card.yields.isEmpty)
+            = state.view.hand.filter fun card => card.isLand && !card.yields.isEmpty := by
+          rw [views.2.2, ← List.erase_filter, List.erase_of_not_mem]
+          · rfl
+          · simp [notLand]
+        unfold playable
+        rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, kept]
+      have played : done.view.allowance - done.view.landsPlayed
+          = state.view.allowance - state.view.landsPlayed := by
+        show (done.player done.acting).allowance - (done.player done.acting).landsPlayed = _
+        rw [mine]
+        rfl
+      refine (counts_iff ..).mpr ⟨lands, ⟨listed, alike, lands_same ▸ sub⟩, played ▸ few, ?_⟩
+      rw [views.1, views.2.1, same_sources] at able
+      obtain ⟨mana, drawn, covers⟩ := (payable_iff _ _ _).mp able
+      refine (payable_iff _ _ _).mpr ⟨mana, drawn, ?_⟩
+      have whole : ((state.player state.acting).pool ++ mana).Perm
+          (paid ++ (remaining ++ mana)) := by
+        rw [← List.append_assoc]
+        exact (split.symm.trans (remains.symm.append_left _)).append_right _
+      have joined := Covers.after (letters := []) covers (spent := paid)
+        (done := card.cost.colored) (k := card.cost.generic) pays.2.2
+        (by rw [pays.2.1]; simp only [ManaCost.total]; omega)
+      rw [List.append_nil] at joined
+      have cost : combined ([card] ++ cards) = ⟨card.cost.generic + (combined cards).generic,
+          card.cost.colored ++ (combined cards).colored⟩ := by
+        simp [combined]
+      rw [cost]
+      exact joined.mono (fun _ => Nat.le_refl _) (Nat.le_refl _)
+        (fun color => Nat.le_of_eq (whole.count_eq color).symm) (Nat.le_of_eq whole.length_eq.symm)
+    have prefixes : ∀ front back, counts done.view (sources done.view.battlefield)
+          (combined (front ++ back)) = true →
+        counts done.view (sources done.view.battlefield) (combined front) = true :=
+      fun _ _ => counts_prefix
     have absent : card ∉ before := fun member => by
-      have paid : payable (combined [card])
-          (available state.view.battlefield state.view.pool) = true := by
-        have all := pick_payable (available state.view.battlefield state.view.pool) []
-          (cards := (creatureCards state.view).mergeSort castsFirst)
-          (by simp [payable, combined, ManaCost.total, covers])
-        rw [picked, List.nil_append] at all
-        exact payable_prefix (first := [card]) all
-      rw [none card member] at paid
-      cases paid
-    have still_not : ∀ other ∈ before, payable (combined [other])
-        (sources (untappedLands (state.player state.acting).battlefield)) = false :=
-      fun other member => Bool.eq_false_iff.mpr fun could => by
-        have := weaker _ could
-        rw [none other member] at this
-        cases this
+      have paid_for : counts state.view (sources state.view.battlefield)
+          (combined [card]) = true := (pick_cons picked).elim fun _ found =>
+        found.elim fun _ facts => facts.2.2.1
+      rw [none card member] at paid_for
+      cases paid_for
+    have still_not : ∀ other ∈ before, counts done.view (sources done.view.battlefield)
+        (combined [other]) = false := fun other member => Bool.eq_false_iff.mpr fun could => by
+      have := counts_prefix (front := [other]) (back := [card])
+        (counts_listed (second := [other] ++ [card]) List.perm_append_comm (weaker _ could))
+      rw [none other member] at this
+      cases this
     have skipped : ∀ skip : List Card,
-        (∀ other ∈ skip, payable (combined [other])
-          (sources (untappedLands (state.player state.acting).battlefield)) = false) →
-        pick (sources (untappedLands (state.player state.acting).battlefield)) .nothing []
-            (skip ++ after)
-          = pick (sources (untappedLands (state.player state.acting).battlefield)) .nothing []
-            after := by
+        (∀ other ∈ skip, counts done.view (sources done.view.battlefield)
+          (combined [other]) = false) →
+        pick (counts done.view (sources done.view.battlefield)) [] (skip ++ after)
+          = pick (counts done.view (sources done.view.battlefield)) [] after := by
       intro skip
       induction skip with
       | nil => exact fun _ => rfl
       | cons other skip ih =>
         intro no
-        rw [List.cons_append, pick, ManaCost.add_nothing, List.nil_append,
+        rw [List.cons_append, pick, List.nil_append,
           ite_eq_right (by simp [no other (by simp)])]
         exact ih fun x member => no x (List.mem_cons_of_mem _ member)
     have cards : creatureCards done.view
         = ((state.player state.acting).hand.erase card).filter Card.isCreature := by
       unfold creatureCards
       rw [views.2.2]
-    rw [ready'.chosen_eq, views.1, views.2.1, cards, available, lands, List.map_nil,
-      List.nil_append, sorted_erase held.1 held.2 ready.names,
+    rw [ready'.chosen_eq, cards, sorted_erase held.1 held.2 ready.names,
       show (state.player state.acting).hand.filter Card.isCreature
-        = creatureCards state.view from rfl, sorted,
+        = creatureCards state.view from rfl, order,
       List.erase_append_right _ absent, List.erase_cons_head, skipped before still_not, kept]
-    refine (pick_after (spent := (state.player state.acting).pool.map ([·])) .rfl
-      (by simpa using part) ?_ after []
-      (by rw [List.nil_append, ← before_view, ← kept]; exact can)).symm
-    have none_left : (state.player state.acting).pool.foldl List.erase card.cost.colored = [] :=
-      congrArg ManaCost.colored made
-    have := Given.pooled (state.player state.acting).pool (colored := card.cost.colored)
-      (others := []) (lands := []) (by rw [none_left]; exact .none _)
-    simpa using this
+    refine pick_same [card] weaker prefixes after [] ?_
+    rw [List.nil_append, List.append_nil, ← kept]
+    exact counts_now affords
   refine ⟨spent, put, passed, done, choice, applied, idle, first_pass, second_pass, ready',
     same, ?_⟩
-  rw [mine]
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  rw [show (done.player done.acting).pool = done.view.pool from rfl,
+    show (done.player done.acting).battlefield = done.view.battlefield from rfl]
+  exact affords
 
-/-! ## A land between two creatures -/
+/-- Spec: chapter 6, "take each colour letter of the cost and then its generic mana"; MANA-1.3.
+Why: while a cost and what else is chosen are payable, the next thing done is an ability that
+leaves them so, or paying with mana that leaves the rest payable. `done` are the letters and `k`
+the generic mana for which mana is already set aside. -/
+theorem setAside_spec (others cost : ManaCost) (from_ : List Permanent) (use : Use)
+    (pool0 letters : List Color) (generic : Nat) (pool spent done : List Color) (k : Nat)
+    (split : (spent ++ pool).Perm pool0) (lettered : (done ++ letters).Perm cost.colored)
+    (covered : ∀ color, done.count color ≤ spent.count color)
+    (length : spent.length = done.length + k) (sum : k + generic = cost.generic)
+    (can : payable ⟨generic + others.generic, letters ++ others.colored⟩ pool
+      (offers from_) = true) :
+    (∃ source ∈ from_, ∃ ability ∈ source.card.abilities, ∃ added,
+        ability.tapped? = some added ∧
+        setAside others from_ use letters generic pool spent
+          = .make (.activate source.number ability [] none) ∧
+        payable (cost.add others) (pool0 ++ added) (offers (from_.erase source)) = true) ∨
+      (∃ paid left, setAside others from_ use letters generic pool spent = .perform use paid ∧
+        Spec.Pays cost pool0 paid ∧ (paid ++ left).Perm pool0 ∧
+        payable others left (offers from_) = true) := by
+  -- What an ability leaves payable, with what was set aside, is the whole cost.
+  have whole : ∀ (letters : List Color) (generic k : Nat) (pool spent done added : List Color)
+      (rest : List Permanent), (spent ++ pool).Perm pool0 → (done ++ letters).Perm cost.colored →
+      (∀ color, done.count color ≤ spent.count color) → spent.length = done.length + k →
+      k + generic = cost.generic →
+      payable ⟨generic + others.generic, letters ++ others.colored⟩ (pool ++ added)
+        (offers rest) = true →
+      payable (cost.add others) (pool0 ++ added) (offers rest) = true := by
+    intro letters generic k pool spent done added rest split lettered covered length sum can
+    obtain ⟨mana, drawn, covers⟩ := (payable_iff _ _ _).mp can
+    refine (payable_iff _ _ _).mpr ⟨mana, drawn, ?_⟩
+    have joined := covers.after covered length
+    have same : (pool0 ++ added ++ mana).Perm (spent ++ (pool ++ added ++ mana)) := by
+      simp only [← List.append_assoc]
+      exact (split.symm.append_right _).append_right _
+    refine joined.mono (fun color => ?_) ?_ (fun color => Nat.le_of_eq (same.count_eq _).symm)
+      (Nat.le_of_eq same.length_eq.symm)
+    · have := lettered.count_eq color
+      simp only [ManaCost.add, List.count_append] at this ⊢
+      omega
+    · have := lettered.length_eq
+      simp only [ManaCost.add, ManaCost.total, List.length_append] at this ⊢
+      omega
+  fun_induction setAside others from_ use letters generic pool spent generalizing done k with
+  | case1 letter letters generic pool spent held ih =>
+    refine ih (letter :: done) k ((List.perm_middle.symm.trans
+      ((List.perm_cons_erase held).symm.append_left _)).trans split)
+      (List.perm_middle.symm.trans lettered) (fun color => ?_) (by simp [length]; omega) sum
+      (payable_taken held can)
+    have := covered color
+    rw [List.count_cons, List.count_cons]
+    omega
+  | case2 letter letters generic pool spent absent number ability found =>
+    obtain ⟨mana, drawn, covers⟩ := (payable_iff _ _ _).mp can
+    have wanted : letter ∈ mana := by
+      have := covers.1 letter
+      simp only [List.cons_append, List.count_cons_self, List.count_append,
+        List.count_eq_zero.mpr absent] at this
+      exact List.count_pos_iff.mp (by omega)
+    obtain ⟨source, among, added, gives, holds, rest, left, same⟩ := drawn.source wanted
+    obtain ⟨source', among', ability', has, added', taps, made, able⟩ := makeMana_finds
+      (fits := (decide <| letter ∈ ·)) (need := ⟨generic + others.generic,
+        letter :: letters ++ others.colored⟩) (pool := pool) (from_ := from_)
+      ⟨source, among, added, gives, decide_eq_true holds, (payable_iff _ _ _).mpr ⟨rest, left, by
+        have again : (pool ++ mana).Perm (pool ++ added ++ rest) := by
+          rw [List.append_assoc]
+          exact same.append_left _
+        exact covers.mono (fun _ => Nat.le_refl _) (Nat.le_refl _)
+          (fun color => Nat.le_of_eq (again.count_eq _)) (Nat.le_of_eq again.length_eq)⟩⟩
+    rw [made] at found
+    cases found
+    exact .inl ⟨source', among', _, has, added', taps, rfl,
+      whole _ _ _ _ _ _ _ _ split lettered covered length sum able⟩
+  | case3 letter letters generic pool spent absent found =>
+    obtain ⟨mana, drawn, covers⟩ := (payable_iff _ _ _).mp can
+    have wanted : letter ∈ mana := by
+      have := covers.1 letter
+      simp only [List.cons_append, List.count_cons_self, List.count_append,
+        List.count_eq_zero.mpr absent] at this
+      exact List.count_pos_iff.mp (by omega)
+    obtain ⟨source, among, added, gives, holds, rest, left, same⟩ := drawn.source wanted
+    obtain ⟨_, _, _, _, _, _, made, _⟩ := makeMana_finds
+      (fits := (decide <| letter ∈ ·)) (need := ⟨generic + others.generic,
+        letter :: letters ++ others.colored⟩) (pool := pool) (from_ := from_)
+      ⟨source, among, added, gives, decide_eq_true holds, (payable_iff _ _ _).mpr ⟨rest, left, by
+        have again : (pool ++ mana).Perm (pool ++ added ++ rest) := by
+          rw [List.append_assoc]
+          exact same.append_left _
+        exact covers.mono (fun _ => Nat.le_refl _) (Nat.le_refl _)
+          (fun color => Nat.le_of_eq (again.count_eq _)) (Nat.le_of_eq again.length_eq)⟩⟩
+    rw [made] at found
+    cases found
+  | case4 generic pool spent color found ih =>
+    have suits := List.find?_some found
+    rw [Bool.and_eq_true, decide_eq_true_eq] at suits
+    refine ih done (k + 1) ((List.perm_middle.symm.trans
+      ((List.perm_cons_erase suits.1).symm.append_left _)).trans split) lettered
+      (fun other => Nat.le_trans (covered other) ((List.sublist_cons_self color spent).count_le other))
+      (by simp [length]; omega) (by omega) suits.2
+  | case5 generic pool spent none number ability found =>
+    obtain ⟨source, among, added, gives, holds, able⟩ := generic_source others from_ pool generic
+      none can
+    obtain ⟨source', among', ability', has, added', taps, made, able'⟩ :=
+      makeMana_finds (fits := (!·.isEmpty)) ⟨source, among, added, gives, holds, able⟩
+    rw [made] at found
+    cases found
+    exact .inl ⟨source', among', _, has, added', taps, rfl,
+      whole _ _ _ _ _ _ _ _ split lettered covered length sum able'⟩
+  | case6 generic pool spent none found =>
+    obtain ⟨source, among, added, gives, holds, able⟩ := generic_source others from_ pool generic
+      none can
+    obtain ⟨_, _, _, _, _, _, made, _⟩ :=
+      makeMana_finds (fits := (!·.isEmpty)) ⟨source, among, added, gives, holds, able⟩
+    rw [made] at found
+    cases found
+  | case7 pool spent =>
+    rw [List.append_nil] at lettered
+    refine .inr ⟨spent, pool, rfl, ⟨⟨pool, split⟩, ?_, fun color => ?_⟩, split, ?_⟩
+    · rw [length, lettered.length_eq]
+      simp only [ManaCost.total]
+      omega
+    · rw [← lettered.count_eq]
+      exact covered color
+    · simpa using can
 
-/-- Spec: chapter 6, "6. Creatures"; MANA-1.3.
-Why: when everything held can be paid together, everything is chosen. -/
-theorem pick_all {mana : List (List Color)} (cards before : List Card)
-    (can : payable (combined (before ++ cards)) mana = true) :
-    pick mana .nothing before cards = cards := by
-  induction cards generalizing before with
-  | nil => rfl
-  | cons card cards ih =>
-    have all : payable (combined ((before ++ [card]) ++ cards)) mana = true := by simpa using can
-    rw [pick, ManaCost.add_nothing, ite_eq_left (payable_prefix all), ih _ all]
+/-! ## One creature -/
 
-/-- No land that could be played would be. -/
-def Dry (state : State) : Prop :=
-  ∀ card ∈ (state.player state.acting).hand, card.isLand = true →
-    (Move.land card).playsSource = true →
-      (state.player state.acting).allowance ≤ (state.player state.acting).landsPlayed
+/-- Spec: chapter 6, "a source".
+Why: tapping one source takes it, and nothing else, out of them. -/
+theorem sources_tap (before after : List Permanent) (source : Permanent)
+    (among : source ∈ sources (before ++ source :: after)) :
+    (sources (before ++ source :: after)).Perm
+      (source :: sources (before ++ { source with tapped := true } :: after)) := by
+  have suits := (List.mem_filter.mp (List.mem_mergeSort.mp among)).2
+  refine (List.mergeSort_perm ..).trans (.trans ?_ ((List.mergeSort_perm ..).symm.cons source))
+  have tapped : (({ source with tapped := true } : Permanent).canTap) = false := by
+    simp [Permanent.canTap]
+  simp only [List.filter_append, List.filter_cons, suits, tapped, Bool.false_and,
+    Bool.false_eq_true, ↓reduceIte]
+  exact List.perm_middle
 
-/-- Spec: MANA-1.3.
-Why: a land played later cannot change what is chosen: either every creature held is chosen
-already, or there is no land to play. -/
-def Steady (state : State) : Prop :=
-  chosen .nothing state.view = (creatureCards state.view).mergeSort castsFirst ∨ Dry state
+/-- Spec: MANA-1.3, one mana ability used for a creature's cost.
+Why: what is chosen stays chosen and payable, with one source fewer. -/
+theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List Card}
+    (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
+    {source : Permanent}
+    (among : source ∈ sources (state.player state.acting).battlefield)
+    {ability : Ability} (has : ability ∈ source.card.abilities) {added : List Color}
+    (taps : ability.tapped? = some added)
+    (wanted : aim own .nothing state.view state.moves
+      = .make (.activate source.number ability [] none))
+    (can : payable (combined (card :: rest)) ((state.player state.acting).pool ++ added)
+      (offers ((sources (state.player state.acting).battlefield).erase source)) = true) :
+    ∃ next,
+      Spec.played own state = .activate source.number ability [] none ∧
+      state.apply (.activate source.number ability [] none) = .next next ∧ Ready next ∧
+      chosen .nothing next.view = card :: rest ∧
+      (sources (next.player next.acting).battlefield).length
+        < (sources (state.player state.acting).battlefield).length ∧
+      payable (combined (card :: rest)) (next.player next.acting).pool
+        (offers (sources (next.player next.acting).battlefield)) = true := by
+  have shaped : ability.cost = [.tap] ∧ ability.effect = .addMana added := by
+    revert taps
+    unfold Ability.tapped?
+    split
+    · rename_i cost effect
+      intro same
+      cases same
+      exact ⟨cost, effect⟩
+    · intro same
+      cases same
+  have suits := List.mem_filter.mp (List.mem_mergeSort.mp among)
+  have facts := suits.2
+  simp only [Bool.and_eq_true] at facts
+  have can_tap : source.canTap = true := facts.1
+  have found := lookup_of_mem ready.distinct suits.1
+  obtain ⟨before, behind, split, at_, _⟩ := lookup_split found
+  have paid : pay ability.cost (some source) (state.player state.acting).pool
+      = [⟨some { source with tapped := true }, (state.player state.acting).pool, []⟩] := by
+    simp [shaped.1, pay, payFrom, Component.pay, can_tap, Option.filter]
+  have legal : .activate source.number ability [] none ∈ state.moves := by
+    obtain ⟨passed, now⟩ := ready.priority
+    unfold State.moves
+    rw [now]
+    refine State.mem_priorityMoves.mpr (.inr (.inr (.inl ⟨source.number,
+      List.mem_map_of_mem suits.1, ?_⟩)))
+    unfold State.uses
+    simp only [found]
+    refine List.mem_flatMap.mpr ⟨_, has, List.mem_flatMap.mpr ⟨_, paid ▸ List.mem_singleton_self _,
+      ?_⟩⟩
+    simp [Ability.isMana, shaped.2]
+  have choice : Spec.played own state = .activate source.number ability [] none := by
+    have chosen := choice_wanted (own := own) (state := state)
+      ⟨_, legal, by rw [wanted]; exact decide_eq_true rfl⟩
+    rw [wanted] at chosen
+    exact of_decide_eq_true chosen.2
+  -- What the use leaves.
+  let tapped : Permanent := { source with tapped := true }
+  let me : Player := { state.player state.acting with
+    battlefield := before ++ tapped :: behind
+    pool := Color.sorted (added ++ (state.player state.acting).pool)
+    graveyard := (state.player state.acting).graveyard ++ [] }
+  let used : State := state.update state.acting fun _ => me
+  let next : State := { used with stage := .priority false }
+  have shape : next.phase = state.phase ∧
+      next.active = state.active ∧ next.acting = state.acting ∧ next.stack = state.stack ∧
+      next.number = state.number ∧ next.player next.acting = me ∧
+      next.player state.acting.other = state.player state.acting.other := by
+    simp only [next, used]
+    cases side : state.acting <;> simp [State.update, State.player, Side.other, side]
+  obtain ⟨phased, activated, acting, stacked, numbered, mine, theirs⟩ := shape
+  have settled : Spec.Settled used := by
+    intro permanent member
+    have old : ∀ p ∈ (state.player state.acting).battlefield, p.dies = false := fun p inside =>
+      ready.settled p (by
+        cases side : state.acting <;> rw [side] at inside
+        · exact List.mem_append_left _ inside
+        · exact List.mem_append_right _ inside)
+    have new : ∀ p ∈ before ++ tapped :: behind, p.dies = false := by
+      intro p inside
+      rcases List.mem_append.mp inside with early | late
+      · exact old p (split ▸ List.mem_append_left _ early)
+      rcases List.mem_cons.mp late with rfl | later
+      · exact old source suits.1
+      · exact old p (split ▸ List.mem_append_right _ (List.mem_cons_of_mem _ later))
+    simp only [used, Spec.permanents, List.mem_append] at member
+    cases side : state.acting <;> rw [side] at member <;>
+      simp only [State.update] at member <;> rcases member with inside | inside
+    · exact new _ inside
+    · exact ready.settled _ (List.mem_append_right _ inside)
+    · exact ready.settled _ (List.mem_append_left _ inside)
+    · exact new _ inside
+  have alive : used.a.life ≠ 0 ∧ used.b.life ≠ 0 := by
+    have := ready.alive
+    cases side : state.acting <;> simp only [used, side, State.update, me, State.player] <;>
+      exact this
+  have applied : state.apply (.activate source.number ability [] none) = .next next := by
+    have use : useAbility (state.player state.acting).battlefield
+          (state.player state.acting).pool source.number ability []
+        = some ⟨before ++ tapped :: behind, [], Color.sorted
+            (added ++ (state.player state.acting).pool)⟩ := by
+      have set : (state.player state.acting).battlefield.set
+            (place (state.player state.acting).battlefield source.number) tapped
+          = before ++ tapped :: behind := by
+        rw [at_, split, List.set_append_right _ _ (Nat.le_refl _)]
+        simp
+      simp only [useAbility, found, paid, shaped.2, Option.bind_eq_bind, Option.bind_some,
+        List.find?_cons, decide_true]
+      show some (Used.mk _ _ _) = _
+      rw [← set]
+    have replaced : (state.update state.acting fun player => { player with
+          battlefield := before ++ tapped :: behind
+          graveyard := player.graveyard ++ []
+          pool := Color.sorted (added ++ (state.player state.acting).pool) }) = used := by
+      simp only [used, me]
+      cases side : state.acting <;> rfl
+    simp only [State.apply, found, use]
+    rw [replaced, State.grant_quiet alive settled]
+    have : used.acting = state.acting := by
+      simp only [used]
+      cases side : state.acting <;> simp [State.update, side]
+    show Outcome.next { used with acting := state.acting, stage := .priority false } = _
+    rw [← this]
+  have numbers : (before ++ tapped :: behind).map (·.number)
+      = (state.player state.acting).battlefield.map (·.number) := by
+    rw [split]
+    simp [tapped]
+  have cards : (before ++ tapped :: behind).map (·.card)
+      = (state.player state.acting).battlefield.map (·.card) := by
+    rw [split]
+    simp [tapped]
+  have ready' : Ready next := by
+    refine ⟨phased.trans ready.phase, by rw [acting, activated]; exact ready.own,
+      ⟨false, rfl⟩, stacked.trans ready.stack, alive, settled, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [mine]
+      exact ready.names
+    · rw [mine]
+      exact numbers ▸ ready.distinct
+    · rw [mine, numbered]
+      intro permanent member
+      have : permanent.number ∈ (before ++ tapped :: behind).map (·.number) :=
+        List.mem_map_of_mem member
+      rw [numbers] at this
+      obtain ⟨old, inside, same⟩ := List.mem_map.mp this
+      exact same ▸ ready.numbered old inside
+    · rw [mine]
+      exact ready.sturdy
+    · rw [mine]
+      exact ready.inert
+    · rw [mine, acting, theirs]
+      show ∀ card ∈ (state.player state.acting).hand
+        ++ (before ++ tapped :: behind).map (·.card), _
+      rw [cards]
+      exact ready.harmless
+  have pooled : me.pool.Perm ((state.player state.acting).pool ++ added) :=
+    (sorted_same _).trans List.perm_append_comm
+  have less : (sources (state.player state.acting).battlefield).Perm
+      (source :: sources me.battlefield) := by
+    show (sources (state.player state.acting).battlefield).Perm
+      (source :: sources (before ++ tapped :: behind))
+    rw [split]
+    exact sources_tap before behind source (split ▸ among)
+  have remain : ((sources (state.player state.acting).battlefield).erase source).Perm
+      (sources me.battlefield) := by
+    have := less.erase source
+    rwa [List.erase_cons_head] at this
+  have views : next.view.battlefield = me.battlefield ∧ next.view.pool = me.pool ∧
+      next.view.hand = state.view.hand :=
+    ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
+      (congrArg Player.hand mine :)⟩
+  have affords : payable (combined (card :: rest)) next.view.pool
+      (offers (sources next.view.battlefield)) = true := by
+    rw [views.1, views.2.1]
+    exact payable_of (fun mana drawn =>
+      let ⟨listed, moved, again⟩ := drawn.perm (remain.map (·.card.yields))
+      ⟨listed, moved, (pooled.symm.append_right _).trans (again.symm.append_left _)⟩) can
+  have same : chosen .nothing next.view = card :: rest := by
+    have picked : pick (counts state.view (sources state.view.battlefield)) []
+        ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
+      ready.chosen_eq.symm.trans first
+    have cards : creatureCards next.view = creatureCards state.view := by
+      unfold creatureCards
+      rw [views.2.2]
+    have lands_same : playable next.view = playable state.view := by
+      have shown : next.view.side = state.view.side ∧ next.view.active = state.view.active ∧
+          next.view.phase = state.view.phase ∧ next.view.stack = state.view.stack :=
+        ⟨acting, activated, phased, stacked⟩
+      unfold playable
+      rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, views.2.2]
+    have played : next.view.allowance - next.view.landsPlayed
+        = state.view.allowance - state.view.landsPlayed := by
+      show (next.player next.acting).allowance - (next.player next.acting).landsPlayed = _
+      rw [mine]
+      rfl
+    have weaker : ∀ cards, counts next.view (sources next.view.battlefield) (combined cards)
+          = true →
+        counts state.view (sources state.view.battlefield) (combined ([] ++ cards)) = true := by
+      intro cards could
+      obtain ⟨lands, ⟨listed, alike, sub⟩, few, able⟩ := (counts_iff ..).mp could
+      refine (counts_iff ..).mpr ⟨lands, ⟨listed, alike, lands_same ▸ sub⟩, played ▸ few, ?_⟩
+      rw [views.1, views.2.1] at able
+      refine payable_of (fun mana drawn => ?_) able
+      have offered : (source.card.yields :: (offers (sources me.battlefield)
+          ++ lands.map Card.yields)).Perm
+          (offers (sources state.view.battlefield) ++ lands.map Card.yields) :=
+        ((less.map (·.card.yields)).symm.append_right _)
+      have gives : added ∈ source.card.yields := List.mem_filterMap.mpr ⟨_, has, taps⟩
+      obtain ⟨other, moved, again⟩ := (Drawn.take gives drawn).perm offered
+      refine ⟨other, moved, ?_⟩
+      exact (pooled.append_right _).trans
+        ((List.append_assoc ..).symm ▸ again.symm.append_left _)
+    rw [ready'.chosen_eq, cards]
+    refine (pick_same [] weaker (fun _ _ => counts_prefix) _ [] ?_).trans picked
+    rw [show pick (counts state.view (sources state.view.battlefield)) ([] ++ [])
+      ((creatureCards state.view).mergeSort castsFirst) = card :: rest from picked]
+    exact counts_now affords
+  refine ⟨next, choice, applied, ready', same, ?_, ?_⟩
+  · rw [mine, less.length_eq]
+    exact Nat.lt_succ_self _
+  · rw [show (next.player next.acting).pool = next.view.pool from rfl,
+      show (next.player next.acting).battlefield = next.view.battlefield from rfl]
+    exact affords
 
-/-- Spec: MANA-1.3, "starting from an empty pool".
-Why: when no land is played at the start, the choice is one a later land leaves alone. -/
-theorem Ready.steady {own : List Card} {state : State} (ready : Ready state)
-    (noLand : landMove own state.view state.moves = none)
-    (drained : (state.player state.acting).pool = []) : Steady state := by
-  by_cases want : wanted own state.view = true
-  · refine .inr fun card held isLand source => Nat.le_of_not_lt fun more => ?_
-    have legal : .land card ∈ state.moves := by
+/-- Spec: chapter 6, "take each colour letter of the cost and then its generic mana"; MANA-1.3.
+Why: with the lands played, mana is made until the creature is cast, and the rest follow. -/
+theorem makes_and_casts {own : List Card} {card : Card} {rest : List Card}
+    (onward : ∀ state, Ready state → chosen .nothing state.view = rest →
+      payable (combined rest) (state.player state.acting).pool
+        (offers (sources (state.player state.acting).battlefield)) = true →
+      Spec.Casts own state rest)
+    (state : State) (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
+    (can : payable (combined (card :: rest)) (state.player state.acting).pool
+      (offers (sources (state.player state.acting).battlefield)) = true) :
+    Spec.Casts own state (card :: rest) := by
+  generalize size : (sources (state.player state.acting).battlefield).length = count
+  induction count using Nat.strongRecOn generalizing state with
+  | ind count ih =>
+    -- No land is wanted, so the next thing is mana for the creature, or the cast.
+    have now : payable ((combined (card :: rest)).add .nothing) state.view.pool
+        (offers (sources state.view.battlefield)) = true := by
+      rwa [ManaCost.add_nothing]
+    have unplanned : ∀ others, landsFor state.view (sources state.view.battlefield) others
+        ((combined (card :: rest)).add .nothing) = some [] := by
+      intro others
+      rcases lands_planned others (counts_now now) with ⟨_, none⟩ | ⟨cannot, _⟩
+      · exact none
+      · exact absurd now cannot
+    have wanted : aim own .nothing state.view state.moves
+        = setAside (combined rest) (sources (state.player state.acting).battlefield)
+          (.spell card none) (Color.sorted card.cost.colored) card.cost.generic
+          (state.player state.acting).pool [] := by
+      rw [ready.aim first]
+      unfold creatureAim
+      simp only [unplanned]
+      simp only [Option.getD_some, toward, ManaCost.add_nothing]
+      rfl
+    have able : payable ⟨card.cost.generic + (combined rest).generic,
+        Color.sorted card.cost.colored ++ (combined rest).colored⟩
+        (state.player state.acting).pool
+        (offers (sources (state.player state.acting).battlefield)) = true := by
+      have cost : combined (card :: rest) = ⟨card.cost.generic + (combined rest).generic,
+          card.cost.colored ++ (combined rest).colored⟩ := by
+        simp [combined]
+      rw [cost] at can
+      refine payable_mono (fun color => ?_) ?_ can
+      · simp only [List.count_append, (sorted_same _).count_eq, Nat.le_refl]
+      · simp only [ManaCost.total, List.length_append, (sorted_same _).length_eq, Nat.le_refl]
+    rcases setAside_spec (combined rest) card.cost _ (.spell card none)
+        (state.player state.acting).pool _ _ _ [] [] 0 .rfl (sorted_same _)
+        (fun _ => Nat.le_refl _) rfl (Nat.zero_add _) able with
+      ⟨source, among, ability, has, added, taps, made, still⟩ |
+      ⟨paid, left, made, pays, split, still⟩
+    · have whole : combined (card :: rest) = card.cost.add (combined rest) := by
+        simp [combined, ManaCost.add]
+      obtain ⟨next, choice, applied, ready', same, fewer, affords⟩ := makes_mana (own := own)
+        ready first among has taps (wanted.trans made) (whole ▸ still)
+      exact .make choice applied (ih _ (size ▸ fewer) next ready' same affords rfl)
+    · obtain ⟨spent, put, passed, after, choice, applied, idle, one, two, ready', next, affords⟩ :=
+        casts_creature (own := own) ready first (wanted.trans made) pays split still
+      exact .cast choice applied idle one two (onward _ ready' next affords)
+
+/-! ## The lands of the creatures chosen -/
+
+/-- Spec: chapter 6, "playable".
+Why: a land played is a source like the others, and no longer one of the lands to play. -/
+theorem sources_land (battlefield : List Permanent) (number : Nat) {card : Card}
+    (land : card.isCreature = false) (gives : card.yields.isEmpty = false) :
+    (sources (battlefield ++ [.entering number card])).Perm
+      (.entering number card :: sources battlefield) := by
+  refine (List.mergeSort_perm ..).trans (.trans ?_ ((List.mergeSort_perm ..).symm.cons _))
+  have suits : ((Permanent.entering number card).canTap
+      && !(Permanent.entering number card).card.yields.isEmpty) = true := by
+    simp [Permanent.canTap, Permanent.entering, land, gives]
+  simp only [List.filter_append, List.filter_cons_of_pos (p := fun permanent : Permanent =>
+    permanent.canTap && !permanent.card.yields.isEmpty) suits, List.filter_nil]
+  exact List.perm_append_singleton ..
+
+/-- Spec: chapter 6, "they are played one move at a time, and then the spell is cast"; MANA-1.3.
+Why: the lands the chosen creatures need are played first, and the same creatures stay chosen. -/
+theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : State}
+    (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
+    (drained : (state.player state.acting).pool = [])
+    (can : counts state.view (sources state.view.battlefield)
+      (combined (card :: rest)) = true) :
+    ∃ next, (∀ later, Spec.Casts own next later → Spec.Casts own state later) ∧ Ready next ∧
+      chosen .nothing next.view = card :: rest ∧
+      payable (combined (card :: rest)) (next.player next.acting).pool
+        (offers (sources (next.player next.acting).battlefield)) = true := by
+  generalize size : (state.player state.acting).hand.length = count
+  induction count using Nat.strongRecOn generalizing state with
+  | ind count ih =>
+    have whole : counts state.view (sources state.view.battlefield)
+        ((combined (card :: rest)).add .nothing) = true := by
+      rwa [ManaCost.add_nothing]
+    rcases lands_planned ((card :: rest).foldl List.erase (spellCards state.view)) whole with
+      ⟨now, _⟩ | ⟨_, land, more, plan, sub, few, able⟩
+    · rw [ManaCost.add_nothing] at now
+      exact ⟨state, fun _ casts => casts, ready, first, now⟩
+    have among : land ∈ playable state.view := sub.subset List.mem_cons_self
+    have shown : state.view.active = state.view.side ∧ state.view.phase.isMain = true ∧
+        state.view.stack.isEmpty = true := by
+      refine ⟨ready.own.symm, ?_, ?_⟩
+      · rw [show state.view.phase = .secondMain from ready.phase]
+        rfl
+      · rw [show state.view.stack = [] from ready.stack]
+        rfl
+    have inHand : land ∈ (state.player state.acting).hand ∧ land.isLand = true ∧
+        land.yields.isEmpty = false := by
+      unfold playable at among
+      rw [ite_eq_left shown, List.mem_mergeSort, List.mem_filter, Bool.and_eq_true,
+        Bool.not_eq_true'] at among
+      exact ⟨among.1, among.2⟩
+    obtain ⟨held, isLand, gives⟩ := inHand
+    have notCreature : land.isCreature = false := by
+      unfold Card.isLand at isLand
+      unfold Card.isCreature
+      cases kind : land.kind <;> simp [kind] at isLand ⊢
+    have room : (state.player state.acting).landsPlayed < (state.player state.acting).allowance := by
+      have : state.view.allowance - state.view.landsPlayed
+          = (state.player state.acting).allowance - (state.player state.acting).landsPlayed := rfl
+      rw [List.length_cons] at few
+      omega
+    have legal : .land land ∈ state.moves := by
       obtain ⟨passed, now⟩ := ready.priority
       unfold State.moves
       rw [now]
       exact State.mem_priorityMoves.mpr
-        (.inl ⟨card, rfl, ready.own, by rw [ready.phase]; rfl, ready.stack, more, held, isLand⟩)
-    unfold landMove at noLand
-    rw [ite_eq_left (by rw [show state.view.pool = [] from drained, want]; rfl),
-      List.head?_eq_none_iff] at noLand
-    have among : Move.land card ∈ (state.moves.filter Move.playsSource).mergeSort
-        (betterLand (creatureCards state.view) (sources (untappedLands state.view.battlefield))) :=
-      List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨legal, source⟩)
-    rw [noLand] at among
-    cases among
-  · refine .inl ?_
-    have phase : state.view.phase = .secondMain := ready.phase
-    have together : payable (combined (creatureCards state.view))
-        (sources (untappedLands state.view.battlefield)) = true := by
-      simp [wanted, phase, Phase.isMain] at want
-      exact want.2
-    have sorted := (List.mergeSort_perm (creatureCards state.view) castsFirst).symm
-    have available : available state.view.battlefield state.view.pool
-        = sources (untappedLands state.view.battlefield) := by
-      rw [show state.view.pool = [] from drained]
-      rfl
-    rw [ready.chosen_eq, available]
-    refine pick_all _ [] ?_
-    rw [List.nil_append, ← payable_perm (first := combined (creatureCards state.view))
-      (second := combined ((creatureCards state.view).mergeSort castsFirst))
-      (sorted.map _).sum_nat (sorted.flatMap_right _) .rfl]
-    exact together
-
-/-- Spec: chapter 6, "4. Land"; MANA-1.3.
-Why: whatever lands the strategy plays before going on, the same creatures are chosen, the pool is
-as it was, and what could be paid still can. -/
-theorem lands_first {own : List Card} {need : ManaCost} {cards : List Card} {state : State}
-    (ready : Ready state) (first : chosen .nothing state.view = cards) (steady : Steady state)
-    (can : payable need (sources (untappedLands (state.player state.acting).battlefield)) = true) :
-    ∃ next, (∀ later, Spec.Casts own next later → Spec.Casts own state later) ∧ Ready next ∧
-      chosen .nothing next.view = cards ∧ landMove own next.view next.moves = none ∧
-      (next.player next.acting).pool = (state.player state.acting).pool ∧ Steady next ∧
-      payable need (sources (untappedLands (next.player next.acting).battlefield)) = true := by
-  generalize size : (state.player state.acting).hand.length = count
-  induction count using Nat.strongRecOn generalizing state with
-  | ind count ih =>
-    cases land : landMove own state.view state.moves with
-    | none => exact ⟨state, fun _ casts => casts, ready, first, land, rfl, steady, can⟩
-    | some move =>
-      obtain ⟨empty, choice, card, rfl, legal, source⟩ := ready.plays land
-      obtain ⟨_, _, _, _, more, held, isLand⟩ := State.land_mem legal
-      have all : chosen .nothing state.view = (creatureCards state.view).mergeSort castsFirst :=
-        steady.resolve_right fun dry => Nat.not_lt.mpr (dry card held isLand source) more
-      have notCreature : card.isCreature = false := by
-        unfold Card.isLand at isLand
-        unfold Card.isCreature
-        cases kind : card.kind <;> simp [kind] at isLand ⊢
-      let me : Player := { state.player state.acting with
-        hand := (state.player state.acting).hand.erase card
-        battlefield := (state.player state.acting).battlefield ++ [.entering state.number card]
-        landsPlayed := (state.player state.acting).landsPlayed + 1 }
-      let next : State := { state.update state.acting fun _ => me with
-        number := state.number + 1, stage := .priority false }
-      have shape : next.phase = state.phase ∧ next.active = state.active ∧
-          next.acting = state.acting ∧ next.stack = state.stack ∧
-          next.number = state.number + 1 ∧ next.player next.acting = me ∧
-          next.player next.acting.other = state.player state.acting.other := by
-        cases side : state.acting <;> simp [next, State.update, State.player, Side.other, side]
-      obtain ⟨phase, active, acting, stack, number, mine, theirs⟩ := shape
-      have quiet : Spec.Settled next ∧ next.a.life ≠ 0 ∧ next.b.life ≠ 0 := by
-        have fine : ∀ p ∈ me.battlefield, p.dies = false := by
-          intro p inside
-          rcases List.mem_append.mp inside with early | late
-          · refine ready.settled p ?_
-            cases side : state.acting <;> rw [side] at early
-            · exact List.mem_append_left _ early
-            · exact List.mem_append_right _ early
-          · rw [List.mem_singleton] at late
-            simp [late, Permanent.dies, Permanent.entering, notCreature]
-        refine ⟨fun permanent inside => ?_, ?_⟩
-        · simp only [next, Spec.permanents, List.mem_append] at inside
-          cases side : state.acting <;> rw [side] at inside <;>
-            simp only [State.update] at inside <;> rcases inside with inside | inside
-          · exact fine _ inside
-          · exact ready.settled _ (List.mem_append_right _ inside)
-          · exact ready.settled _ (List.mem_append_left _ inside)
-          · exact fine _ inside
-        · have alive := ready.alive
-          cases side : state.acting <;>
-            simp only [next, me, side, State.update, State.player] <;> exact alive
-      have applied : state.apply (.land card) = .next next := by
-        have alive : (state.update state.acting fun _ => me).a.life ≠ 0 ∧
-            (state.update state.acting fun _ => me).b.life ≠ 0 := quiet.2
-        have settled : Spec.Settled (state.update state.acting fun _ => me) := quiet.1
-        have replaced : (state.update state.acting fun player => { player with
-              hand := player.hand.erase card
-              battlefield := player.battlefield ++ [.entering state.number card]
-              landsPlayed := player.landsPlayed + 1 })
-            = state.update state.acting fun _ => me := by
-          simp only [me]
-          cases side : state.acting <;> rfl
-        have same : (state.update state.acting fun _ => me).acting = state.acting := acting
-        simp only [State.apply]
-        rw [replaced,
-          State.grant_quiet (state := { state.update state.acting fun _ => me with
-            number := state.number + 1 }) alive settled]
-        exact congrArg (fun side => Outcome.next { state.update state.acting (fun _ => me) with
-          number := state.number + 1, acting := side, stage := .priority false }) same.symm
-      have ready' : Ready next := by
-        refine ⟨phase.trans ready.phase, acting.trans (ready.own.trans active.symm), ⟨false, rfl⟩,
-          stack.trans ready.stack, quiet.2, quiet.1, ?_, ?_, ?_, ?_, ?_⟩
-        · rw [mine]
-          exact fun a inA b inB =>
-            ready.names a (List.mem_of_mem_erase inA) b (List.mem_of_mem_erase inB)
-        · rw [mine]
-          show (((state.player state.acting).battlefield
-            ++ [Permanent.entering state.number card]).map (·.number)).Nodup
-          rw [List.map_append, List.nodup_append]
-          refine ⟨ready.distinct, List.pairwise_singleton _ _, fun a inA b inB same => ?_⟩
-          obtain ⟨p, inside, rfl⟩ := List.mem_map.mp inA
-          have : b = state.number := by simpa [Permanent.entering] using inB
-          have := ready.numbered p inside
-          omega
-        · rw [mine, number]
-          intro permanent inside
-          rcases List.mem_append.mp inside with early | late
-          · exact Nat.lt_succ_of_lt (ready.numbered _ early)
-          · rw [List.mem_singleton] at late
-            exact late ▸ Nat.lt_succ_self _
-        · rw [mine]
-          exact fun other inside => ready.sturdy other (List.mem_of_mem_erase inside)
-        · rw [mine, theirs]
-          intro other inside
-          refine ready.harmless other ?_
-          rcases List.mem_append.mp inside with early | late
-          · exact List.mem_append_left _ (List.mem_of_mem_erase early)
-          simp only [me, List.map_append, List.mem_append, List.map_cons, List.map_nil,
-            List.mem_singleton, Permanent.entering] at late
-          rcases late with board | rfl
-          · exact List.mem_append_right _ board
-          · exact List.mem_append_left _ held
-      have views : next.view.battlefield = me.battlefield ∧
-          next.view.pool = (state.player state.acting).pool ∧ next.view.hand = me.hand :=
-        ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
-          (congrArg Player.hand mine :)⟩
-      have wider : ∃ spare, (untappedLands me.battlefield).Perm
-          (untappedLands (state.player state.acting).battlefield ++ spare) := by
-        refine ⟨[Permanent.entering state.number card].filter fun permanent =>
-          permanent.card.isLand && !permanent.card.taps.isEmpty && !permanent.tapped,
-          (List.mergeSort_perm ..).trans ?_⟩
-        simp only [me, List.filter_append]
-        exact (List.mergeSort_perm ..).symm.append_right _
-      obtain ⟨spare, wider⟩ := wider
-      have monotone : ∀ cost, payable cost
-            (sources (untappedLands (state.player state.acting).battlefield)) = true →
-          payable cost (sources (untappedLands me.battlefield)) = true := fun cost could =>
-        payable_more (spare := sources spare) (by simpa [sources] using wider.map _) could
+        (.inl ⟨land, rfl, ready.own, by rw [ready.phase]; rfl, ready.stack, room, held, isLand⟩)
+    have wanted : aim own .nothing state.view state.moves = .make (.land land) := by
+      rw [ready.aim first]
+      unfold creatureAim
+      simp only [plan, Option.getD_some, toward]
+    have choice : Spec.played own state = .land land := by
+      have chosen := choice_wanted (own := own) (state := state)
+        ⟨_, legal, by rw [wanted]; exact decide_eq_true rfl⟩
+      rw [wanted] at chosen
+      exact of_decide_eq_true chosen.2
+    let me : Player := { state.player state.acting with
+      hand := (state.player state.acting).hand.erase land
+      battlefield := (state.player state.acting).battlefield ++ [.entering state.number land]
+      landsPlayed := (state.player state.acting).landsPlayed + 1 }
+    let next : State := { state.update state.acting fun _ => me with
+      number := state.number + 1, stage := .priority false }
+    have shape : next.phase = state.phase ∧ next.active = state.active ∧
+        next.acting = state.acting ∧ next.stack = state.stack ∧
+        next.number = state.number + 1 ∧ next.player next.acting = me ∧
+        next.player next.acting.other = state.player state.acting.other := by
+      cases side : state.acting <;> simp [next, State.update, State.player, Side.other, side]
+    obtain ⟨phase, active, acting, stack, number, mine, theirs⟩ := shape
+    have quiet : Spec.Settled next ∧ next.a.life ≠ 0 ∧ next.b.life ≠ 0 := by
+      have fine : ∀ p ∈ me.battlefield, p.dies = false := by
+        intro p inside
+        rcases List.mem_append.mp inside with early | late
+        · refine ready.settled p ?_
+          cases side : state.acting <;> rw [side] at early
+          · exact List.mem_append_left _ early
+          · exact List.mem_append_right _ early
+        · rw [List.mem_singleton] at late
+          simp [late, Permanent.dies, Permanent.entering, notCreature]
+      refine ⟨fun permanent inside => ?_, ?_⟩
+      · simp only [next, Spec.permanents, List.mem_append] at inside
+        cases side : state.acting <;> rw [side] at inside <;>
+          simp only [State.update] at inside <;> rcases inside with inside | inside
+        · exact fine _ inside
+        · exact ready.settled _ (List.mem_append_right _ inside)
+        · exact ready.settled _ (List.mem_append_left _ inside)
+        · exact fine _ inside
+      · have alive := ready.alive
+        cases side : state.acting <;>
+          simp only [next, me, side, State.update, State.player] <;> exact alive
+    have applied : state.apply (.land land) = .next next := by
+      have alive : (state.update state.acting fun _ => me).a.life ≠ 0 ∧
+          (state.update state.acting fun _ => me).b.life ≠ 0 := quiet.2
+      have settled : Spec.Settled (state.update state.acting fun _ => me) := quiet.1
+      have replaced : (state.update state.acting fun player => { player with
+            hand := player.hand.erase land
+            battlefield := player.battlefield ++ [.entering state.number land]
+            landsPlayed := player.landsPlayed + 1 })
+          = state.update state.acting fun _ => me := by
+        simp only [me]
+        cases side : state.acting <;> rfl
+      have same : (state.update state.acting fun _ => me).acting = state.acting := acting
+      simp only [State.apply]
+      rw [replaced,
+        State.grant_quiet (state := { state.update state.acting fun _ => me with
+          number := state.number + 1 }) alive settled]
+      exact congrArg (fun side => Outcome.next { state.update state.acting (fun _ => me) with
+        number := state.number + 1, acting := side, stage := .priority false }) same.symm
+    have ready' : Ready next := by
+      refine ⟨phase.trans ready.phase, acting.trans (ready.own.trans active.symm), ⟨false, rfl⟩,
+        stack.trans ready.stack, quiet.2, quiet.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [mine]
+        exact fun a inA b inB =>
+          ready.names a (List.mem_of_mem_erase inA) b (List.mem_of_mem_erase inB)
+      · rw [mine]
+        show (((state.player state.acting).battlefield
+          ++ [Permanent.entering state.number land]).map (·.number)).Nodup
+        rw [List.map_append, List.nodup_append]
+        refine ⟨ready.distinct, List.pairwise_singleton _ _, fun a inA b inB same => ?_⟩
+        obtain ⟨p, inside, rfl⟩ := List.mem_map.mp inA
+        have : b = state.number := by simpa [Permanent.entering] using inB
+        have := ready.numbered p inside
+        omega
+      · rw [mine, number]
+        intro permanent inside
+        rcases List.mem_append.mp inside with early | late
+        · exact Nat.lt_succ_of_lt (ready.numbered _ early)
+        · rw [List.mem_singleton] at late
+          exact late ▸ Nat.lt_succ_self _
+      · rw [mine]
+        exact fun other inside => ready.sturdy other (List.mem_of_mem_erase inside)
+      · rw [mine]
+        exact fun other inside => ready.inert other (List.mem_of_mem_erase inside)
+      · rw [mine, theirs]
+        intro other inside
+        refine ready.harmless other ?_
+        rcases List.mem_append.mp inside with early | late
+        · exact List.mem_append_left _ (List.mem_of_mem_erase early)
+        simp only [me, List.map_append, List.mem_append, List.map_cons, List.map_nil,
+          List.mem_singleton, Permanent.entering] at late
+        rcases late with board | rfl
+        · exact List.mem_append_right _ board
+        · exact List.mem_append_left _ held
+    have views : next.view.battlefield = me.battlefield ∧
+        next.view.pool = (state.player state.acting).pool ∧ next.view.hand = me.hand :=
+      ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
+        (congrArg Player.hand mine :)⟩
+    have listed : (playable state.view).Perm (land :: playable next.view) := by
+      have shownNext : next.view.active = next.view.side ∧ next.view.phase.isMain = true ∧
+          next.view.stack.isEmpty = true := by
+        have same : next.view.active = state.view.active ∧ next.view.side = state.view.side ∧
+            next.view.phase = state.view.phase ∧ next.view.stack = state.view.stack :=
+          ⟨active, acting, phase, stack⟩
+        rw [same.1, same.2.1, same.2.2.1, same.2.2.2]
+        exact shown
+      unfold playable
+      rw [ite_eq_left shown, ite_eq_left shownNext, views.2.2]
+      refine (List.mergeSort_perm ..).trans (.trans ?_ ((List.mergeSort_perm ..).symm.cons land))
+      have split := (List.perm_cons_erase held).filter
+        fun card => card.isLand && !card.yields.isEmpty
+      rwa [List.filter_cons_of_pos (by simp [isLand, gives])] at split
+    have played : next.view.allowance - next.view.landsPlayed + 1
+        = state.view.allowance - state.view.landsPlayed := by
+      show (next.player next.acting).allowance - (next.player next.acting).landsPlayed + 1
+        = (state.player state.acting).allowance - (state.player state.acting).landsPlayed
+      rw [mine]
+      simp only [me]
+      omega
+    have offered : ∀ lands : List Card, (offers (sources state.view.battlefield)
+          ++ (land :: lands).map Card.yields).Perm
+        (offers (sources next.view.battlefield) ++ lands.map Card.yields) := by
+      intro lands
+      have joined : (offers (sources next.view.battlefield)).Perm
+          (land.yields :: offers (sources state.view.battlefield)) := by
+        rw [views.1]
+        exact (sources_land _ state.number notCreature gives).map _
+      exact List.perm_middle.trans (joined.symm.append_right _)
+    have still : counts next.view (sources next.view.battlefield) (combined (card :: rest))
+        = true := by
+      obtain ⟨found, alike, within⟩ := sublist_listed sub listed
+      have less := within.erase land
+      rw [List.erase_cons_head] at less
+      have rearranged : (found.erase land).Perm more := by
+        have := alike.erase land
+        rwa [List.erase_cons_head] at this
+      refine (counts_iff ..).mpr ⟨more, ⟨_, rearranged, less⟩, by
+        rw [List.length_cons] at few
+        omega, ?_⟩
+      rw [ManaCost.add_nothing] at able
+      rw [views.2.1]
+      exact payable_offers (offered more) able
+    have weaker : ∀ cards, counts next.view (sources next.view.battlefield) (combined cards)
+          = true →
+        counts state.view (sources state.view.battlefield) (combined ([] ++ cards)) = true := by
+      intro cards could
+      obtain ⟨lands, ⟨found, alike, within⟩, fits, able⟩ := (counts_iff ..).mp could
+      obtain ⟨all, again, inside⟩ := sublist_listed (within.cons_cons land) listed.symm
+      refine (counts_iff ..).mpr ⟨land :: lands, ⟨all, again.trans (alike.cons _), inside⟩, by
+        rw [List.length_cons]
+        omega, ?_⟩
+      rw [views.2.1] at able
+      exact payable_offers (offered lands).symm able
+    have same : chosen .nothing next.view = card :: rest := by
+      have picked : pick (counts state.view (sources state.view.battlefield)) []
+          ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
+        ready.chosen_eq.symm.trans first
       have creatures : creatureCards next.view = creatureCards state.view := by
         unfold creatureCards
         rw [views.2.2]
-        show ((state.player state.acting).hand.erase card).filter Card.isCreature
+        show ((state.player state.acting).hand.erase land).filter Card.isCreature
           = (state.player state.acting).hand.filter Card.isCreature
         rw [← List.erase_filter, List.erase_of_not_mem]
         simp [notCreature]
-      have still_all : chosen .nothing next.view
-          = (creatureCards next.view).mergeSort castsFirst := by
-        have before : payable (combined ((creatureCards state.view).mergeSort castsFirst))
-            (available state.view.battlefield state.view.pool) = true := by
-          have := pick_payable (available state.view.battlefield state.view.pool) []
-            (cards := (creatureCards state.view).mergeSort castsFirst)
-            (by simp [payable, combined, ManaCost.total, covers])
-          rwa [← ready.chosen_eq, all, List.nil_append] at this
-        rw [ready'.chosen_eq, creatures, views.1, views.2.1]
-        refine pick_all _ [] (payable_more (spare := sources spare) ?_ before)
-        have := (wider.map (·.card.taps)).append_left
-          ((state.player state.acting).pool.map ([·]))
-        rw [List.map_append, ← List.append_assoc] at this
-        exact this
-      obtain ⟨last, onward, ready'', same, none, pool, steady', can'⟩ :=
-        ih (next.player next.acting).hand.length
-          (by
-            rw [mine, ← size]
-            show ((state.player state.acting).hand.erase card).length
-              < (state.player state.acting).hand.length
-            have := List.length_pos_of_mem held
-            rw [List.length_erase_of_mem held]
-            omega)
-          ready' (still_all.trans (creatures ▸ all.symm.trans first)) (.inl still_all)
-          (by rw [mine]; exact monotone _ can) rfl
-      exact ⟨last, fun later casts => .land empty choice applied (onward later casts), ready'', same,
-        none, pool.trans (by rw [mine]), steady', can'⟩
+      rw [ready'.chosen_eq, creatures]
+      refine (pick_same [] weaker (fun _ _ => counts_prefix) _ [] ?_).trans picked
+      rw [show pick (counts state.view (sources state.view.battlefield)) ([] ++ [])
+        ((creatureCards state.view).mergeSort castsFirst) = card :: rest from picked]
+      exact still
+    obtain ⟨last, onward, ready'', same', affords⟩ :=
+      ih (next.player next.acting).hand.length
+        (by
+          rw [mine, ← size]
+          show ((state.player state.acting).hand.erase land).length
+            < (state.player state.acting).hand.length
+          have := List.length_pos_of_mem held
+          rw [List.length_erase_of_mem held]
+          omega)
+        ready' same (by rw [mine]; exact drained) still rfl
+    exact ⟨last, fun later casts => .land drained choice applied (onward later casts), ready'',
+      same', affords⟩
 
 end Mtg

@@ -161,7 +161,7 @@ def refusedFiles : List String :=
     card "A" "Land" "0" [s!"[[card.ability]]\ncost = [{tap}]"],
     card "A" "Land" "0" [ability tap "{ add_mana = \"R\" }" ++ "\nextra = 1"],
     -- Effects.
-    instant "A" "R" "{ add_mana = \"R\" }", instant "A" "R" "{ damage = 0, target = \"any\" }",
+    instant "A" "R" "{ damage = 0, target = \"any\" }",
     instant "A" "R" "{ damage = 21, target = \"any\" }", instant "A" "R" "{ damage = 1 }",
     instant "A" "R" "{ damage = 1, target = \"creature\" }",
     instant "A" "R" "{ pump = [1], target = \"creature\" }",
