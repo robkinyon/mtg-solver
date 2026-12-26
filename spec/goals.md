@@ -154,7 +154,7 @@ The game's rules, which sampling and exact solving both rest on.
 | MANA-3.1 | 6 | The pool is empty after a step or phase ends. | to do | to do |
 | MANA-4.1 | 6 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and, for a mana ability, adds its mana, changing nothing else; another goes on the stack. | to do | to do |
 | TURN-1.1 | 6 | The end of a cleanup, when the game goes on, raises the turn number by one; no move that does not end it changes it. | to do | to do |
-| TURN-2.1 | 5 | No move raises a life total. | proved | proved |
+| TURN-2.1 | 5 | No move raises a life total. Withdrawn at milestone 7. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
 | TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
 | TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block. | to do | to do |
@@ -173,6 +173,20 @@ The game's rules, which sampling and exact solving both rest on.
 | SPELL-4.1 | 6 | Resolving with an illegal target changes only the stack and, for a spell, its owner's graveyard. | to do | to do |
 | DECK-3.1 | 6 | In every state reached from the deal, each player's library, hand, spells on the stack, permanents and graveyard together hold each card as often as their deck. | to do | to do |
 | HOLD-1.1 | 6 | If a held cost can be paid before the strategy casts or activates, it can be paid after. | to do | to do |
+| KEY-1.1 | 7 | A block of a flying attacker is legal only for a blocker with flying or reach. | to do | to do |
+| KEY-1.2 | 7 | A creature with defender is never a legal attacker. | to do | to do |
+| KEY-1.3 | 7 | Attacking taps a creature exactly when it lacks vigilance. | to do | to do |
+| KEY-1.4 | 7 | A creature without first strike or double strike deals no damage in the earlier damage step, and one with only first strike deals none in the later. | to do | to do |
+| KEY-1.5 | 7 | A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible. | to do | to do |
+| KEY-1.6 | 7 | A trampling attacker deals the player damage only when every blocker left has been given lethal damage. | to do | to do |
+| KEY-1.7 | 7 | A player's life rises by the damage their lifelink creatures deal. | to do | to do |
+| KEY-1.8 | 7 | Damage never takes an indestructible creature from the battlefield. | to do | to do |
+| KEY-1.9 | 7 | No target of a player's spell or ability is a hexproof creature of the opponent's. | to do | to do |
+| KEY-1.10 | 7 | After state-based actions no player controls two legendary permanents of one name. | to do | to do |
+| KEY-1.11 | 7 | A creature that requires a companion neither attacks nor blocks alone. | to do | to do |
+| TRIG-1.1 | 7 | Each event adds each ability it triggers to the stack exactly once, the active player's first. | to do | to do |
+| LAND-1.1 | 7 | A permanent that entered tapped has no legal tap ability until it has untapped. | to do | to do |
+| SHUFFLE-5.1 | 7 | Two libraries holding the same cards, shuffled in the same game by the same player for the same time, come out alike. | to do | to do |
 
 ### Sampling
 
