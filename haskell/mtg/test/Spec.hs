@@ -1,19 +1,26 @@
 -- | Tests of the built program, and the run of those of the game.
 module Main (main) where
 
+import Control.Exception (bracket)
 import Control.Monad (forM_)
+import Data.ByteString.Char8 qualified as ByteString
 import Data.List (intercalate)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word64)
 import Checks (checks)
 import GameSpec (gameSpec)
-import Generators (deckEntries)
+import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
+import Generators (cardText, lineOf, matchups)
 import Instances ()
-import Mtg.Game (deck, run)
+import Mtg.Card (Catalog, catalogCards, deck, header)
+import Mtg.Sample (run)
 import SeededShuffle (shuffle)
-import System.Directory (doesDirectoryExist)
+import System.Directory (doesDirectoryExist, getTemporaryDirectory, removeFile)
+import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
-import System.Process (readProcessWithExitCode)
+import System.IO (hClose, hPutStr, hSetBinaryMode, openTempFile, utf8)
+import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode, readProcessWithExitCode)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck hiding (shuffle)
@@ -21,12 +28,31 @@ import Test.QuickCheck hiding (shuffle)
 mtg :: [String] -> IO (ExitCode, String, String)
 mtg args = readProcessWithExitCode "mtg" args ""
 
+-- | Runs the action on a file of these bytes, each a character below 256.
+withBytes :: String -> (FilePath -> IO a) -> IO a
+withBytes bytes action = do
+  directory <- getTemporaryDirectory
+  bracket (openTempFile directory "cards.tsv") (removeFile . fst) $ \(path, handle) -> do
+    hSetBinaryMode handle True
+    hPutStr handle bytes
+    hClose handle
+    action path
+
+-- | The UTF-8 bytes of a text, each as a character.
+bytesOf :: Text.Text -> String
+bytesOf = ByteString.unpack . encodeUtf8
+
 main :: IO ()
 main = do
+  -- Card names are not all ASCII, whatever the locale says.
+  setLocaleEncoding utf8
+  setFileSystemEncoding utf8
   -- spec/ is beside the project in CI, and inside it otherwise.
   inside <- doesDirectoryExist "../spec"
-  let vectors name = do
-        text <- readFile ((if inside then "../spec" else "../../spec") <> "/vectors/" <> name)
+  let spec' = if inside then "../spec" else "../../spec"
+      cardFile = spec' <> "/vectors/cards.tsv"
+      vectors name = do
+        text <- readFile (spec' <> "/vectors/" <> name)
         pure [line | line <- lines text, take 1 line /= "#"]
       fields = map Text.unpack . Text.splitOn (Text.pack "|") . Text.pack
   shuffles <- vectors "shuffle.txt"
@@ -83,12 +109,16 @@ main = do
         (code, length (words out), err) `shouldBe` (ExitSuccess, 10000, "")
 
     describe "play" $ do
+      let playArgs file deckA deckB seed count =
+            ["play", "--cards", file, "--deck-a", deckA, "--deck-b", deckB, "--seed", seed, "--games", count]
+
       it "has vectors to reproduce" $ games `shouldNotBe` []
       forM_ games $ \line ->
         it ("reproduces " <> line) $
           case fields line of
             [deckA, deckB, seed, count, winners] ->
-              mtg (playArgs deckA deckB seed count) `shouldReturn` (ExitSuccess, winners <> "\n", "")
+              mtg (playArgs cardFile deckA deckB seed count)
+                `shouldReturn` (ExitSuccess, winners <> "\n", "")
             _ -> expectationFailure "not a vector"
 
       it "prints the usage when asked for help" $ do
@@ -97,22 +127,50 @@ main = do
         out `shouldContain` "Usage: mtg play"
 
       -- Spec: "In a run of any length, entry `n` is the winner of game `n`."
-      -- Why: the statements speak of 'run'; this shows the program prints it.
+      -- Why: the statements speak of 'run'; this shows the program prints it, from a card file.
       modifyMaxSuccess (const 200) $
         prop "SAMPLE-1.1: prints the winners of the run, one letter each" $
-          forAll deckEntries $ \entriesA -> forAll deckEntries $ \entriesB seed ->
+          forAll matchups $ \(catalog, entriesA, entriesB) seed ->
             forAll (choose (1, 60)) $ \count ->
-              let args = playArgs (entries entriesA) (entries entriesB) (show seed) (show count)
-                  winners a b = concatMap show (run a b seed count)
-               in ioProperty $ do
-                    result <- mtg args
+              let winners a b = concatMap show (run a b seed count)
+               in not (null entriesA || null entriesB) ==> ioProperty . withBytes (bytesOf (fileOf catalog)) $ \file -> do
+                    result <-
+                      mtg (playArgs file (entries entriesA) (entries entriesB) (show seed) (show count))
                     pure $
-                      fmap (\out -> (ExitSuccess, out <> "\n", "")) (winners <$> deck entriesA <*> deck entriesB)
+                      fmap
+                        (\out -> (ExitSuccess, out <> "\n", ""))
+                        (winners <$> deck catalog entriesA <*> deck catalog entriesB)
                         === Right result
 
-      it "takes 10000 cards, powers of 20 and seeds up to 2^64 - 1" $
-        mtg (playArgs "20=4000,0=6000" "0=10000" "18446744073709551615" "2")
+      it "takes 10000 cards and seeds up to 2^64 - 1" $
+        mtg (playArgs cardFile "Ogre=4000,Mountain=6000" "Mountain=10000" "18446744073709551615" "2")
           `shouldReturn` (ExitSuccess, "AA\n", "")
+
+      it "takes a name that is not ASCII, in any locale" $
+        withBytes (bytesOf (cardText [Text.pack "\198ther\tLand\t0\tR\t0\t0\t0"])) $ \file -> do
+          environment <- getEnvironment
+          let inC args =
+                readCreateProcessWithExitCode
+                  (proc "mtg" args) {env = Just (("LC_ALL", "C") : filter ((/= "LC_ALL") . fst) environment)}
+                  ""
+          inC (playArgs file "\198ther=1" "\198ther=1" "1" "2")
+            `shouldReturn` (ExitSuccess, "AB\n", "")
+          (code, _, err) <- inC ["\198ther"]
+          (code, take 16 err) `shouldBe` (ExitFailure 2, "Invalid argument")
+
+      it "rejects a card file that cannot be read" $
+        rejects (playArgs "no-such-file" "a=1" "a=1" "1" "1") "option --cards: no-such-file"
+
+      it "rejects a card file that is refused" $
+        withBytes "name\n" $ \file ->
+          rejects (playArgs file "a=1" "a=1" "1" "1") "option --cards: the first line is not the header"
+
+      it "rejects a card file that is not UTF-8" $
+        withBytes (bytesOf header <> "\n\255") $ \file ->
+          rejects (playArgs file "a=1" "a=1" "1" "1") "option --cards: the file is not UTF-8"
+
+      forM_ (badPlays (playArgs cardFile)) $ \(args, problem) ->
+        it ("rejects the arguments " <> show args) $ rejects args problem
 
     forM_ rejected $ \(args, problem) ->
       it ("rejects the arguments " <> show args) $ rejects args problem
@@ -128,10 +186,45 @@ main = do
 
     commas = intercalate "," . map show
 
-    playArgs deckA deckB seed count =
-      ["play", "--deck-a", deckA, "--deck-b", deckB, "--seed", seed, "--games", count]
+    entries list = intercalate "," [Text.unpack name <> "=" <> show count | (name, count) <- list]
 
-    entries list = intercalate "," [show power <> "=" <> show count | (power, count) <- list]
+    fileOf :: Catalog -> Text.Text
+    fileOf catalog = cardText (map lineOf (catalogCards catalog))
+
+    badPlays play =
+      let good = play "Ogre=1" "Ogre=1" "1" "1"
+          without flag = case break (== flag) good of
+            (earlier, _ : _ : rest) -> earlier <> rest
+            _ -> good
+          deckA text = play text "Ogre=1" "1" "1"
+          deckB text = play "Ogre=1" text "1" "1"
+          entriesA = "option --deck-a: not name=count entries"
+          games = "option --games: not a number from 1 to 100000"
+       in [ (without "--cards", "Missing: --cards FILE")
+          , (without "--deck-a", "Missing: --deck-a DECK")
+          , (without "--deck-b", "Missing: --deck-b DECK")
+          , (without "--seed", "Missing: --seed SEED")
+          , (without "--games", "Missing: --games GAMES")
+          , (good <> ["--games", "1"], "Invalid option `--games'")
+          , (good <> ["extra"], "Invalid argument `extra'")
+          , (deckA "", entriesA)
+          , (deckB "", "option --deck-b: not name=count entries")
+          , (deckA "Ogre", entriesA)
+          , (deckA "Ogre=", entriesA)
+          , (deckA "Ogre=1=1", entriesA)
+          , (deckA "Ogre=1,", entriesA)
+          , (deckA "Ogre=-1", entriesA)
+          , (deckA "=1", "option --deck-a: no card is named \"\"")
+          , (deckA "Orge=1", "option --deck-a: no card is named \"Orge\"")
+          , (deckA "Ogre=1,Ogre=0", "option --deck-a: a name appears twice")
+          , (deckB "Ogre=10000,Bears=1", "option --deck-b: counts total more than 10000")
+          , (deckA "Ogre=18446744073709551617", "option --deck-a: counts total more than 10000")
+          , (play "Ogre=1" "Ogre=1" "-1" "1", "option --seed: not a number")
+          , (play "Ogre=1" "Ogre=1" "1" "0", games)
+          , (play "Ogre=1" "Ogre=1" "1" "100001", games)
+          , (play "Ogre=1" "Ogre=1" "1" "1e3", games)
+          , (play "Ogre=1" "Ogre=1" "1" "18446744073709551617", games)
+          ]
 
     -- Up to 8 cards, each with up to 8 copies.
     decks = choose (1, 8) >>= \count -> vectorOf count (choose (0, 8 :: Int))
@@ -166,29 +259,5 @@ main = do
       , (shuffleArgs "1" "0x1" "1", "option --seed: not a number")
       , (shuffleArgs "1" "1" "1.5", "option --stream: not a number")
       , (shuffleArgs "1" "1" "", "option --stream: not a number")
-      , (["play"], "Missing: (--help | --deck-a DECK --deck-b DECK --seed SEED --games GAMES)")
-      , (["play", "--deck-b", "0=1", "--seed", "1", "--games", "1"], "Missing: --deck-a DECK")
-      , (["play", "--deck-a", "0=1", "--seed", "1", "--games", "1"], "Missing: --deck-b DECK")
-      , (["play", "--deck-a", "0=1", "--deck-b", "0=1", "--games", "1"], "Missing: --seed SEED")
-      , (["play", "--deck-a", "0=1", "--deck-b", "0=1", "--seed", "1"], "Missing: --games GAMES")
-      , (playArgs "0=1" "0=1" "1" "1" <> ["--games", "1"], "Invalid option `--games'")
-      , (playArgs "0=1" "0=1" "1" "1" <> ["extra"], "Invalid argument `extra'")
-      , (playArgs "" "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "0=1" "" "1" "1", "option --deck-b: not power=count entries")
-      , (playArgs "1" "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "1=" "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "=1" "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "1=1=1" "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "1=1," "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "1=-1" "0=1" "1" "1", "option --deck-a: not power=count entries")
-      , (playArgs "21=1" "0=1" "1" "1", "option --deck-a: a power is above 20")
-      , (playArgs "18446744073709551617=1" "0=1" "1" "1", "option --deck-a: a power is above 20")
-      , (playArgs "1=1,1=0" "0=1" "1" "1", "option --deck-a: a power appears twice")
-      , (playArgs "0=1" "1=10000,0=1" "1" "1", "option --deck-b: counts total more than 10000")
-      , (playArgs "1=18446744073709551617" "0=1" "1" "1", "option --deck-a: counts total more than 10000")
-      , (playArgs "0=1" "0=1" "-1" "1", "option --seed: not a number")
-      , (playArgs "0=1" "0=1" "1" "0", "option --games: not a number from 1 to 100000")
-      , (playArgs "0=1" "0=1" "1" "100001", "option --games: not a number from 1 to 100000")
-      , (playArgs "0=1" "0=1" "1" "1e3", "option --games: not a number from 1 to 100000")
-      , (playArgs "0=1" "0=1" "1" "18446744073709551617", "option --games: not a number from 1 to 100000")
+      , (["play"], "(--help | --cards FILE --deck-a DECK --deck-b DECK --seed SEED --games GAMES)")
       ]

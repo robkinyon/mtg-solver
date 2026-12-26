@@ -1,77 +1,35 @@
 {-# LANGUAGE Safe #-}
 
--- | Decks of creatures and blank cards, and sampled games between them.
+-- | The rules: the state of a game, what may be done and what it does.
 module Mtg.Game
-  ( -- * Cards and decks
-    Card (..)
-  , Deck
-  , maxCards
-  , deck
-  , cards
-
-    -- * A game
-  , Player (..)
+  ( Player (..)
   , State (..)
   , Move (..)
   , View (..)
   , deal
   , draw
   , creatureGame
-  , greedy
-
-    -- * Sampling
-  , winner
-  , run
   ) where
 
-import Control.Monad (when)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, genericTake)
+import Data.List (delete, genericLength, sort, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as Map
-import Data.Ord (Down (..))
-import Data.Word (Word64)
+import Mtg.Card
 import Numeric.Natural (Natural)
-import SeededShuffle (shuffle)
 import TurnGame
-
--- | A creature of the given power, or a blank if that is 0.
-newtype Card = Card Natural
-
--- | How many copies there are of each power.
-newtype Deck = Deck (Map Natural Natural)
-
--- | The most cards a deck holds.
-maxCards :: Natural
-maxCards = 10000
-
--- | A deck of so many copies of each power, the powers in any order.
-deck :: [(Natural, Natural)] -> Either String Deck
-deck entries = do
-  when (any ((> 20) . fst) entries) $ Left "a power is above 20"
-  when (Map.size copies /= length entries) $ Left "a power appears twice"
-  when (sum copies > maxCards) $ Left ("counts total more than " <> show maxCards)
-  pure (Deck copies)
-  where
-    copies = Map.fromList entries
-
--- | The deck in card order: creatures from the highest power down, then blanks.
-cards :: Deck -> [Card]
-cards (Deck copies) =
-  concat [replicate (fromIntegral n) (Card power) | (power, n) <- Map.toDescList copies]
 
 data Player = Player
   { life :: !Natural
-  , attack :: !Natural
-  -- ^ The total power of the creatures on the battlefield.
-  , creatures :: ![Natural]
-  -- ^ The powers of the creatures in hand.
-  , blanks :: !Natural
-  -- ^ How many blanks are in hand.
+  , hand :: ![Card]
   , library :: ![Card]
   -- ^ The next card to draw first.
+  , creatures :: ![Card]
+  -- ^ The creatures on the battlefield.
+  , untapped :: ![Card]
+  -- ^ The untapped lands on the battlefield.
+  , tapped :: ![Card]
+  -- ^ The tapped lands on the battlefield.
   }
 
 -- | A game between two moves, in a turn that has begun.
@@ -82,11 +40,17 @@ data State = State
   -- ^ The mover.
   , waiting :: !Player
   -- ^ The mover's opponent.
+  , turnNumber :: !Natural
+  , landPlayed :: !Bool
+  -- ^ Whether the mover has played a land this turn.
   }
 
 data Move
-  = -- | Put a creature of this power from hand onto the battlefield.
-    Play Natural
+  = -- | Put a land from hand onto the battlefield.
+    PlayLand Card
+  | -- | Tap these untapped lands, which pay for the creature in hand, and put it
+    -- onto the battlefield.
+    Cast Card [Card]
   | -- | End the turn.
     End
 
@@ -95,98 +59,118 @@ data Move
 data View = View
   { myLife :: Natural
   , theirLife :: Natural
-  , myAttack :: Natural
-  , theirAttack :: Natural
   , myLibrary :: Natural
   -- ^ How many cards are left to draw.
   , theirLibrary :: Natural
-  , myCreatures :: [Natural]
-  , myBlanks :: Natural
+  , seenTurn :: Natural
+  , myHand :: [Card]
+  -- ^ This and the lists below are in card order.
+  , myBattlefield :: [Card]
+  , theirBattlefield :: [Card]
+  , myUntapped :: [Card]
+  , myLandPlayed :: Bool
   }
-
-hold :: Player -> Card -> Player
-hold player (Card 0) = player {blanks = blanks player + 1}
-hold player (Card power) = player {creatures = power : creatures player}
 
 -- | The start of a game, from who opens it and the libraries of A and of B. The
 -- first turn has begun, with no card drawn and nothing to attack with.
 deal :: Side -> [Card] -> [Card] -> State
 deal opener libraryA libraryB = case opener of
-  A -> State A (player libraryA) (player libraryB)
-  B -> State B (player libraryB) (player libraryA)
+  A -> start (player libraryA) (player libraryB)
+  B -> start (player libraryB) (player libraryA)
   where
+    start first second = State opener first second 1 False
     player shuffled =
-      let (hand, rest) = splitAt 7 shuffled
-       in foldl' hold (Player 20 0 [] 0 rest) hand
+      let (held, rest) = splitAt 7 shuffled
+       in Player 20 held rest [] [] []
 
 -- | The next card of the player's library, and the player with it in hand. There
 -- is none if the library is empty.
 draw :: Player -> Maybe (Card, Player)
 draw player = case library player of
   [] -> Nothing
-  card : rest -> Just (card, hold player {library = rest} card)
+  card : rest -> Just (card, player {hand = card : hand player, library = rest})
 
--- | Ends the mover's turn and begins the opponent's, who draws and then attacks.
+-- | Ends the mover's turn and begins the opponent's, who untaps, draws and then
+-- attacks.
 endTurn :: State -> Either Side State
-endTurn (State side ending next) = case draw next of
+endTurn (State side ending next number _) = case draw untappedNext of
   Nothing -> Left side
   Just (_, drawn) ->
-    if attack drawn >= life ending
-      then Left (other side)
-      else Right (State (other side) drawn ending {life = life ending - attack drawn})
+    let attack = sum (map power (creatures drawn))
+     in if attack >= life ending
+          then Left (other side)
+          else Right (State (other side) drawn ending {life = life ending - attack} (number + 1) False)
+  where
+    untappedNext = next {untapped = untapped next <> tapped next, tapped = []}
 
--- | Puts a creature the mover holds onto the battlefield.
-place :: Natural -> State -> State
-place power state =
-  state {moving = player {attack = attack player + power, creatures = delete power (creatures player)}}
+-- | Puts a land the mover holds onto the battlefield.
+playLand :: Card -> State -> State
+playLand card state =
+  state
+    { moving = player {hand = delete card (hand player), untapped = card : untapped player}
+    , landPlayed = True
+    }
   where
     player = moving state
 
--- | The game of creatures and blank cards.
+-- | Taps the lands and puts a creature the mover holds onto the battlefield.
+cast :: Card -> [Card] -> State -> State
+cast card spent state =
+  state
+    { moving =
+        player
+          { hand = delete card (hand player)
+          , creatures = card : creatures player
+          , untapped = untapped player \\ spent
+          , tapped = spent <> tapped player
+          }
+    }
+  where
+    player = moving state
+
+legal :: State -> NonEmpty Move
+legal state = foldr NonEmpty.cons (End :| []) (lands <> spells)
+  where
+    player = moving state
+    held = nubOrd (hand player)
+    lands = [PlayLand card | not (landPlayed state), card <- held, kind card == Land]
+    spells =
+      [ Cast card spent
+      | card <- held
+      , kind card == Creature
+      , spent <- payments (cost card) (untapped player)
+      ]
+
+-- | The game of lands and creatures.
 creatureGame :: Game State Move View
 creatureGame =
   Game
     { toMove = mover
-    , legalMoves = foldr (NonEmpty.cons . Play) (End :| []) . nubOrd . creatures . moving
+    , legalMoves = legal
     , apply = \move state -> case move of
-        Play power -> Right (place power state)
+        PlayLand card -> Right (playLand card state)
+        Cast card spent -> Right (cast card spent state)
         End -> endTurn state
-    , view = \(State _ mine theirs) ->
+    , view = \(State _ mine theirs number played) ->
         View
           { myLife = life mine
           , theirLife = life theirs
-          , myAttack = attack mine
-          , theirAttack = attack theirs
           , myLibrary = genericLength (library mine)
           , theirLibrary = genericLength (library theirs)
-          , myCreatures = creatures mine
-          , myBlanks = blanks mine
+          , seenTurn = number
+          , myHand = sort (hand mine)
+          , myBattlefield = battlefield mine
+          , theirBattlefield = battlefield theirs
+          , myUntapped = sort (untapped mine)
+          , myLandPlayed = played
           }
     , -- A card drawn counts once in hand, so twice in a library.
-      count = \(State _ mine theirs) ->
-        2 * (genericLength (library mine) + genericLength (library theirs))
-          + genericLength (creatures mine)
-          + genericLength (creatures theirs)
+      count = \state ->
+        let mine = moving state
+            theirs = waiting state
+         in 2 * (genericLength (library mine) + genericLength (library theirs))
+              + genericLength (hand mine)
+              + genericLength (hand theirs)
     }
-
--- | Plays a creature while it can, the highest power first, then ends the turn.
-greedy :: Strategy View Move
-greedy = Strategy $ \name _ choices ->
-  let best :| _ = NonEmpty.sortWith (Down . strength . name) choices
-   in best
   where
-    strength (Play power) = power
-    strength End = 0
-
--- | The winner of the game of that number between deck A and deck B, under the
--- run's seed.
-winner :: Deck -> Deck -> Word64 -> Word64 -> Side
-winner deckA deckB seed game =
-  playOut creatureGame (const greedy) (deal opener (library' 0 deckA) (library' 1 deckB))
-  where
-    opener = if even game then A else B
-    library' side = shuffle seed (2 * game + side) . cards
-
--- | The winners of a run of so many games, from game 0 on.
-run :: Deck -> Deck -> Word64 -> Word64 -> [Side]
-run deckA deckB seed games = map (winner deckA deckB seed) (genericTake games [0 ..])
+    battlefield player = sort (creatures player <> untapped player <> tapped player)

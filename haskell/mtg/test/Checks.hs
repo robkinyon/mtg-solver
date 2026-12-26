@@ -4,13 +4,18 @@ module Checks (checks) where
 
 import Data.Either (isRight)
 import Data.List.NonEmpty (toList)
+import Data.Containers.ListUtils (nubOrd)
+import Data.List (delete, sortOn)
+import Data.Set qualified as Set
 import Generators
+import Mtg.Card
 import Mtg.Game
+import Mtg.Strategy
 import Statements
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import TurnGame (apply, legalMoves)
+import TurnGame (Game (..), Strategy (..))
 
 checks :: Spec
 checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
@@ -31,7 +36,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   prop "GAME-1.1: the other player moves next" $
     checkCoverage . forAll states $ \state ->
       cover 40 (isRight (apply creatureGame End state)) "the game goes on" $
-        cover 60 (canPlay state) "a creature can be played" (game_1_1 state)
+        cover 60 (canPlay state) "a card can be played" (game_1_1 state)
 
   -- Spec: "No turn after the first is a first turn."
   -- Why: GAME-1 lets only the opening player skip a draw, so no later turn may skip one.
@@ -44,7 +49,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   prop "GAME-1.3: the first turn draws nothing" $
     checkCoverage . forAll games $ \(opener, libraryA, libraryB, state) ->
       cover 40 (length libraryA > 7 && length libraryB > 7) "cards are left" $
-        cover 60 (canPlay state) "a creature can be played" (game_1_3 opener libraryA libraryB)
+        cover 60 (canPlay state) "a card can be played" (game_1_3 opener libraryA libraryB)
 
   -- Spec: "Every later turn takes the front card of the mover's library."
   -- Why: GAME-1 says only the opening turn skips the draw.
@@ -60,12 +65,14 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Spec: "Playing turn after turn from any state reaches a winner, the one the program reports."
   -- Why: GAME-3 says every game ends, so the program's answer must be what the turns lead to.
   prop "GAME-3.1: turn after turn reaches the winner reported" $
-    forAll states $ \state -> within 1000000 (game_3_1 state)
+    forAll (listOf anyCard) $ \known ->
+      forAll states $ \state -> within 1000000 (game_3_1 known state)
 
   -- Spec: "No state and libraries lead to two different winners."
   -- Why: GAME-3 says exactly one of the two players wins.
   prop "GAME-3.2: no state has two winners" $
-    forAll states $ \state (NonNegative few) (NonNegative many) -> game_3_2 state few many
+    forAll (listOf anyCard) $ \known ->
+      forAll states $ \state (NonNegative few) (NonNegative many) -> game_3_2 known state few many
 
   -- Spec: "Each step of a game applies one of the legal moves of its state."
   -- Why: PLAY-1 allows no other move, whatever the strategy.
@@ -77,43 +84,204 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Why: PLAY-2 says every game ends; a count that only falls cannot fall for ever.
   prop "PLAY-2.1: every move lowers the count" $
     checkCoverage . forAll states $ \state ->
-      cover 60 (canPlay state) "a creature can be played" $
-        cover 20 (drawsCreature state) "the turn ends with a creature drawn" (play_2_1 state)
+      cover 60 (canPlay state) "a card can be played" $
+        cover 40 (isRight (apply creatureGame End state)) "the turn can end and the game go on" (play_2_1 state)
 
   -- Spec: "Making the chosen moves from any state reaches a winner, the one reported."
   -- Why: PLAY-2 says every game ends with one winner, under any strategies.
   prop "PLAY-2.2: the chosen moves reach the winner reported" $ \picks ->
     forAll states $ \state -> within 1000000 (play_2_2 (strategies picks) state)
 
-  -- Spec: "What a player sees does not change with the order of either library."
-  -- Why: PLAY-3 lets a choice depend only on what its player can see, and nobody sees what is yet to be drawn.
-  prop "PLAY-3.1: the order of a library is not seen" $
+  -- Spec: "What a player sees, and their legal moves, do not change when either library is reordered or the opponent holds other cards."
+  -- Why: PLAY-3 lets a choice depend only on what its player can see, and nobody sees a library's order or another's hand.
+  prop "PLAY-3.1: a library's order and the opponent's hand are not seen" $
     checkCoverage . forAll states $ \state ->
       forAll (shuffle (library (moving state))) $ \mine ->
         forAll (shuffle (library (waiting state))) $ \theirs ->
-          cover 50 (mine /= library (moving state) && theirs /= library (waiting state)) "both are reordered" $
-            play_3_1 state mine theirs
+          forAll (listOf anyCard) $ \otherHand ->
+            cover 50 (mine /= library (moving state) && theirs /= library (waiting state)) "both are reordered" $
+              cover 70 (otherHand /= hand (waiting state)) "the hand differs" $
+                play_3_1 state mine theirs otherHand
 
   -- Spec: "In a run of any length, entry `n` is the winner of game `n`."
   -- Why: SAMPLE-1 makes a result depend on the game's number, not on how many games are played.
   prop "SAMPLE-1.1: entry n of a run is the winner of game n" $
-    forAllShow decks (show . cards) $ \deckA ->
-      forAllShow decks (show . cards) $ \deckB seed ->
-        forAll (chooseInt (0, 60)) $ \count ->
-          forAll (chooseInt (0, max 0 (count - 1))) $ \n ->
-            sample_1_1 deckA deckB seed (fromIntegral count) (fromIntegral n)
+    forAll matchups $ \(catalog, entriesA, entriesB) seed ->
+      forAll (chooseInt (0, 60)) $ \count ->
+        forAll (chooseInt (0, max 0 (count - 1))) $ \n ->
+          case (deck catalog entriesA, deck catalog entriesB) of
+            (Right deckA, Right deckB) ->
+              property (sample_1_1 deckA deckB seed (fromIntegral count) (fromIntegral n))
+            _ -> property False
 
   -- Spec: "The order a deck's entries are written in changes nothing."
   -- Why: SAMPLE-1 makes a result depend on the deck, which is how many of each card, not how it was written.
-  prop "SAMPLE-1.2: the order of a deck's entries changes nothing" $
-    forAll deckEntries $ \entriesA ->
-      forAll (shuffle entriesA) $ \reorderedA ->
-        forAll deckEntries $ \entriesB ->
+  modifyMaxSuccess (const 500) $
+    prop "SAMPLE-1.2: the order of a deck's entries changes nothing" $
+      checkCoverage . forAll matchups $ \(catalog, entriesA, entriesB) ->
+        forAll (shuffle entriesA) $ \reorderedA ->
           forAll (shuffle entriesB) $ \reorderedB seed ->
-            forAll (chooseInt (1, 30)) $ \count ->
-              sample_1_2 entriesA reorderedA entriesB reorderedB seed (fromIntegral count)
+            forAll (chooseInt (1, 4)) $ \count ->
+              cover 25 (entriesA /= reorderedA) "A's are reordered" $
+                sample_1_2 catalog entriesA reorderedA entriesB reorderedB seed (fromIntegral count)
+
+  -- Spec: "A card file that is accepted gives cards with non-empty names, no two alike."
+  -- Why: CARDS-1; a deck names its cards, so a name has to mean one card.
+  prop "CARDS-1.1: accepted cards have names, no two alike" $
+    checkCoverage . forAll catalogRows $ \rows ->
+      let text = cardText rows
+       in cover 50 (accepted text) "accepted" $
+            cover 10 (not (accepted text)) "refused" (cards_1_1 text)
+
+  -- Spec: "Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal."
+  -- Why: CARDS-2; card order, not the file, decides how decks are shuffled and ties broken.
+  prop "CARDS-2.1: the order of the rows changes nothing" $
+    checkCoverage . forAll catalogRows $ \rows ->
+      forAll (shuffle rows) $ \reordered ->
+        cover 50 (rows /= reordered && accepted (cardText rows)) "accepted and reordered" $
+          cards_2_1 rows reordered
+
+  -- Spec: "Reordering the colour letters in a line changes nothing read from it."
+  -- Why: CARDS-3; a cost or a land's colours are sets of letters, however written.
+  prop "CARDS-3.1: the order of colour letters changes nothing" $
+    checkCoverage . forAll catalogRows $ \rows ->
+      forAll (mapM reorderLetters rows) $ \reordered ->
+        cover 40 (rows /= reordered && accepted (cardText rows)) "accepted and reordered" $
+          cards_3_1 rows reordered
+
+  -- Spec: "At the deal, each player's hand and library together hold each card as often as their deck."
+  -- Why: DECK-2; a card lost or doubled at the deal would sample the wrong deck.
+  prop "DECK-2.1: the deal keeps every card of each deck" $
+    checkCoverage . forAll matchups $ \(catalog, entriesA, entriesB) seed game ->
+      cover 50 (sum (map snd entriesA) > 7 && sum (map snd entriesB) > 0) "cards are dealt and left" $
+        deck_2_1 catalog entriesA entriesB seed game
+
+  -- Spec: "A legal cast taps as many lands as the cost's total, each untapped before and none twice."
+  -- Why: MANA-1; a cost spends exactly its total, and only mana that was there.
+  prop "MANA-1.1: a cast taps the cost's total of the untapped lands" $
+    checkCoverage . forAll spending $ \state ->
+      cover 40 (canSpend state) "lands can be spent" (mana_1_1 state)
+
+  -- Spec: "Each colour letter of the cost can be given its own tapped land that makes that colour."
+  -- Why: MANA-1; mana of the wrong colour was not there to spend.
+  prop "MANA-1.2: each letter is paid by a land that makes it" $
+    checkCoverage . forAll spending $ \state ->
+      cover 25 (lettered state) "letters can be paid" (mana_1_2 state)
+
+  -- Spec: "Every creature the strategy chooses is cast: no payment of its leaves a later one unpayable."
+  -- Why: MANA-1; choosing creatures that could all be paid for must end with all of them paid for.
+  prop "MANA-1.3: every creature chosen is cast" $
+    checkCoverage . forAll casting $ \state ->
+      forAll (listOf anyCard) $ \own ->
+        cover 50 (length (casts own state) > 1) "several are cast" $
+          cover 2 (strands own (afterLand own state)) "tapping the first lands that do would strand one" $
+            mana_1_3 own state
+
+  -- Spec: "The lands a payment does not tap stay untapped."
+  -- Why: MANA-2; funding a cost must not use up mana it did not spend.
+  prop "MANA-2.1: the lands not tapped stay untapped" $
+    checkCoverage . forAll spending $ \state ->
+      cover 40 (canSpend state) "lands can be spent" (mana_2_1 state)
+
+  -- Spec: "Ending a turn that does not end the game raises the turn number by one; no other move changes it."
+  -- Why: TURN-1; a turn advances the turn number by exactly one.
+  prop "TURN-1.1: only ending a turn raises the turn number, by one" $
+    checkCoverage . forAll states $ \state ->
+      cover 40 (isRight (apply creatureGame End state)) "the game goes on" $
+        cover 60 (canPlay state) "a card can be played" (turn_1_1 state)
+
+  -- Spec: "No move raises a life total."
+  -- Why: TURN-2.
+  prop "TURN-2.1: no move raises a life total" $
+    checkCoverage . forAll states $ \state ->
+      cover 15 (attacked state) "an attack lands" (turn_2_1 state)
+
+  -- Spec: "Playing a card adds no card to a hand."
+  -- Why: TURN-3; only draws and returns add to a hand.
+  prop "TURN-3.1: a play adds no card to a hand" $
+    checkCoverage . forAll states $ \state ->
+      cover 60 (canPlay state) "a card can be played" (turn_3_1 state)
+
+  -- Spec: "After a land is played, no land play is legal until the turn ends."
+  -- Why: TURN-4; a player makes at most one land play a turn.
+  prop "TURN-4.1: one land play a turn" $ \picks ->
+    checkCoverage . forAll states $ \state ->
+      cover 30 (canPlayLand state) "a land can be played" (turn_4_1 picks state)
+
+  -- Spec: "Which land the strategy plays, if any, depends on no card that is only in the opponent's deck."
+  -- Why: TURN-4; the one land play of a turn goes to what the player's own deck needs.
+  prop "TURN-4.2: the land played does not depend on the opponent's deck" $
+    checkCoverage . forAll matchups $ \(catalog, ownEntries, theirEntries) ->
+      forAll (deckEntries catalog) $ \otherEntries ->
+        forAll turnStarts $ \state ->
+          forAll players $ \opponent ->
+            case (deck catalog ownEntries, deck catalog theirEntries, deck catalog otherEntries) of
+              (Right own, Right theirs, Right others) ->
+                cover 20 (playsLand own state) "a land is played" $
+                  cover 1 (counting own theirs state) "counting the opponent's creatures would differ" $
+                    turn_4_2 own theirs others state opponent
+              _ -> property False
+
+  -- Spec: "Every play takes a card from the mover's hand."
+  -- Why: TURN-5; every action uses something up, so a turn ends.
+  prop "TURN-5.1: a play takes a card from the hand" $
+    checkCoverage . forAll states $ \state ->
+      cover 60 (canPlay state) "a card can be played" (turn_5_1 state)
+
+  -- Spec: "A legal play is of a card the mover holds."
+  -- Why: TURN-6; a card is played only if it is held.
+  prop "TURN-6.1: a legal play is of a card held" $
+    checkCoverage . forAll states $ \state ->
+      cover 60 (canPlay state) "a card can be played" (turn_6_1 state)
+
+  -- Spec: "A creature held may be cast with exactly the sets of untapped lands that pay its cost."
+  -- Why: TURN-6; a card is played only if it is affordable, and every way of paying is the player's choice.
+  prop "TURN-6.2: a creature may be cast with exactly the sets that pay" $
+    checkCoverage . forAll spending $ \state ->
+      cover 40 (canCast state) "a creature can be cast" $
+        cover 10 (severalWays state) "there are several ways to pay" $
+          cover 20 (unaffordable state) "a creature held cannot be paid for" (turn_6_2 state)
   where
-    canPlay = (> 1) . length . toList . legalMoves creatureGame
-    drawsCreature state = case (library (waiting state), apply creatureGame End state) of
-      (Card power : _, Right _) -> power > 0
+    -- Half of them have several cheap creatures and the lands for them.
+    spending = oneof [states, casting]
+    moves = toList . legalMoves creatureGame
+    casts' state = [(card, spent) | Cast card spent <- moves state]
+    canPlay = (> 1) . length . moves
+    canCast state = not (null (casts' state))
+    canSpend state = any (\(_, spent) -> not (null spent)) (casts' state)
+    lettered state = any (\(card, _) -> pips (cost card) /= []) (casts' state)
+    severalWays state = let ways = map fst (casts' state) in length ways > length (nubOrd ways)
+    canPlayLand = any (\case PlayLand _ -> True; _ -> False) . moves
+    unaffordable state =
+      any
+        (\card -> kind card == Creature && card `notElem` map fst (casts' state))
+        (hand (moving state))
+    attacked state = case apply creatureGame End state of
+      Right next -> life (waiting next) < life (moving state)
+      Left _ -> False
+    accepted = isRight . readCatalog
+
+    chooses own state = case greedy own of
+      Strategy pick -> pick id (view creatureGame state) (legalMoves creatureGame state)
+    -- The creatures the strategy casts in the rest of its turn.
+    casts own state = case (chooses own state, apply creatureGame (chooses own state) state) of
+      (End, _) -> []
+      (move, Right next) -> [card | Cast card _ <- [move]] <> casts own next
+      (_, Left _) -> []
+    afterLand own state = case (chooses own state, apply creatureGame (chooses own state) state) of
+      (PlayLand _, Right next) -> next
+      _ -> state
+    -- Whether paying for each with the first land that makes each mana fails.
+    strands own state =
+      let wanted card =
+            map Just (pips (cost card)) <> replicate (fromIntegral (generic (cost card))) Nothing
+          tap lands mana = do
+            left <- lands
+            land : _ <- Just (filter (\l -> maybe True (`Set.member` taps l) mana) (sortOn id left))
+            pure (delete land left)
+       in null (foldl' tap (Just (untapped (moving state))) (concatMap wanted (casts own state)))
+
+    playsLand own state = case chooses (cards own) state of
+      PlayLand _ -> True
       _ -> False
+    counting own theirs state = chooses (cards own) state /= chooses (cards own <> cards theirs) state

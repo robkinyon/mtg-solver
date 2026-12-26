@@ -3,17 +3,23 @@
 -- | The @mtg@ program.
 module Main (main) where
 
+import Control.Exception (IOException, try)
 import Data.Bifunctor (first)
+import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8')
 import Data.Text.Read (decimal)
 import Data.Word (Word64)
-import Mtg.Game (Deck, deck, maxCards, run)
+import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding)
+import Mtg.Card (Catalog, deck, maxCards, readCatalog)
+import Mtg.Sample (run)
 import Numeric.Natural (Natural)
 import Options.Applicative
 import Options.Applicative.Types (Context (..))
 import SeededShuffle (shuffle)
 import System.Environment (getArgs)
+import System.IO (hSetEncoding, stderr)
 import TurnGame (Side (..))
 
 data Request
@@ -22,8 +28,9 @@ data Request
   | Version
   | -- | How many copies of each card, the seed and the stream.
     Shuffle [Int] Word64 Word64
-  | -- | Deck A, deck B, the seed and how many games.
-    Play Deck Deck Word64 Word64
+  | -- | The card file, the entries of deck A and of deck B, the seed and how
+    -- many games.
+    Play FilePath [(Text, Natural)] [(Text, Natural)] Word64 Word64
 
 -- | @--help@ is an ordinary flag rather than the package's @helper@, which
 -- would ignore whatever follows it, unknown or not.
@@ -54,7 +61,8 @@ playCommand =
   info
     ( helpFlag [Context "play" playCommand]
         <|> Play
-          <$> deckOption "deck-a"
+          <$> strOption (long "cards" <> metavar "FILE" <> help "The card file")
+          <*> deckOption "deck-a"
           <*> deckOption "deck-b"
           <*> wordOption "seed" "SEED"
           <*> option
@@ -63,11 +71,11 @@ playCommand =
     )
     (progDesc "Print the winner of each of a run of games")
 
-deckOption :: String -> Parser Deck
+deckOption :: String -> Parser [(Text, Natural)]
 deckOption name =
   option
     (eitherReader readDeck)
-    (long name <> metavar "DECK" <> help "Copies of each power, a blank being 0, as 3=10,1=5,0=25")
+    (long name <> metavar "DECK" <> help "Copies of each card, as \"Jackal Pup=20,Mountain=20\"")
 
 helpFlag :: [Context] -> Parser Request
 helpFlag context = flag' (Help context) (long "help" <> help "Print this help and exit")
@@ -106,14 +114,23 @@ readCounts text = case traverse readNumber (splitOn ',' (Text.pack text)) of
       then Left ("counts total more than " <> show maxCards <> ": " <> show text)
       else Right (map fromIntegral counts)
 
-readDeck :: String -> Either String Deck
-readDeck text = case traverse entry (splitOn ',' (Text.pack text)) of
-  Nothing -> Left ("not power=count entries separated by commas: " <> show text)
-  Just entries -> first (<> (": " <> show text)) (deck entries)
+readDeck :: String -> Either String [(Text, Natural)]
+readDeck text =
+  maybe (Left ("not name=count entries separated by commas: " <> show text)) Right $
+    traverse entry (splitOn ',' (Text.pack text))
   where
     entry part = case splitOn '=' part of
-      [power, count] -> (,) <$> readNumber power <*> readNumber count
+      [name, count] -> (,) name <$> readNumber count
       _ -> Nothing
+
+-- | The cards of a file, or why it cannot be read or is refused.
+loadCatalog :: FilePath -> IO (Either String Catalog)
+loadCatalog path = do
+  contents <- try (ByteString.readFile path)
+  pure $ do
+    bytes <- first (\problem -> show (problem :: IOException)) contents
+    text <- first (const "the file is not UTF-8") (decodeUtf8' bytes)
+    readCatalog text
 
 letter :: Side -> Char
 letter A = 'A'
@@ -132,6 +149,10 @@ rejectCompletion result = result
 
 main :: IO ()
 main = do
+  -- Card names are UTF-8 whatever the locale says, on the command line too.
+  utf8 <- mkTextEncoding "UTF-8//ROUNDTRIP"
+  setFileSystemEncoding utf8
+  hSetEncoding stderr utf8
   args <- getArgs
   request <- handleParseResult (rejectCompletion (execParserPure defaultPrefs commandLine args))
   case request of
@@ -140,5 +161,18 @@ main = do
     Shuffle counts seed stream ->
       putStrLn . unwords . map show . shuffle seed stream $
         concat (zipWith replicate counts [0 :: Int ..])
-    Play deckA deckB seed games ->
+    Play path entriesA entriesB seed games -> do
+      loaded <- loadCatalog path
+      let decks = do
+            catalog <- valueOf "cards" loaded
+            (,)
+              <$> valueOf "deck-a" (deck catalog entriesA)
+              <*> valueOf "deck-b" (deck catalog entriesB)
+      (deckA, deckB) <- either refuse pure decks
       putStrLn (map letter (run deckA deckB seed games))
+  where
+    valueOf :: String -> Either String a -> Either String a
+    valueOf name = first (("option --" <> name <> ": ") <>)
+    -- A bad value found after parsing is reported as the parser's are.
+    refuse problem =
+      handleParseResult (failWith (ErrorMsg problem) [Context "play" playCommand])

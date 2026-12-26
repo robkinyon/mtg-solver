@@ -15,6 +15,31 @@ inductive Reaches {State Move View : Type} (game : Game State Move View)
   | next {state next winner} : game.apply state (game.choice strategies state) = .next next →
       Reaches game strategies next winner → Reaches game strategies state winner
 
+/-- `later` is `state` after any number of legal moves, none of them ending the turn. -/
+inductive LaterInTurn (state : State) : State → Prop where
+  | now : LaterInTurn state state
+  | after {mid later move} : LaterInTurn state mid → move ∈ mid.moves → move ≠ .endTurn →
+      mid.apply move = .next later → LaterInTurn state later
+
+/-- Each colour letter can be given its own land of `lands` that makes that colour. -/
+inductive Given : List Color → List Card → Prop where
+  | none (spare : List Card) : Given [] spare
+  | one {color colored land rest lands} : color ∈ land.makes → Given colored rest →
+      lands.Perm (land :: rest) → Given (color :: colored) lands
+
+/-- The set of lands `tapped` pays the cost. -/
+def Pays (cost : Cost) (tapped : List Card) : Prop :=
+  tapped.length = cost.total ∧ Given cost.colored tapped
+
+/-- From `state`, the strategy of a player with the creature cards `own` casts these cards, one
+after another. -/
+inductive Casts (own : List Card) : State → List Card → Prop where
+  | done (state : State) : Casts own state []
+  | cast {state next card rest tapped} :
+      creatureGame.choice (fun _ => strategy own) state = .cast card tapped →
+      state.apply (.cast card tapped) = .next next → Casts own next rest →
+      Casts own state (card :: rest)
+
 def DECK_1_1 : Prop :=
   ∀ (player : Player) (card : Card) (rest : List Card), player.library.cards = card :: rest →
     ∃ after, player.draw = some after ∧
@@ -28,8 +53,8 @@ def DECK_1_2 : Prop :=
 def GAME_1_1 : Prop :=
   ∀ (state next : State) (move : Move), state.apply move = .next next →
     next.mover = match move with
-      | .play _ => state.mover
       | .endTurn => state.mover.other
+      | _ => state.mover
 
 def GAME_1_2 : Prop :=
   ∀ state next : State, state.apply .endTurn = .next next →
@@ -39,13 +64,13 @@ def GAME_1_3 : Prop :=
   (∀ (first : Side) (mine theirs : List Card),
     (State.start first mine theirs).me.library.cards = mine.drop handSize ∧
       (State.start first mine theirs).them.library.cards = theirs.drop handSize) ∧
-  ∀ (state : State) (creature : Card), ∃ next, state.apply (.play creature) = .next next ∧
+  ∀ (state : State) (move : Move), move ≠ .endTurn → ∃ next, state.apply move = .next next ∧
     next.me.library = state.me.library ∧ next.them.library = state.them.library
 
 def GAME_1_4 : Prop :=
   ∀ (state next : State) (card : Card) (rest : List Card),
     state.them.library.cards = card :: rest → state.apply .endTurn = .next next →
-      next.me = { state.them with library := .ofList rest }.take card
+      next.me = { state.them with untapped := state.them.lands, library := .ofList rest }.take card
 
 def GAME_2_1 : Prop :=
   ∀ state : State, state.them.library.cards = [] → state.apply .endTurn = .won state.mover
@@ -64,7 +89,8 @@ def SAMPLE_1_1 : Prop :=
     (winners deckA deckB seed games)[number]? = some (game deckA deckB seed number)
 
 def SAMPLE_1_2 : Prop :=
-  ∀ first second : List String, first.Perm second → Deck.ofTexts? first = Deck.ofTexts? second
+  ∀ (catalog : List Card) (first second : List String), first.Perm second →
+    Deck.ofTexts? catalog first = Deck.ofTexts? catalog second
 
 def PLAY_1_1 : Prop :=
   ∀ (State Move View : Type) (game : Game State Move View)
@@ -85,12 +111,110 @@ def PLAY_2_2 : Prop :=
     Reaches game strategies state (game.play strategies state)
 
 def PLAY_3_1 : Prop :=
-  ∀ (state : State) (mine theirs : List Card),
-    mine.Perm state.me.library.cards → theirs.Perm state.them.library.cards →
-      let reordered : State := { state with
+  ∀ (state : State) (mine theirs held : List Card),
+    mine.length = state.me.library.cards.length →
+    theirs.length = state.them.library.cards.length →
+      let other : State := { state with
         me := { state.me with library := .ofList mine }
-        them := { state.them with library := .ofList theirs } }
-      creatureGame.view reordered = creatureGame.view state ∧
-        creatureGame.moves reordered = creatureGame.moves state
+        them := { state.them with hand := held, library := .ofList theirs } }
+      creatureGame.view other = creatureGame.view state ∧
+        creatureGame.moves other = creatureGame.moves state
+
+def CARDS_1_1 : Prop :=
+  ∀ (text : String) (catalog : List Card), Catalog.parse? text = some catalog →
+    (∀ card ∈ catalog, card.name ≠ "") ∧ (catalog.map (·.name)).Nodup
+
+def CARDS_2_1 : Prop :=
+  ∀ (first : String) (rows others : List String), rows.Perm others →
+    Catalog.ofLines? (first :: rows) = Catalog.ofLines? (first :: others)
+
+/-- A line's fields. The cost is a number, which may be empty, then colour letters. -/
+def CARDS_3_1 : Prop :=
+  ∀ (name type power toughness : String)
+    (number letters letters' tap tap' colors colors' : List Char),
+    (∀ c ∈ number, c.isDigit) → (∀ c ∈ letters, ¬ c.isDigit) → letters.Perm letters' →
+    tap.Perm tap' → colors.Perm colors' →
+      Card.ofFields? [name, type, .ofList (number ++ letters), .ofList tap, power, toughness,
+          .ofList colors]
+        = Card.ofFields? [name, type, .ofList (number ++ letters'), .ofList tap', power, toughness,
+          .ofList colors']
+
+def DECK_2_1 : Prop :=
+  ∀ (deckA deckB : Deck) (seed : UInt64) (number : Nat),
+    let state := opening deckA deckB seed number
+    let deck : Side → Deck
+      | .a => deckA
+      | .b => deckB
+    (state.me.hand ++ state.me.library.cards).Perm (deck state.mover).cards ∧
+      (state.them.hand ++ state.them.library.cards).Perm (deck state.mover.other).cards
+
+def MANA_1_1 : Prop :=
+  ∀ (state : State) (card : Card) (tapped : List Card), .cast card tapped ∈ state.moves →
+    tapped.length = card.cost.total ∧ ∃ left, (tapped ++ left).Perm state.me.untapped
+
+def MANA_1_2 : Prop :=
+  ∀ (state : State) (card : Card) (tapped : List Card), .cast card tapped ∈ state.moves →
+    Given card.cost.colored tapped
+
+/-- The hypotheses hold in every game: a card file's names are unique, and no more lands are
+untapped than are on the battlefield. The last says the land step is over. -/
+def MANA_1_3 : Prop :=
+  ∀ (own : List Card) (state : State),
+    (∀ first ∈ state.me.hand, ∀ second ∈ state.me.hand, first.name = second.name →
+      first = second) →
+    state.me.untapped.length ≤ state.me.lands.length →
+    (∀ land, creatureGame.choice (fun _ => strategy own) state ≠ .land land) →
+      Casts own state (chosen state.view)
+
+def MANA_2_1 : Prop :=
+  ∀ (state next : State) (card : Card) (tapped : List Card), .cast card tapped ∈ state.moves →
+    state.apply (.cast card tapped) = .next next →
+      (tapped ++ next.me.untapped).Perm state.me.untapped ∧ next.me.lands = state.me.lands ∧
+        next.them = state.them
+
+def TURN_1_1 : Prop :=
+  ∀ (state next : State) (move : Move), state.apply move = .next next →
+    next.turn = match move with
+      | .endTurn => state.turn + 1
+      | _ => state.turn
+
+def TURN_2_1 : Prop :=
+  ∀ (state next : State) (move : Move), state.apply move = .next next →
+    match move with
+    | .endTurn => next.me.life ≤ state.them.life ∧ next.them.life ≤ state.me.life
+    | _ => next.me.life ≤ state.me.life ∧ next.them.life ≤ state.them.life
+
+def TURN_3_1 : Prop :=
+  ∀ (state next : State) (move : Move), move ≠ .endTurn → state.apply move = .next next →
+    next.me.hand.Sublist state.me.hand ∧ next.them.hand = state.them.hand
+
+def TURN_4_1 : Prop :=
+  ∀ (state next later : State) (card : Card), state.apply (.land card) = .next next →
+    LaterInTurn next later → ∀ other, .land other ∉ later.moves
+
+def TURN_4_2 : Prop :=
+  (∀ (deckA deckB other : Deck),
+    strategies deckA deckB .a = strategies deckA other .a ∧
+      strategies deckB deckA .b = strategies other deckA .b) ∧
+  ∀ (own : List Card) (view : View) (moves : List Move) (life size : Nat)
+    (lands creatures : List Card),
+    landMove own { view with
+        theirLife := life, theirLibrarySize := size, theirLands := lands,
+        theirCreatures := creatures } moves
+      = landMove own view moves
+
+def TURN_5_1 : Prop :=
+  ∀ (state : State) (move : Move) (card : Card), move ∈ state.moves → move.card? = some card →
+    ∃ next, state.apply move = .next next ∧ (card :: next.me.hand).Perm state.me.hand
+
+def TURN_6_1 : Prop :=
+  ∀ (state : State) (move : Move) (card : Card), move ∈ state.moves → move.card? = some card →
+    card ∈ state.me.hand
+
+def TURN_6_2 : Prop :=
+  ∀ (state : State) (card : Card) (tapped : List Card), card ∈ state.me.hand →
+    card.isLand = false →
+      ((∃ listed, .cast card listed ∈ state.moves ∧ listed.Perm tapped) ↔
+        (∃ left, (tapped ++ left).Perm state.me.untapped) ∧ Pays card.cost tapped)
 
 end Mtg.Spec

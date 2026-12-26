@@ -23,15 +23,18 @@ MTG="$build/mtg" lake test >"$build/tests.log" || { cat "$build/tests.log"; exit
 
 # The compiler emits several functions for one definition: `___boxed` and `___redArg` entry
 # points, and `___at___` copies specialised to a caller, under the caller's package. A definition
-# counts as executed if any of them is. Match splitters and the eliminators of inductive types
-# have no source of ours.
+# counts as executed if any of them is. Match splitters, the eliminators of inductive types and
+# what `deriving DecidableEq` adds around its comparison (the instance, which callers inline, and
+# an enumeration's `ofNat`) have no source of ours. The comparisons themselves, `decEq`, are
+# still required.
 gcov --no-output --function-summaries --object-directory "$build" "${objects[@]}" | awk '
   /^Function / { name = $2; gsub(/\047/, "", name); next }
   name ~ /^lp_(mtg|seeded_x2dshuffle|turn_x2dgame)_/ && /^Lines executed:/ {
     sub(/^lp_(mtg|seeded_x2dshuffle|turn_x2dgame)_/, "", name)
     sub(/___at___.*/, "", name)
     while (sub(/___(boxed|redArg|impl)$/, "", name)) { }
-    if (name ~ /(Mtg|SeededShuffle|TurnGame)_/ && name !~ /_splitter$|_elim$|_ctorElim$|_ctorIdx$/) {
+    if (name ~ /(Mtg|SeededShuffle|TurnGame)_/ && name !~ /_splitter$|_elim$|_ctorElim$|_ctorIdx$/ &&
+        name !~ /^Mtg_(instDecidableEq[A-Za-z]+|Color_ofNat)$/) {
       seen[name] = 1
       if ($0 !~ /^Lines executed:0\.00%/) executed[name] = 1
     }

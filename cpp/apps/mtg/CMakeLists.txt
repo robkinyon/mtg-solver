@@ -1,7 +1,7 @@
 find_package(CLI11 CONFIG REQUIRED)
 find_package(reproc++ CONFIG REQUIRED)
 
-add_library(mtg_game STATIC src/game.cpp src/reading.cpp)
+add_library(mtg_game STATIC src/game.cpp src/reading.cpp src/strategy.cpp)
 target_include_directories(mtg_game PUBLIC include)
 target_link_libraries(mtg_game PUBLIC turn-game PRIVATE seeded-shuffle)
 
@@ -14,7 +14,8 @@ if(NOT EXISTS ${spec_dir})
   set(spec_dir ${PROJECT_SOURCE_DIR}/../spec)
 endif()
 
-add_executable(mtg_tests tests/cli_test.cpp tests/game_test.cpp tests/statements_test.cpp)
+add_executable(mtg_tests tests/cli_test.cpp tests/game_test.cpp tests/reading_test.cpp
+  tests/statements_test.cpp tests/strategy_test.cpp)
 target_compile_definitions(mtg_tests PRIVATE MTG_BINARY="$<TARGET_FILE:mtg>"
   MTG_VECTORS="${spec_dir}/vectors")
 target_link_libraries(mtg_tests PRIVATE Catch2::Catch2WithMain rapidcheck reproc++

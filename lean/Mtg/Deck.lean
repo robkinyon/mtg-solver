@@ -1,11 +1,9 @@
-/-! Decks as the command line writes them: the number of copies of each card, and for a game
-the powers of the cards. -/
+import Mtg.Cards
+
+/-! Decks as the command line writes them: the numbers of copies `mtg shuffle` takes, and for a
+game the copies of the cards of the card file. Reviewed by a person. -/
 
 namespace Mtg
-
-/-- A decimal number: digits alone, so no sign, spaces or separators. -/
-def decimal? (text : String) : Option Nat :=
-  if text.all Char.isDigit then text.toNat? else none
 
 /-- The most cards a deck may hold. -/
 def maxCards : Nat := 10000
@@ -34,45 +32,37 @@ theorem Counts.short_deck (counts : Counts) : counts.deck.length < 2 ^ 64 := by
   unfold maxCards at this
   omega
 
-/-- A card is its power: a creature from 1 to `maxPower`, or a blank, 0. -/
-abbrev Card := Nat
-
-def maxPower : Nat := 20
-
-/-- A deck of a game. Its card 0 is the strongest creature, so its card order runs from the
-highest power down to the blanks. -/
+/-- A deck of a game. -/
 structure Deck where
-  counts : Counts
+  /-- Its cards, listed in card order. -/
+  cards : List Card
+  /-- SAFE-1: short enough to shuffle. -/
+  short : cards.length < 2 ^ 64
 
-/-- The deck with `count` copies of each `(power, count)` entry, no power written twice. -/
-def Deck.ofEntries? (entries : List (Card × Nat)) : Option Deck := do
-  guard (entries.all (·.1 ≤ maxPower))
+/-- The deck with `count` copies of each `(name, count)` entry: no name written twice, each the
+name of a card of `catalog`, which is in card order. -/
+def Deck.ofEntries? (catalog : List Card) (entries : List (String × Nat)) : Option Deck := do
+  guard (entries.all fun entry => entry.1 ∈ catalog.map (·.name))
   guard (entries.map (·.1)).Nodup
-  let copies := (List.range (maxPower + 1)).map fun place =>
-    ((entries.filter (·.1 = maxPower - place)).map (·.2)).sum
-  if small : copies.sum ≤ maxCards then some ⟨⟨copies, small⟩⟩ else none
+  let copies (card : Card) := ((entries.filter (·.1 = card.name)).map (·.2)).sum
+  if small : (catalog.map copies).sum ≤ maxCards then
+    some ⟨catalog.flatMap fun card => List.replicate (copies card) card, by
+      simp only [List.length_flatMap, List.length_replicate]
+      exact Nat.lt_of_le_of_lt small (by decide)⟩
+  else none
 
-/-- An entry, written `power=count`. -/
-def entry? (text : String) : Option (Card × Nat) :=
+/-- An entry, written `name=count`. -/
+def entry? (text : String) : Option (String × Nat) :=
   match text.splitOn "=" with
-  | [power, count] => do return (← decimal? power, ← decimal? count)
+  | [name, count] => do return (name, ← decimal? count)
   | _ => none
 
 /-- The deck written as these entries. -/
-def Deck.ofTexts? (texts : List String) : Option Deck :=
-  texts.mapM entry? >>= Deck.ofEntries?
+def Deck.ofTexts? (catalog : List Card) (texts : List String) : Option Deck :=
+  texts.mapM entry? >>= Deck.ofEntries? catalog
 
-/-- Comma-separated `power=count` entries. -/
-def Deck.parse? (text : String) : Option Deck :=
-  Deck.ofTexts? (text.splitOn ",")
-
-/-- The cards in card order. -/
-def Deck.cards (deck : Deck) : List Card :=
-  deck.counts.deck.map (maxPower - ·)
-
-/-- Spec: chapter 3, "counts total at most 10000"; SAFE-1.
-Why: the same fact for a deck of creatures, which `library` must hand to the shuffle. -/
-theorem Deck.short (deck : Deck) : deck.cards.length < 2 ^ 64 := by
-  simpa [Deck.cards] using deck.counts.short_deck
+/-- Comma-separated `name=count` entries. -/
+def Deck.parse? (catalog : List Card) (text : String) : Option Deck :=
+  Deck.ofTexts? catalog (text.splitOn ",")
 
 end Mtg

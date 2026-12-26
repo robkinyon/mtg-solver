@@ -1,13 +1,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
-#include <iterator>
+#include <functional>
+#include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <numeric>
-#include <ranges>
-#include <seeded_shuffle/shuffle.hpp>
-#include <span>
 #include <stdexcept>
 #include <turn_game/game.hpp>
 #include <utility>
@@ -17,7 +14,7 @@ namespace mtg {
 
 std::vector<Card> in_card_order(const Cards& cards) {
     std::vector<Card> result;
-    for (Card card = cards.size(); card-- > 0;) {
+    for (Card card = 0; card < cards.size(); ++card) {
         result.insert(result.end(), cards.at(card), card);
     }
     return result;
@@ -32,100 +29,175 @@ Side draw(Side side) {
     return side;
 }
 
-std::vector<Move> Creatures::legal_moves(const State& state) {
-    const Cards& hand = state.sides.at(std::to_underlying(state.active)).hand;
-    // A blank is never played, so 0 stands for ending the turn here.
-    return std::views::iota(Card{0}, hand.size()) |
-           std::views::filter([&hand](Card card) { return card == 0 || hand.at(card) > 0; }) |
-           std::views::transform([](Card card) { return card == 0 ? Move{} : Move{card}; }) |
-           std::ranges::to<std::vector>();
+bool can_pay(const Catalog& catalog, const Cards& lands, const Cost& cost) {
+    // By Hall's theorem: for every set of colours, there are as many lands making
+    // one of the set as there are letters of the set; and the lands that make any
+    // colour are as many as the whole cost.
+    for (Colours set = 1; set <= any_colour; ++set) {
+        std::size_t needed = set == any_colour ? cost.generic : 0;
+        for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
+            needed += (set & colour(index)) != 0 ? cost.coloured.at(index) : 0;
+        }
+        std::size_t making = 0;
+        for (Card card = 0; card < catalog.size(); ++card) {
+            making += (catalog.at(card).taps & set) != 0 ? lands.at(card) : 0;
+        }
+        if (making < needed) {
+            return false;
+        }
+    }
+    return true;
 }
 
-turn_game::Outcome<State> Creatures::apply(State state, Move move) {
+namespace {
+
+// Every set of the untapped lands that pays the cost.
+std::vector<Cards> payments(const Catalog& catalog, const Cards& untapped, const Cost& cost) {
+    // Sets of the cards so far, none larger than the cost, each with its size.
+    std::vector<std::pair<Cards, std::size_t>> sets{{Cards(catalog.size()), 0}};
+    for (Card card = 0; card < catalog.size(); ++card) {
+        const std::size_t without = sets.size();
+        for (std::size_t set = 0; set < without; ++set) {
+            auto [chosen, size] = sets.at(set);
+            const std::size_t most = std::min(untapped.at(card), total(cost) - size);
+            for (std::size_t copies = 1; copies <= most; ++copies) {
+                chosen.at(card) = copies;
+                sets.emplace_back(chosen, size + copies);
+            }
+        }
+    }
+    std::vector<Cards> paying;
+    for (const auto& [chosen, size] : sets) {
+        if (size == total(cost) && can_pay(catalog, chosen, cost)) {
+            paying.push_back(chosen);
+        }
+    }
+    return paying;
+}
+
+}  // namespace
+
+Cards Creatures::untapped(const Side& side) const {
+    Cards result(catalog().size());
+    for (Card card = 0; card < catalog().size(); ++card) {
+        if (catalog().at(card).land) {
+            result.at(card) = side.battlefield.at(card) - side.tapped.at(card);
+        }
+    }
+    return result;
+}
+
+std::vector<Move> Creatures::legal_moves(const State& state) const {
+    const Side& own = state.sides.at(std::to_underlying(state.active));
+    const Cards lands = untapped(own);
+    std::vector<Move> moves{Move{}};
+    for (Card card = 0; card < catalog().size(); ++card) {
+        if (own.hand.at(card) == 0) {
+            continue;
+        }
+        if (catalog().at(card).land) {
+            if (!state.land_played) {
+                moves.emplace_back(Play{.card = card, .lands = {}});
+            }
+            continue;
+        }
+        for (Cards& paying : payments(catalog(), lands, catalog().at(card).cost)) {
+            moves.emplace_back(Play{.card = card, .lands = std::move(paying)});
+        }
+    }
+    return moves;
+}
+
+turn_game::Outcome<State> Creatures::apply(State state, const Move& move) const {
     const Player player = state.active;
     Side& own = state.sides.at(std::to_underlying(player));
     if (move) {
-        if (*move == 0 || own.hand.at(*move) == 0) {
-            throw std::logic_error{"played a creature that is not held"};
+        const auto& [card, lands] = *move;
+        if (own.hand.at(card) == 0) {
+            throw std::logic_error{"played a card that is not held"};
         }
-        --own.hand.at(*move);
-        own.power += *move;
+        if (catalog().at(card).land) {
+            if (!lands.empty() || std::exchange(state.land_played, true)) {
+                throw std::logic_error{"a second land in a turn, or one that taps"};
+            }
+        } else {
+            const Cost& cost = catalog().at(card).cost;
+            if (!std::ranges::equal(lands, untapped(own),
+                                    [](auto tapped, auto there) { return tapped <= there; }) ||
+                std::reduce(lands.begin(), lands.end()) != total(cost) ||
+                !can_pay(catalog(), lands, cost)) {
+                throw std::logic_error{"cast a creature with lands that do not pay for it"};
+            }
+            std::ranges::transform(own.tapped, lands, own.tapped.begin(), std::plus{});
+        }
+        --own.hand.at(card);
+        ++own.battlefield.at(card);
         return state;
     }
 
     const Player next = opponent(player);
     Side& theirs = state.sides.at(std::to_underlying(next));
+    std::ranges::fill(theirs.tapped, std::size_t{0});
     if (theirs.library.empty()) {
         return player;
     }
     theirs = draw(theirs);
-    own.life -= std::min(own.life, theirs.power);
+    std::size_t attack = 0;
+    for (Card card = 0; card < catalog().size(); ++card) {
+        attack += theirs.battlefield.at(card) * catalog().at(card).power;
+    }
+    own.life -= std::min(own.life, attack);
     if (own.life == 0) {
         return next;
     }
     state.active = next;
+    state.land_played = false;
+    ++state.turn;
     return state;
 }
 
-View Creatures::view(const State& state) {
+View Creatures::view(const State& state) const {
     const Side& own = state.sides.at(std::to_underlying(state.active));
     const Side& theirs = state.sides.at(std::to_underlying(opponent(state.active)));
     const auto seen = [](const Side& side) {
-        return Seen{.life = side.life, .power = side.power, .library = side.library.size()};
+        return Seen{
+            .life = side.life,
+            .library = side.library.size(),
+            .battlefield = side.battlefield,
+        };
     };
-    return {.own = seen(own), .theirs = seen(theirs), .hand = own.hand};
+    return {
+        .own = seen(own),
+        .theirs = seen(theirs),
+        .hand = own.hand,
+        .untapped = untapped(own),
+        .turn = state.turn,
+        .land_played = state.land_played,
+    };
 }
 
-// A draw takes a card from a library and may put a creature in hand, so cards
-// left to draw count twice.
+// A draw takes a card from a library and puts one in hand, so cards left to draw
+// count twice.
 std::size_t Creatures::count(const State& state) {
     std::size_t count = 0;
     for (const Side& side : state.sides) {
         count += 2 * side.library.size();
-        count = std::reduce(std::next(side.hand.begin()), side.hand.end(), count);
+        count = std::reduce(side.hand.begin(), side.hand.end(), count);
     }
     return count;
 }
 
-std::size_t highest_first(const View& /*view*/, std::span<const Move> moves) {
-    // Ending the turn, being no card, orders before every creature.
-    return static_cast<std::size_t>(
-        std::ranges::distance(moves.begin(), std::ranges::max_element(moves)));
-}
-
-State deal(const std::array<Library, 2>& libraries, Player opener) {
-    State state{.active = opener};
+State Creatures::deal(const std::array<Library, 2>& libraries, Player opener) const {
+    State state{.sides = {}, .active = opener};
     for (std::size_t player = 0; player < libraries.size(); ++player) {
         Side& side = state.sides.at(player);
         side.library = libraries.at(player);
+        side.hand = side.battlefield = side.tapped = Cards(catalog().size());
         for (std::size_t held = std::min(opening_hand, side.library.size()); held > 0; --held) {
             side = draw(side);
         }
     }
     return state;
-}
-
-Player play_out(const State& state) {
-    return turn_game::play(Creatures{}, state, std::array{&highest_first, &highest_first});
-}
-
-Player game(const std::array<Cards, 2>& decks, std::uint64_t seed, std::uint64_t number) {
-    std::array<std::vector<Card>, 2> libraries;
-    for (std::size_t player = 0; player < libraries.size(); ++player) {
-        libraries.at(player) = in_card_order(decks.at(player));
-        seeded_shuffle::shuffle(libraries.at(player),
-                                {.seed = seed, .stream = (2 * number) + player});
-    }
-    return play_out(
-        deal({libraries.at(0), libraries.at(1)}, number % 2 == 0 ? Player::a : Player::b));
-}
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-std::vector<Player> run(const std::array<Cards, 2>& decks, std::uint64_t seed,
-                        std::uint64_t games) {
-    return std::views::iota(std::uint64_t{0}, games) |
-           std::views::transform([&](std::uint64_t number) { return game(decks, seed, number); }) |
-           std::ranges::to<std::vector>();
 }
 
 }  // namespace mtg

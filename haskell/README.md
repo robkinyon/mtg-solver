@@ -1,8 +1,8 @@
 # mtg (Haskell)
 
 Estimates Magic: The Gathering matchups by playing sampled games. So far the
-program shuffles a deck, and plays games between decks of creatures and blank
-cards. The specification is in [spec/](spec/).
+program shuffles a deck, and plays games between decks of lands and creatures
+read from a card file. The specification is in [spec/](spec/).
 
 ## Commands
 
@@ -14,7 +14,8 @@ cabal build all              # build, with warnings as errors
 cabal test all               # run the tests
 cabal run mtg -- --version   # run the program
 cabal run mtg -- shuffle --cards 3,2,2 --seed 42 --stream 7
-cabal run mtg -- play --deck-a 3=10,1=5,0=25 --deck-b 2=17,0=23 --seed 42 --games 40
+cabal run mtg -- play --cards spec/vectors/cards.tsv \
+    --deck-a "Jackal=20,Mountain=20" --deck-b "Bears=18,Forest=22" --seed 42 --games 40
 ./check.sh                   # everything CI runs (x86-64 Linux)
 ```
 
@@ -23,7 +24,9 @@ run `cabal update` and then `cabal freeze`.
 
 ## Layout
 
-- `mtg/` is the program, and in `mtg/src/` the creature game it plays.
+- `mtg/` is the program. In `mtg/src/Mtg/`, `Card.hs` holds cards, the card
+  file and decks, `Game.hs` the rules and every legal move, `Strategy.hs` which
+  of them a player picks, and `Sample.hs` the sampled games.
 - `turn-game/` is the layer the game is built on, for any game of two players
   who move in turn: a package for other projects too.
 - `seeded-shuffle/` is the generator and the shuffle, for any list: a package
@@ -52,5 +55,5 @@ up by itself, and a coverage line in `check.sh`.
 
 - `mtg/test/Statements.hs`: each clause as a function that returns a truth value.
 - `mtg/test/Generators.hs`: the inputs they are tried on.
-- The definitions: `mtg/src/Mtg/Game.hs` and `turn-game/src/TurnGame.hs`.
+- The definitions: `mtg/src/Mtg/` and `turn-game/src/TurnGame.hs`.
 - `check.sh`.

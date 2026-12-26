@@ -4,12 +4,15 @@
 -- | Comparing and showing the game's values.
 module Instances () where
 
+import Mtg.Card
 import Mtg.Game
 import TurnGame (Side (..))
 
-deriving instance Eq Card
+deriving instance Show Colour
 
-deriving instance Ord Card
+deriving instance Show Kind
+
+deriving instance Show Cost
 
 deriving instance Show Card
 
@@ -32,3 +35,6 @@ deriving instance Show Move
 deriving instance Eq View
 
 deriving instance Show View
+
+instance Show Catalog where
+  show = show . catalogCards
