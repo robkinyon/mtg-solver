@@ -143,11 +143,17 @@ proof fn lemma_taken(list: Seq<nat>, n: nat)
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: the selected combination uses only lands held and fits the allowance.
-proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>>, cost: ManaCost, used: Seq<nat>)
+pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>>, cost: ManaCost, used: Seq<nat>)
     requires
         s.priority is Some,
     ensures
         land_first(held, view(s), from, cost, used) matches Some(m) ==> legal(s, m),
+        fewest(view(s), from, due(held, view(s), cost)) is Some ==> {
+            let lands = lands_needed(held, view(s), from, cost, used)->0;
+            &&& pays(s.cards, from, lands, due(held, view(s), cost))
+            &&& land_first(held, view(s), from, cost, used) is None ==> payable(
+                from, due(held, view(s), cost))
+        },
 {
     lemma_view(s);
     let v = view(s);
@@ -172,7 +178,9 @@ proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>>, c
         lemma_least(keys);
         let chosen = all[least(keys)->0];
         lemma_taken(list, n as nat);
-        if chosen.len() > 0 {
+        if chosen.len() == 0 {
+            assert(from + land_yields(cards, chosen) =~= from);
+        } else {
             let c = chosen[0];
             assert(list.contains(c));
             assert(own_main(v.game, v.me));
@@ -226,10 +234,7 @@ pub proof fn lemma_toward(
             assert(legal(s, made(deed, aside)));
         } else {
             let k = wanted_colour(short, 0);
-            let keys = Seq::new(field.len(), |i: int|
-                if mana_ability(v, from, cost, other, k, i) is Some {
-                    Some(by_card()(field[i]))
-                } else { None });
+            let keys = mana_keys(v, from, cost, other, k);
             lemma_least(keys);
             if let Some(i) = least(keys) {
                 let abilities = s.cards[field[i].card as int].abilities;
@@ -406,7 +411,7 @@ pub proof fn lemma_planned(held: ManaCost, v: Sight)
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: an instant held may be cast at any time its target stands.
-proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
+pub proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
     requires
         playable(s),
         s.priority is Some,
@@ -424,7 +429,7 @@ proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Target<n
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: an ability found usable can give its cost, and be paid for.
-proof fn lemma_using(
+pub proof fn lemma_using(
     s: State,
     held: ManaCost,
     i: int,
@@ -656,6 +661,35 @@ proof fn lemma_best_land(v: Sight, upto: nat)
 }
 
 // Spec: PLAY-1, only legal moves are made.
+// Why: the plan's first creature is held and its payment is legal.
+pub proof fn lemma_legal_choice_for_creatures(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        creatures(held, view(s)) matches Some(m) ==> legal(s, m),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = s.cards;
+    assert(creatures(held, v) matches Some(m) ==> legal(s, m)) by {
+        lemma_planned(held, v);
+        if creatures(held, v) is Some {
+            let chosen = plan(held, v);
+            let card = chosen[0];
+            let cost = cards[card as int].cost;
+            let deed = Use::Cast(card, None);
+            assert forall|spend: Five<nat>|
+                pays_mana(s.player(s.actor()).pool, spend, cost) implies legal(
+                s,
+                #[trigger] made(deed, spend),
+            ) by {}
+            lemma_toward(s, held, cost, together(cards, chosen.drop_first()), chosen, None, deed);
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
 // Why: each thing done with priority is checked as the rules ask.
 proof fn lemma_priority(s: State, held: ManaCost)
     requires
@@ -706,21 +740,7 @@ proof fn lemma_priority(s: State, held: ManaCost)
             lemma_casting(s, held, c, Some(creature_at(field, i)));
         }
     }
-    assert(creatures(held, v) matches Some(m) ==> legal(s, m)) by {
-        lemma_planned(held, v);
-        if creatures(held, v) is Some {
-            let chosen = plan(held, v);
-            let card = chosen[0];
-            let cost = cards[card as int].cost;
-            let deed = Use::Cast(card, None);
-            assert forall|spend: Five<nat>|
-                pays_mana(s.player(s.actor()).pool, spend, cost) implies legal(
-                s,
-                #[trigger] made(deed, spend),
-            ) by {}
-            lemma_toward(s, held, cost, together(cards, chosen.drop_first()), chosen, None, deed);
-        }
-    }
+    lemma_legal_choice_for_creatures(s, held);
     assert(burn(held, v) matches Some(m) ==> legal(s, m)) by {
         let damages = |e: Effect| e is Damage;
         lemma_instant(held, v, damages);

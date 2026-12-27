@@ -782,7 +782,7 @@ fn sources_of(seen: &Seen, without: Option<usize>) -> (from: Vec<Vec<Five<usize>
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: tapping alone needs an untapped permanent, not a creature just arrived.
-proof fn lemma_gives_tap(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int)
+pub proof fn lemma_gives_tap(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int)
     requires
         0 <= i < field.len(),
     ensures

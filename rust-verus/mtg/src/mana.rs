@@ -355,10 +355,74 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
                 assert(short.pips.at(i) == 0);
             }
         }
+    }
     lemma_rest(later, left);
     lemma_rest(remain, left);
     assert(rest(cost, aside).add(rest(later, left)).pips =~= rest(remain, left).pips);
     assert(rest(cost, aside).add(rest(later, left)) == rest(remain, left));
+}
+
+
+// Spec: MANA-1.3, HOLD-1.1
+// Why: the payment for the whole plan also covers each part.
+pub proof fn lemma_part(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaCost)
+    requires
+        payable(from, a.add(b)),
+    ensures
+        payable(from, a),
+        payable(from, b),
+{
+    lemma_cheaper(from, a, a.add(b));
+    lemma_cheaper(from, b, a.add(b));
+}
+
+// Spec: MANA-1.3, HOLD-1.1
+// Why: surviving sources can still pay for the same cost when an
+// additional source is available.
+pub proof fn lemma_add_source(from: Seq<Seq<Five<nat>>>, more: Seq<Five<nat>>, cost: ManaCost)
+    requires
+        payable(from, cost),
+    ensures
+        payable(from.push(more), cost),
+    decreases from.len(),
+{
+    if from.len() == 0 {
+        lemma_empty(from.push(more), cost);
+    } else {
+        let tail = from.drop_first();
+        assert(from.push(more).drop_first() =~= tail.push(more));
+        if payable(tail, cost) {
+            lemma_add_source(tail, more, cost);
+        } else {
+            let j = choose|j: int| 0 <= j < from[0].len() && payable(tail, rest(cost, #[trigger] from[0][j]));
+            lemma_add_source(tail, more, rest(cost, from[0][j]));
+        }
+    }
+}
+
+// Spec: HOLD-1.1
+// Why: putting an unused source back does not change the payment.
+pub proof fn lemma_restore(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int)
+    requires
+        0 <= i < from.len(),
+        payable(from.update(i, Seq::empty()), cost),
+    ensures
+        payable(from, cost),
+    decreases i,
+{
+    let fewer = from.update(i, Seq::empty());
+    if i == 0 {
+        assert(fewer.drop_first() =~= from.drop_first());
+    } else {
+        let tail = from.drop_first();
+        assert(fewer.drop_first() =~= tail.update(i - 1, Seq::empty()));
+        if payable(fewer.drop_first(), cost) {
+            lemma_restore(tail, cost, i - 1);
+        } else {
+            let j = choose|j: int| 0 <= j < fewer[0].len() && payable(fewer.drop_first(), rest(cost, #[trigger] fewer[0][j]));
+            lemma_restore(tail, rest(cost, from[0][j]), i - 1);
+        }
+    }
 }
 
 } // verus!

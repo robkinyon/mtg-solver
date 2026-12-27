@@ -479,6 +479,16 @@ pub open spec fn mana_ability(
     )
 }
 
+/// The usable sources, keyed by card and arrival order.
+pub open spec fn mana_keys(v: Sight, from: Seq<Seq<Five<nat>>>, cost: ManaCost, other: ManaCost,
+    colour: Option<int>) -> Seq<Option<Seq<int>>> {
+    let field = mine(v).battlefield;
+    Seq::new(field.len(), |i: int|
+        if mana_ability(v, from, cost, other, colour, i) is Some {
+            Some(by_card()(field[i]))
+        } else { None })
+}
+
 /// What the mana is for.
 pub enum Use {
     Cast(nat, Option<Target<nat>>),
@@ -519,17 +529,7 @@ pub open spec fn toward(
         } else {
             let k = wanted_colour(short, 0);
             // Sources in card order, then the one that entered first.
-            let found = least(
-                Seq::new(
-                    field.len(),
-                    |i: int|
-                        if mana_ability(v, from, cost, other, k, i) is Some {
-                            Some(by_card()(field[i]))
-                        } else {
-                            None
-                        },
-                ),
-            );
+            let found = least(mana_keys(v, from, cost, other, k));
             match found {
                 Some(i) => Move::Activate(
                     field[i].number,

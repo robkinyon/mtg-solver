@@ -18,7 +18,8 @@ use crate::counting::*;
 use crate::deck_list::*;
 #[cfg(verus_only)]
 use crate::game::Magic;
-
+#[cfg(verus_only)]
+use crate::holding::*;
 #[cfg(verus_only)]
 use crate::invariants::*;
 #[cfg(verus_only)]
@@ -1159,6 +1160,22 @@ pub proof fn sample_1_2()
 
 // ---- Holding back. ----
 
+// Spec: HOLD-1.1
+// Why: `holding.rs` follows each thing the strategy does with priority.
+pub proof fn hold_1_1()
+    ensures HOLD_1_1(),
+{
+    assert forall|held: ManaCost, s: State|
+        playable(s) && s.priority is Some && #[trigger] can_hold(s, held) && (choice(
+            held,
+            view(s),
+        ) is Cast || choice(held, view(s)) is Activate) implies (apply(
+        s,
+        choice(held, view(s)),
+    ) matches Step::Next(t) ==> payable(sources(Sight { me: s.actor(), game: t }, None), rest(held, t.player(s.actor()).pool))) by {
+        lemma_holds(s, held);
+    }
+}
 
 // ---- Where a move leaves the turn. ----
 
