@@ -1724,7 +1724,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
     assert(left == plays_left(mine(v)));
     let most = least_number(left, lands.len());
     assert(cards_of(lands@).len() == lands@.len());
-    let ghost holds = |n: int| funded_by(faces, sources, held, due@, n);
+    let ghost holds = |n: int| funded_by(faces, sources, takings(held, n as nat), due@);
     let ghost span = smaller(plays_left(mine(v)), held.len()) + 1;
     assert(fewest(v, sources, due@) == first(span, holds));
     let mut n = 0;
@@ -1743,7 +1743,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
             most <= MOST_CARDS,
             span == most + 1,
             n <= most + 1,
-            holds == (|n: int| funded_by(faces, sources, held, due@, n)),
+            holds == (|n: int| funded_by(faces, sources, takings(held, n as nat), due@)),
             fewest(v, sources, due@) == first(span, holds),
             forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
         decreases most + 1 - n,
@@ -1764,7 +1764,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 j <= all@.len(),
                 span == most + 1,
                 n <= most,
-                holds == (|n: int| funded_by(faces, sources, held, due@, n)),
+                holds == (|n: int| funded_by(faces, sources, takings(held, n as nat), due@)),
                 forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
                 held == playable_lands(v),
                 each_cards(all@) == takings(held, n as nat),
@@ -1786,7 +1786,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                     let rows = takings(held, n as nat);
                     assert(j < rows.len());
                     assert(exists|i: int| 0 <= i < rows.len() && pays(faces, sources, #[trigger] rows[i], due@));
-                    assert(funded_by(faces, sources, held, due@, n as int));
+                    assert(funded_by(faces, sources, rows, due@));
                     assert(holds(n as int));
                     lemma_first(span, holds);
                     lemma_first_some(span, holds, n as int);

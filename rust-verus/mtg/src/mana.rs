@@ -385,6 +385,37 @@ proof fn lemma_letters(cost: ManaCost, later: ManaCost, pool: Five<nat>)
 }
 
 // Spec: MANA-1.3, HOLD-1.1
+// Why: any mana left is unavailable to the unpaid letters of this cost.
+// If generic mana is still needed, all the remainder is needed for later letters.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_separate(first: ManaCost, later: ManaCost, left: Five<nat>)
+    requires
+        forall|i: int| 0 <= i < 5 && #[trigger] first.pips.at(i) > 0 ==> left.at(i) == 0,
+        first.generic > 0 ==> forall|i: int| 0 <= i < 5 ==> #[trigger] left.at(i) <= later.pips.at(i),
+    ensures
+        first.add(rest(later, left)) == rest(first.add(later), left),
+{
+    let joint = rest(first.add(later), left);
+    let separate = first.add(rest(later, left));
+    lemma_rest(later, left);
+    lemma_rest(first.add(later), left);
+    assert forall|i: int| 0 <= i < 5 implies #[trigger] joint.pips.at(i) == separate.pips.at(i) by {
+        assert(separate.pips.at(i) == first.pips.at(i) + rest(later, left).pips.at(i));
+        if first.pips.at(i) > 0 {
+            assert(left.at(i) == 0);
+        }
+    }
+    assert(joint.pips =~= separate.pips);
+    if first.generic > 0 {
+        assert(mana_total(left) <= mana_total(later.pips));
+        assert(mana_total(rest(later, left).pips) + mana_total(left) == mana_total(later.pips));
+        assert(rest(later, left).total() + mana_total(left) == later.total());
+    }
+    assert(joint.total() == separate.total());
+}
+
+// Spec: MANA-1.3, HOLD-1.1
 // Why: reserving matching letters first and then generic mana leaves
 // the rest of both costs payable together.
 #[verifier::spinoff_prover]
@@ -433,20 +464,11 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
             }
         }
     }
-    lemma_rest(later, left);
-    lemma_rest(remain, left);
-    assert(rest(cost, aside).add(rest(later, left)).pips =~= rest(remain, left).pips) by {
-        assert forall|i: int| 0 <= i < 5 implies #[trigger] rest(remain, left).pips.at(i)
-            == short.pips.at(i) + rest(later, left).pips.at(i) by {
-            if short.pips.at(i) > 0 {
-                assert(free.at(i) == 0);
-                assert(left.at(i) == 0);
-            }
-        }
+    assert forall|i: int| 0 <= i < 5 && #[trigger] rest(cost, aside).pips.at(i) > 0 implies left.at(i) == 0 by {
+        assert(free.at(i) == 0);
     }
-    assert(mana_total(rest(remain, left).pips) == mana_total(short.pips) + mana_total(rest(later, left).pips));
-    assert(rest(cost, aside).add(rest(later, left)).total() == rest(remain, left).total());
-    assert(rest(cost, aside).add(rest(later, left)) == rest(remain, left));
+    assert(rest(cost, aside).add(later) == remain);
+    lemma_separate(rest(cost, aside), later, left);
     if rest(cost.add(later), pool).total() == 0 {
         assert(mana_total(short.pips) == 0);
         if rest(cost, aside).generic > 0 {
@@ -659,6 +681,11 @@ proof fn lemma_covers(cost: ManaCost, pool: Five<nat>, other: ManaCost)
     assert forall|i: int| 0 <= i < 5 implies #[trigger] missing.pips.at(i) <= other.pips.at(i) by {
         assert(other.pips.at(i) + pool.at(i) >= cost.pips.at(i));
     }
+    assert(missing.pips.at(0) <= other.pips.at(0));
+    assert(missing.pips.at(1) <= other.pips.at(1));
+    assert(missing.pips.at(2) <= other.pips.at(2));
+    assert(missing.pips.at(3) <= other.pips.at(3));
+    assert(missing.pips.at(4) <= other.pips.at(4));
     assert(mana_total(missing.pips) <= mana_total(other.pips));
 }
 

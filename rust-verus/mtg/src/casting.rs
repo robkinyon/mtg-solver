@@ -333,6 +333,19 @@ proof fn lemma_counts_less(held: ManaCost, v: Sight, a: ManaCost, b: ManaCost)
 }
 
 // Spec: MANA-1.3
+// Why: the first candidate is tested at its own cost.
+proof fn lemma_single_cost(cards: Seq<Face>, card: nat)
+    ensures
+        together(cards, Seq::<nat>::empty().push(card)) == cards[card as int].cost,
+{
+    let one = seq![card];
+    assert(Seq::<nat>::empty().push(card) =~= one);
+    assert(one.drop_first() =~= Seq::empty());
+    assert(together(cards, one.drop_first()) == ManaCost::zero());
+    assert(together(cards, one).pips =~= cards[card as int].cost.pips);
+}
+
+// Spec: MANA-1.3
 // Why: a plan with a first creature picks it at its first occurrence,
 // since the earlier copies would have passed the same affordability test.
 proof fn lemma_first_card(held: ManaCost, v: Sight, queue: Seq<nat>)
@@ -354,10 +367,7 @@ proof fn lemma_first_card(held: ManaCost, v: Sight, queue: Seq<nat>)
     assert(queue.len() > 0);
     let more = seq![queue[0]];
     assert(Seq::<nat>::empty().push(queue[0]) =~= more);
-    assert(more.drop_first() =~= Seq::empty());
-    assert(together(v.game.cards, more.drop_first()) == ManaCost::zero());
-    assert(together(v.game.cards, more).pips =~= v.game.cards[queue[0] as int].cost.pips);
-    assert(together(v.game.cards, more) == v.game.cards[queue[0] as int].cost);
+    lemma_single_cost(v.game.cards, queue[0]);
     if counts(held, v, together(v.game.cards, more), None) {
         lemma_prefix(held, v, queue.drop_first(), more);
         assert(plan[0] == queue[0]);
@@ -415,7 +425,8 @@ proof fn lemma_possible(held: ManaCost, v: Sight, cost: ManaCost, lands: Seq<nat
     lemma_taken(list, n);
     assert(pays(v.game.cards, from, rows[j], due(held, v, cost)));
     assert(exists|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], due(held, v, cost)));
-    let enough = |k: int| funded_by(v.game.cards, from, list, due(held, v, cost), k);
+    let enough = |k: int| funded_by(v.game.cards, from, takings(list, k as nat), due(held, v, cost));
+    assert(funded_by(v.game.cards, from, rows, due(held, v, cost)));
     assert(enough(n as int));
     lemma_first_some(limit, enough, n as int);
 }
@@ -682,13 +693,7 @@ proof fn lemma_rejected(held: ManaCost, v: Sight, queue: Seq<nat>, n: int)
     decreases n,
 {
     if n > 0 {
-        let first = seq![queue[0]];
-        reveal_with_fuel(together, 2);
-        assert(Seq::<nat>::empty().push(queue[0]) =~= first);
-        assert(first.drop_first() =~= Seq::empty());
-        assert(together(v.game.cards, first.drop_first()) == ManaCost::zero());
-        assert(together(v.game.cards, first).pips =~= v.game.cards[queue[0] as int].cost.pips);
-        assert(together(v.game.cards, first) == v.game.cards[queue[0] as int].cost);
+        lemma_single_cost(v.game.cards, queue[0]);
         lemma_rejected(held, v, queue.drop_first(), n - 1);
         assert(queue.drop_first().skip(n - 1) =~= queue.skip(n));
     } else {
@@ -896,7 +901,7 @@ proof fn lemma_empty_last(held: ManaCost, before: Sight, after: Sight, cost: Man
     let list = playable_lands(before);
     let max = smaller(plays_left(mine(before)), list.len()) + 1;
     let demand = due(held, before, cost);
-    let enough = |f: Seq<Seq<Five<nat>>>, n: int| funded_by(cards, f, list, demand, n);
+    let enough = |f: Seq<Seq<Five<nat>>>, n: int| funded_by(cards, f, takings(list, n as nat), demand);
     assert forall|n: int| 0 <= n < max implies #[trigger] enough(more, n) == enough(from, n) by {
         let rows = takings(list, n as nat);
         assert forall|i: int| 0 <= i < rows.len() implies #[trigger] pays(cards, more, rows[i], demand)
@@ -906,8 +911,8 @@ proof fn lemma_empty_last(held: ManaCost, before: Sight, after: Sight, cost: Man
             assert(offers.remove(from.len() as int) =~= from + land_yields(cards, rows[i]));
         }
     }
-    let old = |n: int| funded_by(cards, from, list, demand, n);
-    let new = |n: int| funded_by(cards, more, list, demand, n);
+    let old = |n: int| funded_by(cards, from, takings(list, n as nat), demand);
+    let new = |n: int| funded_by(cards, more, takings(list, n as nat), demand);
     let key = |ok: bool| if ok { Some(Seq::<int>::empty()) } else { None };
     assert(Seq::new(max, |n: int| key(old(n))) =~= Seq::new(max, |n: int| key(new(n))));
     assert(first(max, old) == first(max, new));
@@ -1523,8 +1528,13 @@ pub proof fn lemma_casts_plan(held: ManaCost, s: State)
         cast_by(held, s) == plan(held, view(s)),
     decreases count(s).0, count(s).1,
 {
+    hide(resolved);
+    hide(count);
+    hide(plan);
+    hide(view);
     let p = plan(held, view(s));
     if p.len() > 0 {
+        hide(creatures);
         lemma_step(held, s);
         let m = creatures(held, view(s))->0;
         let t = resolved(s, m)->Next_0;

@@ -205,9 +205,8 @@ pub open spec fn pays(cards: Seq<Face>, from: Seq<Seq<Five<nat>>>, lands: Seq<na
     payable(from + land_yields(cards, lands), due)
 }
 
-/// Whether some combination of exactly `n` playable lands pays the demand.
-pub open spec fn funded_by(cards: Seq<Face>, from: Seq<Seq<Five<nat>>>, lands: Seq<nat>, due: ManaCost, n: int) -> bool {
-    let rows = takings(lands, n as nat);
+/// Whether one of the available combinations of lands pays the demand.
+pub open spec fn funded_by(cards: Seq<Face>, from: Seq<Seq<Five<nat>>>, rows: Seq<Seq<nat>>, due: ManaCost) -> bool {
     exists|j: int| 0 <= j < rows.len() && pays(cards, from, #[trigger] rows[j], due)
 }
 
@@ -217,7 +216,7 @@ pub open spec fn fewest(v: Sight, from: Seq<Seq<Five<nat>>>, due: ManaCost) -> O
     let held = playable_lands(v);
     first(
         smaller(plays_left(mine(v)), held.len()) + 1,
-        |n: int| funded_by(v.game.cards, from, held, due, n),
+        |n: int| funded_by(v.game.cards, from, takings(held, n as nat), due),
     )
 }
 
