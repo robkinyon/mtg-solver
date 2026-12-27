@@ -1731,7 +1731,6 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
         };
     let ghost span = smaller(plays_left(mine(v)), held.len()) + 1;
     assert(fewest(v, sources, due@) == first(span, holds));
-    let mut marks: Vec<bool> = Vec::new();
     let mut n = 0;
     while n <= most
         invariant
@@ -1748,14 +1747,12 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
             most <= MOST_CARDS,
             span == most + 1,
             n <= most + 1,
-            marks@.len() == n,
             holds == (|n: int|
                 {
                     let all = takings(held, n as nat);
                     exists|j: int| 0 <= j < all.len() && pays(faces, sources, #[trigger] all[j], due@)
                 }),
             fewest(v, sources, due@) == first(span, holds),
-            forall|x: int| 0 <= x < n ==> #[trigger] marks@[x] == holds(x),
             forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
         decreases most + 1 - n,
     {
@@ -1765,7 +1762,10 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
         while j < all.len()
             invariant
                 ready(*seen),
+                v == seen.sight(),
+                faces == v.game.cards,
                 faces == state_of(seen.game).cards,
+                fewest(v, sources, due@) == first(span, holds),
                 sources == sourced(from@),
                 modest(from@),
                 due@.total() <= MOST_ASKED,
@@ -1779,6 +1779,8 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
                 held == playable_lands(v),
                 each_cards(all@) == takings(held, n as nat),
+                each_cards(all@).len() == all@.len(),
+                forall|x: int| 0 <= x < all@.len() ==> (#[trigger] all@[x])@.len() == n,
                 forall|x: int, i: int|
                     0 <= x < all@.len() && 0 <= i < all@[x]@.len() ==> #[trigger] all@[x]@[i]
                         < seen.game.catalog.cards@.len(),
@@ -1791,20 +1793,19 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 < seen.game.catalog.cards@.len() by {}
             if pays_of(seen, from, all[j].as_slice(), due) {
                 proof {
+                    assert(pays(faces, sources, each_cards(all@)[j as int], due@));
                     assert(holds(n as int)) by {
                         assert(pays(faces, sources, takings(held, n as nat)[j as int], due@));
                     }
                     lemma_first(span, holds);
                     lemma_first_some(span, holds, n as int);
                     assert(first(span, holds) == Some(n as int));
-                    assert(pays(faces, sources, each_cards(all@)[j as int], due@));
                 }
                 return Some(all);
             }
             j += 1;
         }
         assert(!holds(n as int));
-        marks.push(false);
         n += 1;
     }
     proof {
@@ -2237,6 +2238,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             modest(from@),
             sources == sourced(from@),
             n <= cost.generic,
+            want_free == widen(free),
             mana_total(widen(taken)) + n == cost.generic,
             forall|k: int|
                 0 <= k < 5 ==> #[trigger] widen(taken).at(k) + widen(left).at(k) == widen(free).at(k),
@@ -2322,6 +2324,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             let more = spend_generic(sources, widen(left), n as nat, other@);
             let now = spend_generic(sources, widen(had), (n + 1) as nat, other@);
             assert(now =~= five(|i: int| crate::strategy::one(k as int).at(i) + more.at(i)));
+            assert(widen(taken) =~= five(|i: int| widen(before).at(i) + widen(one).at(i)));
             assert(five(|i: int| widen(taken).at(i) + more.at(i)) =~= five(
                 |i: int| widen(before).at(i) + now.at(i),
             ));
@@ -4029,6 +4032,9 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
             total(each) <= hand@.len(),
             sources == crate::strategy::sources(v, None).push(yields(faces[land as int])),
             held@ == together(faces, spells_held(faces, mine(v).hand)),
+            v == seen.sight(),
+            faces == v.game.cards,
+            land < faces.len(),
             c <= cards@.len(),
             a == total(each.take(c as int)),
         decreases cards@.len() - c,
@@ -4068,6 +4074,8 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         ;
     }
     assert(d == mana_total(held@.pips));
+    assert(d == mana_total(held@.pips));
+    assert(a == total(each));
     assert(a * (d + 1) + m == crate::strategy::worth(v, land as nat));
     a * (d + 1) + m
 }
@@ -4362,10 +4370,11 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
     assert(v.game.stack.len() == seen.game.stack@.len());
-    if !(matches!(seen.game.phase, Phase::SecondMain) && seen.game.stack.is_empty()) {
+    let (k, _) = seen.seats();
+    if !(matches!(seen.game.phase, Phase::SecondMain) && seat_index(seen.game.active) == k
+        && seen.game.stack.is_empty()) {
         return None;
     }
-    let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
     let ghost holds = |c: int|

@@ -147,7 +147,7 @@ intent held own seen = case seenWindow seen of
     -- it is paid with must leave so.
     manaSpells =
       [ (spell card Nothing) {later = rest}
-      | now == SecondMain && quiet
+      | now == SecondMain && quiet && myTurn seen
       , (card, AddMana made) <- instants
       , rest <-
           take

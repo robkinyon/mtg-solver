@@ -887,7 +887,7 @@ pub open spec fn enables(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<na
 /// In a second main, cast a mana spell that brings a creature within reach.
 pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
-    if v.game.phase is SecondMain && v.game.stack.len() == 0 {
+    if v.game.phase is SecondMain && own_main(v.game, v.me) {
         match first(
             cards.len(),
             |c: int|
