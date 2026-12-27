@@ -112,12 +112,17 @@ pub proof fn lemma_rest(cost: ManaCost, pool: Five<nat>)
 {
     let d = rest(cost, pool);
     let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
+    assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) == (cost.pips.at(i) - pool.at(i)) as nat by {
+        assert(used.at(i) == smaller(cost.pips.at(i), pool.at(i)));
+    }
     assert(mana_total(used) + mana_total(d.pips) == mana_total(cost.pips));
     assert(mana_total(used) <= mana_total(pool));
 }
 
 // Spec: MANA-1.3, HOLD-1.1
 // Why: a pool used in two parts pays the same as their sum.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_rest_plus(cost: ManaCost, a: Five<nat>, b: Five<nat>)
     ensures
         rest(rest(cost, a), b) == rest(cost, plus_mana(a, b)),
@@ -128,7 +133,8 @@ pub proof fn lemma_rest_plus(cost: ManaCost, a: Five<nat>, b: Five<nat>)
     lemma_rest(rest(cost, a), b);
     lemma_rest(cost, plus_mana(a, b));
     assert(d.pips =~= e.pips);
-    assert(mana_total(d.pips) >= (mana_total(rest(cost, a).pips) - mana_total(b)) as nat);
+    assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) + b.at(i) >= rest(cost, a).pips.at(i) by {}
+    assert(mana_total(d.pips) + mana_total(b) >= mana_total(rest(cost, a).pips));
     assert(d.total() == e.total());
 }
 
@@ -186,6 +192,8 @@ pub proof fn lemma_empty(from: Seq<Seq<Five<nat>>>, cost: ManaCost)
 
 // Spec: MANA-1.3, HOLD-1.1
 // Why: adding mana to a pool cannot make an affordable demand unaffordable.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_more(from: Seq<Seq<Five<nat>>>, cost: ManaCost, pool: Five<nat>, extra: Five<nat>)
     requires
         payable(from, rest(cost, pool)),
@@ -201,6 +209,8 @@ pub proof fn lemma_more(from: Seq<Seq<Five<nat>>>, cost: ManaCost, pool: Five<na
 // Spec: MANA-1.3, HOLD-1.1
 // Why: when one source is used, its result can be taken from the pool
 // before the remaining sources are considered.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_use(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int, j: int)
     requires
         0 <= i < from.len(),
@@ -233,6 +243,8 @@ pub proof fn lemma_use(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int, j: int
 
 // Spec: MANA-1.3, HOLD-1.1
 // Why: without paying from a source, it can be dropped or included empty.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_skip(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int)
     requires
         0 <= i < from.len(),
@@ -241,11 +253,13 @@ pub proof fn lemma_skip(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int)
         payable(from, cost) == payable(from.remove(i), cost),
     decreases i,
 {
+    reveal_with_fuel(payable, 2);
     if i == 0 {
         assert(from.remove(i) =~= from.drop_first());
     } else {
         let tail = from.drop_first();
         let shorter = from.remove(i);
+        assert(shorter[0] == from[0]);
         assert(shorter.drop_first() =~= tail.remove(i - 1));
         lemma_skip(tail, cost, i - 1);
         assert forall|j: int| 0 <= j < from[0].len() implies payable(tail, rest(cost, #[trigger] from[0][j]))
@@ -258,6 +272,8 @@ pub proof fn lemma_skip(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int)
 // Spec: MANA-1.3, HOLD-1.1
 // Why: a unit beyond the coloured letters can pay a generic unit without
 // changing the demand on the other sources.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_unused(from: Seq<Seq<Five<nat>>>, free: Five<nat>, n: nat, later: ManaCost, k: int)
     requires
         0 <= k < 5,
@@ -288,6 +304,8 @@ proof fn lemma_unused(from: Seq<Seq<Five<nat>>>, free: Five<nat>, n: nat, later:
 // Spec: MANA-1.3, HOLD-1.1
 // Why: one spare unit of a colour can pay one generic unit if the
 // remaining sources still pay the balance.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_spare(from: Seq<Seq<Five<nat>>>, free: Five<nat>, n: nat, later: ManaCost)
     requires
         payable(from, rest(generic(n).add(later), free)),
@@ -318,6 +336,8 @@ proof fn lemma_spare(from: Seq<Seq<Five<nat>>>, free: Five<nat>, n: nat, later: 
 // Spec: MANA-1.3, HOLD-1.1
 // Why: reserving matching letters first and then generic mana leaves
 // the rest of both costs payable together.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: ManaCost, later: ManaCost)
     requires
         payable(from, rest(cost.add(later), pool)),
@@ -325,7 +345,8 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
         ({
             let aside = set_aside(from, pool, cost, later);
             let left = five(|i: int| (pool.at(i) - aside.at(i)) as nat);
-            payable(from, rest(cost, aside).add(rest(later, left)))
+            &&& payable(from, rest(cost, aside).add(rest(later, left)))
+            &&& rest(cost.add(later), pool).total() == 0 ==> rest(cost, aside).total() == 0
         }),
 {
     let letters = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
@@ -360,6 +381,14 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     lemma_rest(remain, left);
     assert(rest(cost, aside).add(rest(later, left)).pips =~= rest(remain, left).pips);
     assert(rest(cost, aside).add(rest(later, left)) == rest(remain, left));
+    if rest(cost.add(later), pool).total() == 0 {
+        assert(mana_total(short.pips) == 0);
+        if rest(cost, aside).generic > 0 {
+            assert(mana_total(left) <= mana_total(later.pips));
+            assert(mana_total(free) == mana_total(left) + mana_total(extra));
+            assert(mana_total(free) >= cost.generic + later.total());
+        }
+    }
 }
 
 
@@ -379,6 +408,8 @@ pub proof fn lemma_part(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaCost)
 // Spec: MANA-1.3, HOLD-1.1
 // Why: surviving sources can still pay for the same cost when an
 // additional source is available.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_add_source(from: Seq<Seq<Five<nat>>>, more: Seq<Five<nat>>, cost: ManaCost)
     requires
         payable(from, cost),
@@ -390,18 +421,22 @@ pub proof fn lemma_add_source(from: Seq<Seq<Five<nat>>>, more: Seq<Five<nat>>, c
         lemma_empty(from.push(more), cost);
     } else {
         let tail = from.drop_first();
+        assert(from.push(more)[0] == from[0]);
         assert(from.push(more).drop_first() =~= tail.push(more));
         if payable(tail, cost) {
             lemma_add_source(tail, more, cost);
         } else {
             let j = choose|j: int| 0 <= j < from[0].len() && payable(tail, rest(cost, #[trigger] from[0][j]));
             lemma_add_source(tail, more, rest(cost, from[0][j]));
+            assert(payable(from.push(more).drop_first(), rest(cost, from.push(more)[0][j])));
         }
     }
 }
 
 // Spec: HOLD-1.1
 // Why: putting an unused source back does not change the payment.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_restore(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int)
     requires
         0 <= i < from.len(),
@@ -423,6 +458,154 @@ pub proof fn lemma_restore(from: Seq<Seq<Five<nat>>>, cost: ManaCost, i: int)
             lemma_restore(tail, rest(cost, from[0][j]), i - 1);
         }
     }
+}
+
+
+// Spec: MANA-1.3
+// Why: if a payment still needs a colour, some source used in the
+// payment supplies it. For a generic cost any nonempty supply will do.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+pub proof fn lemma_supply(from: Seq<Seq<Five<nat>>>, cost: ManaCost, colour: Option<int>) -> (found: (int, int))
+    requires
+        payable(from, cost),
+        cost.total() > 0,
+        colour matches Some(k) ==> 0 <= k < 5 && cost.pips.at(k) > 0,
+    ensures
+        ({
+            let (i, j) = found;
+            &&& 0 <= i < from.len() && 0 <= j < from[i].len()
+            &&& colour matches Some(k) ==> from[i][j].at(k) > 0
+            &&& payable(from.update(i, Seq::empty()), rest(cost, from[i][j]))
+        }),
+    decreases from.len(),
+{
+    let tail = from.drop_first();
+    if payable(tail, cost) {
+        let (i, j) = lemma_supply(tail, cost, colour);
+        let after = from.update(i + 1, Seq::empty());
+        assert(after.drop_first() =~= tail.update(i, Seq::empty()));
+        (i + 1, j)
+    } else {
+        let a = choose|a: int| 0 <= a < from[0].len() && payable(tail, rest(cost, #[trigger] from[0][a]));
+        let made = from[0][a];
+        let short = rest(cost, made);
+        if colour matches Some(k) && made.at(k) == 0 {
+            lemma_rest(cost, made);
+            let (i, j) = lemma_supply(tail, short, colour);
+            let after = from.update(i + 1, Seq::empty());
+            let chosen = tail[i][j];
+            assert(after.drop_first() =~= tail.update(i, Seq::empty()));
+            lemma_rest_plus(cost, made, chosen);
+            lemma_rest_plus(cost, chosen, made);
+            assert(plus_mana(made, chosen) =~= plus_mana(chosen, made));
+            assert(payable(after.drop_first(), rest(rest(cost, chosen), made)));
+            (i + 1, j)
+        } else {
+            assert(from.update(0, Seq::empty()).drop_first() =~= tail);
+            (0, a)
+        }
+    }
+}
+
+// Spec: MANA-1.3
+// Why: using a single source and leaving the remainder payable is a
+// payment for the entire demand.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+pub proof fn lemma_payment(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: ManaCost, other: ManaCost)
+    requires
+        payable(from, rest(cost.add(other), pool)),
+    ensures
+        ({
+            let aside = set_aside(from, pool, cost, other);
+            let rest_pool = five(|i: int| (pool.at(i) - aside.at(i)) as nat);
+            let short = rest(cost, aside);
+            let later = rest(other, rest_pool);
+            &&& payable(from, short.add(later))
+            &&& short.total() == 0 ==> pays_mana(pool, aside, cost)
+            &&& short.total() > 0 ==> {
+                let k = wanted_colour(short, 0);
+                exists|i: int, j: int| 0 <= i < from.len() && 0 <= j < from[i].len()
+                    && fits_payment(from, pool, cost, other, k, i, #[trigger] from[i][j])
+            }
+        }),
+{
+    lemma_reserve(from, pool, cost, other);
+    lemma_aside(from, pool, cost, other);
+    let aside = set_aside(from, pool, cost, other);
+    let short = rest(cost, aside);
+    if short.total() > 0 {
+        let need = rest(cost.add(other), pool);
+        let k = wanted_colour(short, 0);
+        lemma_colour(short, 0);
+        lemma_rest(cost.add(other), pool);
+        if let Some(c) = k {
+            assert(short.pips.at(c) > 0);
+            assert(pool.at(c) < cost.pips.at(c));
+            assert(need.pips.at(c) > 0);
+        } else {
+            assert(mana_total(short.pips) == 0);
+            assert(need.total() > 0);
+        }
+        let (i, j) = lemma_supply(from, need, k);
+        let made = from[i][j];
+        let remaining = from.update(i, Seq::empty());
+        lemma_rest_plus(cost.add(other), pool, made);
+        lemma_reserve(remaining, plus_mana(pool, made), cost, other);
+        assert(fits_payment(from, pool, cost, other, k, i, made));
+    }
+}
+
+// Spec: MANA-1.3
+// Why: the next colour asked for is one of the unmet letters, and none
+// is asked for only after all letters have been covered.
+proof fn lemma_colour(cost: ManaCost, start: int)
+    requires
+        0 <= start <= 5,
+    ensures
+        wanted_colour(cost, start) matches Some(k) ==> start <= k < 5 && cost.pips.at(k) > 0,
+        wanted_colour(cost, start) is None ==> forall|k: int| start <= k < 5 ==> #[trigger] cost.pips.at(k) == 0,
+    decreases 5 - start,
+{
+    if start < 5 && cost.pips.at(start) == 0 {
+        lemma_colour(cost, start + 1);
+    }
+}
+
+
+// Spec: MANA-1.3
+// Why: if the pool covers a payment exactly, subtracting it from the
+// demand and the pool leaves the same amount to be made.
+pub proof fn lemma_spent(pool: Five<nat>, cost: ManaCost, other: ManaCost, spend: Five<nat>)
+    requires
+        pays_mana(pool, spend, cost),
+    ensures
+        cheaper(rest(cost.add(other), pool), rest(other, five(|i: int| (pool.at(i) - spend.at(i)) as nat))),
+{
+    let left = five(|i: int| (pool.at(i) - spend.at(i)) as nat);
+    let a = rest(cost.add(other), pool);
+    let b = rest(other, left);
+    lemma_rest(cost.add(other), pool);
+    lemma_rest(other, left);
+    assert forall|i: int| 0 <= i < 5 implies a.pips.at(i) <= #[trigger] b.pips.at(i) by {}
+    assert(mana_total(left) + cost.total() == mana_total(pool));
+    assert(mana_total(a.pips) <= mana_total(b.pips));
+}
+
+// Spec: MANA-1.3
+// Why: a source to be tapped can be included in the original offer
+// even if it was used only to pay for a later cost.
+pub proof fn lemma_recover(from: Seq<Seq<Five<nat>>>, cost: ManaCost, pool: Five<nat>, i: int, j: int)
+    requires
+        0 <= i < from.len(),
+        0 <= j < from[i].len(),
+        payable(from.update(i, Seq::empty()), rest(cost, plus_mana(pool, from[i][j]))),
+    ensures
+        payable(from, rest(cost, pool)),
+{
+    lemma_rest_plus(cost, pool, from[i][j]);
+    lemma_use(from, rest(cost, pool), i, j);
 }
 
 } // verus!

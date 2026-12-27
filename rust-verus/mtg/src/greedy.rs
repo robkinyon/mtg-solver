@@ -1746,7 +1746,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 }),
             fewest(v, sources, due@) == first(span, holds),
             forall|x: int| 0 <= x < n ==> #[trigger] marks@[x] == holds(x),
-            forall|x: int| 0 <= x < n ==> !holds(x),
+            forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
         decreases most + 1 - n,
     {
         let all = takings_of(lands.as_slice(), 0, n, Ghost(seen.game.catalog.cards@.len()));
@@ -2624,15 +2624,7 @@ fn toward_of(
     assert(kind == wanted_colour(left@, 0));
     let field = seen.game.seats[k].battlefield.as_slice();
     let ghost there = mine(v).battlefield;
-    let ghost wanted = Seq::new(
-        there.len(),
-        |i: int|
-            if mana_ability(v, sources, cost@, other@, kind, i) is Some {
-                Some(by_card()(there[i]))
-            } else {
-                None
-            },
-    );
+    let ghost wanted = mana_keys(v, sources, cost@, other@, kind);
     let mut keys: Vec<Option<Vec<i128>>> = Vec::new();
     while keys.len() < field.len()
         invariant
@@ -2651,15 +2643,7 @@ fn toward_of(
                 Some(c) => Some(c as int),
                 None => None::<int>,
             },
-            wanted == Seq::new(
-                there.len(),
-                |i: int|
-                    if mana_ability(v, sources, cost@, other@, kind, i) is Some {
-                        Some(by_card()(there[i]))
-                    } else {
-                        None
-                    },
-            ),
+            wanted == mana_keys(v, sources, cost@, other@, kind),
             keys@.len() <= field@.len(),
             keys_of(keys@) == wanted.take(keys@.len() as int),
         decreases field@.len() - keys@.len(),

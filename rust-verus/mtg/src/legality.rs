@@ -104,8 +104,9 @@ pub open spec fn made(deed: Use, spend: Five<nat>) -> Move {
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: each land among the combinations comes from the original list.
-proof fn lemma_taken(list: Seq<nat>, n: nat)
+pub proof fn lemma_taken(list: Seq<nat>, n: nat)
     ensures
+        takings(list, n).len() > 0 ==> n <= list.len(),
         forall|j: int| 0 <= j < takings(list, n).len() ==> {
             let row = #[trigger] takings(list, n)[j];
             row.len() == n && forall|i: int| 0 <= i < row.len() ==> list.contains(#[trigger] row[i])
@@ -199,6 +200,8 @@ pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>
 // Spec: PLAY-1, only legal moves are made.
 // Why: a source found for mana can be tapped, and a completed payment covers
 // the full cost without spending anything outside the pool.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 pub proof fn lemma_toward(
     s: State,
     held: ManaCost,
@@ -691,6 +694,8 @@ pub proof fn lemma_legal_choice_for_creatures(s: State, held: ManaCost)
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: each thing done with priority is checked as the rules ask.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 proof fn lemma_priority(s: State, held: ManaCost)
     requires
         playable(s),

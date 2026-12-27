@@ -113,6 +113,8 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
 // Spec: HOLD-1.1
 // Why: a move towards a funded use either taps for a fitting ability or
 // spends exactly what was set aside for that use.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 proof fn lemma_toward_holds(
     s: State,
     held: ManaCost,
@@ -406,6 +408,8 @@ proof fn lemma_creatures_holds(s: State, held: ManaCost)
 
 // Spec: HOLD-1.1
 // Why: each thing done with priority leaves the cost held back payable.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 pub proof fn lemma_holds(s: State, held: ManaCost)
     requires
         playable(s),

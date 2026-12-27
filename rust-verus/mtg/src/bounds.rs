@@ -521,7 +521,17 @@ proof fn lemma_resolve_bounded(s: State)
         lemma_carried(s.cards, s.a.battlefield, s.a.battlefield, budget(s), n, has, n);
         lemma_carried(s.cards, s.b.battlefield, s.b.battlefield, budget(s), n, has, n);
         assert(loosely_bounded(v));
-        if has_legal_target(u, item) {
+        if let Effect::AddMana(mana) = effect {
+            let filled = add_mana(v, item.controller, mana);
+            assert(mana_total(mana) <= 20);
+            assert(budget(v) >= budget(s) + 1) by {
+                if item.ability is Some {
+                    assert(!(effect is AddMana));
+                }
+            }
+            assert(budget(filled) == budget(v));
+            assert(t == filled);
+        } else if has_legal_target(u, item) {
             assert(legal_target(v, effect, item.target->0));
             lemma_parts(s);
             assert(apart(v));

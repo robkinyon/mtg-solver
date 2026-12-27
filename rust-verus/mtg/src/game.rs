@@ -1307,6 +1307,11 @@ impl Table {
         };
         assert(effect@ == effect_of_item(s.cards, item_in(item)));
         if let Deed::AddMana(mana) = effect {
+            proof {
+                lemma_budget(s);
+                assert(u.a.pool == s.a.pool && u.b.pool == s.b.pool);
+                assert(mana_total(u.player(item.controller).pool) <= MOST_POOL);
+            }
             self.add_mana(seat_of(item.controller), mana);
         } else if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
             self.affect(effect, item.target.unwrap());

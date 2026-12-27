@@ -1482,7 +1482,7 @@ pub proof fn spell_4_1()
 {
     assert forall|s: State, m: Move|
         playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
-            && !has_legal_target(s, s.stack.last()) implies {
+            && !has_legal_target(s, s.stack.last()) && !(effect_of_item(s.cards, s.stack.last()) is AddMana) implies {
         let item = s.stack.last();
         let owner = s.player(item.controller);
         let popped = State {
@@ -2030,12 +2030,12 @@ proof fn lemma_pool_only_grows_by_abilities()
     ensures
         forall|s: State, m: Move, side: Side, k: int|
             #![trigger apply(s, m), s.player(side).pool.at(k)]
-            playable(s) && legal(s, m) && !(m is Activate) && 0 <= k < 5 ==> (apply(s, m)
+            playable(s) && legal(s, m) && !(m is Activate) && !resolves_mana(s, m) && 0 <= k < 5 ==> (apply(s, m)
                 matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(k)),
 {
     assert forall|s: State, m: Move, side: Side, k: int|
         #![trigger apply(s, m), s.player(side).pool.at(k)]
-        playable(s) && legal(s, m) && !(m is Activate) && 0 <= k < 5 implies (apply(s, m)
+        playable(s) && legal(s, m) && !(m is Activate) && !resolves_mana(s, m) && 0 <= k < 5 implies (apply(s, m)
         matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(k)) by {
         if let Move::Cast(card, spend, target) = m {
             assert(spend.at(k) <= s.player(s.actor()).pool.at(k));
@@ -2078,6 +2078,25 @@ pub proof fn mana_4_1()
         lemma_used(s, number, ability, spend, target);
     }
     lemma_pool_only_grows_by_abilities();
+    assert forall|s: State, side: Side, k: int|
+        #![trigger apply(s, Move::Pass), s.player(side).pool.at(k)]
+        playable(s) && legal(s, Move::Pass) && resolves_mana(s, Move::Pass) && 0 <= k < 5 implies
+        (apply(s, Move::Pass) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase != s.phase {
+            0
+        } else if side == s.stack.last().controller {
+            s.player(side).pool.at(k) + effect_of_item(s.cards, s.stack.last())->AddMana_0.at(k)
+        } else {
+            s.player(side).pool.at(k)
+        }) by {
+        let item = s.stack.last();
+        let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+        let effect = effect_of_item(s.cards, item);
+        if creature_spell(s.cards, item) {
+            assert(!(effect is AddMana));
+        }
+        let t = spent(add_mana(popped, item.controller, effect->AddMana_0), item);
+        assert(effect_of_move(s, Move::Pass) == Step::Next(t));
+    }
 }
 
 } // verus!
