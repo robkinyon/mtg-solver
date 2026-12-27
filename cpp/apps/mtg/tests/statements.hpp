@@ -16,6 +16,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <seeded_shuffle/shuffle.hpp>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -603,8 +604,21 @@ inline bool DECK_2_1(const Matchup& matchup, std::uint64_t seed, std::uint64_t n
     const auto shuffled = mtg::libraries(matchup.decks, seed, number);
     const State dealt =
         Rules::deal({shuffled.at(0), shuffled.at(1)}, number % 2 == 0 ? Player::a : Player::b);
+    if (dealt.turn != 1 || dealt.active != (number % 2 == 0 ? Player::a : Player::b)) {
+        return false;
+    }
     return std::ranges::all_of(std::array{Player::a, Player::b}, [&](Player player) {
         const Side& side = side_of(dealt, player);
+        const auto index = std::to_underlying(player);
+        auto order = mtg::in_card_order(matchup.decks.at(index));
+        seeded_shuffle::shuffle(order, {.seed = seed, .stream = (2 * number) + index});
+        const Library expected{order};
+        const auto size = std::min(mtg::opening_hand, expected.size());
+        const auto first = expected.first(size);
+        if (side.hand != Hand(first.begin(), first.end()) ||
+            !std::ranges::equal(side.library, expected.subspan(size))) {
+            return false;
+        }
         Cards held = counted(side.library, matchup.catalog.size());
         std::ranges::transform(held, counted(side.hand, matchup.catalog.size()), held.begin(),
                                std::plus{});
@@ -679,6 +693,100 @@ inline bool adds_mana(const mtg::Effect& effect) {
     return std::holds_alternative<mtg::AddMana>(effect);
 }
 
+// Whether the mana holds each colour letter of the cost, and its total.
+inline bool covers(const mtg::ManaPool& mana, const mtg::Mana& cost) {
+    std::size_t sum = 0;
+    for (std::size_t index = 0; index < mana.size(); ++index) {
+        if (mana.at(index) < cost.coloured.at(index)) {
+            return false;
+        }
+        sum += mana.at(index);
+    }
+    return sum >= mtg::total(cost);
+}
+
+// Whether the pool of a side, with one ability of each of some of its sources,
+// can pay the cost. A source is an untapped permanent with a mana ability whose
+// one cost is tapping, which a creature has had since its turn began. Every
+// choice of abilities is tried, by the pools they give.
+inline bool sources_can_pay(const Catalog& catalog, const Side& side, const mtg::Mana& cost) {
+    const std::size_t all = mtg::total(cost);  // no colour is wanted more often
+    std::set<mtg::ManaPool> pools{side.pool};
+    for (const Permanent& permanent : side.battlefield) {
+        const mtg::CardInfo& info = catalog.at(permanent.card);
+        if (permanent.tapped || (mtg::is_creature(info) && !permanent.since_turn_began)) {
+            continue;
+        }
+        std::set<mtg::ManaPool> tapped;
+        for (const mtg::Ability& ability : info.abilities) {
+            const auto* mana = std::get_if<mtg::AddMana>(&ability.effect);
+            if (mana == nullptr || ability.cost != mtg::Cost{mtg::TapThis{}}) {
+                continue;
+            }
+            for (mtg::ManaPool pool : pools) {
+                for (const std::size_t added : mana->colours) {
+                    if (pool.at(added) < all) {
+                        ++pool.at(added);
+                    }
+                }
+                tapped.insert(pool);
+            }
+        }
+        if (!tapped.empty()) {
+            pools = std::move(tapped);
+        }
+    }
+    return std::ranges::any_of(pools,
+                               [&](const mtg::ManaPool& pool) { return covers(pool, cost); });
+}
+
+// Try the land combinations in hand order, including playing no land.
+// NOLINTNEXTLINE(misc-no-recursion)
+inline bool can_fund(const Catalog& catalog, Side side, const mtg::Mana& cost) {
+    if (sources_can_pay(catalog, side, cost)) {
+        return true;
+    }
+    if (side.lands_played >= side.land_allowance) {
+        return false;
+    }
+    ++side.lands_played;
+    for (std::size_t i = 0; i < side.hand.size(); ++i) {
+        const Card card = std::get<Card>(side.hand.at(i));
+        if (mtg::is_land(catalog.at(card))) {
+            Side next = side;
+            next.hand.erase(next.hand.begin() + static_cast<std::ptrdiff_t>(i));
+            next.battlefield.push_back({.card = card});
+            if (can_fund(catalog, std::move(next), cost)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The order and affordability of the chosen creatures, computed from the hand.
+inline std::vector<Card> expected_creatures(const Catalog& catalog, const Side& side) {
+    auto held = mtg::in_card_order(counted(side.hand, catalog.size()));
+    std::erase_if(held, [&](Card card) { return !mtg::is_creature(catalog.at(card)); });
+    std::ranges::stable_sort(held, [&](Card a, Card b) {
+        const auto& first = catalog.at(a);
+        const auto& second = catalog.at(b);
+        return first.power != second.power ? first.power > second.power
+                                           : mtg::total(first.cost) < mtg::total(second.cost);
+    });
+    std::vector<Card> result;
+    mtg::Mana due;
+    for (const Card card : held) {
+        auto more = due;
+        mtg::add(more, catalog.at(card).cost);
+        if (can_fund(catalog, side, more)) {
+            result.push_back(card);
+            due = more;
+        }
+    }
+    return result;
+}
+
 // Starting from an empty pool, every creature the strategy chooses is cast: no
 // mana it makes for one leaves a later one unpayable. Both players play out a
 // second main phase by the programs. Nobody holds an instant but to add mana or
@@ -708,15 +816,15 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
     const Rules rules{matchup.catalog};
     state.passed = false;
     const Player player = state.active;
-    std::vector<Card> chosen = mtg::chosen_creatures(matchup.catalog, rules.view(state), {});
+    std::vector<Card> chosen = expected_creatures(matchup.catalog, mover(state));
     std::vector<Card> cast;
     bool added = false;  // a spell that adds mana is on the stack
     Move move{Pass{}};
     for (std::optional<State> now = state; now && now->phase == Phase::second_main;
          now = next(rules, *now, move)) {
         if (added && now->stack.empty() && now->priority == player) {
-            chosen = mtg::chosen_creatures(matchup.catalog, rules.view(*now), {});
-            chosen.insert(chosen.end(), cast.begin(), cast.end());
+            chosen = expected_creatures(matchup.catalog, mover(*now));
+            chosen.insert(chosen.begin(), cast.begin(), cast.end());
             added = false;
         }
         move = choice(matchup, *now);
@@ -729,9 +837,7 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
             }
         }
     }
-    std::ranges::sort(chosen);
-    std::ranges::sort(cast);
-    return std::ranges::includes(cast, chosen);
+    return cast == chosen;
 }
 
 // The mana a cast does not spend stays in the pool, and a cast taps nothing.
@@ -1046,7 +1152,16 @@ inline bool TURN_7_2(const Rules& rules, const State& state) {
 // A creature attacks only if it is untapped and its player has had it since the
 // turn began.
 inline bool TURN_7_3(const Rules& rules, const State& state) {
-    return std::ranges::all_of(rules.legal_moves(state), [&](const Move& move) {
+    const auto moves = rules.legal_moves(state);
+    if (state.awaits == Awaits::attackers) {
+        for (const auto& p : mover(state).battlefield) {
+            const bool eligible = creature(rules.catalog(), p) && p.since_turn_began && !p.tapped;
+            if (std::ranges::contains(moves, Move{mtg::Attack{p.number}}) != eligible) {
+                return false;
+            }
+        }
+    }
+    return std::ranges::all_of(moves, [&](const Move& move) {
         const std::optional<State> after = next(rules, state, move);
         if (!after) {
             return true;
@@ -1249,53 +1364,6 @@ inline bool DECK_3_1(const Matchup& matchup, const std::array<Library, 2>& libra
         }
     });
     return holds;
-}
-
-// Whether the mana holds each colour letter of the cost, and its total.
-inline bool covers(const mtg::ManaPool& mana, const mtg::Mana& cost) {
-    std::size_t sum = 0;
-    for (std::size_t index = 0; index < mana.size(); ++index) {
-        if (mana.at(index) < cost.coloured.at(index)) {
-            return false;
-        }
-        sum += mana.at(index);
-    }
-    return sum >= mtg::total(cost);
-}
-
-// Whether the pool of a side, with one ability of each of some of its sources,
-// can pay the cost. A source is an untapped permanent with a mana ability whose
-// one cost is tapping, which a creature has had since its turn began. Every
-// choice of abilities is tried, by the pools they give.
-inline bool sources_can_pay(const Catalog& catalog, const Side& side, const mtg::Mana& cost) {
-    const std::size_t all = mtg::total(cost);  // no colour is wanted more often
-    std::set<mtg::ManaPool> pools{side.pool};
-    for (const Permanent& permanent : side.battlefield) {
-        const mtg::CardInfo& info = catalog.at(permanent.card);
-        if (permanent.tapped || (mtg::is_creature(info) && !permanent.since_turn_began)) {
-            continue;
-        }
-        std::set<mtg::ManaPool> tapped;
-        for (const mtg::Ability& ability : info.abilities) {
-            const auto* mana = std::get_if<mtg::AddMana>(&ability.effect);
-            if (mana == nullptr || ability.cost != mtg::Cost{mtg::TapThis{}}) {
-                continue;
-            }
-            for (mtg::ManaPool pool : pools) {
-                for (const std::size_t added : mana->colours) {
-                    if (pool.at(added) < all) {
-                        ++pool.at(added);
-                    }
-                }
-                tapped.insert(pool);
-            }
-        }
-        if (!tapped.empty()) {
-            pools = std::move(tapped);
-        }
-    }
-    return std::ranges::any_of(pools,
-                               [&](const mtg::ManaPool& pool) { return covers(pool, cost); });
 }
 
 // If a held cost can be paid before the strategy casts or activates, it can be

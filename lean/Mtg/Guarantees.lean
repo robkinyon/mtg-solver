@@ -425,7 +425,8 @@ theorem cards_3_1 : Spec.CARDS_3_1 := by
 deck".
 Why: a deal that lost or copied a card would play another deck. -/
 theorem deck_2_1 : Spec.DECK_2_1 := by
-  intro deckA deckB seed number state deck side
+  intro deckA deckB seed number state deck order
+  refine ⟨rfl, rfl, fun side => ?_⟩
   have dealt : ∀ side, ((Player.deal (library deckA deckB seed number side)).hand
       ++ (Player.deal (library deckA deckB seed number side)).library.cards).Perm
       (deck side).cards := by
@@ -436,7 +437,7 @@ theorem deck_2_1 : Spec.DECK_2_1 := by
     simp only [state, opening, State.start]
     cases opener number <;> cases side <;> rfl
   rw [same]
-  exact dealt side
+  exact ⟨rfl, rfl, dealt side⟩
 
 /-- Spec: DECK-3.1, "each player's library, hand, spells on the stack, permanents and graveyard
 together hold each card as often as their deck, throughout".
@@ -445,7 +446,7 @@ theorem deck_3_1 : Spec.DECK_3_1 := by
   intro deckA deckB seed number state reached deck side
   induction reached with
   | start =>
-    have dealt := deck_2_1 deckA deckB seed number side
+    have dealt := ((deck_2_1 deckA deckB seed number).2.2 side).2.2
     have nothing : Spec.held (opening deckA deckB seed number) side
         = ((opening deckA deckB seed number).player side).library.cards
           ++ ((opening deckA deckB seed number).player side).hand := by
@@ -497,6 +498,7 @@ theorem mana_1_3 : Spec.MANA_1_3 := by
   intro own state next inert
   have ready : Ready state := ⟨next.phase, next.own, next.priority, next.stack, next.alive,
     next.settled, next.names, next.distinct, next.numbered, next.sturdy, inert, next.harmless⟩
+  rw [← ready.chosen_eq]
   have drained := next.pool
   clear next inert
   -- With the first creature's lands played or not needed, mana is made and the rest follow.
@@ -1136,10 +1138,12 @@ theorem turn_7_2 : Spec.TURN_7_2 := by
 began".
 Why: a creature that could attack as it arrived would be another game. -/
 theorem turn_7_3 : Spec.TURN_7_3 := by
-  refine ⟨fun state number legal => ?_, fun _ _ => rfl⟩
+  refine ⟨fun state number legal => ?_, fun state stage permanent member attacks => ?_, fun _ _ => rfl⟩
   obtain ⟨_, permanent, has, named, attacks⟩ := State.attack_mem legal
   simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
   exact ⟨permanent, has, named, attacks.1.1, attacks.2, attacks.1.2⟩
+  simp only [State.moves, stage, List.mem_append, List.mem_map, List.mem_filter]
+  exact .inl ⟨permanent, ⟨member, attacks⟩, rfl⟩
 
 /-! ## Combat -/
 

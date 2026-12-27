@@ -68,6 +68,7 @@ def ManaCost.parse? (text : String) : Option ManaCost := do
   let number := text.toList.takeWhile Char.isDigit
   let letters ← (text.toList.dropWhile Char.isDigit).mapM Color.ofLetter?
   let generic ← if number.isEmpty then some 0 else decimal? (String.ofList number)
+  guard (generic + letters.length ≤ 10000)
   return ⟨generic, Color.sorted letters⟩
 
 /-- Colour letters, or none at all: a card's `colors`. -/

@@ -307,7 +307,9 @@ readCost value = do
   anyColour <- case decimal digits of
     Right (found, _) -> Right found
     Left _ -> Right 0
-  ManaCost anyColour <$> colourLetters rest
+  cost <- ManaCost anyColour <$> colourLetters rest
+  when (totalCost cost > 10000) $ Left "a cost is at most 10000"
+  pure cost
 
 -- | The colours of a string of letters, in the order they are paid.
 coloured :: Reader [Colour]
