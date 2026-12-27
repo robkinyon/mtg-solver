@@ -207,6 +207,28 @@ proof fn lemma_toward_holds(
     }
 }
 
+// Spec: PLAY-1, HOLD-1.1
+// Why: an instant with a legal target is cast only after reserving the held mana.
+pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
+    requires
+        playable(s),
+        s.priority is Some,
+        0 <= c < s.cards.len(),
+        s.cards[c].kind is Instant,
+        s.cards[c].effect is Some,
+        copies_in(s.player(s.actor()).hand, c as nat) > 0,
+        target_fits(s, s.cards[c].effect->0, target),
+        counts(held, view(s), s.cards[c].cost, None),
+    ensures
+        legal(s, casting(held, view(s), c, target)),
+        keeps(s, held, casting(held, view(s), c, target)),
+{
+    lemma_view(s);
+    lemma_casting(s, held, c, target);
+    lemma_toward_holds(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None,
+        Use::Cast(c as nat, target));
+}
+
 // Spec: HOLD-1.1
 // Why: an instant is wished for only if it can be paid with `held` left over.
 proof fn lemma_casting_holds(
@@ -228,9 +250,7 @@ proof fn lemma_casting_holds(
     let v = view(s);
     let c = instant(held, v, suits)->0;
     lemma_instant(held, v, suits);
-    let cost = s.cards[c].cost;
-    lemma_casting(s, held, c, target);
-    lemma_toward_holds(s, held, cost, ManaCost::zero(), seq![c as nat], None, Use::Cast(c as nat, target));
+    lemma_paid_instant(s, held, c, target);
 }
 
 // Spec: HOLD-1.1
@@ -422,58 +442,10 @@ pub proof fn lemma_holds(s: State, held: ManaCost)
         keeps(s, held, choice(held, view(s))),
 {
     lemma_view(s);
-    let v = view(s);
-    let cards = v.game.cards;
     lemma_finish_holds(s, held);
     lemma_remove_holds(s, held);
     lemma_creatures_holds(s, held);
-    if ritual(held, v) is Some {
-        let wants = |c: int| cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0
-            && (cards[c].effect matches Some(Effect::AddMana(mana))
-                && enables(held, v, cards[c].cost, mana))
-            && counts(held, v, cards[c].cost, None);
-        lemma_first(cards.len(), wants);
-        let c = first(cards.len(), wants)->0;
-        lemma_casting(s, held, c, None);
-        lemma_toward_holds(s, held, cards[c].cost, ManaCost::zero(), seq![c as nat], None,
-            Use::Cast(c as nat, None));
-    }
-    if pump(held, v) is Some {
-        let pumps = |e: Effect| e is Pump;
-        let field = mine(v).battlefield;
-        let fighting = pick(
-            field,
-            |p: Permanent<nat>|
-                is_creature(cards, p) && if v.game.active == v.me {
-                    p.combat is Attacking
-                } else {
-                    p.combat is Blocking
-                },
-            by_card(),
-        );
-        let holds = |p: Permanent<nat>| is_creature(cards, p) && if v.game.active == v.me {
-            p.combat is Attacking
-        } else {
-            p.combat is Blocking
-        };
-        lemma_picked(field, holds, by_card());
-        lemma_found(s, s.actor(), fighting->0);
-        lemma_instant(held, v, pumps);
-        lemma_casting_holds(s, held, pumps, Some(creature_at(field, fighting->0)));
-    }
-    if burn(held, v) is Some {
-        let damages = |e: Effect| e is Damage;
-        lemma_instant(held, v, damages);
-        let c = instant(held, v, damages)->0;
-        let target = match victim(v, cards[c].effect->0) {
-            Some(i) => creature_at(theirs(v).battlefield, i),
-            None => Target::Player(v.me.spec_other()),
-        };
-        if victim(v, cards[c].effect->0) is Some {
-            lemma_victim(s, cards[c].effect->0);
-        }
-        lemma_casting_holds(s, held, damages, Some(target));
-    }
+    lemma_instant_choices(s, held);
 }
 
 } // verus!

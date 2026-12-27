@@ -342,7 +342,9 @@ proof fn lemma_first_card(held: ManaCost, v: Sight, queue: Seq<nat>)
     let plan = walk(held, v, queue, Seq::empty());
     assert(queue.len() > 0);
     let more = seq![queue[0]];
+    assert(Seq::<nat>::empty().push(queue[0]) =~= more);
     assert(more.drop_first() =~= Seq::empty());
+    assert(together(v.game.cards, more.drop_first()) == ManaCost::zero());
     assert(together(v.game.cards, more).pips =~= v.game.cards[queue[0] as int].cost.pips);
     assert(together(v.game.cards, more) == v.game.cards[queue[0] as int].cost);
     if counts(held, v, together(v.game.cards, more), None) {
@@ -400,6 +402,8 @@ proof fn lemma_possible(held: ManaCost, v: Sight, cost: ManaCost, lands: Seq<nat
     let j = choose|j: int| 0 <= j < rows.len() && rows[j] == lands;
     let limit = smaller(plays_left(mine(v)), list.len()) + 1;
     lemma_taken(list, n);
+    assert(pays(v.game.cards, from, rows[j], due(held, v, cost)));
+    assert(exists|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], due(held, v, cost)));
     lemma_first_some(limit, |k: int| {
         let choices = takings(list, k as nat);
         exists|i: int| 0 <= i < choices.len() && pays(v.game.cards, from, #[trigger] choices[i], due(held, v, cost))
@@ -416,7 +420,9 @@ proof fn lemma_now(held: ManaCost, v: Sight, cost: ManaCost)
         counts(held, v, cost, None),
 {
     assert(sources(v, None) + land_yields(v.game.cards, Seq::empty()) =~= sources(v, None));
-    assert(takings(playable_lands(v), 0).contains(Seq::empty()));
+    let rows = takings(playable_lands(v), 0);
+    assert(rows[0] == Seq::<nat>::empty());
+    assert(rows.contains(Seq::empty()));
     lemma_possible(held, v, cost, Seq::empty());
 }
 
@@ -436,10 +442,12 @@ proof fn lemma_takings_less(list: Seq<nat>, i: int, n: nat, row: Seq<nat>)
         let tail = list.drop_first();
         if i == 0 {
             assert(rest =~= tail);
+            assert(takings(list, n).contains(row));
         } else {
             assert(rest.drop_first() =~= tail.remove(i - 1));
             if takings(rest.drop_first(), n).contains(row) {
                 lemma_takings_less(tail, i - 1, n, row);
+                assert(takings(list, n).contains(row));
             } else {
                 let shorter = takings(rest.drop_first(), (n - 1) as nat);
                 let add = |x: Seq<nat>| seq![rest[0]] + x;
@@ -450,6 +458,7 @@ proof fn lemma_takings_less(list: Seq<nat>, i: int, n: nat, row: Seq<nat>)
                 let k = choose|k: int| 0 <= k < all.len() && all[k] == part;
                 assert(all.map_values(add)[k] == row);
                 assert(all.map_values(add).contains(row));
+                assert(takings(list, n).contains(row));
             }
         }
     }
@@ -471,6 +480,9 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
         }),
     decreases list.len(),
 {
+    lemma_taken(list, n);
+    let at = choose|i: int| 0 <= i < takings(list, n).len() && takings(list, n)[i] == row;
+    assert(row.len() == n);
     assert(list.len() > 0);
     let tail = list.drop_first();
     let rest = takings(tail, (n - 1) as nat);
@@ -478,6 +490,7 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
     if rest.map_values(add).contains(row) {
         let j = choose|j: int| 0 <= j < rest.len() && add(rest[j]) == row;
         assert(row.drop_first() =~= rest[j]);
+        assert(rest.contains(row.drop_first()));
         assert(row[0] == list[0]);
         assert(list.contains(row[0]));
         list.index_of_first_ensures(row[0]);
@@ -494,6 +507,7 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
             assert(list.index_of_first(row[0]) == Some(0int));
             assert(list.remove(0) =~= tail);
             lemma_takings_less(tail, i, (n - 1) as nat, row.drop_first());
+            assert(takings(tail, (n - 1) as nat).contains(row.drop_first()));
         } else {
             let pos = list.index_of_first(row[0])->0;
             assert(pos == i + 1) by {
@@ -516,6 +530,8 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
 // Spec: MANA-1.3
 // Why: playing a land consumes exactly one copy of it and leaves the
 // creature list intact. Casting a creature does not use a land play.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_hand(v: Sight, w: Sight, card: nat)
     requires
         v.game.cards == w.game.cards,
@@ -647,7 +663,11 @@ proof fn lemma_rejected(held: ManaCost, v: Sight, queue: Seq<nat>, n: int)
     decreases n,
 {
     if n > 0 {
-        assert(together(v.game.cards, seq![queue[0]]) == v.game.cards[queue[0] as int].cost);
+        let first = seq![queue[0]];
+        assert(Seq::<nat>::empty().push(queue[0]) =~= first);
+        assert(first.drop_first() =~= Seq::empty());
+        assert(together(v.game.cards, first).pips =~= v.game.cards[queue[0] as int].cost.pips);
+        assert(together(v.game.cards, first) == v.game.cards[queue[0] as int].cost);
         lemma_rejected(held, v, queue.drop_first(), n - 1);
         assert(queue.drop_first().skip(n - 1) =~= queue.skip(n));
     } else {
@@ -685,6 +705,8 @@ proof fn lemma_before_cast(held: ManaCost, v: Sight, w: Sight, card: nat, spend:
     lemma_spent(mine(v).pool, creature, cost.add(held), spend);
     assert(creature.add(cost.add(held)) == creature.add(cost).add(held));
     lemma_cheaper(from + land_yields(w.game.cards, rows[j]), due(held, v, creature.add(cost)), due(held, w, cost));
+    lemma_taken(list, n as nat);
+    assert(rows[j].len() == n);
     lemma_possible(held, v, creature.add(cost), rows[j]);
 }
 
@@ -927,6 +949,8 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
     assert(mine(same).battlefield == old.battlefield);
     assert(sources(same, None) == from);
     assert(playable_lands(same) == playable_lands(w));
+    assert(plays_left(mine(same)) == plays_left(new));
+    assert(mine(same).pool == new.pool);
     lemma_cast_continues(held, v, same, spend);
     assert forall|cost: ManaCost| #[trigger] counts(held, w, cost, None) == counts(held, same, cost, None) by {
         if more != from {
@@ -1036,6 +1060,8 @@ proof fn lemma_before_tap(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, i:
     let all = sources(v, None) + extra;
     assert(all.update(i, Seq::empty()) =~= from + extra);
     lemma_recover(all, cost.add(held), mine(v).pool, i, j);
+    lemma_taken(list, n as nat);
+    assert(rows[x].len() == n);
     lemma_possible(held, v, cost, rows[x]);
 }
 
@@ -1147,7 +1173,11 @@ proof fn lemma_add_land(list: Seq<nat>, i: int, n: nat, row: Seq<nat>) -> (at: i
         if i > 0 {
             let at = lemma_add_land(tail, i - 1, 0, row);
             assert(takings(tail, 1).contains(row.insert(at, tail[i - 1])));
+        } else {
+            let add = |x: Seq<nat>| seq![list[0]] + x;
+            assert(takings(tail, 0).map_values(add)[0] == row.insert(0, list[i]));
         }
+        assert(takings(list, 1).contains(row.insert(0, list[i])));
         0
     } else if i == 0 {
         assert(rest =~= tail);
@@ -1155,6 +1185,7 @@ proof fn lemma_add_land(list: Seq<nat>, i: int, n: nat, row: Seq<nat>) -> (at: i
         let k = choose|k: int| 0 <= k < takings(tail, n).len() && takings(tail, n)[k] == row;
         let add = |x: Seq<nat>| seq![list[0]] + x;
         assert(takings(tail, n).map_values(add)[k] == row.insert(0, list[i]));
+        assert(takings(list, n + 1).contains(row.insert(0, list[i])));
         0
     } else {
         assert(rest.drop_first() =~= tail.remove(i - 1));
@@ -1170,6 +1201,7 @@ proof fn lemma_add_land(list: Seq<nat>, i: int, n: nat, row: Seq<nat>) -> (at: i
             let k = choose|k: int| 0 <= k < all.len() && all[k] == part.insert(at, list[i]);
             assert(row.insert(at + 1, list[i]) =~= add(all[k]));
             assert(all.map_values(add)[k] == row.insert(at + 1, list[i]));
+            assert(takings(list, n + 1).contains(row.insert(at + 1, list[i])));
             at + 1
         }
     }
@@ -1235,6 +1267,8 @@ proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, l
     });
     let rows = takings(list, n as nat);
     let j = choose|j: int| 0 <= j < rows.len() && pays(w.game.cards, from, #[trigger] rows[j], due(held, w, cost));
+    lemma_taken(list, n as nat);
+    assert(rows[j].len() == n);
     let old = playable_lands(v);
     old.index_of_first_ensures(land);
     let at = lemma_add_land(old, old.index_of_first(land)->0, n as nat, rows[j]);
@@ -1244,6 +1278,11 @@ proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, l
     let paid = from + land_yields(w.game.cards, rows[j]);
     assert(offers.remove(index) =~= sources(v, None) + land_yields(v.game.cards, rows[j]));
     assert(offers[index] == yields(v.game.cards[land as int]));
+    assert(paid.remove(from.len() - 1) =~= sources(v, None) + land_yields(w.game.cards, rows[j]));
+    assert(offers.remove(index) =~= sources(v, None) + land_yields(w.game.cards, rows[j])) by {
+        assert(with.remove(at) =~= rows[j]);
+        assert(land_yields(v.game.cards, with).remove(at) =~= land_yields(v.game.cards, rows[j]));
+    }
     lemma_permute_source(paid, offers, from.len() - 1, index, due(held, w, cost));
     lemma_possible(held, v, cost, with);
 }
@@ -1269,6 +1308,8 @@ proof fn lemma_permute_source(paid: Seq<Seq<Five<nat>>>, offers: Seq<Seq<Five<na
         let empty = offers.update(j, Seq::empty());
         lemma_skip(empty, cost, j);
         assert(empty.remove(j) =~= offers.remove(j));
+        assert(payable(offers.remove(j), cost));
+        assert(payable(empty, cost));
         lemma_restore(offers, cost, j);
     } else {
         let a = lemma_last_used(offers.remove(j), offers[j], cost);
@@ -1281,6 +1322,8 @@ proof fn lemma_permute_source(paid: Seq<Seq<Five<nat>>>, offers: Seq<Seq<Five<na
 
 // Spec: MANA-1.3
 // Why: a payment requiring the last source includes one of its offers.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_last_used(from: Seq<Seq<Five<nat>>>, last: Seq<Five<nat>>, cost: ManaCost) -> (a: int)
     requires
         payable(from.push(last), cost),
@@ -1292,13 +1335,20 @@ proof fn lemma_last_used(from: Seq<Seq<Five<nat>>>, last: Seq<Five<nat>>, cost: 
 {
     if from.len() == 0 {
         let full = from.push(last);
-        assert(full.drop_first() =~= Seq::empty());
+        assert(full.drop_first() =~= from);
+        assert(full[0] == last);
+        assert(!payable(from, cost)) by {
+            lemma_skip(from.push(Seq::empty()), cost, 0);
+            assert(from.push(Seq::empty()).remove(0) =~= from);
+        }
         let j = choose|j: int| 0 <= j < last.len() && payable(from, rest(cost, #[trigger] last[j]));
         j
     } else {
         let tail = from.drop_first();
         let full = from.push(last);
         let empty = from.push(Seq::empty());
+        assert(full[0] == from[0]);
+        assert(empty[0] == from[0]);
         assert(full.drop_first() =~= tail.push(last));
         assert(empty.drop_first() =~= tail.push(Seq::empty()));
         if payable(tail.push(last), cost) {
@@ -1307,6 +1357,7 @@ proof fn lemma_last_used(from: Seq<Seq<Five<nat>>>, last: Seq<Five<nat>>, cost: 
         } else {
             let k = choose|k: int| 0 <= k < from[0].len() && payable(tail.push(last), rest(cost, #[trigger] from[0][k]));
             let first = from[0][k];
+            assert(!payable(tail.push(Seq::empty()), rest(cost, first)));
             let j = lemma_last_used(tail, last, rest(cost, first));
             lemma_rest_plus(cost, first, last[j]);
             lemma_rest_plus(cost, last[j], first);
@@ -1471,6 +1522,8 @@ proof fn lemma_step(held: ManaCost, s: State)
 
 // Spec: MANA-1.3
 // Why: the creature step reduces the count until the plan is empty.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_casts_plan(held: ManaCost, s: State)
     requires
         playable(s),
@@ -1487,6 +1540,9 @@ pub proof fn lemma_casts_plan(held: ManaCost, s: State)
         let m = creatures(held, view(s))->0;
         let t = resolved(s, m)->Next_0;
         lemma_casts_plan(held, t);
+        if m is Cast {
+            assert(seq![p[0]] + p.drop_first() =~= p);
+        }
     } else {
         assert(p =~= Seq::empty());
     }

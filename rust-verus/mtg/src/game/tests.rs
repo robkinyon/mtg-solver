@@ -259,6 +259,37 @@ fn a_land_that_must_be_sacrificed_counts_for_nothing_untapped() {
     assert!(matches!(m, Action::PlayLand(card) if card == held[1]));
 }
 
+// Spec: the strategy plays the fewest lands needed, the first in card order first.
+// Why: with two plays available a two-land payment is possible, even though
+// neither land pays for the creature on its own.
+#[test]
+fn two_land_plays_can_fund_a_creature() {
+    let catalog = catalog();
+    let bear = named(&catalog, "Grizzly Bears");
+    let forest = named(&catalog, "Forest");
+    let mountain = named(&catalog, "Mountain");
+    let mut first = seat(&[bear, mountain, forest], Vec::new());
+    first.land_allowance = 2;
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    let play = chosen(&state);
+    assert!(matches!(play, Action::PlayLand(card) if card == forest.min(mountain)));
+    let next = after(state, play);
+    assert!(matches!(chosen(&next), Action::PlayLand(card) if card == forest.max(mountain)));
+}
+
+// Spec: a pump in first main calls for a land only when one is needed.
+// Why: an existing source suffices, so the player waits for combat.
+#[test]
+fn a_pump_already_funded_needs_no_land() {
+    let catalog = catalog();
+    let growth = named(&catalog, "Giant Growth");
+    let field = vec![creature(&catalog, 0, "Grizzly Bears"), creature(&catalog, 1, "Forest")];
+    let mut state = table(Phase::FirstMain, catalog, seat(&[growth], field), seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::Pass));
+}
+
 /// The decks of the vector file, a deck of a column each.
 fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
     deck.split(',')

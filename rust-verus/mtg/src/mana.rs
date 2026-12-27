@@ -102,7 +102,7 @@ pub proof fn lemma_rest(cost: ManaCost, pool: Five<nat>)
     ensures
         ({
             let d = rest(cost, pool);
-            &&& forall|i: int| 0 <= i < 5 ==> #[trigger] d.pips.at(i) == (cost.pips.at(i) - pool.at(i)) as nat
+            &&& forall|i: int| 0 <= i < 5 ==> #[trigger] d.pips.at(i) == (cost.pips.at(i) - smaller(cost.pips.at(i), pool.at(i))) as nat
             &&& d.total() == if mana_total(d.pips) + mana_total(pool) >= cost.total() {
                 mana_total(d.pips)
             } else {
@@ -112,14 +112,9 @@ pub proof fn lemma_rest(cost: ManaCost, pool: Five<nat>)
 {
     let d = rest(cost, pool);
     let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
-    assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) == (cost.pips.at(i) - pool.at(i)) as nat by {
+    assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) == (cost.pips.at(i) - smaller(cost.pips.at(i), pool.at(i))) as nat by {
         assert(used.at(i) == smaller(cost.pips.at(i), pool.at(i)));
         assert(d.pips.at(i) == (cost.pips.at(i) - used.at(i)) as nat);
-        if cost.pips.at(i) <= pool.at(i) {
-            assert(used.at(i) == cost.pips.at(i));
-        } else {
-            assert(used.at(i) == pool.at(i));
-        }
     }
     assert(mana_total(used) + mana_total(d.pips) == mana_total(cost.pips));
     assert(mana_total(used) <= mana_total(pool));
@@ -628,6 +623,8 @@ pub proof fn lemma_recover(from: Seq<Seq<Five<nat>>>, cost: ManaCost, pool: Five
 // Spec: MANA-1.3
 // Why: paying two demands separately from disjoint portions of a pool
 // cannot leave less work than paying them together.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_join_payment(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaCost, p: Five<nat>, q: Five<nat>)
     requires
         payable(from, rest(a, p).add(rest(b, q))),
@@ -639,8 +636,14 @@ pub proof fn lemma_join_payment(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaC
     lemma_rest(a, p);
     lemma_rest(b, q);
     lemma_rest(a.add(b), plus_mana(p, q));
-    assert forall|i: int| 0 <= i < 5 implies all.pips.at(i) <= #[trigger] both.pips.at(i) by {}
+    assert forall|i: int| 0 <= i < 5 implies all.pips.at(i) <= #[trigger] both.pips.at(i) by {
+        assert(a.add(b).pips.at(i) == a.pips.at(i) + b.pips.at(i));
+        assert(plus_mana(p, q).at(i) == p.at(i) + q.at(i));
+        assert(both.pips.at(i) == rest(a, p).pips.at(i) + rest(b, q).pips.at(i));
+    }
     assert(mana_total(all.pips) <= mana_total(both.pips));
+    assert(both.total() == rest(a, p).total() + rest(b, q).total());
+    assert(both.total() + mana_total(plus_mana(p, q)) >= a.add(b).total());
     assert(all.total() <= both.total());
     assert(cheaper(all, both));
     lemma_cheaper(from, all, both);

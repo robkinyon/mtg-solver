@@ -9,6 +9,8 @@ use crate::deck::listing;
 #[cfg(verus_only)]
 use crate::greedy::{lemma_first, lemma_instant, lemma_least};
 #[cfg(verus_only)]
+use crate::holding::{keeps, lemma_paid_instant};
+#[cfg(verus_only)]
 use crate::invariants::*;
 #[cfg(verus_only)]
 use crate::mana::*;
@@ -176,7 +178,7 @@ pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>
         } else {
             None
         });
-        let j = choose|j: int| 0 <= j < all.len() && pays(cards, from, all[j], due);
+        let j = choose|j: int| 0 <= j < all.len() && pays(cards, from, #[trigger] all[j], due);
         lemma_least_some(keys, j);
         lemma_least(keys);
         let chosen = all[least(keys)->0];
@@ -695,6 +697,71 @@ pub proof fn lemma_legal_choice_for_creatures(s: State, held: ManaCost)
     }
 }
 
+// Spec: PLAY-1, HOLD-1.1
+// Why: the three instant-only steps all use the same payment and target checks.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub proof fn lemma_instant_choices(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        ritual(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
+        pump(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
+        burn(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let field = mine(v).battlefield;
+    assert(ritual(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
+        if ritual(held, v) is Some {
+            let wants = |c: int| cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0
+                && (cards[c].effect matches Some(Effect::AddMana(mana))
+                    && enables(held, v, cards[c].cost, mana))
+                && counts(held, v, cards[c].cost, None);
+            lemma_first(cards.len(), wants);
+            lemma_paid_instant(s, held, first(cards.len(), wants)->0, None);
+        }
+    }
+    assert(pump(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
+        let pumps = |e: Effect| e is Pump;
+        let holds = |p: Permanent<nat>|
+            is_creature(cards, p) && if v.game.active == v.me {
+                p.combat is Attacking
+            } else {
+                p.combat is Blocking
+            };
+        lemma_picked(field, holds, by_card());
+        lemma_instant(held, v, pumps);
+        if let Some(m) = pump(held, v) {
+            let i = pick(field, holds, by_card())->0;
+            let c = instant(held, v, pumps)->0;
+            lemma_found(s, s.actor(), i);
+            lemma_paid_instant(s, held, c, Some(creature_at(field, i)));
+        }
+    }
+    assert(burn(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
+        let damages = |e: Effect| e is Damage;
+        lemma_instant(held, v, damages);
+        if burn(held, v) is Some {
+            let c = instant(held, v, damages)->0;
+            let effect = cards[c].effect->0;
+            if victim(v, effect) is Some {
+                lemma_victim(s, effect);
+                lemma_paid_instant(
+                    s,
+                    held,
+                    c,
+                    Some(creature_at(theirs(v).battlefield, victim(v, effect)->0)),
+                );
+            } else {
+                lemma_paid_instant(s, held, c, Some(Target::Player(v.me.spec_other())));
+            }
+        }
+    }
+}
+
 // Spec: PLAY-1, only legal moves are made.
 // Why: each thing done with priority is checked as the rules ask.
 #[verifier::spinoff_prover]
@@ -709,7 +776,6 @@ proof fn lemma_priority(s: State, held: ManaCost)
     lemma_view(s);
     let v = view(s);
     let cards = v.game.cards;
-    let field = mine(v).battlefield;
     assert(legal(s, Move::Pass));
     lemma_finish(s, held);
     assert(ready_pump(held, v) matches Some(m) ==> legal(s, m)) by {
@@ -717,57 +783,12 @@ proof fn lemma_priority(s: State, held: ManaCost)
             lemma_land_first(s, held, sources(v, None), cards[c].cost, seq![c as nat]);
         }
     }
-    assert(ritual(held, v) matches Some(m) ==> legal(s, m)) by {
-        if ritual(held, v) is Some {
-            let wants = |c: int| cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0
-                && (cards[c].effect matches Some(Effect::AddMana(mana))
-                    && enables(held, v, cards[c].cost, mana))
-                && counts(held, v, cards[c].cost, None);
-            lemma_first(cards.len(), wants);
-            lemma_casting(s, held, first(cards.len(), wants)->0, None);
-        }
-    }
     lemma_remove(s, held);
     assert(land(v) matches Some(m) ==> legal(s, m)) by {
         lemma_best_land(v, cards.len());
     }
-    assert(pump(held, v) matches Some(m) ==> legal(s, m)) by {
-        let pumps = |e: Effect| e is Pump;
-        let holds = |p: Permanent<nat>|
-            is_creature(cards, p) && if v.game.active == v.me {
-                p.combat is Attacking
-            } else {
-                p.combat is Blocking
-            };
-        lemma_picked(field, holds, by_card());
-        lemma_instant(held, v, pumps);
-        if let Some(m) = pump(held, v) {
-            let i = pick(field, holds, by_card())->0;
-            let c = instant(held, v, pumps)->0;
-            lemma_found(s, s.actor(), i);
-            lemma_casting(s, held, c, Some(creature_at(field, i)));
-        }
-    }
     lemma_legal_choice_for_creatures(s, held);
-    assert(burn(held, v) matches Some(m) ==> legal(s, m)) by {
-        let damages = |e: Effect| e is Damage;
-        lemma_instant(held, v, damages);
-        if burn(held, v) is Some {
-            let c = instant(held, v, damages)->0;
-            let effect = cards[c].effect->0;
-            if victim(v, effect) is Some {
-                lemma_victim(s, effect);
-                lemma_casting(
-                    s,
-                    held,
-                    c,
-                    Some(creature_at(theirs(v).battlefield, victim(v, effect)->0)),
-                );
-            } else {
-                lemma_casting(s, held, c, Some(Target::Player(v.me.spec_other())));
-            }
-        }
-    }
+    lemma_instant_choices(s, held);
 }
 
 // Spec: PLAY-1, only legal moves are made.
