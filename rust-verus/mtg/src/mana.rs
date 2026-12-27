@@ -114,6 +114,7 @@ pub proof fn lemma_rest(cost: ManaCost, pool: Five<nat>)
     let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
     assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) == (cost.pips.at(i) - pool.at(i)) as nat by {
         assert(used.at(i) == smaller(cost.pips.at(i), pool.at(i)));
+        assert(d.pips.at(i) == (cost.pips.at(i) - used.at(i)) as nat);
     }
     assert(mana_total(used) + mana_total(d.pips) == mana_total(cost.pips));
     assert(mana_total(used) <= mana_total(pool));
@@ -360,6 +361,8 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     lemma_rest(cost.add(later), pool);
     lemma_rest(generic(cost.generic).add(other), free);
     assert(rest(generic(cost.generic).add(other), free).pips =~= rest(cost.add(later), pool).pips);
+    assert(mana_total(letters) + mana_total(free) == mana_total(pool));
+    assert(mana_total(letters) + mana_total(short.pips) == mana_total(cost.pips));
     assert(rest(generic(cost.generic).add(other), free) == rest(cost.add(later), pool));
     lemma_spare(from, free, cost.generic, other);
     lemma_extra(from, free, cost.generic, other);
@@ -367,6 +370,7 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     let remain = generic((cost.generic - mana_total(extra)) as nat).add(other);
     assert(left =~= five(|i: int| (free.at(i) - extra.at(i)) as nat));
     assert(rest(cost, aside).pips =~= short.pips);
+    assert(mana_total(aside) == mana_total(letters) + mana_total(extra));
     assert(rest(cost, aside).generic == cost.generic - mana_total(extra));
     if rest(cost, aside).generic > 0 {
         // Any remaining mana must be needed for the later letters.
@@ -380,6 +384,7 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     lemma_rest(later, left);
     lemma_rest(remain, left);
     assert(rest(cost, aside).add(rest(later, left)).pips =~= rest(remain, left).pips);
+    assert(mana_total(rest(remain, left).pips) == mana_total(short.pips) + mana_total(rest(later, left).pips));
     assert(rest(cost, aside).add(rest(later, left)) == rest(remain, left));
     if rest(cost.add(later), pool).total() == 0 {
         assert(mana_total(short.pips) == 0);
@@ -483,6 +488,7 @@ pub proof fn lemma_supply(from: Seq<Seq<Five<nat>>>, cost: ManaCost, colour: Opt
     let tail = from.drop_first();
     if payable(tail, cost) {
         let (i, j) = lemma_supply(tail, cost, colour);
+        assert(from[i + 1] == tail[i]);
         let after = from.update(i + 1, Seq::empty());
         assert(after.drop_first() =~= tail.update(i, Seq::empty()));
         (i + 1, j)
@@ -494,15 +500,19 @@ pub proof fn lemma_supply(from: Seq<Seq<Five<nat>>>, cost: ManaCost, colour: Opt
             lemma_rest(cost, made);
             let (i, j) = lemma_supply(tail, short, colour);
             let after = from.update(i + 1, Seq::empty());
+            assert(from[i + 1] == tail[i]);
             let chosen = tail[i][j];
             assert(after.drop_first() =~= tail.update(i, Seq::empty()));
             lemma_rest_plus(cost, made, chosen);
             lemma_rest_plus(cost, chosen, made);
             assert(plus_mana(made, chosen) =~= plus_mana(chosen, made));
+            assert(after[0] == from[0]);
             assert(payable(after.drop_first(), rest(rest(cost, chosen), made)));
+            assert(payable(after, rest(cost, chosen)));
             (i + 1, j)
         } else {
             assert(from.update(0, Seq::empty()).drop_first() =~= tail);
+            assert(payable(from.update(0, Seq::empty()), short));
             (0, a)
         }
     }
@@ -535,6 +545,7 @@ pub proof fn lemma_payment(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     lemma_aside(from, pool, cost, other);
     let aside = set_aside(from, pool, cost, other);
     let short = rest(cost, aside);
+    lemma_rest(cost, aside);
     if short.total() > 0 {
         let need = rest(cost.add(other), pool);
         let k = wanted_colour(short, 0);

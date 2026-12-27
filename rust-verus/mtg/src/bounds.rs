@@ -107,7 +107,8 @@ pub open spec fn permanent_bounded(cards: Seq<Face>, p: Permanent<nat>, b: nat, 
 pub open spec fn item_ok(cards: Seq<Face>, x: StackItem<nat>) -> bool {
     &&& x.card < cards.len()
     &&& match x.ability {
-        Some(a) => a < cards[x.card as int].abilities.len(),
+        Some(a) => a < cards[x.card as int].abilities.len()
+            && !(cards[x.card as int].abilities[a as int].effect is AddMana),
         None => cards[x.card as int].kind is Creature || cards[x.card as int].effect is Some,
     }
 }

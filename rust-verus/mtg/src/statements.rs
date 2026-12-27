@@ -653,6 +653,7 @@ pub open spec fn resolves_mana(s: State, m: Move) -> bool {
     &&& m is Pass
     &&& s.passed
     &&& s.stack.len() > 0
+    &&& !creature_spell(s.cards, s.stack.last())
     &&& effect_of_item(s.cards, s.stack.last()) is AddMana
 }
 

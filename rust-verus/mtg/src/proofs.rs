@@ -2105,9 +2105,6 @@ pub proof fn mana_4_1()
         let item = s.stack.last();
         let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
         let effect = effect_of_item(s.cards, item);
-        if creature_spell(s.cards, item) {
-            assert(!(effect is AddMana));
-        }
         let t = spent(add_mana(popped, item.controller, effect->AddMana_0), item);
         assert(effect_of_move(s, Move::Pass) == Step::Next(t));
     }

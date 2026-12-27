@@ -277,6 +277,12 @@ proof fn lemma_prefix(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat
             let plan = walk(held, v, queue, chosen);
             assert(plan.take(chosen.len() as int) =~= chosen);
             lemma_together_joined(v.game.cards, chosen, seq![queue[0]]);
+            assert(more =~= chosen + seq![queue[0]]);
+            assert(cheaper(together(v.game.cards, chosen), together(v.game.cards, more)));
+            assert forall|i: int| 0 <= i < 5 implies together(v.game.cards, chosen).pips.at(i)
+                <= #[trigger] together(v.game.cards, plan).pips.at(i) by {
+                assert(together(v.game.cards, chosen).pips.at(i) <= together(v.game.cards, more).pips.at(i));
+            }
         } else {
             lemma_prefix(held, v, queue.drop_first(), chosen);
         }
@@ -300,11 +306,18 @@ proof fn lemma_counts_less(held: ManaCost, v: Sight, a: ManaCost, b: ManaCost)
         let rows = takings(list, k as nat);
         exists|j: int| 0 <= j < rows.len() && pays(v.game.cards, from, #[trigger] rows[j], due(held, v, cost))
     };
-    lemma_first(limit, |k: int| enough(b, k));
+    lemma_first(limit, |k: int| {
+        let choices = takings(list, k as nat);
+        exists|j: int| 0 <= j < choices.len() && pays(v.game.cards, from, #[trigger] choices[j], due(held, v, b))
+    });
     let rows = takings(list, n as nat);
     let j = choose|j: int| 0 <= j < rows.len() && pays(v.game.cards, from, #[trigger] rows[j], due(held, v, b));
+    assert(cheaper(a.add(held), b.add(held)));
     lemma_rest_less(a.add(held), b.add(held), mine(v).pool);
+    assert(pays(v.game.cards, from, rows[j], due(held, v, b)));
     lemma_cheaper(from + land_yields(v.game.cards, rows[j]), due(held, v, a), due(held, v, b));
+    assert(pays(v.game.cards, from, rows[j], due(held, v, a)));
+    assert(enough(a, n));
     lemma_first_some(limit, |k: int| enough(a, k), n);
 }
 
@@ -327,11 +340,16 @@ proof fn lemma_first_card(held: ManaCost, v: Sight, queue: Seq<nat>)
     decreases queue.len(),
 {
     let plan = walk(held, v, queue, Seq::empty());
+    assert(queue.len() > 0);
     let more = seq![queue[0]];
+    assert(more.drop_first() =~= Seq::empty());
+    assert(together(v.game.cards, more).pips =~= v.game.cards[queue[0] as int].cost.pips);
     assert(together(v.game.cards, more) == v.game.cards[queue[0] as int].cost);
     if counts(held, v, together(v.game.cards, more), None) {
         lemma_prefix(held, v, queue.drop_first(), more);
         assert(plan[0] == queue[0]);
+        assert(queue.contains(plan[0]));
+        queue.index_of_first_ensures(plan[0]);
         assert(queue.index_of_first(plan[0]) == Some(0int));
         assert(queue.skip(1) =~= queue.drop_first());
     } else {
@@ -346,7 +364,14 @@ proof fn lemma_first_card(held: ManaCost, v: Sight, queue: Seq<nat>)
         assert(queue.contains(plan[0]));
         queue.index_of_first_ensures(plan[0]);
         tail.index_of_first_ensures(plan[0]);
-        assert(queue.index_of_first(plan[0]) == Some(i + 1));
+        let pos = queue.index_of_first(plan[0])->0;
+        assert(pos == i + 1) by {
+            if pos < i + 1 {
+                assert(pos > 0 && tail[pos - 1] == plan[0]);
+            } else if pos > i + 1 {
+                assert(queue[i + 1] == plan[0]);
+            }
+        }
         assert(queue.skip(i + 2) =~= tail.skip(i + 1));
         assert forall|j: int| 0 <= j < i + 1 implies !#[trigger] counts(held, v, v.game.cards[queue[j] as int].cost, None) by {
             if j > 0 {
@@ -391,6 +416,7 @@ proof fn lemma_now(held: ManaCost, v: Sight, cost: ManaCost)
         counts(held, v, cost, None),
 {
     assert(sources(v, None) + land_yields(v.game.cards, Seq::empty()) =~= sources(v, None));
+    assert(takings(playable_lands(v), 0).contains(Seq::empty()));
     lemma_possible(held, v, cost, Seq::empty());
 }
 
@@ -406,6 +432,7 @@ proof fn lemma_takings_less(list: Seq<nat>, i: int, n: nat, row: Seq<nat>)
 {
     if n > 0 {
         let rest = list.remove(i);
+        assert(rest.len() > 0);
         let tail = list.drop_first();
         if i == 0 {
             assert(rest =~= tail);
@@ -422,6 +449,7 @@ proof fn lemma_takings_less(list: Seq<nat>, i: int, n: nat, row: Seq<nat>)
                 let all = takings(tail, (n - 1) as nat);
                 let k = choose|k: int| 0 <= k < all.len() && all[k] == part;
                 assert(all.map_values(add)[k] == row);
+                assert(all.map_values(add).contains(row));
             }
         }
     }
@@ -443,12 +471,16 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
         }),
     decreases list.len(),
 {
+    assert(list.len() > 0);
     let tail = list.drop_first();
     let rest = takings(tail, (n - 1) as nat);
     let add = |x: Seq<nat>| seq![list[0]] + x;
     if rest.map_values(add).contains(row) {
         let j = choose|j: int| 0 <= j < rest.len() && add(rest[j]) == row;
         assert(row.drop_first() =~= rest[j]);
+        assert(row[0] == list[0]);
+        assert(list.contains(row[0]));
+        list.index_of_first_ensures(row[0]);
         assert(list.index_of_first(row[0]) == Some(0int));
         assert(list.remove(0) =~= tail);
         lemma_taken(tail, (n - 1) as nat);
@@ -456,12 +488,21 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
         lemma_take_first(tail, n, row);
         let i = tail.index_of_first(row[0])->0;
         tail.index_of_first_ensures(row[0]);
+        assert(list.contains(row[0]));
+        list.index_of_first_ensures(row[0]);
         if list[0] == row[0] {
             assert(list.index_of_first(row[0]) == Some(0int));
             assert(list.remove(0) =~= tail);
             lemma_takings_less(tail, i, (n - 1) as nat, row.drop_first());
         } else {
-            assert(list.index_of_first(row[0]) == Some(i + 1));
+            let pos = list.index_of_first(row[0])->0;
+            assert(pos == i + 1) by {
+                if pos < i + 1 {
+                    assert(pos > 0 && tail[pos - 1] == row[0]);
+                } else if pos > i + 1 {
+                    assert(list[i + 1] == row[0]);
+                }
+            }
             let remaining = list.remove(i + 1);
             assert(remaining.drop_first() =~= tail.remove(i));
             if n == 1 {
@@ -932,7 +973,7 @@ proof fn lemma_in_offer(card: Face, a: int)
     let all = card.abilities;
     let offer = all.filter(keep);
     assert(all.contains(all[a]));
-    all.lemma_filter_contains(keep, all[a]);
+    all.lemma_filter_contains(keep, a);
     let i = choose|i: int| 0 <= i < offer.len() && offer[i] == all[a];
     assert(yields(card)[i] == all[a].effect->AddMana_0);
 }

@@ -192,7 +192,9 @@ proof fn lemma_toward_holds(
             assert(plus_mana(surplus, reserved) =~= filled);
             lemma_found(s, side, i);
             lemma_paid_sources(s, m, Some(i));
-            assert(after == sources(v, Some(i)));
+            assert(after =~= sources(v, Some(i))) by {
+                assert forall|j: int| 0 <= j < after.len() implies #[trigger] after[j] == sources(v, Some(i))[j] by {}
+            }
             if source is Some {
                 let j = source->0;
                 assert(remaining == after.update(j, Seq::empty()));

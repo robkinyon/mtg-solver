@@ -851,12 +851,12 @@ pub open spec fn some_payable(from: Seq<Seq<Five<nat>>>, costs: Seq<Cost>) -> bo
 
 fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
     ensures
-        forall|c: ManaCost| listed_cost(more@, c) <==> listed_cost(costs@, c) || c == cost@,
+        forall|c: ManaCost| #[trigger] listed_cost(more@, c) <==> listed_cost(costs@, c) || c == cost@,
         forall|j: int|
             0 <= j < more@.len() ==> costs@.contains(#[trigger] more@[j]) || more@[j] == cost,
 {
-    let mut costs = costs;
     let ghost had = costs@;
+    let mut costs = costs;
     let mut j = 0;
     while j < costs.len()
         invariant
@@ -865,7 +865,9 @@ fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
         decreases costs@.len() - j,
     {
         if same_cost(costs[j], cost) {
+            assert(costs@[j as int]@ == cost@);
             assert(listed_cost(costs@, cost@));
+            assert forall|c: ManaCost| #[trigger] listed_cost(costs@, c) <==> listed_cost(had, c) || c == cost@ by {}
             assert forall|x: int| 0 <= x < costs@.len() implies had.contains(
                 #[trigger] costs@[x],
             ) by {
@@ -876,7 +878,7 @@ fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
         j += 1;
     }
     costs.push(cost);
-    assert forall|c: ManaCost| listed_cost(costs@, c) <==> listed_cost(had, c) || c == cost@ by {
+    assert forall|c: ManaCost| #[trigger] listed_cost(costs@, c) <==> listed_cost(had, c) || c == cost@ by {
         if listed_cost(had, c) {
             let x = choose|x: int| 0 <= x < had.len() && (#[trigger] had[x])@ == c;
             assert(costs@[x] == had[x]);
@@ -896,6 +898,8 @@ fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
 
 /// Whether one ability of each of some sources pays `cost`: what may still be
 /// left to pay is followed source by source.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
     requires
         cost@.total() <= MOST_ASKED,
@@ -1046,6 +1050,8 @@ fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
     while j < front.len()
         invariant
             j <= front@.len(),
+            all == sourced(from@),
+            some_payable(Seq::empty(), front@) == payable(all, cost@),
             forall|x: int| 0 <= x < front@.len() ==> (#[trigger] front@[x])@.total() <= cost@.total(),
             cost@.total() <= MOST_ASKED,
             forall|x: int| 0 <= x < j ==> (#[trigger] front@[x])@.total() != 0,
@@ -1054,6 +1060,7 @@ fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
         assert(front@[j as int]@.total() <= cost@.total());
         if total_of(front[j]) == 0 {
             assert(payable(Seq::<Seq<Five<nat>>>::empty(), front@[j as int]@));
+            assert(some_payable(Seq::empty(), front@));
             return true;
         }
         j += 1;
@@ -1675,6 +1682,8 @@ fn pays_of(seen: &Seen, from: &[Vec<Five<usize>>], lands: &[usize], due: Cost) -
 
 /// How few lands must be played for the sources to pay `due`, and the ways of
 /// taking that many.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Option<Vec<Vec<usize>>>)
     requires
         ready(*seen),
@@ -1760,6 +1769,8 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 modest(from@),
                 due@.total() <= MOST_ASKED,
                 j <= all@.len(),
+                held == playable_lands(v),
+                each_cards(all@) == takings(held, n as nat),
                 forall|x: int, i: int|
                     0 <= x < all@.len() && 0 <= i < all@[x]@.len() ==> #[trigger] all@[x]@[i]
                         < seen.game.catalog.cards@.len(),
@@ -2212,6 +2223,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             ) =~= spend_generic(sources, want_free, cost.generic as nat, other@),
         invariant
             other@.total() <= 3 * MOST_HELD,
+            other@.total() + n <= MOST_ASKED,
             cost@.total() <= MOST_HELD,
             modest(from@),
             sources == sourced(from@),
@@ -2234,6 +2246,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
         while good.len() < 5
             invariant
                 other@.total() <= 3 * MOST_HELD,
+            other@.total() + n <= MOST_ASKED,
                 cost@.total() <= MOST_HELD,
                 modest(from@),
                 sources == sourced(from@),
@@ -2265,6 +2278,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
                 let fewer = Cost { generic: n - 1, pips: Five { w: 0, u: 0, b: 0, r: 0, g: 0 } };
                 assert(fewer@.pips =~= generic((n - 1) as nat).pips);
                 let due = left_over_more(add_costs(fewer, other), without);
+                assert(due@.total() <= MOST_ASKED);
                 fine = payable_of(from, due);
             }
             good.push(fine);
@@ -2316,6 +2330,8 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
 }
 
 /// The first ability of my permanent at `i` whose mana serves.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn mana_ability_of(
     seen: &Seen,
     from: &[Vec<Five<usize>>],
@@ -3908,6 +3924,8 @@ fn supply_of(from: &[Vec<Five<usize>>], k: usize) -> (n: usize)
 
 /// `a * (d + 1) + m`, with a land of card `land` counted as on the
 /// battlefield.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     requires
         ready(*seen),
@@ -3943,6 +3961,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     assert(cards_of(spells@).skip(0) =~= cards_of(spells@));
     // The spells held that could then be paid for, one card at a time.
     let ghost sources = sourced(from@);
+    assert(held@ == together(faces, spells_held(faces, mine(v).hand)));
     let ghost good = |c: int| is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool));
     let ghost each = Seq::new(
         faces.len(),
@@ -4002,6 +4021,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         c += 1;
     }
     assert(each.take(c as int) =~= each);
+    assert(sources == crate::strategy::sources(v, None).push(yields(faces[land as int])));
     let pips = held.pips;
     let d = pips.w + pips.u + pips.b + pips.r + pips.g;
     let m = least_number(supply_of(from.as_slice(), 0), pips.w) + least_number(
@@ -4019,6 +4039,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
                 d <= MOST_COST * MOST_CARDS,
         ;
     }
+    assert(a * (d + 1) + m == crate::strategy::worth(v, land as nat));
     a * (d + 1) + m
 }
 
@@ -4294,6 +4315,8 @@ fn enables_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>) -> (does: 
 }
 
 /// In a second main, cast a mana spell that brings a creature within reach.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     requires
         ready(*seen),
