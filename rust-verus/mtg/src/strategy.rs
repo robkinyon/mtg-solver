@@ -155,7 +155,7 @@ pub open spec fn is_spell(c: Face) -> bool {
 }
 
 /// Every land held that could be played for mana now, each copy, in card order.
-pub open spec fn playable(v: Sight) -> Seq<nat> {
+pub open spec fn playable_lands(v: Sight) -> Seq<nat> {
     let cards = v.game.cards;
     if own_main(v.game, v.me) && v.game.priority is Some {
         listing(
@@ -208,7 +208,7 @@ pub open spec fn pays(cards: Seq<Face>, from: Seq<Seq<Five<nat>>>, lands: Seq<na
 /// How few lands must be played for the sources to pay `due`; `None` if the
 /// lands that can be played are not enough.
 pub open spec fn fewest(v: Sight, from: Seq<Seq<Five<nat>>>, due: ManaCost) -> Option<int> {
-    let held = playable(v);
+    let held = playable_lands(v);
     first(
         smaller(plays_left(mine(v)), held.len()) + 1,
         |n: int|
@@ -272,7 +272,7 @@ pub open spec fn lands_needed(
     let due = due(held, v, cost);
     match fewest(v, from, due) {
         Some(n) => {
-            let all = takings(playable(v), n as nat);
+            let all = takings(playable_lands(v), n as nat);
             let best = least(
                 Seq::new(
                     all.len(),
@@ -437,7 +437,7 @@ pub open spec fn set_aside(
 /// Whether activating the source at `i` for `output` adds a fitting mana and
 /// leaves all that is still to be paid payable: what is not set aside for
 /// `cost`, and what of `later` the mana not set aside cannot pay.
-pub open spec fn fits(
+pub open spec fn fits_payment(
     from: Seq<Seq<Five<nat>>>,
     pool: Five<nat>,
     cost: ManaCost,
@@ -467,7 +467,7 @@ pub open spec fn mana_ability(
     first(
         abilities.len(),
         |a: int|
-            from[i].len() > 0 && taps_mana(abilities[a]) && fits(
+            from[i].len() > 0 && taps_mana(abilities[a]) && fits_payment(
                 from,
                 mine(v).pool,
                 cost,

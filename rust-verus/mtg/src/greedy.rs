@@ -33,7 +33,7 @@ use crate::mana::*;
 #[cfg(verus_only)]
 use crate::choices::*;
 #[cfg(verus_only)]
-use crate::legality::{lemma_first_some, lemma_legal_choice};
+use crate::legality::{lemma_first_some, lemma_least_some, lemma_legal_choice};
 use crate::rules::*;
 use crate::strategy::{Greedy, Use};
 #[cfg(verus_only)]
@@ -1415,7 +1415,7 @@ fn playable_of(seen: &Seen) -> (lands: Vec<usize>)
     requires
         ready(*seen),
     ensures
-        cards_of(lands@) == playable(seen.sight()),
+        cards_of(lands@) == playable_lands(seen.sight()),
         lands@.len() <= MOST_CARDS,
         forall|i: int|
             0 <= i < lands@.len() ==> #[trigger] lands@[i] < seen.game.catalog.cards@.len(),
@@ -1684,7 +1684,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
         match found {
             Some(all) => {
                 &&& fewest(seen.sight(), sourced(from@), due@) matches Some(n)
-                &&& each_cards(all@) == takings(playable(seen.sight()), n as nat)
+                &&& each_cards(all@) == takings(playable_lands(seen.sight()), n as nat)
                 &&& exists|j: int|
                     0 <= j < all@.len() && #[trigger] pays(
                         state_of(seen.game).cards,
@@ -1705,7 +1705,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let ghost held = playable(v);
+    let ghost held = playable_lands(v);
     let ghost sources = sourced(from@);
     let lands = playable_of(seen);
     let (k, _) = seen.seats();
@@ -1732,7 +1732,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
             modest(from@),
             due@.total() <= MOST_ASKED,
             held == cards_of(lands@),
-            held == playable(v),
+            held == playable_lands(v),
             forall|i: int|
                 0 <= i < lands@.len() ==> #[trigger] lands@[i] < seen.game.catalog.cards@.len(),
             most <= MOST_CARDS,
@@ -2342,7 +2342,7 @@ fn mana_ability_of(
                 Some(a) => mana_ability(v, sourced(from@), cost@, later@, k, i as int) == Some(a as int)
                     && a < v.game.cards[card].abilities.len() && taps_mana(
                     v.game.cards[card].abilities[a as int],
-                ) && sourced(from@)[i as int].len() > 0 && fits(
+                ) && sourced(from@)[i as int].len() > 0 && fits_payment(
                     sourced(from@),
                     mine(v).pool,
                     cost@,
@@ -2375,7 +2375,7 @@ fn mana_ability_of(
     assert(faces[p.card as int] == card@);
     let ghost abilities = card@.abilities;
     let ghost good = |a: int|
-        sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits(
+        sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits_payment(
             sources,
             mine(v).pool,
             cost@,
@@ -2405,7 +2405,7 @@ fn mana_ability_of(
             faces[p.card as int] == card@,
             abilities == card@.abilities,
             good == (|a: int|
-                sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits(
+                sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits_payment(
                     sources,
                     mine(v).pool,
                     cost@,
@@ -3194,7 +3194,7 @@ fn usable_of(
 }
 
 /// The keys of my permanents that can be used now, or of my creatures only.
-pub open spec fn sources(
+pub open spec fn source_keys(
     held: ManaCost,
     v: Sight,
     creatures: bool,
@@ -3233,7 +3233,7 @@ fn source_of(
     ensures
         ({
             let v = seen.sight();
-            let keys = sources(held@, v, creatures, suits);
+            let keys = source_keys(held@, v, creatures, suits);
             match found {
                 Some(i) => least(keys) == Some(i as int) && i < mine(v).battlefield.len() && usable(
                     held@,
@@ -3444,7 +3444,7 @@ fn finish_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                         } else {
                             None
                         },
-                ) =~= sources(held, v, false, suits));
+                ) =~= source_keys(held, v, false, suits));
             }
             match found {
                 Some(i) => {
@@ -3504,7 +3504,7 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                             None
                         },
                 );
-                assert(ours =~= sources(held@, v, true, suits));
+                assert(ours =~= source_keys(held@, v, true, suits));
                 assert(found matches Some(i) ==> least(ours) == Some(i as int));
                 assert(found is None ==> least(ours) is None);
             }

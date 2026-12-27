@@ -12,7 +12,7 @@ mod deck;
 mod deck_list;
 mod game;
 mod greedy;
-mod holding;
+
 mod invariants;
 mod legality;
 mod load;

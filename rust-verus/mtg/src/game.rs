@@ -19,7 +19,7 @@ use crate::deck_list::Deck;
 use crate::deck_list::entries_of;
 use crate::greedy::Catalog;
 #[cfg(verus_only)]
-use crate::greedy::lemma_tame;
+use crate::greedy::{lemma_tame, MOST_POOL};
 #[cfg(verus_only)]
 use crate::proofs::*;
 #[cfg(verus_only)]
