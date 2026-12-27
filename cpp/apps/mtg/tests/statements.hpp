@@ -556,7 +556,9 @@ inline Cards lands_of(const mtg::Catalog& catalog, const Side& side, bool tapped
 // Chapter 5's choosing and paying worked the plain way: the creature cards and
 // lands one by one, and every way of paying tried.
 inline std::pair<std::vector<Card>, std::vector<mtg::Colours>> plain_plan(
-    const mtg::Catalog& catalog, const Cards& hand, Cards untapped) {
+    const mtg::Catalog& catalog, const Side& own) {
+    const Cards hand = counted(own.hand, catalog.size());
+    const Cards untapped = lands_of(catalog, own, false);
     // The mana a card's cost wants, its colour letters first.
     const auto mana = [&](Card card) {
         const mtg::Mana cost = mtg::mana_of(catalog.at(card).cost);
@@ -604,10 +606,7 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
         state = std::get<State>(rules.apply(state, move));
         move = choice(matchup, state);
     }
-    const auto& own = mover(state);
-    const auto& catalog = matchup.catalog;
-    const auto chosen =
-        plain_plan(catalog, counted(own.hand, catalog.size()), lands_of(catalog, own, false)).first;
+    const auto chosen = plain_plan(matchup.catalog, mover(state)).first;
     std::vector<Card> cast;
     while (!passes(move)) {
         if (const auto* spell = std::get_if<Cast>(&move)) {
