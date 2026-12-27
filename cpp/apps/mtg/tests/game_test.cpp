@@ -196,6 +196,19 @@ TEST_CASE("SAFE-1: a move that is not legal is not made") {
     }));
 }
 
+TEST_CASE("PLAY-1: a land held can be played but cannot be cast") {
+    const mtg::Catalog catalog =
+        mtg::read_catalog(statements::card_file({"Mountain\tLand\t0\tR\t0\t0\t0"}));
+    const Creatures rules{catalog};
+    State state{.sides = {}, .phase = mtg::Phase::second_main};
+    state.sides.front().hand.emplace_back(Card{0});
+    const Move cast = mtg::Cast{.card = 0, .mana = {}};
+    const auto moves = rules.legal_moves(state);
+    CHECK(std::ranges::contains(moves, Move{mtg::PlayLand{0}}));
+    CHECK_FALSE(std::ranges::contains(moves, cast));
+    CHECK_THROWS_AS(static_cast<void>(rules.apply(state, cast)), std::logic_error);
+}
+
 TEST_CASE("SAFE-1: no move is made in the untap phase") {
     CHECK(rc::check([] {
         Position position = *any_position();
