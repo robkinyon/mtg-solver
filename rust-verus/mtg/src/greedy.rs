@@ -2110,15 +2110,13 @@ fn land_first_of(held: Cost, seen: &Seen, from: &[Vec<Five<usize>>], cost: Cost,
             None => land_first(held@, seen.sight(), sourced(from@), cost@, cards_of(used@)) is None,
         },
 {
-    match lands_needed_of(held, seen, from, cost, used) {
-        Some(lands) => if !lands.is_empty() {
-            assert(cards_of(lands@)[0] == lands@[0] as nat);
-            Some(Action::PlayLand(lands[0]))
-        } else {
-            assert(cards_of(lands@).len() == 0);
-            None
-        },
-        None => None,
+    let lands = lands_needed_of(held, seen, from, cost, used)?;
+    if lands.is_empty() {
+        assert(cards_of(lands@).len() == 0);
+        None
+    } else {
+        assert(cards_of(lands@)[0] == lands@[0] as nat);
+        Some(Action::PlayLand(lands[0]))
     }
 }
 

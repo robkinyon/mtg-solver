@@ -290,6 +290,22 @@ fn a_pump_already_funded_needs_no_land() {
     assert!(matches!(chosen(&state), Action::Pass));
 }
 
+// Spec: a mana spell makes a creature payable in the second main.
+// Why: mana made on the opponent's turn would expire before the creature can be cast.
+#[test]
+fn mana_for_a_creature_waits_for_its_controllers_turn() {
+    let catalog = catalog();
+    let ritual = named(&catalog, "Dark Ritual");
+    let shade = named(&catalog, "Test Shade");
+    let first = seat(&[ritual, shade], vec![creature(&catalog, 0, "Swamp")]);
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    state.active = Side::B;
+    assert!(matches!(chosen(&state), Action::Pass));
+    state.active = Side::A;
+    assert!(matches!(chosen(&state), Action::Activate(0, 0, _, None)));
+}
+
 /// The decks of the vector file, a deck of a column each.
 fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
     deck.split(',')

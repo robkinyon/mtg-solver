@@ -23,7 +23,8 @@ jobs:
       - run: rustup toolchain install
       - run: |
           source scripts/tools.sh
-          cargo verus verify --locked -p mtg -- --verify-module ${{ matrix.module }} --multiple-errors 2
+          cargo verus verify --locked -p seeded-shuffle -p turn-game
+          cargo verus focus --locked -p mtg -- --verify-module ${{ matrix.module }} --multiple-errors 2
   rust-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
