@@ -1,4 +1,4 @@
-name: M6 checks
+name: rust-verus
 
 on:
   push:
@@ -8,11 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  rust-verus:
-    strategy:
-      fail-fast: false
-      matrix:
-        module: [mana, casting]
+  check:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -21,7 +17,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
-      - run: |
-          source scripts/tools.sh
-          cargo verus verify --locked -p seeded-shuffle -p turn-game
-          cargo verus focus --locked -p mtg -- --verify-module ${{ matrix.module }} --multiple-errors 2
+      - run: ./check.sh
