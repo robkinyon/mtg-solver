@@ -161,10 +161,7 @@ pub proof fn lemma_fewest_row(v: Sight, from: Seq<Seq<Five<nat>>>, demand: ManaC
 {
     let list = playable_lands(v);
     let n = fewest(v, from, demand)->0;
-    let enough = |k: int| {
-        let rows = takings(list, k as nat);
-        exists|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], demand)
-    };
+    let enough = |k: int| funded_by(v.game.cards, from, list, demand, k);
     lemma_first(smaller(plays_left(mine(v)), list.len()) + 1, enough);
     let rows = takings(list, n as nat);
     let j = choose|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], demand);

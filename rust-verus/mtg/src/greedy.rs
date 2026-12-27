@@ -1724,11 +1724,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
     assert(left == plays_left(mine(v)));
     let most = least_number(left, lands.len());
     assert(cards_of(lands@).len() == lands@.len());
-    let ghost holds = |n: int|
-        {
-            let all = takings(held, n as nat);
-            exists|j: int| 0 <= j < all.len() && pays(faces, sources, #[trigger] all[j], due@)
-        };
+    let ghost holds = |n: int| funded_by(faces, sources, held, due@, n);
     let ghost span = smaller(plays_left(mine(v)), held.len()) + 1;
     assert(fewest(v, sources, due@) == first(span, holds));
     let mut n = 0;
@@ -1747,11 +1743,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
             most <= MOST_CARDS,
             span == most + 1,
             n <= most + 1,
-            holds == (|n: int|
-                {
-                    let all = takings(held, n as nat);
-                    exists|j: int| 0 <= j < all.len() && pays(faces, sources, #[trigger] all[j], due@)
-                }),
+            holds == (|n: int| funded_by(faces, sources, held, due@, n)),
             fewest(v, sources, due@) == first(span, holds),
             forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
         decreases most + 1 - n,
@@ -1772,10 +1764,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 j <= all@.len(),
                 span == most + 1,
                 n <= most,
-                holds == (|n: int| {
-                    let rows = takings(held, n as nat);
-                    exists|j: int| 0 <= j < rows.len() && pays(faces, sources, #[trigger] rows[j], due@)
-                }),
+                holds == (|n: int| funded_by(faces, sources, held, due@, n)),
                 forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
                 held == playable_lands(v),
                 each_cards(all@) == takings(held, n as nat),
@@ -1797,6 +1786,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                     let rows = takings(held, n as nat);
                     assert(j < rows.len());
                     assert(exists|i: int| 0 <= i < rows.len() && pays(faces, sources, #[trigger] rows[i], due@));
+                    assert(funded_by(faces, sources, held, due@, n as int));
                     assert(holds(n as int));
                     lemma_first(span, holds);
                     lemma_first_some(span, holds, n as int);
@@ -4083,6 +4073,12 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         + smaller(supply(sources, 2), held@.pips.b)
         + smaller(supply(sources, 3), held@.pips.r)
         + smaller(supply(sources, 4), held@.pips.g));
+    assert(each =~= Seq::new(faces.len(), |c: int|
+        if is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool)) {
+            copies_in(mine(v).hand, c as nat)
+        } else {
+            0
+        }));
     assert((a as nat) * (d as nat + 1) + m as nat == crate::strategy::worth(v, land as nat));
     a * (d + 1) + m
 }
