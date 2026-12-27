@@ -155,7 +155,7 @@ pub open spec fn is_spell(c: Face) -> bool {
 }
 
 /// Every land held that could be played for mana now, each copy, in card order.
-pub open spec fn playable(v: Sight) -> Seq<nat> {
+pub open spec fn playable_lands(v: Sight) -> Seq<nat> {
     let cards = v.game.cards;
     if own_main(v.game, v.me) && v.game.priority is Some {
         listing(
@@ -208,7 +208,7 @@ pub open spec fn pays(cards: Seq<Face>, from: Seq<Seq<Five<nat>>>, lands: Seq<na
 /// How few lands must be played for the sources to pay `due`; `None` if the
 /// lands that can be played are not enough.
 pub open spec fn fewest(v: Sight, from: Seq<Seq<Five<nat>>>, due: ManaCost) -> Option<int> {
-    let held = playable(v);
+    let held = playable_lands(v);
     first(
         smaller(plays_left(mine(v)), held.len()) + 1,
         |n: int|
@@ -272,7 +272,7 @@ pub open spec fn lands_needed(
     let due = due(held, v, cost);
     match fewest(v, from, due) {
         Some(n) => {
-            let all = takings(playable(v), n as nat);
+            let all = takings(playable_lands(v), n as nat);
             let best = least(
                 Seq::new(
                     all.len(),
@@ -437,7 +437,7 @@ pub open spec fn set_aside(
 /// Whether activating the source at `i` for `output` adds a fitting mana and
 /// leaves all that is still to be paid payable: what is not set aside for
 /// `cost`, and what of `later` the mana not set aside cannot pay.
-pub open spec fn fits(
+pub open spec fn fits_payment(
     from: Seq<Seq<Five<nat>>>,
     pool: Five<nat>,
     cost: ManaCost,
@@ -467,7 +467,7 @@ pub open spec fn mana_ability(
     first(
         abilities.len(),
         |a: int|
-            from[i].len() > 0 && taps_mana(abilities[a]) && fits(
+            from[i].len() > 0 && taps_mana(abilities[a]) && fits_payment(
                 from,
                 mine(v).pool,
                 cost,
@@ -477,6 +477,16 @@ pub open spec fn mana_ability(
                 abilities[a].effect->AddMana_0,
             ),
     )
+}
+
+/// The usable sources, keyed by card and arrival order.
+pub open spec fn mana_keys(v: Sight, from: Seq<Seq<Five<nat>>>, cost: ManaCost, other: ManaCost,
+    colour: Option<int>) -> Seq<Option<Seq<int>>> {
+    let field = mine(v).battlefield;
+    Seq::new(field.len(), |i: int|
+        if mana_ability(v, from, cost, other, colour, i) is Some {
+            Some(by_card()(field[i]))
+        } else { None })
 }
 
 /// What the mana is for.
@@ -519,17 +529,7 @@ pub open spec fn toward(
         } else {
             let k = wanted_colour(short, 0);
             // Sources in card order, then the one that entered first.
-            let found = least(
-                Seq::new(
-                    field.len(),
-                    |i: int|
-                        if mana_ability(v, from, cost, other, k, i) is Some {
-                            Some(by_card()(field[i]))
-                        } else {
-                            None
-                        },
-                ),
-            );
+            let found = least(mana_keys(v, from, cost, other, k));
             match found {
                 Some(i) => Move::Activate(
                     field[i].number,
@@ -731,6 +731,13 @@ pub open spec fn answer(held: ManaCost, v: Sight) -> Option<Move> {
     }
 }
 
+/// Continue the first main's removal when the creature that could attack
+/// has been tapped to produce mana still in the pool.
+pub open spec fn preparing(cards: Seq<Face>, pool: Five<nat>, p: Permanent<nat>) -> bool {
+    may_attack(cards, p) || (mana_total(pool) > 0 && is_creature(cards, p)
+        && p.since_turn_began && yields(cards[p.card as int]).len() > 0)
+}
+
 /// Clear a blocker before attacking.
 pub open spec fn clear(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
@@ -739,7 +746,7 @@ pub open spec fn clear(held: ManaCost, v: Sight) -> Option<Move> {
     if v.game.active == v.me && v.game.phase is FirstMain && v.game.stack.len() == 0 && (exists|
         i: int,
     |
-        0 <= i < field.len() && may_attack(cards, #[trigger] field[i])) && (exists|i: int|
+        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) && (exists|i: int|
         0 <= i < other.len() && is_creature(cards, #[trigger] other[i]) && !other[i].tapped) {
         remove(held, v)
     } else {
@@ -851,7 +858,7 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
     if own_main(v.game, v.me) && v.game.phase is FirstMain && (exists|i: int|
-        0 <= i < field.len() && may_attack(cards, #[trigger] field[i])) {
+        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) {
         match instant(held, v, |e: Effect| e is Pump) {
             Some(c) => land_first(held, v, sources(v, None), cards[c].cost, seq![c as nat]),
             None => None,

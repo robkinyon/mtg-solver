@@ -19,7 +19,7 @@ use crate::deck_list::Deck;
 use crate::deck_list::entries_of;
 use crate::greedy::Catalog;
 #[cfg(verus_only)]
-use crate::greedy::lemma_tame;
+use crate::greedy::{lemma_tame, MOST_POOL};
 #[cfg(verus_only)]
 use crate::proofs::*;
 #[cfg(verus_only)]
@@ -1307,6 +1307,11 @@ impl Table {
         };
         assert(effect@ == effect_of_item(s.cards, item_in(item)));
         if let Deed::AddMana(mana) = effect {
+            proof {
+                lemma_budget(s);
+                assert(u.a.pool == s.a.pool && u.b.pool == s.b.pool);
+                assert(mana_total(u.player(item.controller).pool) <= MOST_POOL);
+            }
             self.add_mana(seat_of(item.controller), mana);
         } else if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
             self.affect(effect, item.target.unwrap());

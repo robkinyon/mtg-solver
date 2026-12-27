@@ -23,6 +23,21 @@ jobs:
         run: |
           lake build mtg
           python3 ../spec/vectors/m6-check/compare.py ".lake/build/bin/mtg"
+  haskell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426 # v2.13.1
+        with:
+          ghc-version: "9.12.5"
+          cabal-version: "3.16.1.0"
+          cabal-update: false # check.sh does it
+      - name: Compare the five disputed matchups
+        working-directory: haskell
+        run: |
+          cabal update
+          cabal build exe:mtg
+          python3 ../spec/vectors/m6-check/compare.py "$(cabal list-bin exe:mtg)"
   cpp:
     runs-on: ubuntu-24.04
     container: gcc:15.2.0@sha256:3ae15afe768b06d0c0fe088d822ba5f8045c26630bdacc8d8e7713cf5d8e7289
@@ -55,3 +70,17 @@ jobs:
           cmake --preset release
           cmake --build build/release --target mtg
           python3 ../spec/vectors/m6-check/compare.py "build/release/apps/mtg/mtg"
+  rust-verus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust-verus
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - name: Compare the five disputed matchups
+        working-directory: rust-verus
+        run: |
+          cargo build --locked -p mtg
+          python3 ../spec/vectors/m6-check/compare.py "target/debug/mtg"

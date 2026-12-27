@@ -33,7 +33,7 @@ use crate::mana::*;
 #[cfg(verus_only)]
 use crate::choices::*;
 #[cfg(verus_only)]
-use crate::legality::{lemma_first_some, lemma_legal_choice};
+use crate::legality::{lemma_first_some, lemma_least_some, lemma_legal_choice};
 use crate::rules::*;
 use crate::strategy::{Greedy, Use};
 #[cfg(verus_only)]
@@ -679,8 +679,8 @@ fn yields_of(card: &Card) -> (made: Vec<Five<usize>>)
         assert(all[i as int] == card.abilities@[i as int]@);
         proof {
             assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
-            lemma_filter_added(all.take(i as int), all[i as int], keep);
-            lemma_filter_push(all.take(i as int), all[i as int], keep);
+            reveal(Seq::filter);
+            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
         }
         let ghost had = made@;
         if let Some(m) = tapped_for(&card.abilities[i]) {
@@ -782,7 +782,7 @@ fn sources_of(seen: &Seen, without: Option<usize>) -> (from: Vec<Vec<Five<usize>
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: tapping alone needs an untapped permanent, not a creature just arrived.
-proof fn lemma_gives_tap(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int)
+pub proof fn lemma_gives_tap(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int)
     requires
         0 <= i < field.len(),
     ensures
@@ -815,7 +815,7 @@ proof fn lemma_yields_small(cards: Seq<Face>, c: int, a: int)
 
 /// The most mana a cost the program asks about may come to.
 #[cfg(verus_only)]
-pub const MOST_ASKED: usize = 100_000_000_000;
+pub const MOST_ASKED: usize = 3 * MOST_HELD;
 
 fn same_cost(a: Cost, b: Cost) -> (same: bool)
     ensures
@@ -849,23 +849,26 @@ pub open spec fn some_payable(from: Seq<Seq<Five<nat>>>, costs: Seq<Cost>) -> bo
     exists|j: int| 0 <= j < costs.len() && payable(from, (#[trigger] costs[j])@)
 }
 
-fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
+fn add_new(original: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
     ensures
-        forall|c: ManaCost| listed_cost(more@, c) <==> listed_cost(costs@, c) || c == cost@,
+        forall|c: ManaCost| #[trigger] listed_cost(more@, c) <==> listed_cost(original@, c) || c == cost@,
         forall|j: int|
-            0 <= j < more@.len() ==> costs@.contains(#[trigger] more@[j]) || more@[j] == cost,
+            0 <= j < more@.len() ==> original@.contains(#[trigger] more@[j]) || more@[j] == cost,
 {
-    let mut costs = costs;
-    let ghost had = costs@;
+    let ghost had = original@;
+    let mut costs = original;
     let mut j = 0;
     while j < costs.len()
         invariant
             j <= costs@.len(),
             costs@ == had,
+            had == original@,
         decreases costs@.len() - j,
     {
         if same_cost(costs[j], cost) {
+            assert(costs@[j as int]@ == cost@);
             assert(listed_cost(costs@, cost@));
+            assert forall|c: ManaCost| #[trigger] listed_cost(costs@, c) <==> listed_cost(had, c) || c == cost@ by {}
             assert forall|x: int| 0 <= x < costs@.len() implies had.contains(
                 #[trigger] costs@[x],
             ) by {
@@ -876,7 +879,7 @@ fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
         j += 1;
     }
     costs.push(cost);
-    assert forall|c: ManaCost| listed_cost(costs@, c) <==> listed_cost(had, c) || c == cost@ by {
+    assert forall|c: ManaCost| #[trigger] listed_cost(costs@, c) <==> listed_cost(had, c) || c == cost@ by {
         if listed_cost(had, c) {
             let x = choose|x: int| 0 <= x < had.len() && (#[trigger] had[x])@ == c;
             assert(costs@[x] == had[x]);
@@ -896,6 +899,8 @@ fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
 
 /// Whether one ability of each of some sources pays `cost`: what may still be
 /// left to pay is followed source by source.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
     requires
         cost@.total() <= MOST_ASKED,
@@ -1046,6 +1051,8 @@ fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
     while j < front.len()
         invariant
             j <= front@.len(),
+            all == sourced(from@),
+            some_payable(Seq::empty(), front@) == payable(all, cost@),
             forall|x: int| 0 <= x < front@.len() ==> (#[trigger] front@[x])@.total() <= cost@.total(),
             cost@.total() <= MOST_ASKED,
             forall|x: int| 0 <= x < j ==> (#[trigger] front@[x])@.total() != 0,
@@ -1054,6 +1061,7 @@ fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
         assert(front@[j as int]@.total() <= cost@.total());
         if total_of(front[j]) == 0 {
             assert(payable(Seq::<Seq<Five<nat>>>::empty(), front@[j as int]@));
+            assert(some_payable(Seq::empty(), front@));
             return true;
         }
         j += 1;
@@ -1415,7 +1423,7 @@ fn playable_of(seen: &Seen) -> (lands: Vec<usize>)
     requires
         ready(*seen),
     ensures
-        cards_of(lands@) == playable(seen.sight()),
+        cards_of(lands@) == playable_lands(seen.sight()),
         lands@.len() <= MOST_CARDS,
         forall|i: int|
             0 <= i < lands@.len() ==> #[trigger] lands@[i] < seen.game.catalog.cards@.len(),
@@ -1675,6 +1683,8 @@ fn pays_of(seen: &Seen, from: &[Vec<Five<usize>>], lands: &[usize], due: Cost) -
 
 /// How few lands must be played for the sources to pay `due`, and the ways of
 /// taking that many.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Option<Vec<Vec<usize>>>)
     requires
         ready(*seen),
@@ -1684,7 +1694,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
         match found {
             Some(all) => {
                 &&& fewest(seen.sight(), sourced(from@), due@) matches Some(n)
-                &&& each_cards(all@) == takings(playable(seen.sight()), n as nat)
+                &&& each_cards(all@) == takings(playable_lands(seen.sight()), n as nat)
                 &&& exists|j: int|
                     0 <= j < all@.len() && #[trigger] pays(
                         state_of(seen.game).cards,
@@ -1705,7 +1715,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let ghost held = playable(v);
+    let ghost held = playable_lands(v);
     let ghost sources = sourced(from@);
     let lands = playable_of(seen);
     let (k, _) = seen.seats();
@@ -1732,7 +1742,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
             modest(from@),
             due@.total() <= MOST_ASKED,
             held == cards_of(lands@),
-            held == playable(v),
+            held == playable_lands(v),
             forall|i: int|
                 0 <= i < lands@.len() ==> #[trigger] lands@[i] < seen.game.catalog.cards@.len(),
             most <= MOST_CARDS,
@@ -1746,7 +1756,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 }),
             fewest(v, sources, due@) == first(span, holds),
             forall|x: int| 0 <= x < n ==> #[trigger] marks@[x] == holds(x),
-            forall|x: int| 0 <= x < n ==> !holds(x),
+            forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
         decreases most + 1 - n,
     {
         let all = takings_of(lands.as_slice(), 0, n, Ghost(seen.game.catalog.cards@.len()));
@@ -1760,6 +1770,15 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 modest(from@),
                 due@.total() <= MOST_ASKED,
                 j <= all@.len(),
+                span == most + 1,
+                n <= most,
+                holds == (|n: int| {
+                    let rows = takings(held, n as nat);
+                    exists|j: int| 0 <= j < rows.len() && pays(faces, sources, #[trigger] rows[j], due@)
+                }),
+                forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
+                held == playable_lands(v),
+                each_cards(all@) == takings(held, n as nat),
                 forall|x: int, i: int|
                     0 <= x < all@.len() && 0 <= i < all@[x]@.len() ==> #[trigger] all@[x]@[i]
                         < seen.game.catalog.cards@.len(),
@@ -1775,7 +1794,9 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                     assert(holds(n as int)) by {
                         assert(pays(faces, sources, takings(held, n as nat)[j as int], due@));
                     }
-                    lemma_first_is(span, holds, n as int);
+                    lemma_first(span, holds);
+                    lemma_first_some(span, holds, n as int);
+                    assert(first(span, holds) == Some(n as int));
                     assert(pays(faces, sources, each_cards(all@)[j as int], due@));
                 }
                 return Some(all);
@@ -1787,7 +1808,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
         n += 1;
     }
     proof {
-        lemma_first_none(span, holds);
+        lemma_first(span, holds);
     }
     None
 }
@@ -2194,6 +2215,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
         assert(short@.pips =~= rest(cost@, want_letters).pips);
     }
     let other = add_costs(later, short);
+    assert(other@.total() + cost.generic <= 3 * MOST_HELD);
     let ghost sources = sourced(from@);
     let mut left = free;
     let mut taken = Five { w: 0usize, u: 0, b: 0, r: 0, g: 0 };
@@ -2210,6 +2232,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             ) =~= spend_generic(sources, want_free, cost.generic as nat, other@),
         invariant
             other@.total() <= 3 * MOST_HELD,
+            other@.total() + n <= 3 * MOST_HELD,
             cost@.total() <= MOST_HELD,
             modest(from@),
             sources == sourced(from@),
@@ -2232,6 +2255,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
         while good.len() < 5
             invariant
                 other@.total() <= 3 * MOST_HELD,
+                other@.total() + n <= 3 * MOST_HELD,
                 cost@.total() <= MOST_HELD,
                 modest(from@),
                 sources == sourced(from@),
@@ -2263,6 +2287,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
                 let fewer = Cost { generic: n - 1, pips: Five { w: 0, u: 0, b: 0, r: 0, g: 0 } };
                 assert(fewer@.pips =~= generic((n - 1) as nat).pips);
                 let due = left_over_more(add_costs(fewer, other), without);
+                assert(due@.total() <= MOST_ASKED);
                 fine = payable_of(from, due);
             }
             good.push(fine);
@@ -2314,6 +2339,8 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
 }
 
 /// The first ability of my permanent at `i` whose mana serves.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn mana_ability_of(
     seen: &Seen,
     from: &[Vec<Five<usize>>],
@@ -2342,7 +2369,7 @@ fn mana_ability_of(
                 Some(a) => mana_ability(v, sourced(from@), cost@, later@, k, i as int) == Some(a as int)
                     && a < v.game.cards[card].abilities.len() && taps_mana(
                     v.game.cards[card].abilities[a as int],
-                ) && sourced(from@)[i as int].len() > 0 && fits(
+                ) && sourced(from@)[i as int].len() > 0 && fits_payment(
                     sourced(from@),
                     mine(v).pool,
                     cost@,
@@ -2375,7 +2402,7 @@ fn mana_ability_of(
     assert(faces[p.card as int] == card@);
     let ghost abilities = card@.abilities;
     let ghost good = |a: int|
-        sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits(
+        sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits_payment(
             sources,
             mine(v).pool,
             cost@,
@@ -2405,7 +2432,7 @@ fn mana_ability_of(
             faces[p.card as int] == card@,
             abilities == card@.abilities,
             good == (|a: int|
-                sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits(
+                sources[i as int].len() > 0 && taps_mana(abilities[a]) && fits_payment(
                     sources,
                     mine(v).pool,
                     cost@,
@@ -2622,15 +2649,7 @@ fn toward_of(
     assert(kind == wanted_colour(left@, 0));
     let field = seen.game.seats[k].battlefield.as_slice();
     let ghost there = mine(v).battlefield;
-    let ghost wanted = Seq::new(
-        there.len(),
-        |i: int|
-            if mana_ability(v, sources, cost@, other@, kind, i) is Some {
-                Some(by_card()(there[i]))
-            } else {
-                None
-            },
-    );
+    let ghost wanted = mana_keys(v, sources, cost@, other@, kind);
     let mut keys: Vec<Option<Vec<i128>>> = Vec::new();
     while keys.len() < field.len()
         invariant
@@ -2649,15 +2668,7 @@ fn toward_of(
                 Some(c) => Some(c as int),
                 None => None::<int>,
             },
-            wanted == Seq::new(
-                there.len(),
-                |i: int|
-                    if mana_ability(v, sources, cost@, other@, kind, i) is Some {
-                        Some(by_card()(there[i]))
-                    } else {
-                        None
-                    },
-            ),
+            wanted == mana_keys(v, sources, cost@, other@, kind),
             keys@.len() <= field@.len(),
             keys_of(keys@) == wanted.take(keys@.len() as int),
         decreases field@.len() - keys@.len(),
@@ -3194,7 +3205,7 @@ fn usable_of(
 }
 
 /// The keys of my permanents that can be used now, or of my creatures only.
-pub open spec fn sources(
+pub open spec fn source_keys(
     held: ManaCost,
     v: Sight,
     creatures: bool,
@@ -3233,7 +3244,7 @@ fn source_of(
     ensures
         ({
             let v = seen.sight();
-            let keys = sources(held@, v, creatures, suits);
+            let keys = source_keys(held@, v, creatures, suits);
             match found {
                 Some(i) => least(keys) == Some(i as int) && i < mine(v).battlefield.len() && usable(
                     held@,
@@ -3444,7 +3455,7 @@ fn finish_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                         } else {
                             None
                         },
-                ) =~= sources(held, v, false, suits));
+                ) =~= source_keys(held, v, false, suits));
             }
             match found {
                 Some(i) => {
@@ -3504,7 +3515,7 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                             None
                         },
                 );
-                assert(ours =~= sources(held@, v, true, suits));
+                assert(ours =~= source_keys(held@, v, true, suits));
                 assert(found matches Some(i) ==> least(ours) == Some(i as int));
                 assert(found is None ==> least(ours) is None);
             }
@@ -3552,22 +3563,33 @@ pub proof fn lemma_instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> b
 }
 
 // Spec: PLAY-1, only legal moves are made.
-// Why: the first that holds, holds.
+// Why: true positions all have the same key, so the earliest one wins.
 pub proof fn lemma_first(n: nat, holds: spec_fn(int) -> bool)
     ensures
-        first(n, holds) matches Some(i) ==> 0 <= i < n && holds(i),
+        first(n, holds) matches Some(i) ==> {
+            &&& 0 <= i < n && holds(i)
+            &&& forall|j: int| 0 <= j < i ==> !#[trigger] holds(j)
+        },
+    decreases n,
 {
-    lemma_least(
-        Seq::new(
-            n,
-            |i: int|
-                if holds(i) {
-                    Some(Seq::<int>::empty())
-                } else {
-                    None
-                },
-        ),
-    );
+    if n > 0 {
+        let prev = (n - 1) as nat;
+        lemma_first(prev, holds);
+        let keys = |i: int| if holds(i) { Some(Seq::<int>::empty()) } else { None };
+        let all = Seq::new(n, keys);
+        assert(all.drop_last() =~= Seq::new(prev, keys));
+        if first(prev, holds) is None {
+            assert forall|j: int| 0 <= j < prev implies !#[trigger] holds(j) by {
+                if holds(j) {
+                    lemma_first_some(prev, holds, j);
+                }
+            }
+        } else {
+            let i = first(prev, holds)->0;
+            assert(all[i] == Some(Seq::<int>::empty()));
+            assert(lex_le(Seq::<int>::empty(), Seq::<int>::empty()));
+        }
+    }
 }
 
 fn any_marked(marks: &[bool]) -> (any: bool)
@@ -3591,7 +3613,7 @@ fn any_marked(marks: &[bool]) -> (any: bool)
 
 /// The marks of my permanents that may attack, or of the opponent's untapped
 /// creatures.
-fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
+fn ready_creatures(seen: &Seen, k: usize, to_attack: bool, preparing_attack: bool) -> (marks: Vec<bool>)
     requires
         ready(*seen),
         k < 2,
@@ -3602,7 +3624,11 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
             &&& marks@.len() == field.len()
             &&& forall|i: int|
                 0 <= i < field.len() ==> #[trigger] marks@[i] == if to_attack {
-                    may_attack(cards, field[i])
+                    if preparing_attack {
+                        preparing(cards, state_of(seen.game).player(seen.sight().me).pool, field[i])
+                    } else {
+                        may_attack(cards, field[i])
+                    }
                 } else {
                     is_creature(cards, field[i]) && !field[i].tapped
                 }
@@ -3611,16 +3637,26 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
     let ghost all = field_of(seen.game.seats@[k as int].battlefield@);
     let ghost faces = state_of(seen.game).cards;
     let field = seen.game.seats[k].battlefield.as_slice();
+    let (me, _) = seen.seats();
+    let pool = seen.game.seats[me].pool;
+    proof {
+        lemma_mine(*seen);
+    }
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < field.len()
         invariant
             ready(*seen),
             all == field_of(field@),
+            widen(pool) == mine(seen.sight()).pool,
             faces == faces_of(seen.game.catalog.cards@),
             marks@.len() <= field@.len(),
             forall|i: int|
                 0 <= i < marks@.len() ==> #[trigger] marks@[i] == if to_attack {
-                    may_attack(faces, all[i])
+                    if preparing_attack {
+                        preparing(faces, mine(seen.sight()).pool, all[i])
+                    } else {
+                        may_attack(faces, all[i])
+                    }
                 } else {
                     is_creature(faces, all[i]) && !all[i].tapped
                 },
@@ -3637,7 +3673,10 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
             p.combat,
             Combat::Idle
         ));
-        marks.push(mark);
+        let paying = to_attack && preparing_attack && creature && p.since_turn_began
+            && (pool.w > 0 || pool.u > 0 || pool.b > 0 || pool.r > 0 || pool.g > 0)
+            && !yields_of(&seen.game.catalog.cards[p.card]).is_empty();
+        marks.push(mark || paying);
     }
     marks
 }
@@ -3663,8 +3702,8 @@ fn clear_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         && seen.game.stack.is_empty()) {
         return None;
     }
-    let attackers = ready_creatures(seen, k, true);
-    let blockers = ready_creatures(seen, j, false);
+    let attackers = ready_creatures(seen, k, true, true);
+    let blockers = ready_creatures(seen, j, false, false);
     let some = any_marked(attackers.as_slice()) && any_marked(blockers.as_slice());
     proof {
         let field = mine(v).battlefield;
@@ -3672,13 +3711,13 @@ fn clear_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         assert((exists|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i]) == (exists|
             i: int,
         |
-            0 <= i < field.len() && may_attack(faces, #[trigger] field[i]))) by {
+            0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]))) by {
             if exists|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i] {
                 let i = choose|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i];
-                assert(may_attack(faces, field[i]));
+                assert(preparing(faces, mine(v).pool, field[i]));
             }
-            if exists|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]) {
-                let i = choose|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]);
+            if exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]) {
+                let i = choose|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]);
                 assert(attackers@[i]);
             }
         }
@@ -3911,6 +3950,8 @@ fn supply_of(from: &[Vec<Five<usize>>], k: usize) -> (n: usize)
 
 /// `a * (d + 1) + m`, with a land of card `land` counted as on the
 /// battlefield.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     requires
         ready(*seen),
@@ -3946,6 +3987,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     assert(cards_of(spells@).skip(0) =~= cards_of(spells@));
     // The spells held that could then be paid for, one card at a time.
     let ghost sources = sourced(from@);
+    assert(held@ == together(faces, spells_held(faces, mine(v).hand)));
     let ghost good = |c: int| is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool));
     let ghost each = Seq::new(
         faces.len(),
@@ -3985,6 +4027,8 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
                     },
             ),
             total(each) <= hand@.len(),
+            sources == crate::strategy::sources(v, None).push(yields(faces[land as int])),
+            held@ == together(faces, spells_held(faces, mine(v).hand)),
             c <= cards@.len(),
             a == total(each.take(c as int)),
         decreases cards@.len() - c,
@@ -4005,6 +4049,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         c += 1;
     }
     assert(each.take(c as int) =~= each);
+    assert(sources == crate::strategy::sources(v, None).push(yields(faces[land as int])));
     let pips = held.pips;
     let d = pips.w + pips.u + pips.b + pips.r + pips.g;
     let m = least_number(supply_of(from.as_slice(), 0), pips.w) + least_number(
@@ -4022,6 +4067,8 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
                 d <= MOST_COST * MOST_CARDS,
         ;
     }
+    assert(d == mana_total(held@.pips));
+    assert(a * (d + 1) + m == crate::strategy::worth(v, land as nat));
     a * (d + 1) + m
 }
 
@@ -4187,15 +4234,15 @@ fn ready_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         && seen.game.stack.is_empty()) {
         return None;
     }
-    let attackers = ready_creatures(seen, k, true);
+    let attackers = ready_creatures(seen, k, true, true);
     let can = any_marked(attackers.as_slice());
-    assert(can == exists|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i])) by {
+    assert(can == exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i])) by {
         if can {
             let i = choose|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i];
-            assert(may_attack(faces, field[i]));
+            assert(preparing(faces, mine(v).pool, field[i]));
         }
-        if exists|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]) {
-            let i = choose|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]);
+        if exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]) {
+            let i = choose|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]);
             assert(attackers@[i]);
         }
     }
@@ -4297,6 +4344,8 @@ fn enables_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>) -> (does: 
 }
 
 /// In a second main, cast a mana spell that brings a creature within reach.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     requires
         ready(*seen),
@@ -4715,7 +4764,7 @@ fn attack_of(seen: &Seen) -> (m: Action)
     let ghost faces = v.game.cards;
     let ghost field = mine(v).battlefield;
     let (k, _) = seen.seats();
-    let marks = ready_creatures(seen, k, true);
+    let marks = ready_creatures(seen, k, true, false);
     proof {
         lemma_marked(marks@, field.len(), |i: int| may_attack(faces, field[i]));
         lemma_first(marks@.len(), |i: int| marks@[i]);
