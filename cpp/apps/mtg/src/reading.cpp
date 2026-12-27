@@ -22,7 +22,7 @@ namespace {
 constexpr std::size_t most_cards = 10000;
 constexpr std::int64_t largest = 20;  // of power, toughness, damage, a bonus or mana added
 // The specification sets no limit; this keeps any sum of costs within 64 bits.
-constexpr std::uint64_t most_generic = std::numeric_limits<std::uint32_t>::max();
+constexpr std::size_t most_cost = 10000;
 
 // Calls act with each comma-separated entry of the text, one at least.
 void for_each_entry(std::string_view text, std::invocable<std::string_view> auto act) {
@@ -72,12 +72,12 @@ Mana read_mana(std::string_view text) {
     const auto digits = std::min(text.find_first_not_of("0123456789"), text.size());
     if (digits > 0) {
         cost.generic = read_number(text.substr(0, digits));
-        if (cost.generic > most_generic) {
-            throw std::invalid_argument{"a cost is at most " + std::to_string(most_generic)};
-        }
     }
     for (const char letter : text.substr(digits)) {
         ++cost.coloured.at(read_letter(letter));
+    }
+    if (cost.generic > most_cost || total(cost) > most_cost) {
+        throw std::invalid_argument{"a cost is at most " + std::to_string(most_cost)};
     }
     return cost;
 }

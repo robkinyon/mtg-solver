@@ -3613,7 +3613,7 @@ fn any_marked(marks: &[bool]) -> (any: bool)
 
 /// The marks of my permanents that may attack, or of the opponent's untapped
 /// creatures.
-fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
+fn ready_creatures(seen: &Seen, k: usize, to_attack: bool, preparing_attack: bool) -> (marks: Vec<bool>)
     requires
         ready(*seen),
         k < 2,
@@ -3624,7 +3624,11 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
             &&& marks@.len() == field.len()
             &&& forall|i: int|
                 0 <= i < field.len() ==> #[trigger] marks@[i] == if to_attack {
-                    may_attack(cards, field[i])
+                    if preparing_attack {
+                        preparing(cards, state_of(seen.game).player(seen.sight().me).pool, field[i])
+                    } else {
+                        may_attack(cards, field[i])
+                    }
                 } else {
                     is_creature(cards, field[i]) && !field[i].tapped
                 }
@@ -3633,16 +3637,26 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
     let ghost all = field_of(seen.game.seats@[k as int].battlefield@);
     let ghost faces = state_of(seen.game).cards;
     let field = seen.game.seats[k].battlefield.as_slice();
+    let (me, _) = seen.seats();
+    let pool = seen.game.seats[me].pool;
+    proof {
+        lemma_mine(*seen);
+    }
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < field.len()
         invariant
             ready(*seen),
             all == field_of(field@),
+            widen(pool) == mine(seen.sight()).pool,
             faces == faces_of(seen.game.catalog.cards@),
             marks@.len() <= field@.len(),
             forall|i: int|
                 0 <= i < marks@.len() ==> #[trigger] marks@[i] == if to_attack {
-                    may_attack(faces, all[i])
+                    if preparing_attack {
+                        preparing(faces, mine(seen.sight()).pool, all[i])
+                    } else {
+                        may_attack(faces, all[i])
+                    }
                 } else {
                     is_creature(faces, all[i]) && !all[i].tapped
                 },
@@ -3659,7 +3673,10 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool) -> (marks: Vec<bool>)
             p.combat,
             Combat::Idle
         ));
-        marks.push(mark);
+        let paying = to_attack && preparing_attack && creature && p.since_turn_began
+            && (pool.w > 0 || pool.u > 0 || pool.b > 0 || pool.r > 0 || pool.g > 0)
+            && !yields_of(&seen.game.catalog.cards[p.card]).is_empty();
+        marks.push(mark || paying);
     }
     marks
 }
@@ -3685,8 +3702,8 @@ fn clear_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         && seen.game.stack.is_empty()) {
         return None;
     }
-    let attackers = ready_creatures(seen, k, true);
-    let blockers = ready_creatures(seen, j, false);
+    let attackers = ready_creatures(seen, k, true, true);
+    let blockers = ready_creatures(seen, j, false, false);
     let some = any_marked(attackers.as_slice()) && any_marked(blockers.as_slice());
     proof {
         let field = mine(v).battlefield;
@@ -3694,13 +3711,13 @@ fn clear_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         assert((exists|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i]) == (exists|
             i: int,
         |
-            0 <= i < field.len() && may_attack(faces, #[trigger] field[i]))) by {
+            0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]))) by {
             if exists|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i] {
                 let i = choose|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i];
-                assert(may_attack(faces, field[i]));
+                assert(preparing(faces, mine(v).pool, field[i]));
             }
-            if exists|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]) {
-                let i = choose|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]);
+            if exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]) {
+                let i = choose|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]);
                 assert(attackers@[i]);
             }
         }
@@ -4217,15 +4234,15 @@ fn ready_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         && seen.game.stack.is_empty()) {
         return None;
     }
-    let attackers = ready_creatures(seen, k, true);
+    let attackers = ready_creatures(seen, k, true, true);
     let can = any_marked(attackers.as_slice());
-    assert(can == exists|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i])) by {
+    assert(can == exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i])) by {
         if can {
             let i = choose|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i];
-            assert(may_attack(faces, field[i]));
+            assert(preparing(faces, mine(v).pool, field[i]));
         }
-        if exists|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]) {
-            let i = choose|i: int| 0 <= i < field.len() && may_attack(faces, #[trigger] field[i]);
+        if exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]) {
+            let i = choose|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]);
             assert(attackers@[i]);
         }
     }
@@ -4345,10 +4362,11 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
     assert(v.game.stack.len() == seen.game.stack@.len());
-    if !(matches!(seen.game.phase, Phase::SecondMain) && seen.game.stack.is_empty()) {
+    let (k, _) = seen.seats();
+    if !(matches!(seen.game.phase, Phase::SecondMain) && seat_index(seen.game.active) == k
+        && seen.game.stack.is_empty()) {
         return None;
     }
-    let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
     let ghost holds = |c: int|
@@ -4747,7 +4765,7 @@ fn attack_of(seen: &Seen) -> (m: Action)
     let ghost faces = v.game.cards;
     let ghost field = mine(v).battlefield;
     let (k, _) = seen.seats();
-    let marks = ready_creatures(seen, k, true);
+    let marks = ready_creatures(seen, k, true, false);
     proof {
         lemma_marked(marks@, field.len(), |i: int| may_attack(faces, field[i]));
         lemma_first(marks@.len(), |i: int| marks@[i]);

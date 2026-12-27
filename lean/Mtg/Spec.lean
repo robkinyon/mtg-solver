@@ -301,7 +301,13 @@ def DECK_2_1 : Prop :=
     let deck : Side → Deck
       | .a => deckA
       | .b => deckB
-    ∀ side, ((state.player side).hand ++ (state.player side).library.cards).Perm (deck side).cards
+    let order : Side → List Card
+      | .a => SeededShuffle.shuffle deckA.cards seed (UInt64.ofNat (2 * number)) deckA.short
+      | .b => SeededShuffle.shuffle deckB.cards seed (UInt64.ofNat (2 * number + 1)) deckB.short
+    state.turn = 1 ∧ state.active = (if number % 2 = 0 then .a else .b) ∧
+      ∀ side, (state.player side).hand = (order side).take 7 ∧
+        (state.player side).library.cards = (order side).drop 7 ∧
+        ((state.player side).hand ++ (state.player side).library.cards).Perm (deck side).cards
 
 def DECK_3_1 : Prop :=
   ∀ (deckA deckB : Deck) (seed : UInt64) (number : Nat) (state : State),
@@ -378,7 +384,8 @@ structure CreaturesNext (state : State) : Prop where
 def MANA_1_3 : Prop :=
   ∀ (own : List Card) (state : State), CreaturesNext state →
     (∀ card ∈ (state.player state.acting).hand, card.effect.elim [] Effect.adds = []) →
-      Casts own state (chosen .nothing state.view)
+      Casts own state (pick (counts state.view (sources state.view.battlefield)) []
+        ((creatureCards state.view).mergeSort castsFirst))
 
 /-- The battlefields are as they were: a state where creatures were due to die would lose them
 here (`Settled`). -/
@@ -525,6 +532,9 @@ def TURN_7_3 : Prop :=
   (∀ (state : State) (number : Nat), .attack number ∈ state.moves →
     ∃ permanent ∈ (state.player state.acting).battlefield, permanent.number = number ∧
       permanent.card.isCreature = true ∧ permanent.tapped = false ∧ permanent.since = true) ∧
+  (∀ state : State, state.stage = .attacking →
+    ∀ permanent ∈ (state.player state.acting).battlefield, permanent.attacks = true →
+      .attack permanent.number ∈ state.moves) ∧
   ∀ (number : Nat) (card : Card), (Permanent.entering number card).since = false
 
 /-! ## Combat -/

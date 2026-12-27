@@ -153,6 +153,7 @@ cardFile = do
           , with "mana_cost" (S "")
           , with "mana_cost" (S "R1")
           , with "mana_cost" (S "1X")
+          , with "mana_cost" (S "10000G")
           , with "mana_cost" (I 0)
           , with "colors" (S "0")
           , with "power" (I 21)
@@ -206,7 +207,7 @@ cardFile = do
         ["not a name", "not a name", "not a name", "not a string", "the key \"name\" is missing",
         "the key \"type\" is missing", "the key \"mana_cost\" is missing",
         "the key \"power\" is missing", "the key \"toughness\" is missing", "not a type",
-        "not a mana cost", "not colour letters", "not colour letters", "not a string",
+        "not a mana cost", "not colour letters", "not colour letters", "a cost is at most 10000", "not a string",
         "not colour letters", "not a number from 0 to 20", "not a number from 0 to 20",
         "not a number from 0 to 20", "not a number from 0 to 20",
         "the key \"effect\" is not allowed", "the key \"extra\" is not allowed", "not a list",
@@ -541,6 +542,12 @@ strategy = do
         state own = (board [zap] own theirs) {phase = FirstMain}
     choose' (state [onField 0 (creature "bear" 2 2)]) `shouldBe` Cast zap [] (Just (AtPermanent 1))
     choose' (state []) `shouldBe` Pass
+
+  it "finishes clearing a blocker after tapping its only attacker for mana" $ do
+    let source = (creature "source" 1 1) {abilities = [manaAbility Red]}
+        zap = instantCard "zap" [Red] (Damage 2)
+        state = (board [zap] [onField 0 source] [onField 1 (creature "bear" 2 2)]) {phase = FirstMain}
+    take 2 (turnMoves state) `shouldBe` [tap 0 Red, Cast zap [Red] (Just (AtPermanent 1))]
 
   it "4: plays a land for a creature or instant of its deck that could not be paid for" $ do
     intentOf [twoRed] (board [mountain] [onField 0 mountain] []) `shouldBe` PlayLand mountain

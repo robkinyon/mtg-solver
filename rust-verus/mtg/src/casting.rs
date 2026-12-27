@@ -845,16 +845,36 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
 // Spec: MANA-1.3
 // Why: a newly arrived creature has no usable tap ability. It can be
 // omitted from any payment, just like one that died on entry.
-proof fn lemma_empty_last(from: Seq<Seq<Five<nat>>>, more: Seq<Seq<Five<nat>>>, demand: ManaCost)
+proof fn lemma_empty_last(held: ManaCost, before: Sight, after: Sight, cost: ManaCost)
     requires
-        more == from || more == from.push(Seq::empty()),
+        before.game.cards == after.game.cards,
+        mine(before).pool == mine(after).pool,
+        playable_lands(before) == playable_lands(after),
+        plays_left(mine(before)) == plays_left(mine(after)),
+        sources(after, None) == sources(before, None).push(Seq::empty()),
     ensures
-        payable(more, demand) == payable(from, demand),
+        counts(held, before, cost, None) == counts(held, after, cost, None),
 {
-    if more != from {
-        lemma_skip(more, demand, from.len() as int);
-        assert(more.remove(from.len() as int) =~= from);
+    let from = sources(before, None);
+    let more = sources(after, None);
+    let cards = before.game.cards;
+    let list = playable_lands(before);
+    let max = smaller(plays_left(mine(before)), list.len()) + 1;
+    let demand = due(held, before, cost);
+    let enough = |f: Seq<Seq<Five<nat>>>, n: int| {
+        let rows = takings(list, n as nat);
+        exists|i: int| 0 <= i < rows.len() && pays(cards, f, #[trigger] rows[i], demand)
+    };
+    assert forall|n: int| 0 <= n < max implies #[trigger] enough(more, n) == enough(from, n) by {
+        let rows = takings(list, n as nat);
+        assert forall|i: int| 0 <= i < rows.len() implies #[trigger] pays(cards, more, rows[i], demand)
+            == pays(cards, from, rows[i], demand) by {
+            let offers = more + land_yields(cards, rows[i]);
+            lemma_skip(offers, demand, from.len() as int);
+            assert(offers.remove(from.len() as int) =~= from + land_yields(cards, rows[i]));
+        }
     }
+    assert(Seq::new(max, |n: int| enough(more, n)) =~= Seq::new(max, |n: int| enough(from, n)));
 }
 
 // Spec: MANA-1.3
@@ -895,7 +915,10 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
     let from = sources(v, None);
     let more = sources(w, None);
     let later = together(s.cards, p.drop_first());
-    lemma_empty_last(from, more, due(held, w, later));
+    if more != from {
+        lemma_skip(more, due(held, w, later), from.len() as int);
+        assert(more.remove(from.len() as int) =~= from);
+    }
     lemma_hand(v, w, p[0]);
     let new = mine(w);
     // Treat the empty offer as absent for the affordability comparison.
@@ -906,29 +929,9 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
     assert(playable_lands(same) == playable_lands(w));
     lemma_cast_continues(held, v, same, spend);
     assert forall|cost: ManaCost| #[trigger] counts(held, w, cost, None) == counts(held, same, cost, None) by {
-        let list = playable_lands(w);
-        let max = smaller(plays_left(new), list.len()) + 1;
-        let demand = due(held, w, cost);
-        assert forall|n: int| 0 <= n < max implies {
-            let rows = #[trigger] takings(list, n as nat);
-            forall|i: int| 0 <= i < rows.len() ==> #[trigger] pays(w.game.cards, more, rows[i], demand)
-                == pays(w.game.cards, from, rows[i], demand)
-        } by {
-            let rows = takings(list, n as nat);
-            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] pays(w.game.cards, more, rows[i], demand)
-                == pays(w.game.cards, from, rows[i], demand) by {
-                if more != from {
-                    let offers = more + land_yields(w.game.cards, rows[i]);
-                    lemma_skip(offers, demand, from.len() as int);
-                    assert(offers.remove(from.len() as int) =~= from + land_yields(w.game.cards, rows[i]));
-                }
-            }
+        if more != from {
+            lemma_empty_last(held, same, w, cost);
         }
-        let enough = |f: Seq<Seq<Five<nat>>>, n: int| {
-            let rows = takings(list, n as nat);
-            exists|i: int| 0 <= i < rows.len() && pays(w.game.cards, f, #[trigger] rows[i], demand)
-        };
-        assert(Seq::new(max, |n: int| enough(more, n)) =~= Seq::new(max, |n: int| enough(from, n)));
     }
     if p.drop_first().len() > 0 {
         lemma_plan_funded(held, same);

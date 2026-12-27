@@ -64,6 +64,7 @@ import Mtg.Game
 import Mtg.Sample
 import Mtg.Strategy
 import Numeric.Natural (Natural)
+import SeededShuffle (shuffle)
 import TurnGame
 
 -- | DECK-1.1: A draw takes one copy of the card drawn from the drawer's
@@ -92,7 +93,13 @@ deck_2_1 catalog entriesA entriesB seed game =
           (a, b)
             | even game = (active state, inactive state)
             | otherwise = (inactive state, active state)
-       in holds a entriesA && holds b entriesB
+          dealt side player list =
+            let (held, rest) = splitAt 7 (shuffle seed (2 * game + side) (cards list))
+             in hand player == map Known held && library player == rest
+       in turnNumber state == 1
+            && activeSide state == (if even game then A else B)
+            && dealt 0 a deckA && dealt 1 b deckB
+            && holds a entriesA && holds b entriesB
     _ -> False
   where
     holds player entries =
@@ -341,7 +348,7 @@ mana_1_3 own state = not (null (pool (active state))) || follows state
     me = activeSide state
     follows from = case casts from of
       (_, Just later) -> follows later
-      (cast, Nothing) -> sort (chosen from) == sort cast
+      (cast, Nothing) -> chosen from == cast
     -- The creatures cast from here, up to the first spell that adds mana, and
     -- the state once that has resolved.
     casts from
@@ -596,6 +603,12 @@ turn_7_3 state =
         (battlefield (active state))
     | Attack attacker <- moves state
     ]
+    && and
+      [ Attack (number own) `elem` moves state
+      | phase state == DeclareAttackers, window state == Declaring
+      , own <- battlefield (active state)
+      , isCreature (permanentCard own), ready own, not (tapped own)
+      ]
     && and
       [ move == Attack (number after)
       | (move, next) <- afterMoves state

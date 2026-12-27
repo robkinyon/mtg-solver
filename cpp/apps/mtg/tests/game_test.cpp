@@ -535,6 +535,20 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
     }));
 }
 
+TEST_CASE("PLAY-1: a land held can be played but cannot be cast") {
+    const auto catalog =
+        mtg::read_catalog("[[card]]\nname = 'Mountain'\ntype = 'Land'\nmana_cost = '0'\n");
+    const Rules rules{catalog};
+    State state;
+    state.phase = mtg::Phase::second_main;
+    state.sides.front().hand.emplace_back(Card{0});
+    const Move cast = mtg::Cast{.card = 0, .mana = {}};
+    const auto moves = rules.legal_moves(state);
+    CHECK(std::ranges::contains(moves, Move{mtg::PlayLand{0}}));
+    CHECK_FALSE(std::ranges::contains(moves, cast));
+    CHECK_THROWS_AS(static_cast<void>(rules.apply(state, cast)), std::logic_error);
+}
+
 // Spec: chapter 6 and 508.8: declare blockers and combat damage are skipped only
 // when no creature was declared as an attacker.
 // Why: an attacker can leave the battlefield after it is declared, as one that is

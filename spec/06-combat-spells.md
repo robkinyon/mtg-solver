@@ -55,6 +55,8 @@ that a new ability needs no new column.
 | `mana_cost` | `"0"`, or an optional number then colour letters, such as `"2"`, `"1R"`, `"GG"`; a land's is `"0"` |
 | `colors` | colour letters or `""`; optional, and by default the letters of `mana_cost` |
 
+The total of each mana cost, including its colour letters, is at most 10000.
+
 ### By type
 
 | Type | Keys |

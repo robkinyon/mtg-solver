@@ -114,6 +114,8 @@ TEST_CASE("a card file that breaks a rule is refused") {
         card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"R1\""}),
         card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"\""}),
         card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"4294967296\""}),
+        card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"10000G\"", "power = 1",
+              "toughness = 1"}),
         card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"0\"", "power = 21",
               "toughness = 1"}),
         card({"name = \"a\"", "type = \"Creature\"", "mana_cost = \"0\"", "power = -1",

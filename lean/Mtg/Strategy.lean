@@ -259,11 +259,18 @@ def threatened (view : View) : Bool :=
     (decide (view.active ≠ view.side) &&
       (creaturesAmong view.theirBattlefield).any (·.number ∈ view.attackers))
 
+/-- A creature tapped to make the mana still in the pool can finish the
+blocker removal it started. This affects planning in first main only. -/
+def preparingAttack (view : View) : Bool :=
+  view.battlefield.any fun permanent =>
+    permanent.attacks || (!view.pool.isEmpty && permanent.card.isCreature &&
+      permanent.since && !permanent.card.yields.isEmpty)
+
 /-- 3. Whether to clear a blocker: in the player's own first main, with something to attack with
 and an untapped creature in the way. -/
 def clearing (view : View) : Bool :=
   decide (view.active = view.side) && view.phase matches .firstMain && view.stack.isEmpty &&
-    view.battlefield.any Permanent.attacks &&
+    preparingAttack view &&
     (creaturesAmong view.theirBattlefield).any (!·.tapped)
 
 /-- What comes before playing a land. -/
@@ -278,7 +285,7 @@ def pumpCards (view : View) : List Card :=
 with: those of the first pump spell that counts. -/
 def readying (hold : ManaCost) (view : View) : Option (List Card) :=
   if view.active = view.side ∧ view.phase matches .firstMain ∧
-      view.battlefield.any Permanent.attacks then
+      preparingAttack view then
     (pumpCards view).findSome? fun card => (Use.spell card none).lands hold view
   else none
 
@@ -302,7 +309,7 @@ def Card.spellMana (card : Card) : List Color := card.effect.elim [] Effect.adds
 /-- 6. In a second main with the stack empty, the instants that add mana, count, and after which
 some creature held that does not count now would. -/
 def manaSpells (hold : ManaCost) (view : View) : List Use :=
-  if view.phase matches .secondMain ∧ view.stack.isEmpty then
+  if view.active = view.side ∧ view.phase matches .secondMain ∧ view.stack.isEmpty then
     let from_ := sources view.battlefield
     ((instants view).filter fun spell => !spell.spellMana.isEmpty &&
       (creatureCards view).any fun creature =>

@@ -731,6 +731,13 @@ pub open spec fn answer(held: ManaCost, v: Sight) -> Option<Move> {
     }
 }
 
+/// Continue the first main's removal when the creature that could attack
+/// has been tapped to produce mana still in the pool.
+pub open spec fn preparing(cards: Seq<Face>, pool: Five<nat>, p: Permanent<nat>) -> bool {
+    may_attack(cards, p) || (mana_total(pool) > 0 && is_creature(cards, p)
+        && p.since_turn_began && yields(cards[p.card as int]).len() > 0)
+}
+
 /// Clear a blocker before attacking.
 pub open spec fn clear(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
@@ -739,7 +746,7 @@ pub open spec fn clear(held: ManaCost, v: Sight) -> Option<Move> {
     if v.game.active == v.me && v.game.phase is FirstMain && v.game.stack.len() == 0 && (exists|
         i: int,
     |
-        0 <= i < field.len() && may_attack(cards, #[trigger] field[i])) && (exists|i: int|
+        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) && (exists|i: int|
         0 <= i < other.len() && is_creature(cards, #[trigger] other[i]) && !other[i].tapped) {
         remove(held, v)
     } else {
@@ -851,7 +858,7 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
     if own_main(v.game, v.me) && v.game.phase is FirstMain && (exists|i: int|
-        0 <= i < field.len() && may_attack(cards, #[trigger] field[i])) {
+        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) {
         match instant(held, v, |e: Effect| e is Pump) {
             Some(c) => land_first(held, v, sources(v, None), cards[c].cost, seq![c as nat]),
             None => None,
@@ -880,7 +887,7 @@ pub open spec fn enables(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<na
 /// In a second main, cast a mana spell that brings a creature within reach.
 pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
-    if v.game.phase is SecondMain && v.game.stack.len() == 0 {
+    if v.game.phase is SecondMain && own_main(v.game, v.me) {
         match first(
             cards.len(),
             |c: int|

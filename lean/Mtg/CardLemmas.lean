@@ -540,7 +540,7 @@ theorem ManaCost.parse?_perm {number first second : List Char} (digits : âˆ€ c â
   intro read
   cases read with
   | none => rfl
-  | some same => simp [Color.sorted_perm same]
+  | some same => simp [Color.sorted_perm same, same.length_eq]
 
 /-- Spec: CARDS-3.1.
 Why: the same for the colours a card has and the mana an ability adds. -/

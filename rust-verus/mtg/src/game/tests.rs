@@ -269,6 +269,28 @@ fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
         .collect()
 }
 
+// Spec: the first main clears a blocker, with no move between making and using mana.
+// Why: tapping the only attacker for the spell must not cancel the cast.
+#[test]
+fn a_creature_can_pay_for_clearing_a_blocker() {
+    let text = vector("cards.toml").replace(
+        "name = \"Mountain\"\ntype = \"Land\"",
+        "name = \"Mountain\"\ntype = \"Creature\"\npower = 1\ntoughness = 1",
+    );
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let bolt = named(&catalog, "Lightning Bolt");
+    let source = creature(&catalog, 0, "Mountain");
+    let blocker = creature(&catalog, 1, "Grizzly Bears");
+    let first = seat(&[bolt], vec![source]);
+    let second = seat(&[], vec![blocker]);
+    let mut state = table(Phase::FirstMain, catalog, first, second);
+    state.priority = Some(Side::A);
+    let tap = chosen(&state);
+    assert!(matches!(tap, Action::Activate(0, 0, _, None)));
+    let paid = after(state, tap);
+    assert!(matches!(chosen(&paid), Action::Cast(card, _, Some(Target::Creature(1))) if card == bolt));
+}
+
 /// GAME-3: whole games through the rules and the strategy, as the program plays
 /// them, in the same build as the moves only a test makes.
 #[test]
