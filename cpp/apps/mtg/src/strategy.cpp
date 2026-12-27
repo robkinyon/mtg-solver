@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <iostream>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -573,6 +574,27 @@ std::array<std::vector<Card>, 2> libraries(const std::array<Cards, 2>& decks, st
 
 Player game(const Matchup& matchup, std::uint64_t seed, std::uint64_t number) {
     const auto shuffled = libraries(matchup.decks, seed, number);
+    if (true) {
+        auto state = Rules::deal({shuffled.at(0), shuffled.at(1)}, number % 2 == 0 ? Player::a : Player::b);
+        const auto programs_for = programs(matchup);
+        const Rules rules{matchup.catalog};
+        while (true) {
+            const auto who = rules.to_move(state);
+            const auto moves = rules.legal_moves(state);
+            auto action = moves.at(programs_for.at(static_cast<std::size_t>(who))(rules.view(state), moves));
+            std::string what;
+            if (auto land = std::get_if<PlayLand>(&action)) what = "land " + matchup.catalog[land->card].name;
+            if (auto spell = std::get_if<Cast>(&action)) what = "cast " + matchup.catalog[spell->card].name;
+            if (auto act = std::get_if<Activate>(&action)) what = "activate " + std::to_string(act->number);
+            if (auto attack = std::get_if<Attack>(&action)) what = "attack " + std::to_string(attack->number);
+            if (auto block = std::get_if<Block>(&action)) what = "block " + std::to_string(block->blocker) + " " + std::to_string(block->attacker);
+            if (auto discard = std::get_if<Discard>(&action)) what = "discard " + matchup.catalog[discard->card].name;
+            if (!what.empty()) std::cerr << number << " " << state.turn << " " << (who == Player::a ? "A" : "B") << " " << what << "\n";
+            auto next = rules.apply(state, action);
+            if (auto side = std::get_if<Player>(&next)) return *side;
+            state = std::get<State>(next);
+        }
+    }
     return play_out(matchup, Rules::deal({shuffled.at(0), shuffled.at(1)},
                                          number % 2 == 0 ? Player::a : Player::b));
 }
