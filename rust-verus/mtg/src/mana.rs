@@ -102,17 +102,22 @@ pub proof fn lemma_rest(cost: ManaCost, pool: Five<nat>)
     ensures
         ({
             let d = rest(cost, pool);
-            &&& forall|i: int| 0 <= i < 5 ==> #[trigger] d.pips.at(i) == (cost.pips.at(i) - smaller(cost.pips.at(i), pool.at(i))) as nat
-            &&& d.total() == if mana_total(d.pips) + mana_total(pool) >= cost.total() {
-                mana_total(d.pips)
-            } else {
-                (cost.total() - mana_total(pool)) as nat
+            &&& forall|i: int| 0 <= i < 5 ==> {
+                let missing = #[trigger] d.pips.at(i);
+                &&& missing + pool.at(i) >= cost.pips.at(i)
+                &&& missing > 0 ==> missing + pool.at(i) == cost.pips.at(i)
             }
+            &&& d.total() + mana_total(pool) >= cost.total()
+            &&& d.generic > 0 ==> d.total() + mana_total(pool) == cost.total()
         }),
 {
     let d = rest(cost, pool);
     let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
-    assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) == (cost.pips.at(i) - smaller(cost.pips.at(i), pool.at(i))) as nat by {
+    assert forall|i: int| 0 <= i < 5 implies {
+        let missing = #[trigger] d.pips.at(i);
+        &&& missing + pool.at(i) >= cost.pips.at(i)
+        &&& missing > 0 ==> missing + pool.at(i) == cost.pips.at(i)
+    } by {
         assert(used.at(i) == smaller(cost.pips.at(i), pool.at(i)));
         assert(d.pips.at(i) == (cost.pips.at(i) - used.at(i)) as nat);
     }
@@ -136,6 +141,7 @@ pub proof fn lemma_rest_plus(cost: ManaCost, a: Five<nat>, b: Five<nat>)
     assert(d.pips =~= e.pips);
     assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) + b.at(i) >= rest(cost, a).pips.at(i) by {}
     assert(mana_total(d.pips) + mana_total(b) >= mana_total(rest(cost, a).pips));
+    assert(mana_total(plus_mana(a, b)) == mana_total(a) + mana_total(b));
     assert(d.total() == e.total());
 }
 
@@ -149,9 +155,14 @@ pub proof fn lemma_rest_less(a: ManaCost, b: ManaCost, pool: Five<nat>)
 {
     lemma_rest(a, pool);
     lemma_rest(b, pool);
-    assert forall|i: int| 0 <= i < 5 implies #[trigger] rest(a, pool).pips.at(i)
-        <= rest(b, pool).pips.at(i) by {}
-    assert(mana_total(rest(a, pool).pips) <= mana_total(rest(b, pool).pips));
+    let small = rest(a, pool);
+    let large = rest(b, pool);
+    assert forall|i: int| 0 <= i < 5 implies #[trigger] small.pips.at(i) <= large.pips.at(i) by {
+        assert(a.pips.at(i) <= b.pips.at(i));
+        assert(large.pips.at(i) + pool.at(i) >= b.pips.at(i));
+    }
+    assert(mana_total(small.pips) <= mana_total(large.pips));
+    assert(small.total() <= large.total());
 }
 
 // Spec: MANA-1.3, HOLD-1.1
@@ -360,16 +371,32 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     lemma_rest(cost, letters);
     lemma_rest(cost.add(later), pool);
     lemma_rest(generic(cost.generic).add(other), free);
-    assert(rest(generic(cost.generic).add(other), free).pips =~= rest(cost.add(later), pool).pips);
+    assert(rest(generic(cost.generic).add(other), free).pips =~= rest(cost.add(later), pool).pips) by {
+        assert forall|i: int| 0 <= i < 5 implies #[trigger] rest(generic(cost.generic).add(other), free).pips.at(i)
+            == rest(cost.add(later), pool).pips.at(i) by {
+            assert(letters.at(i) == smaller(cost.pips.at(i), pool.at(i)));
+            assert(letters.at(i) + free.at(i) == pool.at(i));
+            assert(letters.at(i) + short.pips.at(i) == cost.pips.at(i));
+        }
+    }
     assert(mana_total(letters) + mana_total(free) == mana_total(pool));
     assert(mana_total(letters) + mana_total(short.pips) == mana_total(cost.pips));
+    assert(generic(cost.generic).add(other).total() + mana_total(letters) == cost.add(later).total());
+    assert(rest(generic(cost.generic).add(other), free).total() == rest(cost.add(later), pool).total());
     assert(rest(generic(cost.generic).add(other), free) == rest(cost.add(later), pool));
     lemma_spare(from, free, cost.generic, other);
     lemma_extra(from, free, cost.generic, other);
     lemma_rest(cost, aside);
     let remain = generic((cost.generic - mana_total(extra)) as nat).add(other);
     assert(left =~= five(|i: int| (free.at(i) - extra.at(i)) as nat));
-    assert(rest(cost, aside).pips =~= short.pips);
+    assert(rest(cost, aside).pips =~= short.pips) by {
+        assert forall|i: int| 0 <= i < 5 implies #[trigger] rest(cost, aside).pips.at(i) == short.pips.at(i) by {
+            assert(extra.at(i) <= free.at(i));
+            assert(letters.at(i) + free.at(i) == pool.at(i));
+            assert(letters.at(i) + short.pips.at(i) == cost.pips.at(i));
+            assert(short.pips.at(i) > 0 ==> free.at(i) == 0);
+        }
+    }
     assert(mana_total(aside) == mana_total(letters) + mana_total(extra));
     assert(rest(cost, aside).generic == cost.generic - mana_total(extra));
     if rest(cost, aside).generic > 0 {
@@ -383,7 +410,15 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     }
     lemma_rest(later, left);
     lemma_rest(remain, left);
-    assert(rest(cost, aside).add(rest(later, left)).pips =~= rest(remain, left).pips);
+    assert(rest(cost, aside).add(rest(later, left)).pips =~= rest(remain, left).pips) by {
+        assert forall|i: int| 0 <= i < 5 implies #[trigger] rest(remain, left).pips.at(i)
+            == short.pips.at(i) + rest(later, left).pips.at(i) by {
+            if short.pips.at(i) > 0 {
+                assert(free.at(i) == 0);
+                assert(left.at(i) == 0);
+            }
+        }
+    }
     assert(mana_total(rest(remain, left).pips) == mana_total(short.pips) + mana_total(rest(later, left).pips));
     assert(rest(cost, aside).add(rest(later, left)) == rest(remain, left));
     if rest(cost.add(later), pool).total() == 0 {
@@ -643,6 +678,7 @@ pub proof fn lemma_join_payment(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaC
     }
     assert(mana_total(all.pips) <= mana_total(both.pips));
     assert(both.total() == rest(a, p).total() + rest(b, q).total());
+    assert(mana_total(plus_mana(p, q)) == mana_total(p) + mana_total(q));
     assert(both.total() + mana_total(plus_mana(p, q)) >= a.add(b).total());
     assert(all.total() <= both.total());
     assert(cheaper(all, both));

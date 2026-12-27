@@ -108,6 +108,55 @@ proof fn lemma_listing_joined<C>(a: Seq<(C, nat)>, b: Seq<(C, nat)>)
 }
 
 // Spec: MANA-1.3
+// Why: the hand lists copies in consecutive runs. Removing one copy of
+// a land or a creature shortens its run by one, starting at the first copy.
+proof fn lemma_shorten(before: Seq<(nat, nat)>, after: Seq<(nat, nat)>, i: int)
+    requires
+        0 <= i < before.len(),
+        before[i].1 > 0,
+        forall|j: int| 0 <= j < i ==> (#[trigger] before[j]).0 != before[i].0,
+        after == before.update(i, (before[i].0, (before[i].1 - 1) as nat)),
+    ensures
+        ({
+            let list = listing(before);
+            let card = before[i].0;
+            &&& list.contains(card)
+            &&& list.index_of_first(card) is Some
+            &&& listing(after) == list.remove(list.index_of_first(card)->0)
+        }),
+{
+    let card = before[i].0;
+    let copies = before[i].1;
+    let front = before.take(i);
+    let back = before.skip(i + 1);
+    let one = seq![(card, copies)];
+    let fewer = seq![(card, (copies - 1) as nat)];
+    assert(before =~= front + one + back);
+    assert(after =~= front + fewer + back);
+    lemma_listing_joined(front, one);
+    lemma_listing_joined(front + one, back);
+    lemma_listing_joined(front, fewer);
+    lemma_listing_joined(front + fewer, back);
+    reveal_with_fuel(listing, 2);
+    assert(one.drop_last() =~= Seq::empty());
+    assert(fewer.drop_last() =~= Seq::empty());
+    assert(listing(one) =~= Seq::new(copies, |x: int| card));
+    assert(listing(fewer) =~= Seq::new((copies - 1) as nat, |x: int| card));
+    let ahead = listing(front);
+    let list = listing(before);
+    assert(list[ahead.len() as int] == card);
+    assert(list.contains(card));
+    list.index_of_first_ensures(card);
+    assert forall|j: int| 0 <= j < ahead.len() implies #[trigger] ahead[j] != card by {
+        lemma_listing_from(front, j);
+        let k = choose|k: int| 0 <= k < front.len() && (#[trigger] front[k]).0 == ahead[j] && front[k].1 > 0;
+        assert(front[k] == before[k]);
+    }
+    assert(list.index_of_first(card) == Some(ahead.len() as int));
+    assert(list.remove(ahead.len() as int) =~= ahead + listing(fewer) + listing(back));
+}
+
+// Spec: MANA-1.3
 // Why: casting a creature takes its first copy out of the candidates.
 proof fn lemma_candidates_less(cards: Seq<Face>, hand: Seq<HandCard<nat>>, card: nat)
     requires
@@ -141,47 +190,20 @@ proof fn lemma_candidates_less(cards: Seq<Face>, hand: Seq<HandCard<nat>>, card:
         0 <= r < old_runs.len() && (#[trigger] old_runs[r]).0 == listing(old_runs)[i]
             && old_runs[r].1 > 0;
     assert(order[r] == card);
-    let front = old_runs.take(r);
-    let back = old_runs.skip(r + 1);
+    assert forall|j: int| 0 <= j < r implies (#[trigger] old_runs[j]).0 != old_runs[r].0 by {
+        assert(order[j] != order[r]);
+    }
     let count = copies_in(hand, card);
-    assert(old_runs =~= front + seq![(card, count)] + back);
-    assert forall|j: int| 0 <= j < new_runs.len() implies #[trigger] new_runs[j] == (front + seq![
-        (card, (count - 1) as nat),
-    ] + back)[j] by {
-        if j != r {
-            assert(order[j] != card);
-            assert(HandCard::Known(order[j]) != HandCard::Known(card));
+    assert(new_runs =~= old_runs.update(r, (card, (count - 1) as nat))) by {
+        assert forall|j: int| 0 <= j < new_runs.len() implies #[trigger] new_runs[j]
+            == old_runs.update(r, (card, (count - 1) as nat))[j] by {
+            if j != r {
+                assert(order[j] != card);
+                assert(HandCard::Known(order[j]) != HandCard::Known(card));
+            }
         }
     }
-    assert(new_runs =~= front + seq![(card, (count - 1) as nat)] + back);
-    lemma_listing_joined(front, seq![(card, count)]);
-    lemma_listing_joined(front + seq![(card, count)], back);
-    lemma_listing_joined(front, seq![(card, (count - 1) as nat)]);
-    lemma_listing_joined(front + seq![(card, (count - 1) as nat)], back);
-    reveal_with_fuel(listing, 2);
-    let one = seq![(card, count)];
-    let fewer = seq![(card, (count - 1) as nat)];
-    assert(one.drop_last() =~= Seq::empty());
-    assert(fewer.drop_last() =~= Seq::empty());
-    assert(listing(one) =~= Seq::new(count, |x: int| card));
-    assert(listing(fewer) =~= Seq::new((count - 1) as nat, |x: int| card));
-    let ahead = listing(front);
-    // Nothing ahead of the run is the card, so the first copy starts it.
-    assert forall|j: int| 0 <= j < ahead.len() implies #[trigger] ahead[j] != card by {
-        lemma_listing_from(front, j);
-        let s = choose|s: int|
-            0 <= s < front.len() && (#[trigger] front[s]).0 == listing(front)[j] && front[s].1 > 0;
-        assert(front[s].0 == order[s]);
-        assert(order[s] != order[r]);
-    }
-    assert(queue =~= ahead + listing(one) + listing(back));
-    assert(queue[ahead.len() as int] == card);
-    assert(i == ahead.len()) by {
-        if i < ahead.len() {
-            assert(queue[i] == ahead[i]);
-        }
-    }
-    assert(queue.remove(i) =~= ahead + listing(fewer) + listing(back));
+    lemma_shorten(old_runs, new_runs, r);
 }
 
 // Spec: MANA-1.3
@@ -299,26 +321,15 @@ proof fn lemma_counts_less(held: ManaCost, v: Sight, a: ManaCost, b: ManaCost)
         counts(held, v, a, None),
 {
     let from = sources(v, None);
-    let list = playable_lands(v);
-    let limit = smaller(plays_left(mine(v)), list.len()) + 1;
     let n = fewest(v, from, due(held, v, b))->0;
-    let enough = |cost: ManaCost, k: int| {
-        let rows = takings(list, k as nat);
-        exists|j: int| 0 <= j < rows.len() && pays(v.game.cards, from, #[trigger] rows[j], due(held, v, cost))
-    };
-    lemma_first(limit, |k: int| {
-        let choices = takings(list, k as nat);
-        exists|j: int| 0 <= j < choices.len() && pays(v.game.cards, from, #[trigger] choices[j], due(held, v, b))
-    });
-    let rows = takings(list, n as nat);
-    let j = choose|j: int| 0 <= j < rows.len() && pays(v.game.cards, from, #[trigger] rows[j], due(held, v, b));
+    let rows = takings(playable_lands(v), n as nat);
+    let j = lemma_fewest_row(v, from, due(held, v, b));
     assert(cheaper(a.add(held), b.add(held)));
     lemma_rest_less(a.add(held), b.add(held), mine(v).pool);
     assert(pays(v.game.cards, from, rows[j], due(held, v, b)));
     lemma_cheaper(from + land_yields(v.game.cards, rows[j]), due(held, v, a), due(held, v, b));
     assert(pays(v.game.cards, from, rows[j], due(held, v, a)));
-    assert(enough(a, n));
-    lemma_first_some(limit, |k: int| enough(a, k), n);
+    lemma_possible(held, v, a, rows[j]);
 }
 
 // Spec: MANA-1.3
@@ -562,40 +573,16 @@ proof fn lemma_hand(v: Sight, w: Sight, card: nat)
     let updated = lands(after);
     if is_land(cards, card) && yields(cards[card as int]).len() > 0 {
         let i = card as int;
-        let front = before.take(i);
-        let back = before.skip(i + 1);
         let copies = copies_in(hand, card);
-        let one = seq![(card, copies)];
-        let fewer = seq![(card, (copies - 1) as nat)];
-        assert(before =~= front + one + back);
-        assert(updated =~= front + fewer + back) by {
-            assert forall|j: int| 0 <= j < updated.len() implies #[trigger] updated[j] == (front + fewer + back)[j] by {
+        assert(updated =~= before.update(i, (card, (copies - 1) as nat))) by {
+            assert forall|j: int| 0 <= j < updated.len() implies #[trigger] updated[j]
+                == before.update(i, (card, (copies - 1) as nat))[j] by {
                 if j != i {
                     assert(HandCard::Known(j as nat) != HandCard::Known(card));
                 }
             }
         }
-        lemma_listing_joined(front, one);
-        lemma_listing_joined(front + one, back);
-        lemma_listing_joined(front, fewer);
-        lemma_listing_joined(front + fewer, back);
-        reveal_with_fuel(listing, 2);
-        assert(one.drop_last() =~= Seq::empty());
-        assert(fewer.drop_last() =~= Seq::empty());
-        assert(listing(one) =~= Seq::new(copies, |x: int| card));
-        assert(listing(fewer) =~= Seq::new((copies - 1) as nat, |x: int| card));
-        let ahead = listing(front);
-        let list = playable_lands(v);
-        assert(list[ahead.len() as int] == card);
-        assert(list.contains(card));
-        list.index_of_first_ensures(card);
-        assert forall|j: int| 0 <= j < ahead.len() implies #[trigger] ahead[j] != card by {
-            lemma_listing_from(front, j);
-            let k = choose|k: int| 0 <= k < front.len() && (#[trigger] front[k]).0 == ahead[j] && front[k].1 > 0;
-            assert(front[k].0 == k as nat);
-        }
-        assert(list.index_of_first(card) == Some(ahead.len() as int));
-        assert(list.remove(ahead.len() as int) =~= ahead + listing(fewer) + listing(back));
+        lemma_shorten(before, updated, i);
         let order = ranked(cards);
         lemma_ranked(cards);
         assert(runs(cards, hand, order) =~= runs(cards, after, order)) by {
@@ -693,20 +680,12 @@ proof fn lemma_before_cast(held: ManaCost, v: Sight, w: Sight, card: nat, spend:
 {
     let from = sources(w, None);
     let n = fewest(w, from, due(held, w, cost))->0;
-    let list = playable_lands(w);
-    let limit = smaller(plays_left(mine(w)), list.len()) + 1;
-    lemma_first(limit, |k: int| {
-        let rows = takings(list, k as nat);
-        exists|j: int| 0 <= j < rows.len() && pays(w.game.cards, from, #[trigger] rows[j], due(held, w, cost))
-    });
-    let rows = takings(list, n as nat);
-    let j = choose|j: int| 0 <= j < rows.len() && pays(w.game.cards, from, #[trigger] rows[j], due(held, w, cost));
+    let rows = takings(playable_lands(w), n as nat);
+    let j = lemma_fewest_row(w, from, due(held, w, cost));
     let creature = v.game.cards[card as int].cost;
     lemma_spent(mine(v).pool, creature, cost.add(held), spend);
     assert(creature.add(cost.add(held)) == creature.add(cost).add(held));
     lemma_cheaper(from + land_yields(w.game.cards, rows[j]), due(held, v, creature.add(cost)), due(held, w, cost));
-    lemma_taken(list, n as nat);
-    assert(rows[j].len() == n);
     lemma_possible(held, v, creature.add(cost), rows[j]);
 }
 
@@ -1048,20 +1027,12 @@ proof fn lemma_before_tap(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, i:
 {
     let from = sources(w, None);
     let n = fewest(w, from, due(held, w, cost))->0;
-    let list = playable_lands(w);
-    let limit = smaller(plays_left(mine(w)), list.len()) + 1;
-    lemma_first(limit, |k: int| {
-        let rows = takings(list, k as nat);
-        exists|x: int| 0 <= x < rows.len() && pays(w.game.cards, from, #[trigger] rows[x], due(held, w, cost))
-    });
-    let rows = takings(list, n as nat);
-    let x = choose|x: int| 0 <= x < rows.len() && pays(w.game.cards, from, #[trigger] rows[x], due(held, w, cost));
+    let rows = takings(playable_lands(w), n as nat);
+    let x = lemma_fewest_row(w, from, due(held, w, cost));
     let extra = land_yields(v.game.cards, rows[x]);
     let all = sources(v, None) + extra;
     assert(all.update(i, Seq::empty()) =~= from + extra);
     lemma_recover(all, cost.add(held), mine(v).pool, i, j);
-    lemma_taken(list, n as nat);
-    assert(rows[x].len() == n);
     lemma_possible(held, v, cost, rows[x]);
 }
 
@@ -1257,18 +1228,10 @@ proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, l
     ensures
         counts(held, v, cost, None),
 {
-    let list = playable_lands(w);
     let from = sources(w, None);
     let n = fewest(w, from, due(held, w, cost))->0;
-    let limit = smaller(plays_left(mine(w)), list.len()) + 1;
-    lemma_first(limit, |k: int| {
-        let rows = takings(list, k as nat);
-        exists|x: int| 0 <= x < rows.len() && pays(w.game.cards, from, #[trigger] rows[x], due(held, w, cost))
-    });
-    let rows = takings(list, n as nat);
-    let j = choose|j: int| 0 <= j < rows.len() && pays(w.game.cards, from, #[trigger] rows[j], due(held, w, cost));
-    lemma_taken(list, n as nat);
-    assert(rows[j].len() == n);
+    let rows = takings(playable_lands(w), n as nat);
+    let j = lemma_fewest_row(w, from, due(held, w, cost));
     let old = playable_lands(v);
     old.index_of_first_ensures(land);
     let at = lemma_add_land(old, old.index_of_first(land)->0, n as nat, rows[j]);
@@ -1276,7 +1239,6 @@ proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, l
     let offers = sources(v, None) + land_yields(v.game.cards, with);
     let index = sources(v, None).len() + at;
     let paid = from + land_yields(w.game.cards, rows[j]);
-    assert(offers.remove(index) =~= sources(v, None) + land_yields(v.game.cards, rows[j]));
     assert(offers[index] == yields(v.game.cards[land as int]));
     assert(paid.remove(from.len() - 1) =~= sources(v, None) + land_yields(w.game.cards, rows[j]));
     assert(offers.remove(index) =~= sources(v, None) + land_yields(w.game.cards, rows[j])) by {

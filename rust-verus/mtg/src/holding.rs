@@ -38,6 +38,8 @@ pub open spec fn keeps(s: State, held: ManaCost, m: Move) -> bool {
 // Spec: HOLD-1.1, MANA-1.3
 // Why: casting, tapping and sacrificing affect only the permanent used,
 // if any. Its mana abilities are unavailable after a tap or sacrifice.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
     requires
         playable(s),
@@ -71,6 +73,8 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
     let after = t.player(side).battlefield;
     let from = sources(view(s), source);
     let ready = sources(Sight { me: side, game: t }, None);
+    assert(t.cards == s.cards);
+    assert(t.player(side.spec_other()).battlefield == s.player(side.spec_other()).battlefield);
     if let Move::Activate(number, ability, _, _) = m {
         let i = find(field, number);
         let parts = s.cards[field[i].card as int].abilities[ability as int].cost;
@@ -99,12 +103,19 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
             }
             assert(ready =~= from) by {
                 assert forall|j: int| 0 <= j < after.len() implies #[trigger] ready[j] == from[j] by {
-                    lemma_gives_tap(s.cards, after, j);
-                    lemma_gives_tap(s.cards, field, j);
+                    if j == i {
+                        lemma_gives_tap(s.cards, after, j);
+                        assert(ready[j].len() == 0);
+                    } else {
+                        assert(after[j] == field[j]);
+                        lemma_gives_tap(s.cards, after, j);
+                        lemma_gives_tap(s.cards, field, j);
+                    }
                 }
             }
         }
     } else {
+        assert(after == field);
         assert(ready =~= from);
     }
     lemma_settled_alive(s, m, t);

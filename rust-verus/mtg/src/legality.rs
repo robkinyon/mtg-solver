@@ -144,6 +144,34 @@ pub proof fn lemma_taken(list: Seq<nat>, n: nat)
     }
 }
 
+// Spec: PLAY-1, MANA-1.3
+// Why: the minimum identifies a payable row within the remaining land allowance.
+pub proof fn lemma_fewest_row(v: Sight, from: Seq<Seq<Five<nat>>>, demand: ManaCost) -> (j: int)
+    requires
+        fewest(v, from, demand) is Some,
+    ensures
+        ({
+            let n = fewest(v, from, demand)->0;
+            let rows = takings(playable_lands(v), n as nat);
+            &&& 0 <= n <= plays_left(mine(v))
+            &&& 0 <= j < rows.len()
+            &&& rows[j].len() == n
+            &&& pays(v.game.cards, from, rows[j], demand)
+        }),
+{
+    let list = playable_lands(v);
+    let n = fewest(v, from, demand)->0;
+    let enough = |k: int| {
+        let rows = takings(list, k as nat);
+        exists|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], demand)
+    };
+    lemma_first(smaller(plays_left(mine(v)), list.len()) + 1, enough);
+    let rows = takings(list, n as nat);
+    let j = choose|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], demand);
+    lemma_taken(list, n as nat);
+    j
+}
+
 // Spec: PLAY-1, only legal moves are made.
 // Why: the selected combination uses only lands held and fits the allowance.
 pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>>, cost: ManaCost, used: Seq<nat>)
@@ -167,18 +195,12 @@ pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>
     let due = due(held, v, cost);
     if let Some(n) = fewest(v, from, due) {
         let all = takings(list, n as nat);
-        let limit = smaller(plays_left(mine(v)), list.len()) + 1;
-        let enough = |k: int| {
-            let rows = takings(list, k as nat);
-            exists|j: int| 0 <= j < rows.len() && pays(cards, from, #[trigger] rows[j], due)
-        };
-        lemma_first(limit, enough);
+        let j = lemma_fewest_row(v, from, due);
         let keys = Seq::new(all.len(), |j: int| if pays(cards, from, all[j], due) {
             Some(seq![-(others(held, v, from, used, all[j]) as int)])
         } else {
             None
         });
-        let j = choose|j: int| 0 <= j < all.len() && pays(cards, from, #[trigger] all[j], due);
         lemma_least_some(keys, j);
         lemma_least(keys);
         let chosen = all[least(keys)->0];

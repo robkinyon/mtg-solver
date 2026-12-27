@@ -1794,9 +1794,10 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
             if pays_of(seen, from, all[j].as_slice(), due) {
                 proof {
                     assert(pays(faces, sources, each_cards(all@)[j as int], due@));
-                    assert(holds(n as int)) by {
-                        assert(pays(faces, sources, takings(held, n as nat)[j as int], due@));
-                    }
+                    let rows = takings(held, n as nat);
+                    assert(j < rows.len());
+                    assert(exists|i: int| 0 <= i < rows.len() && pays(faces, sources, #[trigger] rows[i], due@));
+                    assert(holds(n as int));
                     lemma_first(span, holds);
                     lemma_first_some(span, holds, n as int);
                     assert(first(span, holds) == Some(n as int));
@@ -2169,6 +2170,8 @@ fn plus(a: Five<usize>, b: Five<usize>) -> (sum: Five<usize>)
 }
 
 /// The mana of the pool set aside for `cost`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(80)]
 fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later: Cost) -> (aside:
     Five<usize>)
     requires
@@ -2237,6 +2240,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             sources == sourced(from@),
             n <= cost.generic,
             want_free == widen(free),
+            mana_total(widen(taken)) <= MOST_HELD,
             mana_total(widen(taken)) + n == cost.generic,
             forall|k: int|
                 0 <= k < 5 ==> #[trigger] widen(taken).at(k) + widen(left).at(k) == widen(free).at(k),
@@ -2321,6 +2325,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
         proof {
             let more = spend_generic(sources, widen(left), n as nat, other@);
             let now = spend_generic(sources, widen(had), (n + 1) as nat, other@);
+            assert(first(5, keeps) == Some(k as int));
             assert(now =~= five(|i: int| crate::strategy::one(k as int).at(i) + more.at(i)));
             assert(widen(taken) =~= five(|i: int| widen(before).at(i) + widen(one).at(i)));
             assert(five(|i: int| widen(taken).at(i) + more.at(i)) =~= five(
@@ -4072,9 +4077,13 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         ;
     }
     assert(d == mana_total(held@.pips));
-    assert(d == mana_total(held@.pips));
     assert(a == total(each));
-    assert(a * (d + 1) + m == crate::strategy::worth(v, land as nat));
+    assert(m == smaller(supply(sources, 0), held@.pips.w)
+        + smaller(supply(sources, 1), held@.pips.u)
+        + smaller(supply(sources, 2), held@.pips.b)
+        + smaller(supply(sources, 3), held@.pips.r)
+        + smaller(supply(sources, 4), held@.pips.g));
+    assert((a as nat) * (d as nat + 1) + m as nat == crate::strategy::worth(v, land as nat));
     a * (d + 1) + m
 }
 
