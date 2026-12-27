@@ -1,0 +1,83 @@
+[[card]]
+name = "C0"
+type = "Creature"
+mana_cost = "R"
+power = 2
+toughness = 2
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ damage = 1, target = "any" }]
+[[card.ability]]
+cost = [{ sacrifice = true }]
+effect = [{ add_mana = "RG" }]
+[[card]]
+name = "C1"
+type = "Creature"
+mana_cost = "R"
+power = 3
+toughness = 2
+[[card]]
+name = "C2"
+type = "Creature"
+mana_cost = "2RR"
+power = 5
+toughness = 4
+[[card.ability]]
+cost = [{ sacrifice = true }]
+effect = [{ damage = 1, target = "any" }]
+[[card]]
+name = "C3"
+type = "Creature"
+mana_cost = "GR"
+power = 2
+toughness = 1
+[[card]]
+name = "C4"
+type = "Creature"
+mana_cost = "2"
+power = 1
+toughness = 3
+[[card.ability]]
+cost = [{ sacrifice = true }, { mana = "B" }]
+effect = [{ damage = 1, target = "any" }]
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "RG" }]
+[[card]]
+name = "L0"
+type = "Land"
+mana_cost = "0"
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "WB" }]
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "WB" }]
+[[card]]
+name = "L1"
+type = "Land"
+mana_cost = "0"
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "B" }]
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "R" }]
+[[card]]
+name = "L2"
+type = "Land"
+mana_cost = "0"
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "GR" }]
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "R" }]
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "G" }]
+[[card]]
+name = "I0"
+type = "Instant"
+mana_cost = "G"
+effect = [{ destroy = true, target = "creature" }]
