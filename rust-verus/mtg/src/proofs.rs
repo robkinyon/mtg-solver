@@ -895,6 +895,20 @@ pub proof fn mana_2_1()
         0 <= k < 5 ==> #[trigger] spend.at(k) <= s.player(s.actor()).pool.at(k) by {}
 }
 
+// Spec: MANA-1.3
+// Why: `casting.rs` follows the strategy's moves from an empty pool.
+pub proof fn mana_1_3()
+    ensures MANA_1_3(),
+{
+    assert forall|held: ManaCost, s: State|
+        playable(s) && s.priority == Some(s.active) && s.phase is SecondMain
+            && s.stack.len() == 0 && s.player(s.active).pool == no_mana() implies #[trigger] cast_by(
+        held,
+        s,
+    ) == plan(held, view(s)) by {
+        lemma_casts_plan(held, s);
+    }
+}
 
 // Spec: MANA-3.1
 // Why: entering a step empties the pools, and only that changes the step.

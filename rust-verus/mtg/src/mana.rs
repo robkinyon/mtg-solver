@@ -608,4 +608,24 @@ pub proof fn lemma_recover(from: Seq<Seq<Five<nat>>>, cost: ManaCost, pool: Five
     lemma_use(from, rest(cost, pool), i, j);
 }
 
+
+// Spec: MANA-1.3
+// Why: paying two demands separately from disjoint portions of a pool
+// cannot leave less work than paying them together.
+pub proof fn lemma_join_payment(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaCost, p: Five<nat>, q: Five<nat>)
+    requires
+        payable(from, rest(a, p).add(rest(b, q))),
+    ensures
+        payable(from, rest(a.add(b), plus_mana(p, q))),
+{
+    let all = rest(a.add(b), plus_mana(p, q));
+    let both = rest(a, p).add(rest(b, q));
+    lemma_rest(a, p);
+    lemma_rest(b, q);
+    lemma_rest(a.add(b), plus_mana(p, q));
+    assert forall|i: int| 0 <= i < 5 implies all.pips.at(i) <= #[trigger] both.pips.at(i) by {}
+    assert(mana_total(all.pips) <= mana_total(both.pips));
+    lemma_cheaper(from, all, both);
+}
+
 } // verus!

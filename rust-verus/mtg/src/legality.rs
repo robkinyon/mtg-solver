@@ -151,6 +151,8 @@ pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>
         land_first(held, view(s), from, cost, used) matches Some(m) ==> legal(s, m),
         fewest(view(s), from, due(held, view(s), cost)) is Some ==> {
             let lands = lands_needed(held, view(s), from, cost, used)->0;
+            &&& lands.len() <= plays_left(mine(view(s)))
+            &&& takings(playable_lands(view(s)), lands.len()).contains(lands)
             &&& pays(s.cards, from, lands, due(held, view(s), cost))
             &&& land_first(held, view(s), from, cost, used) is None ==> payable(
                 from, due(held, view(s), cost))
@@ -179,6 +181,7 @@ pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>
         lemma_least(keys);
         let chosen = all[least(keys)->0];
         lemma_taken(list, n as nat);
+        assert(all.contains(chosen));
         if chosen.len() == 0 {
             assert(from + land_yields(cards, chosen) =~= from);
         } else {
