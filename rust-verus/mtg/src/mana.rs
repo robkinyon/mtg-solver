@@ -115,6 +115,11 @@ pub proof fn lemma_rest(cost: ManaCost, pool: Five<nat>)
     assert forall|i: int| 0 <= i < 5 implies #[trigger] d.pips.at(i) == (cost.pips.at(i) - pool.at(i)) as nat by {
         assert(used.at(i) == smaller(cost.pips.at(i), pool.at(i)));
         assert(d.pips.at(i) == (cost.pips.at(i) - used.at(i)) as nat);
+        if cost.pips.at(i) <= pool.at(i) {
+            assert(used.at(i) == cost.pips.at(i));
+        } else {
+            assert(used.at(i) == pool.at(i));
+        }
     }
     assert(mana_total(used) + mana_total(d.pips) == mana_total(cost.pips));
     assert(mana_total(used) <= mana_total(pool));
@@ -338,7 +343,7 @@ proof fn lemma_spare(from: Seq<Seq<Five<nat>>>, free: Five<nat>, n: nat, later: 
 // Why: reserving matching letters first and then generic mana leaves
 // the rest of both costs payable together.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(150)]
 pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: ManaCost, later: ManaCost)
     requires
         payable(from, rest(cost.add(later), pool)),
@@ -522,7 +527,7 @@ pub proof fn lemma_supply(from: Seq<Seq<Five<nat>>>, cost: ManaCost, colour: Opt
 // Why: using a single source and leaving the remainder payable is a
 // payment for the entire demand.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(150)]
 pub proof fn lemma_payment(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: ManaCost, other: ManaCost)
     requires
         payable(from, rest(cost.add(other), pool)),
@@ -636,6 +641,8 @@ pub proof fn lemma_join_payment(from: Seq<Seq<Five<nat>>>, a: ManaCost, b: ManaC
     lemma_rest(a.add(b), plus_mana(p, q));
     assert forall|i: int| 0 <= i < 5 implies all.pips.at(i) <= #[trigger] both.pips.at(i) by {}
     assert(mana_total(all.pips) <= mana_total(both.pips));
+    assert(all.total() <= both.total());
+    assert(cheaper(all, both));
     lemma_cheaper(from, all, both);
 }
 

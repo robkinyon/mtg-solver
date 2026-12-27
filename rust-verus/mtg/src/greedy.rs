@@ -815,7 +815,7 @@ proof fn lemma_yields_small(cards: Seq<Face>, c: int, a: int)
 
 /// The most mana a cost the program asks about may come to.
 #[cfg(verus_only)]
-pub const MOST_ASKED: usize = 100_000_000_000;
+pub const MOST_ASKED: usize = 3 * MOST_HELD;
 
 fn same_cost(a: Cost, b: Cost) -> (same: bool)
     ensures
@@ -849,19 +849,20 @@ pub open spec fn some_payable(from: Seq<Seq<Five<nat>>>, costs: Seq<Cost>) -> bo
     exists|j: int| 0 <= j < costs.len() && payable(from, (#[trigger] costs[j])@)
 }
 
-fn add_new(costs: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
+fn add_new(original: Vec<Cost>, cost: Cost) -> (more: Vec<Cost>)
     ensures
-        forall|c: ManaCost| #[trigger] listed_cost(more@, c) <==> listed_cost(costs@, c) || c == cost@,
+        forall|c: ManaCost| #[trigger] listed_cost(more@, c) <==> listed_cost(original@, c) || c == cost@,
         forall|j: int|
-            0 <= j < more@.len() ==> costs@.contains(#[trigger] more@[j]) || more@[j] == cost,
+            0 <= j < more@.len() ==> original@.contains(#[trigger] more@[j]) || more@[j] == cost,
 {
-    let ghost had = costs@;
-    let mut costs = costs;
+    let ghost had = original@;
+    let mut costs = original;
     let mut j = 0;
     while j < costs.len()
         invariant
             j <= costs@.len(),
             costs@ == had,
+            had == original@,
         decreases costs@.len() - j,
     {
         if same_cost(costs[j], cost) {
@@ -1769,6 +1770,13 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                 modest(from@),
                 due@.total() <= MOST_ASKED,
                 j <= all@.len(),
+                span == most + 1,
+                n <= most,
+                holds == (|n: int| {
+                    let rows = takings(held, n as nat);
+                    exists|j: int| 0 <= j < rows.len() && pays(faces, sources, #[trigger] rows[j], due@)
+                }),
+                forall|x: int| 0 <= x < n ==> !#[trigger] holds(x),
                 held == playable_lands(v),
                 each_cards(all@) == takings(held, n as nat),
                 forall|x: int, i: int|
@@ -2207,6 +2215,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
         assert(short@.pips =~= rest(cost@, want_letters).pips);
     }
     let other = add_costs(later, short);
+    assert(other@.total() + cost.generic <= 3 * MOST_HELD);
     let ghost sources = sourced(from@);
     let mut left = free;
     let mut taken = Five { w: 0usize, u: 0, b: 0, r: 0, g: 0 };
@@ -2223,7 +2232,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             ) =~= spend_generic(sources, want_free, cost.generic as nat, other@),
         invariant
             other@.total() <= 3 * MOST_HELD,
-            other@.total() + n <= MOST_ASKED,
+            other@.total() + n <= 3 * MOST_HELD,
             cost@.total() <= MOST_HELD,
             modest(from@),
             sources == sourced(from@),
@@ -2246,7 +2255,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
         while good.len() < 5
             invariant
                 other@.total() <= 3 * MOST_HELD,
-            other@.total() + n <= MOST_ASKED,
+                other@.total() + n <= 3 * MOST_HELD,
                 cost@.total() <= MOST_HELD,
                 modest(from@),
                 sources == sourced(from@),
@@ -4001,6 +4010,8 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
                     },
             ),
             total(each) <= hand@.len(),
+            sources == crate::strategy::sources(v, None).push(yields(faces[land as int])),
+            held@ == together(faces, spells_held(faces, mine(v).hand)),
             c <= cards@.len(),
             a == total(each.take(c as int)),
         decreases cards@.len() - c,
@@ -4039,6 +4050,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
                 d <= MOST_COST * MOST_CARDS,
         ;
     }
+    assert(d == mana_total(held@.pips));
     assert(a * (d + 1) + m == crate::strategy::worth(v, land as nat));
     a * (d + 1) + m
 }

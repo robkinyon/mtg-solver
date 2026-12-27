@@ -910,7 +910,7 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
         let max = smaller(plays_left(new), list.len()) + 1;
         let demand = due(held, w, cost);
         assert forall|n: int| 0 <= n < max implies {
-            let rows = takings(list, n as nat);
+            let rows = #[trigger] takings(list, n as nat);
             forall|i: int| 0 <= i < rows.len() ==> #[trigger] pays(w.game.cards, more, rows[i], demand)
                 == pays(w.game.cards, from, rows[i], demand)
         } by {
@@ -1083,6 +1083,9 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     let abilities = card.abilities;
     lemma_first(abilities.len(), |j: int| from[i].len() > 0 && taps_mana(abilities[j])
         && fits_payment(from, mine(v).pool, cost, other, k, i, abilities[j].effect->AddMana_0));
+    assert(abilities[a].cost == seq![Part::Tap]);
+    assert(abilities[a].cost.drop_last() =~= Seq::empty());
+    reveal_with_fuel(sacrifices_in, 2);
     let mana = abilities[a].effect->AddMana_0;
     lemma_in_offer(card, a);
     assert(from[i] == yields(card));
@@ -1097,7 +1100,15 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     lemma_view(t);
     let remaining = from.update(i, Seq::empty());
     let filled = plus_mana(mine(v).pool, mana);
-    assert(sources(w, None) == remaining);
+    assert(sources(w, None) == sources(v, Some(i))) by {
+        assert(t.actor() == s.actor());
+        assert(t.cards == s.cards);
+        assert(mine(w).battlefield == t.player(s.actor()).battlefield);
+        assert(sources(w, None) =~= sources(Sight { me: s.actor(), game: t }, None));
+    }
+    assert(sources(v, Some(i)) =~= remaining) by {
+        assert forall|x: int| 0 <= x < field.len() implies #[trigger] sources(v, Some(i))[x] == remaining[x] by {}
+    }
     assert(mine(w).pool == filled);
     let reserved = set_aside(remaining, filled, cost, other);
     let surplus = five(|x: int| (filled.at(x) - reserved.at(x)) as nat);

@@ -264,12 +264,24 @@ pub open spec fn whole_deck(p: Player) -> bool {
         ) == p.deck[card as int]
 }
 
+/// The first seven cards (or the whole shorter deck) are known and the rest
+/// stay in the order given by this player's stream.
+pub open spec fn exact_deal(p: Player, seed: u64, stream: u64) -> bool {
+    let order = shuffled(card_order(p.deck), seed, stream);
+    let count = if order.len() < 7 { order.len() } else { 7 };
+    &&& p.hand == order.take(count as int).map_values(|card: nat| HandCard::Known(card))
+    &&& p.library == order.skip(count as int)
+}
+
 /// DECK-2.1: at the deal, each player's hand and library together hold each card
 /// as often as their deck.
 pub open spec fn DECK_2_1() -> bool {
     forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         total(a) <= MOST_CARDS && total(b) <= MOST_CARDS ==> {
             let s = #[trigger] opening(cards, a, b, seed, g);
+            &&& s.turn == 1 && s.active == if g % 2 == 0 { Side::A } else { Side::B }
+            &&& exact_deal(s.a, seed, (2 * g) as u64)
+            &&& exact_deal(s.b, seed, (2 * g + 1) as u64)
             &&& whole_deck(s.a) && whole_deck(s.b)
             &&& s.a.deck == a && s.b.deck == b
         }
@@ -704,7 +716,7 @@ pub open spec fn MANA_1_3() -> bool {
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() ==> #[trigger] cast_by(
             held,
             s,
-        ) == plan(held, view(s))
+        ) == walk(held, view(s), candidates(s.cards, s.player(s.active).hand), Seq::empty())
 }
 
 // ---- What a turn may do. ----

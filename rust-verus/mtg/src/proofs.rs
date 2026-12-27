@@ -625,6 +625,9 @@ pub proof fn deck_2_1()
     assert forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         total(a) <= MOST_CARDS && total(b) <= MOST_CARDS implies {
         let s = #[trigger] opening(cards, a, b, seed, g);
+        &&& s.turn == 1 && s.active == if g % 2 == 0 { Side::A } else { Side::B }
+        &&& exact_deal(s.a, seed, (2 * g) as u64)
+        &&& exact_deal(s.b, seed, (2 * g + 1) as u64)
         &&& whole_deck(s.a) && whole_deck(s.b)
         &&& s.a.deck == a && s.b.deck == b
     } by {
@@ -905,7 +908,7 @@ pub proof fn mana_1_3()
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() implies #[trigger] cast_by(
         held,
         s,
-    ) == plan(held, view(s)) by {
+    ) == walk(held, view(s), candidates(s.cards, s.player(s.active).hand), Seq::empty()) by {
         lemma_casts_plan(held, s);
     }
 }
