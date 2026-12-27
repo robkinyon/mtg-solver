@@ -1116,7 +1116,6 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
         }),
 {
     hide(count);
-    hide(plan);
     hide(set_aside);
     hide(rest);
     hide(legal);
