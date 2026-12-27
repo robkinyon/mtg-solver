@@ -1115,6 +1115,11 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
             &&& plan(held, view(t)) == plan(held, view(s))
         }),
 {
+    hide(count);
+    hide(plan);
+    hide(set_aside);
+    hide(rest);
+    hide(legal);
     lemma_view(s);
     let v = view(s);
     let field = mine(v).battlefield;
@@ -1250,6 +1255,8 @@ proof fn lemma_slide(from: Seq<Seq<Five<nat>>>, i: int, cost: ManaCost)
 
 // Spec: MANA-1.3
 // Why: a paid combination stays paid when a land in it is played.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, land: nat)
     requires
         v.game.cards == w.game.cards,
@@ -1262,6 +1269,9 @@ proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, l
     ensures
         counts(held, v, cost, None),
 {
+    hide(sources);
+    hide(playable_lands);
+    hide(payable);
     let from = sources(w, None);
     let n = fewest(w, from, due(held, w, cost))->0;
     let rows = takings(playable_lands(w), n as nat);
@@ -1479,6 +1489,12 @@ proof fn lemma_step(held: ManaCost, s: State)
             &&& p == if m is Cast { seq![m->Cast_0] + plan(held, view(t)) } else { plan(held, view(t)) }
         }),
 {
+    hide(apply);
+    hide(count);
+    hide(plan);
+    hide(legal);
+    hide(set_aside);
+    hide(rest);
     lemma_view(s);
     let v = view(s);
     let p = plan(held, v);

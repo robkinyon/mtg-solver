@@ -431,6 +431,9 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
             &&& rest(cost.add(later), pool).total() == 0 ==> rest(cost, aside).total() == 0
         }),
 {
+    hide(rest);
+    hide(payable);
+    hide(spend_generic);
     let letters = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
     let free = five(|k: int| (pool.at(k) - letters.at(k)) as nat);
     let short = ManaCost { generic: 0, pips: rest(cost, letters).pips };
@@ -453,7 +456,10 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
         }
     }
     assert(mana_total(aside) == mana_total(letters) + mana_total(extra));
-    assert(rest(cost, aside).generic == cost.generic - mana_total(extra));
+    assert(rest(cost, aside).generic == cost.generic - mana_total(extra)) by {
+        reveal(rest);
+        assert(five(|i: int| smaller(cost.pips.at(i), aside.at(i))) =~= letters);
+    }
     assert(mana_total(free) == mana_total(left) + mana_total(extra));
     if rest(cost, aside).generic > 0 {
         // Any remaining mana must be needed for the later letters.
@@ -470,7 +476,10 @@ pub proof fn lemma_reserve(from: Seq<Seq<Five<nat>>>, pool: Five<nat>, cost: Man
     assert(rest(cost, aside).add(later) == remain);
     lemma_separate(rest(cost, aside), later, left);
     if rest(cost.add(later), pool).total() == 0 {
-        assert(mana_total(short.pips) == 0);
+        lemma_rest(cost.add(later), pool);
+        assert(mana_total(short.pips) == 0) by {
+            reveal(rest);
+        }
         if rest(cost, aside).generic > 0 {
             assert(mana_total(left) <= mana_total(later.pips));
             assert(mana_total(free) >= cost.generic + later.total());

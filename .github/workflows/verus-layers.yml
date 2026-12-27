@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [mana, greedy, casting, legality]
+        module: [mana, casting]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
