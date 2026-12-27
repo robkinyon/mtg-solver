@@ -679,8 +679,8 @@ fn yields_of(card: &Card) -> (made: Vec<Five<usize>>)
         assert(all[i as int] == card.abilities@[i as int]@);
         proof {
             assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
-            lemma_filter_added(all.take(i as int), all[i as int], keep);
-            lemma_filter_push(all.take(i as int), all[i as int], keep);
+            reveal(Seq::filter);
+            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
         }
         let ghost had = made@;
         if let Some(m) = tapped_for(&card.abilities[i]) {
@@ -1775,7 +1775,9 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                     assert(holds(n as int)) by {
                         assert(pays(faces, sources, takings(held, n as nat)[j as int], due@));
                     }
-                    lemma_first_is(span, holds, n as int);
+                    lemma_first(span, holds);
+                    lemma_first_some(span, holds, n as int);
+                    assert(first(span, holds) == Some(n as int));
                     assert(pays(faces, sources, each_cards(all@)[j as int], due@));
                 }
                 return Some(all);
@@ -1787,7 +1789,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
         n += 1;
     }
     proof {
-        lemma_first_none(span, holds);
+        lemma_first(span, holds);
     }
     None
 }
@@ -3552,22 +3554,33 @@ pub proof fn lemma_instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> b
 }
 
 // Spec: PLAY-1, only legal moves are made.
-// Why: the first that holds, holds.
+// Why: true positions all have the same key, so the earliest one wins.
 pub proof fn lemma_first(n: nat, holds: spec_fn(int) -> bool)
     ensures
-        first(n, holds) matches Some(i) ==> 0 <= i < n && holds(i),
+        first(n, holds) matches Some(i) ==> {
+            &&& 0 <= i < n && holds(i)
+            &&& forall|j: int| 0 <= j < i ==> !#[trigger] holds(j)
+        },
+    decreases n,
 {
-    lemma_least(
-        Seq::new(
-            n,
-            |i: int|
-                if holds(i) {
-                    Some(Seq::<int>::empty())
-                } else {
-                    None
-                },
-        ),
-    );
+    if n > 0 {
+        let prev = (n - 1) as nat;
+        lemma_first(prev, holds);
+        let keys = |i: int| if holds(i) { Some(Seq::<int>::empty()) } else { None };
+        let all = Seq::new(n, keys);
+        assert(all.drop_last() =~= Seq::new(prev, keys));
+        if first(prev, holds) is None {
+            assert forall|j: int| 0 <= j < prev implies !#[trigger] holds(j) by {
+                if holds(j) {
+                    lemma_first_some(prev, holds, j);
+                }
+            }
+        } else {
+            let i = first(prev, holds)->0;
+            assert(all[i] == Some(Seq::<int>::empty()));
+            assert(lex_le(Seq::<int>::empty(), Seq::<int>::empty()));
+        }
+    }
 }
 
 fn any_marked(marks: &[bool]) -> (any: bool)
