@@ -1787,6 +1787,7 @@ fn fewest_of(seen: &Seen, from: &[Vec<Five<usize>>], due: Cost) -> (found: Optio
                     assert(j < rows.len());
                     assert(exists|i: int| 0 <= i < rows.len() && pays(faces, sources, #[trigger] rows[i], due@));
                     assert(funded_by(faces, sources, rows, due@));
+                    assert(takings(held, (n as int) as nat) == rows);
                     assert(holds(n as int));
                     lemma_first(span, holds);
                     lemma_first_some(span, holds, n as int);

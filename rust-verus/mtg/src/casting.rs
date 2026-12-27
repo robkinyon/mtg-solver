@@ -427,6 +427,7 @@ proof fn lemma_possible(held: ManaCost, v: Sight, cost: ManaCost, lands: Seq<nat
     assert(exists|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], due(held, v, cost)));
     let enough = |k: int| funded_by(v.game.cards, from, takings(list, k as nat), due(held, v, cost));
     assert(funded_by(v.game.cards, from, rows, due(held, v, cost)));
+    assert(takings(list, (n as int) as nat) == rows);
     assert(enough(n as int));
     lemma_first_some(limit, enough, n as int);
 }
@@ -901,8 +902,9 @@ proof fn lemma_empty_last(held: ManaCost, before: Sight, after: Sight, cost: Man
     let list = playable_lands(before);
     let max = smaller(plays_left(mine(before)), list.len()) + 1;
     let demand = due(held, before, cost);
-    let enough = |f: Seq<Seq<Five<nat>>>, n: int| funded_by(cards, f, takings(list, n as nat), demand);
-    assert forall|n: int| 0 <= n < max implies #[trigger] enough(more, n) == enough(from, n) by {
+    let old = |n: int| funded_by(cards, from, takings(list, n as nat), demand);
+    let new = |n: int| funded_by(cards, more, takings(list, n as nat), demand);
+    assert forall|n: int| 0 <= n < max implies #[trigger] old(n) == new(n) by {
         let rows = takings(list, n as nat);
         assert forall|i: int| 0 <= i < rows.len() implies #[trigger] pays(cards, more, rows[i], demand)
             == pays(cards, from, rows[i], demand) by {
@@ -911,10 +913,13 @@ proof fn lemma_empty_last(held: ManaCost, before: Sight, after: Sight, cost: Man
             assert(offers.remove(from.len() as int) =~= from + land_yields(cards, rows[i]));
         }
     }
-    let old = |n: int| funded_by(cards, from, takings(list, n as nat), demand);
-    let new = |n: int| funded_by(cards, more, takings(list, n as nat), demand);
-    let key = |ok: bool| if ok { Some(Seq::<int>::empty()) } else { None };
-    assert(Seq::new(max, |n: int| key(old(n))) =~= Seq::new(max, |n: int| key(new(n))));
+    let old_keys = Seq::new(max, |n: int| if old(n) { Some(Seq::<int>::empty()) } else { None });
+    let new_keys = Seq::new(max, |n: int| if new(n) { Some(Seq::<int>::empty()) } else { None });
+    assert(old_keys =~= new_keys) by {
+        assert forall|n: int| 0 <= n < max implies #[trigger] old_keys[n] == new_keys[n] by {
+            assert(old(n) == new(n));
+        }
+    }
     assert(first(max, old) == first(max, new));
 }
 
@@ -1534,7 +1539,6 @@ pub proof fn lemma_casts_plan(held: ManaCost, s: State)
     hide(view);
     let p = plan(held, view(s));
     if p.len() > 0 {
-        hide(creatures);
         lemma_step(held, s);
         let m = creatures(held, view(s))->0;
         let t = resolved(s, m)->Next_0;
