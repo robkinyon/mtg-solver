@@ -83,3 +83,6 @@ lake env "${audit[@]}" scripts/Audit.lean "${program[@]}" "${package_modules[@]}
 
 for module in "${program[@]}"; do sources+=(".lake/build/ir/${module//.//}.c"); done
 scripts/coverage.sh "${sources[@]}"
+
+# Check the built program against the shared command-line contract.
+python3 "${guarantees%/*}"/vectors/check_cli.py .lake/build/bin/mtg

@@ -492,6 +492,7 @@ TEST_CASE("a bad command line names the problem and prints the usage") {
     const auto [arguments, problem] = GENERATE(values<Case>({
         {{}, "A subcommand is required"},
         {{"--"}, "A subcommand is required"},
+        {{"--help", "--version"}, "--help"},
         {{"--bogus"}, "--bogus"},
         {{"deck.txt"}, "deck.txt"},
         {{"--version", "--bogus"}, "--bogus"},

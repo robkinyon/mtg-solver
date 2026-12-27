@@ -97,35 +97,6 @@ Player expected_winner(const std::vector<Card>& library_a, const std::vector<Car
     return end_b.wins ? Player::b : Player::a;
 }
 
-// Whether each of the colours wanted can be given its own of the lands, one that
-// makes it: tries every way of giving them out.
-// NOLINTNEXTLINE(misc-no-recursion)
-bool each_gets_a_land(const mtg::Catalog& catalog, Cards lands,
-                      std::span<const mtg::Colours> wanted) {
-    if (wanted.empty()) {
-        return true;
-    }
-    for (Card card = 0; card < catalog.size(); ++card) {
-        if (lands.at(card) > 0 && (mtg::makes(catalog.at(card)) & wanted.front()) != 0) {
-            --lands.at(card);
-            if (each_gets_a_land(catalog, lands, wanted.subspan(1))) {
-                return true;
-            }
-            ++lands.at(card);
-        }
-    }
-    return false;
-}
-
-// The colour of each colour letter of a cost.
-std::vector<mtg::Colours> letters_of(const mtg::Mana& cost) {
-    std::vector<mtg::Colours> wanted;
-    for (std::size_t index = 0; index < cost.coloured.size(); ++index) {
-        wanted.insert(wanted.end(), cost.coloured.at(index), mtg::colour(index));
-    }
-    return wanted;
-}
-
 // What the program casts next and the lands it taps first, as how many of each
 // card: nothing if it casts nothing.
 struct Casting {
@@ -135,71 +106,29 @@ struct Casting {
     friend bool operator==(const Casting&, const Casting&) = default;
 };
 
-// Chapter 5's choosing and paying worked the plain way: the creature cards and
-// lands one by one, and every way of paying tried.
-std::optional<Casting> plain_cast(const mtg::Catalog& catalog, const Cards& hand, Cards untapped) {
-    // The mana a card's cost wants, its colour letters first.
-    const auto mana = [&](Card card) {
-        const mtg::Mana cost = mtg::mana_of(catalog.at(card).cost);
-        std::vector<mtg::Colours> wanted = letters_of(cost);
-        wanted.insert(wanted.end(), cost.generic, mtg::any_colour);
-        return wanted;
-    };
-    std::vector<Card> creatures;
-    for (const Card card : mtg::in_card_order(hand)) {
-        if (!catalog.at(card).land) {
-            creatures.push_back(card);
-        }
-    }
-    std::ranges::stable_sort(creatures, [&](Card first, Card second) {
-        const mtg::CardInfo& one = catalog.at(first);
-        const mtg::CardInfo& other = catalog.at(second);
-        return one.power != other.power
-                   ? one.power > other.power
-                   : mtg::total(mtg::mana_of(one.cost)) < mtg::total(mtg::mana_of(other.cost));
-    });
-    std::optional<Card> first;
-    std::vector<mtg::Colours> due;  // of all the chosen, the first one's at the front
-    for (const Card card : creatures) {
-        std::vector<mtg::Colours> with = due;
-        const std::vector<mtg::Colours> more = mana(card);
-        with.insert(with.end(), more.begin(), more.end());
-        if (each_gets_a_land(catalog, untapped, with)) {
-            due = with;
-            first = first.value_or(card);
-        }
-    }
-    if (!first) {
+std::optional<Casting> plain_cast(const mtg::Catalog& catalog, const Side& own) {
+    auto [chosen, due] = statements::plain_plan(catalog, own);
+    if (chosen.empty()) {
         return std::nullopt;
     }
+    const Card first = chosen.front();
+    Cards untapped = statements::lands_of(catalog, own, false);
     Cards tapped(catalog.size());
-    for (std::size_t unit = mana(*first).size(); unit > 0; --unit) {
+    for (std::size_t unit = mtg::total(mtg::mana_of(catalog.at(first).cost)); unit > 0; --unit) {
         const mtg::Colours wanted = due.front();
         due.erase(due.begin());
         for (const Card land : mtg::in_card_order(untapped)) {
             Cards rest = untapped;
             --rest.at(land);
             if ((mtg::makes(catalog.at(land)) & wanted) != 0 &&
-                each_gets_a_land(catalog, rest, due)) {
+                statements::each_gets_a_land(catalog, rest, due)) {
                 untapped = rest;
                 ++tapped.at(land);
                 break;
             }
         }
     }
-    return Casting{.card = *first, .lands = tapped};
-}
-
-// The lands of a side that are untapped, or that are tapped, as how many of each
-// card.
-Cards lands_of(const mtg::Catalog& catalog, const Side& side, bool tapped) {
-    Cards lands(catalog.size());
-    for (const mtg::Permanent& permanent : side.battlefield) {
-        if (catalog.at(permanent.card).land && permanent.tapped == tapped) {
-            ++lands.at(permanent.card);
-        }
-    }
-    return lands;
+    return Casting{.card = first, .lands = tapped};
 }
 
 }  // namespace
@@ -215,9 +144,7 @@ TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
         own.pool = {};
         position.rest.phase = mtg::Phase::second_main;
         State state = state_of(position);
-        const Cards hand = statements::counted(own.hand, catalog.size());
-        const Cards untapped = lands_of(catalog, own, false);
-        const Cards tapped_before = lands_of(catalog, own, true);
+        const Cards tapped_before = statements::lands_of(catalog, own, true);
 
         const Creatures rules = rules_of(position);
         Move move = statements::choice(position.matchup, state);
@@ -227,11 +154,11 @@ TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
         }
         std::optional<Casting> made;
         if (const auto* spell = std::get_if<mtg::Cast>(&move)) {
-            Cards lands = lands_of(catalog, side(state, state.active), true);
+            Cards lands = statements::lands_of(catalog, side(state, state.active), true);
             std::ranges::transform(lands, tapped_before, lands.begin(), std::minus{});
             made = Casting{.card = spell->card, .lands = lands};
         }
-        RC_ASSERT(made == plain_cast(catalog, hand, untapped));
+        RC_ASSERT(made == plain_cast(catalog, own));
     }));
 }
 
@@ -267,6 +194,19 @@ TEST_CASE("SAFE-1: a move that is not legal is not made") {
         RC_PRE(!std::ranges::contains(rules.legal_moves(state), move));
         RC_ASSERT_THROWS_AS(static_cast<void>(rules.apply(state, move)), std::logic_error);
     }));
+}
+
+TEST_CASE("PLAY-1: a land held can be played but cannot be cast") {
+    const mtg::Catalog catalog =
+        mtg::read_catalog(statements::card_file({"Mountain\tLand\t0\tR\t0\t0\t0"}));
+    const Creatures rules{catalog};
+    State state{.sides = {}, .phase = mtg::Phase::second_main};
+    state.sides.front().hand.emplace_back(Card{0});
+    const Move cast = mtg::Cast{.card = 0, .mana = {}};
+    const auto moves = rules.legal_moves(state);
+    CHECK(std::ranges::contains(moves, Move{mtg::PlayLand{0}}));
+    CHECK_FALSE(std::ranges::contains(moves, cast));
+    CHECK_THROWS_AS(static_cast<void>(rules.apply(state, cast)), std::logic_error);
 }
 
 TEST_CASE("SAFE-1: no move is made in the untap phase") {

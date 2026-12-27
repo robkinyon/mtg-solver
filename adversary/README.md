@@ -94,6 +94,7 @@ done about it. A run that finds nothing is recorded too.
 
 | Item | This project |
 | --- | --- |
+| Execution host | |
 | Specification and goals | |
 | Files the adversary may change | |
 | Files it may not change | |
@@ -105,8 +106,15 @@ done about it. A run that finds nothing is recorded too.
 
 ## Filled in for this solver
 
+Run builds, verification, `check.sh` and independent comparisons in CI
+whenever possible. Use a fresh, isolated copy for each run. Run one
+memory-intensive job at a time. If CI is unavailable, use another suitable
+host. Reserve the laptop for lightweight checks. Record any interrupted
+checks in the run record.
+
 | Item | This project |
 | --- | --- |
+| Execution host | CI by default. Record the run URL and job or the actual host. |
 | Specification and goals | `spec/` |
 | Files the adversary may change | one language's implementation |
 | Files it may not change | its statements, checks and `check.sh` |

@@ -144,7 +144,7 @@ The game's rules, which sampling and exact solving both rest on.
 | CARDS-1.1 | 5 | A card file that is accepted gives cards with non-empty names, no two alike. | proved | proved |
 | CARDS-2.1 | 5 | Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal. | proved | proved |
 | CARDS-3.1 | 5 | Reordering the colour letters in a line changes nothing read from it. | proved | proved |
-| DECK-2.1 | 5 | At the deal, each player's hand and library together hold each card as often as their deck. | proved | proved |
+| DECK-2.1 | 5 | Game n starts on turn one with A opening on even n and B on odd n. Streams 2n and 2n+1 give A and B their first seven cards (or all if fewer) in hand and the rest in order in the library, preserving every copy. | proved | proved |
 | MANA-1.1 | 5 | A legal cast spends from the pool as much mana as the cost's total. | proved | proved |
 | MANA-1.2 | 5 | Each colour letter of the cost is paid with its own mana of that colour from the pool. | proved | proved |
 | MANA-1.3 | 5 | Starting from an empty pool, every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
@@ -160,7 +160,7 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-6.2 | 5 | In a main phase, a creature held may be cast exactly when the pool can pay its cost, with each way of paying it. | proved | proved |
 | TURN-7.1 | 5 | A turn goes through untap, upkeep, draw, first main, combat, second main and end, in that order, and no move is made in untap. | proved | none |
 | TURN-7.2 | 5 | Lands are played and creatures cast only in a main phase. | proved | none |
-| TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. | proved | none |
+| TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. In milestone 5 all such creatures attack, become tapped, and deal exactly their total power. Lethal damage wins for the mover. | proved | none |
 
 ### Sampling
 

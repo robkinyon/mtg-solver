@@ -56,17 +56,16 @@ cardFile = do
         twoLetters =
           words "GG RG RR BG BR BB UG UR UB UU WG WR WB WU WW"
         ordered =
-          [ creature "total" "3" "0" "0" "0"
+          [ creature "total" "3" "0" "1" "0"
           , creature "power" "2" "2" "1" "0"
           , creature "toughness" "2" "1" "2" "0"
           ]
             <> [creature letters letters "1" "1" "0" | letters <- twoLetters]
             <> [ creature "generic" "1G" "1" "1" "0"
                , creature "more generic" "2" "1" "1" "0"
-               -- A land before a creature that ties with it so far.
+               , creature "not white" "0" "0" "1" "0"
+               , creature "white" "0" "0" "1" "W"
                , line "zz bare" "Land 0 0 0 0 0"
-               , creature "not white" "0" "0" "0" "0"
-               , creature "white" "0" "0" "0" "W"
                ]
             <> [inFile ('m' : c) c "W" | c <- words "G R B U"]
             <> [inFile ('c' : c) "W" c | c <- words "G R B U W"]
@@ -81,7 +80,7 @@ cardFile = do
   it "accepts empty lines, a land with no mana ability and a number before letters" $ do
     namesOf [Text.empty, line "a b" "Land 0 RR 0 0 0", line "c" "Land 0 0 0 0 0", Text.empty]
       `shouldBe` Right ["c", "a b"]
-    namesOf [line "x" "Creature 0R 0 20 20 RG", line "y" "Creature 12 0 0 0 0"]
+    namesOf [line "x" "Creature 0R 0 20 20 RG", line "y" "Creature 12 0 0 1 0"]
       `shouldBe` Right ["y", "x"]
 
   it "refuses a file without the header" $
@@ -103,6 +102,8 @@ cardFile = do
           , line "a" "Land R R 0 0 0"
           , line "a" "Land 0 R 1 0 0"
           , line "a" "Land 0 R 0 1 0"
+          , line "a" "Creature 0 0 20 0 0"
+          , line "a" "Creature 10000G 0 1 1 0"
           , line "a" "Creature 0 R 0 0 0"
           , line "a" "Creature R1 0 0 0 0"
           , line "a" "Creature 1X 0 0 0 0"

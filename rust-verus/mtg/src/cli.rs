@@ -20,7 +20,7 @@ struct Cli {
     #[arg(long, global = true, action = ArgAction::SetTrue)]
     help: bool,
     /// Print the version.
-    #[arg(long, action = ArgAction::SetTrue)]
+    #[arg(long, conflicts_with = "help", action = ArgAction::SetTrue)]
     version: bool,
     #[command(subcommand)]
     subcommand: Option<Command>,

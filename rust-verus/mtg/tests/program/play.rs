@@ -104,6 +104,7 @@ fn bad_card_files() {
         "Cub\tCreature\t\t0\t1\t1\tG",
         "Cub\tCreature\tG1\t0\t1\t1\tG",
         "Cub\tCreature\t1X\t0\t1\t1\tG",
+        "Cub\tCreature\t0\t0\t20\t0\t0",
         "Cub\tCreature\t10001\t0\t1\t1\tG",
         "Cub\tCreature\t10000G\t0\t1\t1\tG",
         "Cub\tCreature\t1G\tG\t1\t1\tG",

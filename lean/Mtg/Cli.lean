@@ -78,6 +78,8 @@ def run (args : List String) : IO UInt32 := do
   match command.process args with
   | .error (cmd, problem) => reject cmd.help problem
   | .ok (cmd, parsed) =>
+    if parsed.hasFlag "help" && parsed.hasFlag "version" then
+      return ← reject parsed.help "Choose either --help or --version."
     if parsed.hasFlag "help" then
       cmd.printHelp
       return 0
