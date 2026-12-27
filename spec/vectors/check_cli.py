@@ -12,8 +12,9 @@ BINARY = Path(sys.argv[1]).resolve()
 def run(*args, expected=None, problem=None):
     result = subprocess.run([BINARY, *args], capture_output=True, check=False)
     if expected is None:
+        usage = b"mtg play [OPTIONS]" if args[0] == "play" else b"mtg [OPTIONS]"
         ok = (result.returncode == 2 and not result.stdout
-              and (b"usage:" in result.stderr.lower() or b"mtg [OPTIONS]" in result.stderr)
+              and (b"usage:" in result.stderr.lower() or usage in result.stderr)
               and (problem is None or problem.encode() in result.stderr))
     else:
         ok = (result.returncode == 0 and not result.stderr
@@ -82,8 +83,8 @@ def card_limits(cards):
 
 
 def strategy(cards):
-    # A has its entire deck in hand. B has no attackers and enough draws
-    # to win if A misses its only opportunity to deal lethal damage.
+    # Seed 1 puts both creatures and the needed lands in A's opening hand.
+    # A must win before its next draw from an empty library.
     if cards.suffix == ".tsv":
         cards.write_text(
             "name\ttype\tcost\ttap_mana\tpower\ttoughness\tcolors\n"
@@ -107,9 +108,9 @@ def strategy(cards):
         cards.write_text("".join(rows))
     # With one red mana, the 20-power creature must beat the 1-power one.
     # With two lands, using Taiga for red would strand the green creature.
-    for deck in ("Small=1,Giant=1,Mountain=1", "Red=1,Green=1,Mountain=1,Taiga=1"):
-        run("play", "--cards", str(cards), "--deck-a", deck, "--deck-b", "Mountain=9",
-            "--seed", "0", "--games", "1", expected="A")
+    for deck in ("Small=1,Giant=1,Mountain=6", "Red=1,Green=1,Mountain=6,Taiga=1"):
+        run("play", "--cards", str(cards), "--deck-a", deck, "--deck-b", "Mountain=10",
+            "--seed", "1", "--games", "1", expected="A")
 
 
 if __name__ == "__main__":

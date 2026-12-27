@@ -106,12 +106,13 @@ struct Casting {
     friend bool operator==(const Casting&, const Casting&) = default;
 };
 
-std::optional<Casting> plain_cast(const mtg::Catalog& catalog, const Cards& hand, Cards untapped) {
-    auto [chosen, due] = statements::plain_plan(catalog, hand, untapped);
+std::optional<Casting> plain_cast(const mtg::Catalog& catalog, const Side& own) {
+    auto [chosen, due] = statements::plain_plan(catalog, own);
     if (chosen.empty()) {
         return std::nullopt;
     }
     const Card first = chosen.front();
+    Cards untapped = statements::lands_of(catalog, own, false);
     Cards tapped(catalog.size());
     for (std::size_t unit = mtg::total(mtg::mana_of(catalog.at(first).cost)); unit > 0; --unit) {
         const mtg::Colours wanted = due.front();
@@ -143,8 +144,6 @@ TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
         own.pool = {};
         position.rest.phase = mtg::Phase::second_main;
         State state = state_of(position);
-        const Cards hand = statements::counted(own.hand, catalog.size());
-        const Cards untapped = statements::lands_of(catalog, own, false);
         const Cards tapped_before = statements::lands_of(catalog, own, true);
 
         const Creatures rules = rules_of(position);
@@ -159,7 +158,7 @@ TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
             std::ranges::transform(lands, tapped_before, lands.begin(), std::minus{});
             made = Casting{.card = spell->card, .lands = lands};
         }
-        RC_ASSERT(made == plain_cast(catalog, hand, untapped));
+        RC_ASSERT(made == plain_cast(catalog, own));
     }));
 }
 
