@@ -646,8 +646,9 @@ strategy = do
         state = (board [] [onField 0 (guardWith Defender), onField 1 (guardWith Vigilance)] [])
           {phase = DeclareAttackers, window = Declaring}
     moves state `shouldBe` [Attack 1, Done]
-    fmap (\next -> (map tapped (battlefield (active next)), moves next)) (apply creatureGame (Attack 1) state)
-      `shouldBe` Right ([False, False], [Done])
+    next <- after [Attack 1] state
+    map tapped (battlefield (active next)) `shouldBe` [False, False]
+    moves next `shouldBe` [Done]
 
   it "pairs flyers only with creatures that have flying or reach" $ do
     let flyer = (creature "flyer" 4 4) {keywords = Set.singleton Flying}
@@ -754,7 +755,9 @@ after (move : more) state = do
   moves state `shouldContain` [move]
   case apply creatureGame move state of
     Left _ -> fail ("the game ended at " <> show move)
-    Right next -> after more next
+    Right next -> do
+      count creatureGame next `shouldSatisfy` (< count creatureGame state)
+      after more next
 
 -- | The move the greedy strategy makes.
 choose' :: State -> Move

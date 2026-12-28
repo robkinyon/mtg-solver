@@ -678,9 +678,10 @@ measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
         + sum [case what of Spell _ -> 5; Activated _ _ -> 1 | Object _ what _ <- stack state]
         + sum (map worth (concatMap battlefield players))
         + points
-    -- Vigilant attackers use a declaration without tapping.
+    -- A declaration spends a choice even without tapping. Outside declarations
+    -- a tapped attacker still outweighs an ability it can be sacrificed for.
     worth own =
-      (if tapped own then 2 else 4) - (case combat own of Out -> 0; _ -> 1)
+      (if tapped own then 2 else 4) + (if window state == Declaring && combat own == Out then 1 else 0)
     -- The points of combat damage still to be divided.
     points =
       if window state == Declaring && phase state == CombatDamage
