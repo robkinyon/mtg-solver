@@ -36,7 +36,7 @@ cabal test all "${options[@]}" --test-show-details=direct | tee "$build/test.log
 # Each guarantee of a finished milestone is named by a test that ran.
 guarantees=spec/guarantees.md
 [[ -f $guarantees ]] || guarantees=../spec/guarantees.md
-ids=$(awk -F'|' -v milestone="$milestone" '$3 + 0 >= 1 && $3 + 0 <= milestone { print $2 }' "$guarantees")
+ids=$(awk -F'|' -v milestone="$milestone" '$3 + 0 >= 1 && $3 + 0 <= milestone && $4 !~ /Withdrawn at milestone 7/ { print $2 }' "$guarantees")
 if [[ -z $ids ]]; then
   echo "check.sh: no guarantees found in $guarantees" >&2
   exit 1
@@ -52,7 +52,7 @@ done
 # after it, and a check that ran.
 goals=$(dirname "$guarantees")/goals.md
 clauses=$(awk -F'|' -v milestone="$milestone" \
-  '$2 ~ /^ *[A-Z]+-[0-9]+\.[0-9]+ *$/ && $3 + 0 >= 1 && $3 + 0 <= milestone { print $2 }' "$goals")
+  '$2 ~ /^ *[A-Z]+-[0-9]+\.[0-9]+ *$/ && $3 + 0 >= 1 && $3 + 0 <= milestone && $4 !~ /Withdrawn at milestone 7/ { print $2 }' "$goals")
 if [[ -z $clauses ]]; then
   echo "check.sh: no clauses found in $goals" >&2
   exit 1

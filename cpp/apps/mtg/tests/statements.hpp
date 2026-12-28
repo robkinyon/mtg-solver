@@ -967,13 +967,6 @@ inline bool TURN_1_1(const Rules& rules, const State& state, const Move& move) {
     return !after || after->turn == state.turn + (ends_turn(state, move) ? 1 : 0);
 }
 
-// No move raises a life total.
-inline bool TURN_2_1(const Rules& rules, const State& state, const Move& move) {
-    const std::optional<State> after = next(rules, state, move);
-    return !after || (after->sides.at(0).life <= state.sides.at(0).life &&
-                      after->sides.at(1).life <= state.sides.at(1).life);
-}
-
 // Playing a card adds no card to a hand.
 inline bool TURN_3_1(const Rules& rules, const State& state, const Move& move) {
     if (!played(move) || !is_legal(rules, state, move)) {

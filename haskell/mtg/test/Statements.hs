@@ -29,7 +29,6 @@ module Statements
   , mana_3_1
   , mana_4_1
   , turn_1_1
-  , turn_2_1
   , turn_3_1
   , turn_4_1
   , turn_5_1
@@ -451,15 +450,6 @@ turn_1_1 state =
   and
     [ turnNumber next == turnNumber state + if endsTurn state move then 1 else 0
     | (move, next) <- afterMoves state
-    ]
-
--- | TURN-2.1: No move raises a life total.
-turn_2_1 :: State -> Bool
-turn_2_1 state =
-  and
-    [ life (playerOf side next) <= life (playerOf side state)
-    | (_, next) <- afterMoves state
-    , side <- [A, B]
     ]
 
 -- | TURN-3.1: Playing a card adds no card to a hand.

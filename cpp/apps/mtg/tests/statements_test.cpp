@@ -378,15 +378,6 @@ TEST_CASE("TURN_1_1") {
     }));
 }
 
-// Spec: TURN-2.1 "No move raises a life total."
-// Why: TURN-2 says nothing raises a life total.
-TEST_CASE("TURN_2_1") {
-    CHECK(rc::check([] {
-        const Position position = *any_position();
-        RC_ASSERT(statements::TURN_2_1(rules_of(position), state_of(position), any_move(position)));
-    }));
-}
-
 // Spec: TURN-3.1 "Playing a card adds no card to a hand."
 // Why: TURN-3 says only draws and returns add to a hand.
 TEST_CASE("TURN_3_1") {

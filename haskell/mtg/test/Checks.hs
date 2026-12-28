@@ -243,12 +243,6 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll (oneof [states, states >>= atEnd]) $ \state ->
       cover 10 (turnCanEnd state) "the turn can end and the game go on" (turn_1_1 state)
 
-  -- Spec: "No move raises a life total."
-  -- Why: TURN-2.
-  prop "TURN-2.1: no move raises a life total" $
-    checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
-      cover 5 (harmed state) "a player is damaged" (turn_2_1 state)
-
   -- Spec: "Playing a card adds no card to a hand."
   -- Why: TURN-3; only draws and returns add to a hand.
   prop "TURN-3.1: a play adds no card to a hand" $
@@ -426,13 +420,6 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       _ -> False
     turnCanEnd state = any (\move -> either (const False) ((/= turnNumber state) . turnNumber) (apply creatureGame move state)) (moves state)
     canResolve state = any (\move -> either (const False) ((< length (stack state)) . length . stack) (apply creatureGame move state)) (moves state)
-    harmed state =
-      or
-        [ life (playerOf side next) < life (playerOf side state)
-        | move <- moves state
-        , Right next <- [apply creatureGame move state]
-        , side <- [A, B]
-        ]
     removes state =
       or
         [ length (battlefield (active next)) + length (battlefield (inactive next)) < length (battlefield (active state)) + length (battlefield (inactive state))
