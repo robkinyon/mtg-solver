@@ -1118,14 +1118,45 @@ theorem turn_7_2 : Spec.TURN_7_2 := by
 began".
 Why: a creature that could attack as it arrived would be another game. -/
 theorem turn_7_3 : Spec.TURN_7_3 := by
-  refine ⟨fun state number legal => ?_, fun state stage permanent member attacks => ?_, fun _ _ => rfl⟩
+  refine ⟨fun state number legal => ?_, fun state stage permanent member attacks companion => ?_, fun _ _ => rfl⟩
   obtain ⟨_, permanent, has, named, attacks, _⟩ := State.attack_mem legal
   simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
   exact ⟨permanent, has, named, attacks.1.1.1, attacks.2, attacks.1.2⟩
-  simp only [State.moves, stage, List.mem_append, List.mem_map, List.mem_filter]
-  exact .inl ⟨permanent, ⟨member, attacks⟩, rfl⟩
+  have option : Move.attack permanent.number ∈ state.attackOptions :=
+    List.mem_map.mpr ⟨permanent, List.mem_filter.mpr ⟨member, attacks⟩, rfl⟩
+  simp only [State.moves, stage]
+  unfold State.declare
+  split
+  · rename_i empty
+    exact List.mem_append.mpr (.inl (List.mem_filter.mpr ⟨option, companion empty⟩))
+  · split
+    · cases h : state.attackOptions with
+      | nil => rw [h] at option; cases option
+      | cons => rw [h] at option; exact option
+    · exact List.mem_append.mpr (.inl option)
+  · exact List.mem_append.mpr (.inl option)
 
 /-! ## Combat -/
+
+/-- Spec: KEY-1.11.
+Why: attack and block declarations share the same distinct-participant check. -/
+theorem key_1_11 : Spec.KEY_1_11 := by
+  intro state choices n needs
+  constructor
+  · intro m member participant
+    simp only [State.declare, List.mem_append, List.mem_filter, List.mem_singleton] at member
+    rcases member with ⟨_, allowed⟩ | rfl
+    · simp [participant, State.canStart, needs] at allowed
+      obtain ⟨other, found, distinct⟩ := allowed
+      refine ⟨other, found, ?_⟩
+      cases h : other.participant with
+      | none => simp [h] at distinct
+      | some k => exact ⟨k, rfl, by simpa [h] using distinct⟩
+    · cases participant
+  · intro nonempty absent
+    cases choices with
+    | nil => exact absurd rfl nonempty
+    | cons => simpa [State.declare, needs, orDone] using absent
 
 /-- Spec: KEY-1.1, "a block of a flying attacker".
 Why: the filter on the actual pair must rule out ground blockers without reach. -/

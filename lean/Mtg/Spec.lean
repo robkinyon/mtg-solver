@@ -531,6 +531,7 @@ def TURN_7_3 : Prop :=
       permanent.card.isCreature = true ∧ permanent.tapped = false ∧ permanent.since = true) ∧
   (∀ state : State, state.stage = .attacking →
     ∀ permanent ∈ (state.player state.acting).battlefield, permanent.mayDeclare state.attackers = true →
+      (state.attackers = [] → state.canStart state.attackOptions permanent.number = true) →
       .attack permanent.number ∈ state.moves) ∧
   ∀ (number : Nat) (card : Card), (Permanent.entering number card).since = false
 
@@ -609,6 +610,14 @@ def KEY_1_7 : Prop :=
 def KEY_1_8 : Prop :=
   ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →
     .indestructible ∈ p.card.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield
+
+/-- A dependent creature can start only with a distinct partner available,
+and cannot finish a declaration while that partner remains to be declared. -/
+def KEY_1_11 : Prop :=
+  ∀ (state : State) (choices : List Move) (n : Nat), state.needsCompanion n = true →
+    (∀ m ∈ state.declare [] choices, m.participant = some n →
+      ∃ other ∈ choices, ∃ k, other.participant = some k ∧ k ≠ n) ∧
+    (choices ≠ [] → .done ∉ choices → .done ∉ state.declare [n] choices)
 
 /-! ## Spells -/
 

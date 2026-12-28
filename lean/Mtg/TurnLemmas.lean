@@ -36,6 +36,20 @@ theorem Player.draw_nil (player : Player) (empty : player.library.cards = []) :
 
 /-! ## The legal moves -/
 
+/-- Spec: KEY-1.11.
+Why: the companion check only removes choices from a declaration. -/
+theorem State.declare_mem {state : State} {declared : List Nat} {choices : List Move} {m : Move}
+    (legal : m ∈ state.declare declared choices) : m ∈ choices ++ [.done] := by
+  unfold State.declare at legal
+  split at legal
+  · rcases List.mem_append.mp legal with first | done
+    · exact List.mem_append.mpr (.inl (List.mem_filter.mp first).1)
+    · exact List.mem_append.mpr (.inr done)
+  · split at legal
+    · cases choices <;> simp [orDone] at legal ⊢ <;> simp_all
+    · exact legal
+  · exact legal
+
 /-- Spec: chapter 4, "the legal moves from a state, at least one"; PLAY-2, SAFE-2.
 Why: the layer only takes a game that always has a move; passing or "done" is one. -/
 theorem State.some_move (state : State) : state.moves ≠ [] := by
@@ -43,7 +57,16 @@ theorem State.some_move (state : State) : state.moves ≠ [] := by
     intro moves
     cases moves <;> simp [orDone]
   unfold State.moves State.priorityMoves
-  cases state.stage <;> simp [State.divisionMoves, some]
+  have declaration : ∀ declared choices, state.declare declared choices ≠ [] := by
+    intro declared choices
+    unfold State.declare
+    split
+    · simp
+    · split
+      · exact some _
+      · simp
+    · simp
+  cases state.stage <;> simp [State.divisionMoves, some, declaration]
 
 /-- Spec: chapter 7, "trample".
 Why: separating optional assignments does not create new damage recipients. -/
@@ -78,9 +101,13 @@ theorem State.priority_of_mem {state : State} {move : Move} (legal : move ∈ st
   cases now : state.stage <;> rw [now] at legal <;> simp only at legal
   case priority passed => exact ⟨⟨passed, rfl⟩, legal⟩
   case attacking =>
+    have legal := State.declare_mem legal
+    unfold State.attackOptions at legal
     exfalso
     rcases kind with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | rfl <;> simp at legal
   case blocking =>
+    have legal := State.declare_mem legal
+    unfold State.blockOptions at legal
     exfalso
     rcases kind with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | rfl <;> simp at legal
   case dividing =>
@@ -273,12 +300,16 @@ theorem State.attack_mem {state : State} {number : Nat} (legal : .attack number 
   cases now : state.stage <;> rw [now] at legal <;> simp only at legal
   case priority => exact absurd legal priority
   case attacking =>
+    have legal := State.declare_mem legal
+    unfold State.attackOptions at legal
     simp only [List.mem_append, List.mem_map, List.mem_filter, List.mem_singleton, reduceCtorEq,
       or_false, Move.attack.injEq] at legal
     obtain ⟨permanent, ⟨member, attacks⟩, same⟩ := legal
     simp only [Permanent.mayDeclare, Bool.and_eq_true, decide_eq_true_eq] at attacks
     exact ⟨rfl, permanent, member, same, attacks.1, same ▸ attacks.2⟩
-  case blocking => simp at legal
+  case blocking =>
+    have := State.declare_mem legal
+    simp [State.blockOptions] at this
   case dividing =>
     have := State.division_mem legal
     simp at this
@@ -313,8 +344,12 @@ theorem State.block_mem {state : State} {blocker attacker : Nat}
   unfold State.moves at legal
   cases now : state.stage <;> rw [now] at legal <;> simp only at legal
   case priority => exact absurd legal priority
-  case attacking => simp at legal
+  case attacking =>
+    have := State.declare_mem legal
+    simp [State.attackOptions] at this
   case blocking =>
+    have legal := State.declare_mem legal
+    unfold State.blockOptions at legal
     simp only [List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filter,
       List.mem_singleton, reduceCtorEq, or_false, Move.block.injEq, Bool.and_eq_true,
       Bool.not_eq_true'] at legal
@@ -347,8 +382,12 @@ theorem State.assign_mem {state : State} {blocker : Nat} (legal : .assign blocke
   unfold State.moves at legal
   cases now : state.stage <;> rw [now] at legal <;> simp only at legal
   case priority => exact absurd legal priority
-  case attacking => simp at legal
-  case blocking => simp at legal
+  case attacking =>
+    have := State.declare_mem legal
+    simp [State.attackOptions] at this
+  case blocking =>
+    have := State.declare_mem legal
+    simp [State.blockOptions] at this
   case dividing =>
     refine ⟨rfl, ?_⟩
     simpa using State.division_mem legal
@@ -375,8 +414,12 @@ theorem State.discard_mem {state : State} {card : Card} (legal : .discard card �
   unfold State.moves at legal
   cases now : state.stage <;> rw [now] at legal <;> simp only at legal
   case priority => exact absurd legal priority
-  case attacking => simp at legal
-  case blocking => simp at legal
+  case attacking =>
+    have := State.declare_mem legal
+    simp [State.attackOptions] at this
+  case blocking =>
+    have := State.declare_mem legal
+    simp [State.blockOptions] at this
   case dividing =>
     have := State.division_mem legal
     simp at this

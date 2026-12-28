@@ -279,7 +279,7 @@ def main (args : List String) : IO UInt32 := do
   let played ← checked (← vectors "play.txt" (playVector cards))
   let rejected ← (rejections ++ playRejections cards).mapM fun (input, problem) =>
     return (input, problem, ← mtg input)
-  let (refused, rewritten, long, accepted, destroyed) ← IO.FS.withTempDir fun directory => do
+  let (refused, rewritten, long, accepted, destroyed, pack) ← IO.FS.withTempDir fun directory => do
     let run (name : String) (contents : ByteArray) (deck : String) := do
       let path := directory / name
       IO.FS.writeBinFile path contents
@@ -299,6 +299,8 @@ def main (args : List String) : IO UInt32 := do
         ("Shock", 6)])
     let (_, destroyed) ← run "doomed" doomed.toUTF8
       (copies [("Mountain", 16), ("Bear", 14), ("Doom", 10)])
+    let (_, pack) ← run "pack" (creature "Pack" "0" "3" "2"
+      ["keywords = [\"needs_companion\", \"trample\", \"vigilance\", \"lifelink\"]"]).toUTF8 "Pack=12"
     return ([("a missing file", s!"Cannot read the card file `{missing}`.", unread),
       ("a file that is not text", s!"Cannot read the card file `{binary.1}`.", binary.2)]
       ++ broken, (first, second),
@@ -306,7 +308,7 @@ def main (args : List String) : IO UInt32 := do
         let path := directory / "stuck"
         IO.FS.writeFile path stuck.1
         mtg (play path.toString stuck.2.1 stuck.2.2 "7381903310428506509" "8"),
-      accepted, destroyed)
+      accepted, destroyed, pack)
   lspecMain (do
     describe "mtg --version" do
       itBool "exits 0" (version.exitCode == 0)
@@ -326,6 +328,9 @@ def main (args : List String) : IO UInt32 := do
     describe "mana timing" do
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap
       itBool "waits for the creature's controller to be active" ritualTiming
+    describe "a pack of vigilant tramplers" do
+      itBool "finishes combat with paired attackers and blockers"
+        (pack.exitCode == 0 && pack.stdout.length == 41)
     describe "a combat whose only attacker is gone" do
       itBool "still has declare blockers and combat damage" emptiedCombat
     describe "a deck of 10000 cards" do

@@ -597,16 +597,42 @@ def State.divisionMoves (state : State) : List Move :=
   orDone ((state.divisions.filter state.required).map .assign) ++
     ((state.divisions.filter fun n => !state.required n).map .assign)
 
+def State.needsCompanion (state : State) (n : Nat) : Bool :=
+  (state.player state.acting).battlefield.any fun p =>
+    p.number == n && decide (.needsCompanion ∈ p.card.keywords)
+
+def Move.participant : Move → Option Nat
+  | .attack n | .block n _ => some n
+  | _ => none
+
+/-- One blocker may have multiple targets. Count distinct creatures, not targets. -/
+def State.canStart (state : State) (choices : List Move) (n : Nat) : Bool :=
+  !state.needsCompanion n || choices.any fun m => m.participant.any (· != n)
+
+/-- The first creature must have a partner available when it requires one.
+After declaring it, the player must declare another before finishing. -/
+def State.declare (state : State) (declared : List Nat) (choices : List Move) : List Move :=
+  match declared with
+  | [] => choices.filter (fun m => m.participant.any (state.canStart choices)) ++ [.done]
+  | [n] => if state.needsCompanion n then orDone choices else choices ++ [.done]
+  | _ => choices ++ [.done]
+
+def State.attackOptions (state : State) : List Move :=
+  ((state.player state.acting).battlefield.filter (Permanent.mayDeclare state.attackers)).map
+    (.attack ·.number)
+
+def State.blockOptions (state : State) : List Move :=
+  ((state.player state.acting).battlefield.filter fun permanent =>
+      permanent.card.isCreature && !permanent.tapped &&
+        !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
+    (state.attacking.filter blocker.canReach).map fun attacker => .block blocker.number attacker.number)
+
 def State.moves (state : State) : List Move :=
   let player := state.player state.acting
   match state.stage with
   | .priority _ => state.priorityMoves
-  | .attacking => (player.battlefield.filter (Permanent.mayDeclare state.attackers)).map (.attack ·.number) ++ [.done]
-  | .blocking =>
-    (player.battlefield.filter fun permanent =>
-        permanent.card.isCreature && !permanent.tapped &&
-          !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
-      (state.attacking.filter blocker.canReach).map fun attacker => .block blocker.number attacker.number) ++ [.done]
+  | .attacking => state.declare state.attackers state.attackOptions
+  | .blocking => state.declare (state.blocks.map Prod.fst) state.blockOptions
   | .dividing => state.divisionMoves
   | .discarding =>
     orDone (if handSize < player.hand.length then player.hand.eraseDups.map .discard else [])
