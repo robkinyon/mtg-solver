@@ -264,7 +264,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           cover 2 (canPlayLand state && landsPlayed (active state) > 0) "a second land can be played" $
             turn_4_1 state
 
-  -- Spec: "With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block."
+  -- Spec: "With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage, or declares a previously undeclared attacker or blocker."
   -- Why: TURN-5; every action uses something up, so a step ends.
   prop "TURN-5.1: a move uses something up" $
     checkCoverage . forAll (oneof [fileGames statesFrom, fileGames dividingFrom, fileGames blockersFrom]) $ \(catalog, state) ->

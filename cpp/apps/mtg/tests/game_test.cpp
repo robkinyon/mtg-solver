@@ -482,7 +482,7 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
             return;
         }
         const mtg::Target target = *top.target;
-        RC_PRE(statements::legal_target(catalog, state, effect, target));
+        RC_PRE(statements::legal_target(catalog, state, effect, target, top.controller));
         const statements::Outcome outcome = rules.apply(state, mtg::Pass{});
 
         State expected = state;
@@ -521,8 +521,10 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
                     found->power_bonus += pump->power;
                     found->toughness_bonus += pump->toughness;
                 }
-                const bool dies = destroys || found->damage >= catalog.at(found->card).toughness +
-                                                                   found->toughness_bonus;
+                const auto& card = catalog.at(found->card);
+                const auto toughness = card.toughness + found->toughness_bonus;
+                const bool dies = toughness == 0 || (!card.indestructible &&
+                                                     (destroys || found->damage >= toughness));
                 if (dies) {
                     owner.graveyard.push_back(found->card);
                     owner.battlefield.erase(found);

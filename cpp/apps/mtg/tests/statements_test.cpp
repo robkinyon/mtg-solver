@@ -408,8 +408,9 @@ TEST_CASE("TURN_4_1") {
 }
 
 // Spec: TURN-5.1 "With cards from a card file, every move but a pass or done takes a card from a
-// hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block."
-// Why: TURN-5 says every action uses something up, so a phase cannot go on for ever.
+// hand, taps or sacrifices a permanent, gives a point of damage, or declares a previously
+// undeclared attacker or blocker." Why: TURN-5 says every action uses something up, so a phase
+// cannot go on for ever.
 TEST_CASE("TURN_5_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
