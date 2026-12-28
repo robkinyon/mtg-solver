@@ -443,8 +443,8 @@ combatDamage :: State -> Either Side State
 combatDamage state =
   grant touched (Priority (activeSide state) False)
     state
-      { active = (onPermanents struck (active state)) {life = life (active state) + gain True}
-      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state) + gain False) (sum (map snd openHits))}
+      { active = (onPermanents struck (active state)) {life = life (active state) + lifelinkGain True}
+      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state) + lifelinkGain False) (sum (map snd openHits))}
       }
   where
     attackers = filter isAttacking (battlefield (active state))
@@ -459,7 +459,7 @@ combatDamage state =
                , (blocker, number attacker, strength blocker)]
       , strikes (phase state) source
       ]
-    gain attackingSide = sum
+    lifelinkGain attackingSide = sum
       [ amount | (source, amount) <- openHits <> [(own, points) | (own, _, points) <- hits]
       , isAttacking source == attackingSide
       , Set.member Lifelink (keywords (permanentCard source)) ]
