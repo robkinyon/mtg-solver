@@ -121,7 +121,7 @@ pub const MOST_LIFE: usize = STARTING_LIFE + (2 * MOST_CARDS + 3) * 2 * STEP_DAM
 
 /// Each turn allows up to two combat steps of lifelink per player.
 pub open spec fn life_limit(s: State) -> nat {
-    STARTING_LIFE + s.turn * (2 * STEP_DAMAGE) + combat_limit(s)
+    (STARTING_LIFE + s.turn * (2 * STEP_DAMAGE) + combat_limit(s)) as nat
 }
 
 pub open spec fn permanent_bounded(cards: Seq<Face>, cap: nat, p: Permanent<nat>, b: nat, waiting: nat) -> bool {
