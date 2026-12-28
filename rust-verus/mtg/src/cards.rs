@@ -118,10 +118,11 @@ pub struct Keywords {
     pub reach: bool,
     pub defender: bool,
     pub vigilance: bool,
+    pub hexproof: bool,
 }
 
 pub const NO_KEYWORDS: Keywords = Keywords {
-    flying: false, reach: false, defender: false, vigilance: false,
+    flying: false, reach: false, defender: false, vigilance: false, hexproof: false,
 };
 
 pub struct Face {
@@ -583,6 +584,8 @@ pub open spec fn keyword_prefix(items: Seq<Toml>, n: nat) -> Option<Keywords>
                 Some(Keywords { defender: true, ..k })
             } else if name == "vigilance"@ && !k.vigilance {
                 Some(Keywords { vigilance: true, ..k })
+            } else if name == "hexproof"@ && !k.hexproof {
+                Some(Keywords { hexproof: true, ..k })
             } else {
                 None
             },

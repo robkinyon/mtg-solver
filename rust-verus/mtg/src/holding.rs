@@ -285,7 +285,7 @@ proof fn lemma_using_holds(
         usable(held, view(s), i, suits) is Some,
         ({
             let e = s.cards[s.player(s.actor()).battlefield[i].card as int].abilities[usable(held, view(s), i, suits)->0].effect;
-            !(e is AddMana) && legal_target(s, e, target)
+            !(e is AddMana) && targetable(s, s.actor(), e, target)
         }),
     ensures
         keeps(s, held, using(held, view(s), i, usable(held, view(s), i, suits)->0, target)),

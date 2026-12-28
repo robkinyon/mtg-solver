@@ -1004,6 +1004,8 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
                 Some(Keywords { defender: true, ..k })
             } else if is_word(name.as_slice(), "vigilance") && !k.vigilance {
                 Some(Keywords { vigilance: true, ..k })
+            } else if is_word(name.as_slice(), "hexproof") && !k.hexproof {
+                Some(Keywords { hexproof: true, ..k })
             } else {
                 None
             },

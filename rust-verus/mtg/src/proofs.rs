@@ -1433,6 +1433,19 @@ pub proof fn spell_1_1()
     }
 }
 
+// Spec: KEY-1.9
+// Why: the opposing permanent's unique number identifies it in the target check.
+pub proof fn key_1_9()
+    ensures KEY_1_9(),
+{
+    assert forall|s: State, m: Move, i: int|
+        numbered(s) && legal(s, m) && 0 <= i < s.player(s.actor().spec_other()).battlefield.len()
+        && #[trigger] aims_at(m, s.player(s.actor().spec_other()).battlefield[i])
+        implies !s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof by {
+        lemma_found(s, s.actor().spec_other(), i);
+    }
+}
+
 // Spec: SPELL-2.1
 // Why: a target that fits names something there.
 pub proof fn spell_2_1()

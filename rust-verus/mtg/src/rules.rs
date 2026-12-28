@@ -401,11 +401,19 @@ pub open spec fn legal_target(s: State, effect: Effect, target: Target<nat>) -> 
     }
 }
 
+/// Hexproof is relative to the controller of the spell or ability, even at resolution.
+pub open spec fn targetable(s: State, controller: Side, effect: Effect, target: Target<nat>) -> bool {
+    let other = s.player(controller.spec_other()).battlefield;
+    &&& legal_target(s, effect, target)
+    &&& target matches Target::Creature(n) ==> on_field(other, n) ==>
+        !s.cards[other[find(other, n)].card as int].keywords.hexproof
+}
+
 /// A mana effect takes no target; every other takes one, legal for it.
 pub open spec fn target_fits(s: State, effect: Effect, target: Option<Target<nat>>) -> bool {
     match target {
         None => effect is AddMana,
-        Some(target) => !(effect is AddMana) && legal_target(s, effect, target),
+        Some(target) => !(effect is AddMana) && targetable(s, s.actor(), effect, target),
     }
 }
 
@@ -673,7 +681,7 @@ pub open spec fn creature_spell(cards: Seq<Face>, item: StackItem<nat>) -> bool 
 
 /// Whether an object on the stack still has a legal target.
 pub open spec fn has_legal_target(s: State, item: StackItem<nat>) -> bool {
-    item.target matches Some(target) && legal_target(s, effect_of_item(s.cards, item), target)
+    item.target matches Some(target) && targetable(s, item.controller, effect_of_item(s.cards, item), target)
 }
 
 /// A spell that has resolved goes to its owner's graveyard; an ability ceases to

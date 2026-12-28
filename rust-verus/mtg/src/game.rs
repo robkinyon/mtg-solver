@@ -1313,7 +1313,7 @@ impl Table {
                 assert(mana_total(u.player(item.controller).pool) <= MOST_POOL);
             }
             self.add_mana(seat_of(item.controller), mana);
-        } else if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
+        } else if item.target.is_some() && self.still_legal(item.controller, effect, item.target.unwrap()) {
             self.affect(effect, item.target.unwrap());
         }
         if item.ability.is_none() {
@@ -1357,35 +1357,40 @@ impl Table {
     }
 
     /// Whether `target` is legal for `effect`.
-    pub fn still_legal(&self, effect: Deed, target: Target<usize>) -> (still: bool)
+    pub fn still_legal(&self, controller: Side, effect: Deed, target: Target<usize>) -> (still: bool)
         requires
             shaped(*self),
             cards_known(self.catalog.cards@.len(), state_of(*self).a),
             cards_known(self.catalog.cards@.len(), state_of(*self).b),
         ensures
-            still == legal_target(state_of(*self), effect@, target_in(Some(target))->0),
+            still == targetable(state_of(*self), controller, effect@, target_in(Some(target))->0),
     {
         match target {
             Target::Player(_) => matches!(effect, Deed::Damage(_)),
             Target::Creature(number) => {
                 let ghost s = state_of(*self);
+                let mut legal = false;
                 let i = find_on(self.seats[0].battlefield.as_slice(), number);
                 if i < self.seats[0].battlefield.len() {
                     let p = self.seats[0].battlefield[i];
                     assert(s.a.battlefield[i as int] == permanent(p));
-                    if self.targets(effect, p) {
-                        return true;
+                    assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    if matches!(controller, Side::B) && self.catalog.cards[p.card].keywords.hexproof {
+                        return false;
                     }
+                    legal = self.targets(effect, p);
                 }
                 let j = find_on(self.seats[1].battlefield.as_slice(), number);
                 if j < self.seats[1].battlefield.len() {
                     let p = self.seats[1].battlefield[j];
                     assert(s.b.battlefield[j as int] == permanent(p));
-                    if self.targets(effect, p) {
-                        return true;
+                    assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    if matches!(controller, Side::A) && self.catalog.cards[p.card].keywords.hexproof {
+                        return false;
                     }
+                    legal = legal || self.targets(effect, p);
                 }
-                false
+                legal
             },
         }
     }

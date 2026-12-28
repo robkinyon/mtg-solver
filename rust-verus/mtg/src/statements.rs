@@ -1016,6 +1016,23 @@ pub open spec fn named(s: State, target: Target<nat>) -> bool {
     }
 }
 
+/// The permanent named by a spell or activation, if any.
+pub open spec fn aims_at(m: Move, p: Permanent<nat>) -> bool {
+    match m {
+        Move::Cast(_, _, target) | Move::Activate(_, _, _, target) =>
+            target == Some(Target::Creature(p.number)),
+        _ => false,
+    }
+}
+
+/// KEY-1.9: a legal spell or activation never names an opposing hexproof creature.
+pub open spec fn KEY_1_9() -> bool {
+    forall|s: State, m: Move, i: int|
+        numbered(s) && legal(s, m) && 0 <= i < s.player(s.actor().spec_other()).battlefield.len()
+        && #[trigger] aims_at(m, s.player(s.actor().spec_other()).battlefield[i])
+        ==> !s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof
+}
+
 /// SPELL-2.1: a legal cast or activation with a target names a player or a
 /// permanent on the battlefield.
 pub open spec fn SPELL_2_1() -> bool {

@@ -472,7 +472,7 @@ pub proof fn lemma_using(
         usable(held, view(s), i, suits) == Some(a),
         ({
             let e = s.cards[s.player(s.actor()).battlefield[i].card as int].abilities[a].effect;
-            !(e is AddMana) && legal_target(s, e, target)
+            !(e is AddMana) && targetable(s, s.actor(), e, target)
         }),
     ensures
         legal(s, using(held, view(s), i, a, target)),
@@ -512,7 +512,7 @@ pub proof fn lemma_victim(s: State, effect: Effect)
         ({
             let field = theirs(view(s)).battlefield;
             let t = creature_at(field, victim(view(s), effect)->0);
-            !(effect is AddMana) && legal_target(s, effect, t)
+            !(effect is AddMana) && targetable(s, s.actor(), effect, t)
         }),
 {
     lemma_view(s);
@@ -757,6 +757,8 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
             let i = pick(field, holds, by_card())->0;
             let c = instant(held, v, pumps)->0;
             lemma_found(s, s.actor(), i);
+            lemma_parts(s);
+            lemma_on_one_side(s, field[i].number, s.actor());
             lemma_paid_instant(s, held, c, Some(creature_at(field, i)));
         }
     }

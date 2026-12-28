@@ -2781,7 +2781,7 @@ fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>) -> (does: bool)
     let cards = seen.game.catalog.cards.as_slice();
     let card = &cards[p.card];
     assert(faces_of(cards@)[p.card as int] == card@);
-    let may = matches!(card.kind, Kind::Creature) && match effect {
+    let may = !card.keywords.hexproof && matches!(card.kind, Kind::Creature) && match effect {
         Deed::Destroy(nonblack) => !(nonblack && card.colors.b),
         _ => !matches!(effect, Deed::AddMana(_)),
     };

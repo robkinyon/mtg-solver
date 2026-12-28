@@ -108,7 +108,7 @@ type = "Creature"
 mana_cost = "0"
 power = 1
 toughness = 1
-keywords = ["vigilance", "flying"]
+keywords = ["vigilance", "flying", "hexproof"]
 [[card]]
 name = "Soldier"
 type = "Creature"
@@ -118,6 +118,19 @@ toughness = 1
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
+}
+
+/// KEY-1.9: an identical creature on the other side is protected from the same effect.
+#[test]
+fn hexproof_depends_on_the_controller() {
+    let cards = combat_catalog();
+    let a = seat(&[], vec![creature(&cards, 0, "Guard")]);
+    let b = seat(&[], vec![creature(&cards, 1, "Guard")]);
+    let state = table(Phase::DeclareAttackers, cards, a, b);
+    for (controller, own) in [(Side::A, 0), (Side::B, 1)] {
+        assert!(state.still_legal(controller, Deed::Damage(1), Target::Creature(own)));
+        assert!(!state.still_legal(controller, Deed::Damage(1), Target::Creature(1 - own)));
+    }
 }
 
 /// KEY-1.1: a ground blocker skips the flyer. Reach and flying both allow the block.
@@ -235,10 +248,10 @@ fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
     let a = seat(&[], vec![black]);
     let b = seat(&[], vec![other]);
     let table = table(Phase::DeclareAttackers, shade, a, b);
-    assert!(!table.still_legal(Deed::Destroy(false), Target::Player(Side::A)));
+    assert!(!table.still_legal(Side::A, Deed::Destroy(false), Target::Player(Side::A)));
     for number in 0..2 {
-        assert!(!table.still_legal(Deed::Destroy(true), Target::Creature(number)));
-        assert!(table.still_legal(Deed::Destroy(false), Target::Creature(number)));
+        assert!(!table.still_legal(Side::A, Deed::Destroy(true), Target::Creature(number)));
+        assert!(table.still_legal(Side::A, Deed::Destroy(false), Target::Creature(number)));
     }
 }
 
