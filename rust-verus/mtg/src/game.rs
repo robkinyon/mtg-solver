@@ -111,6 +111,7 @@ pub open spec fn permanent(p: Permanent<usize>) -> Permanent<nat> {
         tapped: p.tapped,
         since_turn_began: p.since_turn_began,
         damage: p.damage as nat,
+        touched: p.touched,
         bonus_power: p.bonus_power as nat,
         bonus_toughness: p.bonus_toughness as nat,
         combat: combat_in(p.combat),
@@ -443,6 +444,7 @@ impl Table {
                 Refresh::LeaveCombat => Permanent { combat: Combat::Idle, ..p },
                 Refresh::Mend => Permanent {
                     damage: 0,
+                    touched: false,
                     bonus_power: 0,
                     bonus_toughness: 0,
                     ..p
@@ -583,17 +585,20 @@ impl Table {
     /// The power of the creatures blocking the permanent of this number.
     // Verus has no `let` chains.
     #[allow(clippy::collapsible_if)]
-    fn blocking_power(&self, k: usize, number: usize) -> (sum: usize)
+    fn blocking_power(&self, k: usize, number: usize) -> (result: (usize, bool))
         requires
             self.fit_to_add(),
             k < 2,
         ensures
-            sum == total(
+            result.0 == total(
                 blockers(field_of(self.seats@[k as int].battlefield@), number as nat).map_values(
                     |q: Permanent<nat>| power(faces_of(self.catalog.cards@), q),
                 ),
             ),
-            sum <= MOST_CARDS * (MOST_POWER + 20),
+            result.0 <= MOST_CARDS * (MOST_POWER + 20),
+            result.1 == touched_by_blockers(faces_of(self.catalog.cards@),
+                field_of(self.seats@[k as int].battlefield@), number as nat,
+                self.seats@[k as int].battlefield@.len() as int),
     {
         let ghost field = field_of(self.seats@[k as int].battlefield@);
         let ghost cards = faces_of(self.catalog.cards@);
@@ -608,6 +613,7 @@ impl Table {
                 },
         );
         let mut sum = 0;
+        let mut touched = false;
         let mut i = 0;
         assert(shares.take(0) =~= Seq::empty());
         while i < self.seats[k].battlefield.len()
@@ -628,6 +634,7 @@ impl Table {
                         },
                 ),
                 sum == total(shares.take(i as int)),
+                touched == touched_by_blockers(cards, field, number as nat, i as int),
                 sum <= i * (MOST_POWER + 20),
                 i <= field.len() <= MOST_CARDS,
             decreases field.len() - i,
@@ -640,9 +647,15 @@ impl Table {
             assert(field[i as int] == permanent(q));
             if let Combat::Blocking { attacker, .. } = q.combat {
                 if attacker == number {
-                    sum += self.power_of(q);
+                    let amount = self.power_of(q);
+                    sum += amount;
+                    assert(cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+                    if amount > 0 && self.catalog.cards[q.card].keywords.deathtouch {
+                        touched = true;
+                    }
                 }
             }
+            assert(touched == touched_by_blockers(cards, field, number as nat, i + 1));
             i += 1;
         }
         proof {
@@ -652,7 +665,7 @@ impl Table {
                 assert(holds =~= (|p: Permanent<nat>| blocks(p, number as nat)));
             }
         }
-        sum
+        (sum, touched)
     }
 
     /// How many creatures block it, and the damage divided among them.
@@ -880,10 +893,7 @@ impl Table {
                 i <= attackers.len() <= MOST_CARDS,
                 to_attackers@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == (Permanent {
-                        damage: attackers[j].damage + blocking_power(cards, blocking, attackers[j]),
-                        ..attackers[j]
-                    }),
+                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == struck_attacker(cards, blocking, attackers[j]),
                 unblocked == total(open_power.take(i as int)),
                 unblocked <= i * (MOST_POWER + 20),
             decreases attackers.len() - i,
@@ -895,8 +905,10 @@ impl Table {
             assert(attackers[i as int] == permanent(p));
             assert(open_power.take(i + 1).drop_last() =~= open_power.take(i as int));
             let mut struck = p;
+            struck.touched = false;
             if let Combat::Attacking { blocked } = p.combat {
-                let taken = self.blocking_power(theirs, p.number);
+                let (taken, touched) = self.blocking_power(theirs, p.number);
+                struck.touched = touched;
                 struck.damage = p.damage + taken;
                 if !blocked {
                     unblocked += self.power_of(p);
@@ -920,21 +932,14 @@ impl Table {
                 i <= blocking.len(),
                 to_blockers@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == (Permanent {
-                        damage: blocking[j].damage + dealt_to(
-                            cards,
-                            attackers,
-                            blocking,
-                            blocking[j],
-                        ),
-                        ..blocking[j]
-                    }),
+                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == struck_blocker(cards, attackers, blocking, blocking[j]),
             decreases blocking.len() - i,
         {
             let q = self.seats[theirs].battlefield[i];
             assert(blocking[i as int] == permanent(q));
             assert(assigned(permanent(q)) <= MOST_POWER);
             let mut struck = q;
+            struck.touched = false;
             if let Combat::Blocking { attacker, assigned } = q.combat {
                 let j = find_on(self.seats[mine].battlefield.as_slice(), attacker);
                 // Its attacker may have left the battlefield.
@@ -951,6 +956,8 @@ impl Table {
                         assigned
                     };
                     struck.damage = q.damage + dealt;
+                    assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    struck.touched = dealt > 0 && self.catalog.cards[p.card].keywords.deathtouch;
                 }
             }
             to_blockers.push(struck);
@@ -1133,6 +1140,7 @@ impl Table {
             tapped: false,
             since_turn_began: false,
             damage: 0,
+            touched: false,
             bonus_power: 0,
             bonus_toughness: 0,
             combat: Combat::Idle,
@@ -1516,7 +1524,7 @@ impl Table {
             assert(cards[x.card as int] == card@);
             let toughness = card.toughness + x.bonus_toughness;
             if matches!(card.kind, Kind::Creature) &&
-                (toughness == 0 || (!card.keywords.indestructible && x.damage >= toughness)) {
+                (toughness == 0 || (!card.keywords.indestructible && (x.touched || x.damage >= toughness))) {
                 let ghost held = self.seats@[k as int].graveyard@;
                 self.seats[k].graveyard.push(x.card);
                 proof {

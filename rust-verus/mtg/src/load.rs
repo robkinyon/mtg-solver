@@ -1008,6 +1008,8 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
                 Some(Keywords { hexproof: true, ..k })
             } else if is_word(name.as_slice(), "indestructible") && !k.indestructible {
                 Some(Keywords { indestructible: true, ..k })
+            } else if is_word(name.as_slice(), "deathtouch") && !k.deathtouch {
+                Some(Keywords { deathtouch: true, ..k })
             } else {
                 None
             },

@@ -991,6 +991,15 @@ pub open spec fn COMBAT_3_1() -> bool {
             survives_damage(s.cards, #[trigger] s.player(side).battlefield[i])
 }
 
+/// KEY-1.5: only indestructible creatures can survive a deathtouch hit.
+pub open spec fn KEY_1_5() -> bool {
+    forall|cards: Seq<Face>, p: Player, i: int|
+        0 <= i < bury(cards, p).battlefield.len() ==> {
+            let q = #[trigger] bury(cards, p).battlefield[i];
+            is_creature(cards, q) && q.touched ==> cards[q.card as int].keywords.indestructible
+        }
+}
+
 /// KEY-1.8: the complete indestructible permanent, including marked damage, survives.
 pub open spec fn KEY_1_8() -> bool {
     forall|cards: Seq<Face>, p: Player, i: int|

@@ -1403,6 +1403,20 @@ pub proof fn combat_3_1()
     }
 }
 
+// Spec: KEY-1.5
+// Why: every survivor passed the simultaneous damage check.
+pub proof fn key_1_5()
+    ensures KEY_1_5(),
+{
+    assert forall|cards: Seq<Face>, p: Player, i: int|
+        0 <= i < bury(cards, p).battlefield.len() implies {
+            let q = #[trigger] bury(cards, p).battlefield[i];
+            is_creature(cards, q) && q.touched ==> cards[q.card as int].keywords.indestructible
+        } by {
+        lemma_bury(cards, p);
+    }
+}
+
 // Spec: KEY-1.8
 // Why: the state-based filter keeps the original creature regardless of its damage.
 pub proof fn key_1_8()

@@ -28,6 +28,7 @@ fn creature(catalog: &Catalog, number: usize, name: &str) -> Permanent<usize> {
         tapped: false,
         since_turn_began: true,
         damage: 0,
+        touched: false,
         bonus_power: 0,
         bonus_toughness: 0,
         combat: Combat::Idle,
@@ -108,7 +109,7 @@ type = "Creature"
 mana_cost = "0"
 power = 1
 toughness = 1
-keywords = ["vigilance", "flying", "hexproof"]
+keywords = ["vigilance", "flying", "hexproof", "deathtouch"]
 [[card]]
 name = "Soldier"
 type = "Creature"
@@ -118,6 +119,22 @@ toughness = 1
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
+}
+
+/// KEY-1.5: a single point of deathtouch damage kills even a pumped attacker.
+#[test]
+fn lethal_blocker() {
+    let cards = combat_catalog();
+    let mut attacker = creature(&cards, 0, "Soldier");
+    attacker.combat = Combat::Attacking { blocked: true };
+    attacker.bonus_toughness = 4;
+    let mut blocker = creature(&cards, 1, "Guard");
+    blocker.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+    let mut state = table(Phase::DeclareBlockers, cards, seat(&[], vec![attacker]), seat(&[], vec![blocker]));
+    state.combat_damage();
+    assert_eq!(state.seats[0].battlefield[0].damage, 1);
+    state.bury(0);
+    assert!(state.seats[0].battlefield.is_empty());
 }
 
 /// KEY-1.8: marking lethal damage and destroying do not remove an indestructible creature.

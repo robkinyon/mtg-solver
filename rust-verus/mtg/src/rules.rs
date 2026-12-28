@@ -55,6 +55,7 @@ pub struct Permanent<N> {
     /// Whether its controller has had it since their turn began.
     pub since_turn_began: bool,
     pub damage: N,
+    pub touched: bool,
     /// Until end of turn, added to power and toughness.
     pub bonus_power: N,
     pub bonus_toughness: N,
@@ -254,7 +255,7 @@ pub open spec fn toughness(cards: Seq<Face>, p: Permanent<nat>) -> nat {
 /// A creature with damage at least its toughness, which includes toughness 0.
 pub open spec fn dies(cards: Seq<Face>, p: Permanent<nat>) -> bool {
     is_creature(cards, p) && (toughness(cards, p) == 0 ||
-        (!cards[p.card as int].keywords.indestructible && p.damage >= toughness(cards, p)))
+        (!cards[p.card as int].keywords.indestructible && (p.touched || p.damage >= toughness(cards, p))))
 }
 
 /// Whether `p` may be declared an attacker.
@@ -554,6 +555,7 @@ pub open spec fn arriving(number: nat, card: nat) -> Permanent<nat> {
         tapped: false,
         since_turn_began: false,
         damage: 0,
+        touched: false,
         bonus_power: 0,
         bonus_toughness: 0,
         combat: Combat::Idle,
@@ -782,6 +784,33 @@ pub open spec fn blocking_power(
     }
 }
 
+/// Whether one of the first blockers dealt positive deathtouch damage.
+pub open spec fn touched_by_blockers(
+    cards: Seq<Face>, field: Seq<Permanent<nat>>, number: nat, end: int,
+) -> bool {
+    exists|j: int| 0 <= j < end && blocks(#[trigger] field[j], number)
+        && power(cards, field[j]) > 0 && cards[field[j].card as int].keywords.deathtouch
+}
+
+pub open spec fn struck_attacker(
+    cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>,
+) -> Permanent<nat> {
+    Permanent {
+        damage: p.damage + blocking_power(cards, field, p),
+        touched: p.combat is Attacking && touched_by_blockers(cards, field, p.number, field.len() as int),
+        ..p
+    }
+}
+
+pub open spec fn struck_blocker(
+    cards: Seq<Face>, attackers: Seq<Permanent<nat>>, field: Seq<Permanent<nat>>, q: Permanent<nat>,
+) -> Permanent<nat> {
+    let amount = dealt_to(cards, attackers, field, q);
+    let touched = q.combat matches Combat::Blocking { attacker, .. } && amount > 0
+        && cards[attackers[find(attackers, attacker)].card as int].keywords.deathtouch;
+    Permanent { damage: q.damage + amount, touched, ..q }
+}
+
 /// Every attacking and blocking creature deals its damage at once.
 pub open spec fn combat_damage(s: State) -> State {
     let mine = s.player(s.active);
@@ -790,11 +819,11 @@ pub open spec fn combat_damage(s: State) -> State {
     let blocking = theirs.battlefield;
     let hurt = attackers.map_values(
         |p: Permanent<nat>|
-            Permanent { damage: p.damage + blocking_power(s.cards, blocking, p), ..p },
+            struck_attacker(s.cards, blocking, p),
     );
     let struck = blocking.map_values(
         |q: Permanent<nat>|
-            Permanent { damage: q.damage + dealt_to(s.cards, attackers, blocking, q), ..q },
+            struck_blocker(s.cards, attackers, blocking, q),
     );
     let life = less_by(theirs.life, unblocked_power(s.cards, attackers));
     s.with(s.active, Player { battlefield: hurt, ..mine }).with(
@@ -845,7 +874,7 @@ pub open spec fn leave_combat(p: Permanent<nat>) -> Permanent<nat> {
 
 /// Damage is removed and bonuses end.
 pub open spec fn mend(p: Permanent<nat>) -> Permanent<nat> {
-    Permanent { damage: 0, bonus_power: 0, bonus_toughness: 0, ..p }
+    Permanent { damage: 0, touched: false, bonus_power: 0, bonus_toughness: 0, ..p }
 }
 
 pub open spec fn untapped(p: Permanent<nat>) -> Permanent<nat> {
