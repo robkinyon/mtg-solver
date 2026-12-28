@@ -46,7 +46,9 @@ theorem State.declare_mem {state : State} {declared : List Nat} {choices : List 
     · exact List.mem_append.mpr (.inl (List.mem_filter.mp first).1)
     · exact List.mem_append.mpr (.inr done)
   · split at legal
-    · cases choices <;> simp [orDone] at legal ⊢ <;> simp_all
+    · cases choices with
+      | nil => exact legal
+      | cons => exact List.mem_append.mpr (.inl legal)
     · exact legal
   · exact legal
 
