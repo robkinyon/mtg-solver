@@ -1106,6 +1106,7 @@ inline bool TURN_7_1(const Rules& rules, const State& state) {
         Phase::beginning_of_combat,
         Phase::declare_attackers,
         Phase::declare_blockers,
+        Phase::first_strike_damage,
         Phase::combat_damage,
         Phase::end_of_combat,
         Phase::second_main,
@@ -1130,9 +1131,16 @@ inline bool TURN_7_1(const Rules& rules, const State& state) {
         }
         const auto* here = std::ranges::find(order, state.phase);
         const auto* there = std::next(here);
-        if (!state.attacked &&
-            (*there == Phase::declare_blockers || *there == Phase::combat_damage)) {
+        if (!state.attacked && *there == Phase::declare_blockers) {
             there = std::ranges::find(order, Phase::end_of_combat);
+        }
+        if (*there == Phase::first_strike_damage &&
+            std::ranges::none_of(permanents(state), [&](const auto& both) {
+                const auto& p = both.second;
+                const auto& card = rules.catalog().at(p.card);
+                return (p.attacking || p.blocking) && (card.first_strike || card.double_strike);
+            })) {
+            ++there;
         }
         if (*there == Phase::cleanup && mover(state).hand.size() <= mtg::most_held) {
             there = std::next(there);

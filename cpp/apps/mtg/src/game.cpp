@@ -216,12 +216,17 @@ auto blockers_of(auto& defender, std::size_t attacker) {
            });
 }
 
+// Double strike participates in both steps, first strike only in the earlier one.
+bool strikes(const CardInfo& card, Phase phase) {
+    return card.double_strike || card.first_strike == (phase == Phase::first_strike_damage);
+}
+
 // Calls act with the blockers of each attacker that has damage still to be
 // divided: only one with several blockers has any to divide.
 void for_each_undivided(const Catalog& catalog, const State& state, const auto& act) {
     const Side& defender = side_of(state, opponent(state.active));
     for (const Permanent& attacker : side_of(state, state.active).battlefield) {
-        if (!attacker.attacking) {
+        if (!attacker.attacking || !strikes(catalog.at(attacker.card), state.phase)) {
             continue;
         }
         auto blockers = blockers_of(defender, attacker.number);
@@ -279,7 +284,8 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         if (!attacker.attacking) {
             continue;
         }
-        const std::size_t power = power_of(catalog, attacker);
+        const std::size_t power =
+            strikes(catalog.at(attacker.card), state.phase) ? power_of(catalog, attacker) : 0;
         if (!attacker.blocked) {
             defending.life -= std::min(defending.life, power);
             continue;
@@ -288,7 +294,9 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         const bool alone = std::ranges::distance(blockers) == 1;
         for (Permanent& blocker : blockers) {
             strike(attacker, blocker, alone ? power : blocker.assigned);
-            strike(blocker, attacker, power_of(catalog, blocker));
+            if (strikes(catalog.at(blocker.card), state.phase)) {
+                strike(blocker, attacker, power_of(catalog, blocker));
+            }
         }
     }
     const Player active = state.active;
@@ -330,10 +338,22 @@ turn_game::Outcome<State> next_turn(const Catalog& catalog, State state) {
 // The step or phase after this one: declare blockers and combat damage are
 // skipped when no creature was declared as an attacker, though one declared may
 // have left since (508.8).
-Phase following(const State& state) {
-    const auto next = static_cast<Phase>(std::to_underlying(state.phase) + 1);
-    const bool fighting = next == Phase::declare_blockers || next == Phase::combat_damage;
-    return fighting && !state.attacked ? Phase::end_of_combat : next;
+Phase following(const Catalog& catalog, const State& state) {
+    if (state.phase == Phase::declare_attackers && !state.attacked) {
+        return Phase::end_of_combat;
+    }
+    if (state.phase == Phase::declare_blockers) {
+        for (const Side& side : state.sides) {
+            for (const Permanent& p : side.battlefield) {
+                if ((p.attacking || p.blocking) &&
+                    strikes(catalog.at(p.card), Phase::first_strike_damage)) {
+                    return Phase::first_strike_damage;
+                }
+            }
+        }
+        return Phase::combat_damage;
+    }
+    return static_cast<Phase>(std::to_underlying(state.phase) + 1);
 }
 
 // Goes on to the next step or phase and does what begins it.
@@ -349,7 +369,12 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
             }
         }
     }
-    enter(state, following(state));
+    if (state.phase == Phase::first_strike_damage) {
+        for (Permanent& p : side_of(state, opponent(state.active)).battlefield) {
+            p.assigned = 0;
+        }
+    }
+    enter(state, following(catalog, state));
     const Player active = state.active;
     Side& own = side_of(state, active);
     if (state.phase == Phase::declare_attackers) {
@@ -360,7 +385,7 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
         state.awaits = Awaits::blockers;
         return state;
     }
-    if (state.phase == Phase::combat_damage) {
+    if (state.phase == Phase::first_strike_damage || state.phase == Phase::combat_damage) {
         if (any_undivided(catalog, state)) {
             state.awaits = Awaits::damage;
             return state;

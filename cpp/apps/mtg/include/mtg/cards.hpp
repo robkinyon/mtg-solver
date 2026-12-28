@@ -142,6 +142,8 @@ struct CardInfo {
     bool hexproof = false;
     bool indestructible = false;
     bool deathtouch = false;
+    bool first_strike = false;
+    bool double_strike = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };

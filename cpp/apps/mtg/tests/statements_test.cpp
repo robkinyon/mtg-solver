@@ -526,6 +526,39 @@ TEST_CASE("KEY_1_3") {
     CHECK(Rules::count(after) < Rules::count(state));
 }
 
+// Spec: KEY-1.4 "A creature without first strike or double strike deals no damage in the
+// earlier damage step, and one with only first strike deals none in the later."
+// Why: the earlier step grants priority and a killed blocker cannot strike back.
+TEST_CASE("KEY_1_4") {
+    const bool protects = GENERATE(false, true);
+    const bool twice = GENERATE(false, true);
+    const auto catalog =
+        mtg::read_catalog(guard(twice ? "['double_strike']" : "['first_strike']", "Asp") +
+                          guard(protects ? "['indestructible']" : "[]", "Bear"));
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::declare_blockers;
+    state.attacked = true;
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .attacking = true, .blocked = true},
+                                       {.number = 1, .card = 0, .attacking = true}};
+    state.sides.back().battlefield = {{.number = 2, .card = 1, .blocking = 0}};
+    state.next_number = 3;
+    const auto advance = [&] {
+        state = statements::following(rules, state, mtg::Pass{});
+        CHECK(statements::TURN_7_1(rules, state));
+        state = statements::following(rules, state, mtg::Pass{});
+    };
+    advance();
+    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
+    CHECK(state.sides.back().battlefield.empty() == !protects);
+    CHECK(state.sides.front().battlefield.size() == 2);
+    CHECK(state.sides.back().life == 19);
+    advance();
+    CHECK(state.phase == mtg::Phase::combat_damage);
+    CHECK(state.sides.back().life == (twice ? 18 : 19));
+    CHECK(state.sides.front().battlefield.size() == (protects ? 1 : 2));
+}
+
 // Spec: KEY-1.5 "A creature dealt damage by a creature with deathtouch leaves the battlefield
 // unless it is indestructible."
 // Why: merely blocking with zero power does not deal damage.

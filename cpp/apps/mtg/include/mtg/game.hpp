@@ -92,6 +92,7 @@ enum class Phase : std::uint8_t {
     beginning_of_combat,
     declare_attackers,
     declare_blockers,
+    first_strike_damage,
     combat_damage,
     end_of_combat,
     second_main,
