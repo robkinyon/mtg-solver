@@ -546,7 +546,9 @@ std::size_t Program::operator()(const View& view, std::span<const Move> moves) c
             return 0;
         case Awaits::blockers: {
             const auto block = next_block(catalog, view);
-            return index_of(block ? Move{*block} : Move{Done{}});
+            const auto index = index_of(block ? Move{*block} : Move{Done{}});
+            // A companion may force a second block on an already blocked attacker.
+            return index < moves.size() ? index : 0;
         }
         case Awaits::damage:
             // Necessary assignments come first, then Done before any excess.

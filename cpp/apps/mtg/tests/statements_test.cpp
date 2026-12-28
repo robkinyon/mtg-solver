@@ -494,6 +494,32 @@ TEST_CASE("KEY_1_1") {
     CHECK(statements::KEY_1_1(Rules{catalog}, state));
 }
 
+// Spec: KEY-1.11 "A creature that requires a companion neither attacks nor blocks alone."
+// Why: two possible blocks by the same creature still leave it alone.
+TEST_CASE("KEY_1_11") {
+    const auto catalog = mtg::read_catalog(guard("['needs_companion']"));
+    const Rules rules{catalog};
+    auto state = declaring_attack();
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Attack{0}));
+    state.sides.front().battlefield.push_back({.number = 1, .card = 0, .since_turn_began = true});
+    state.next_number = 2;
+    REQUIRE(statements::is_legal(rules, state, mtg::Attack{0}));
+    state = statements::following(rules, state, mtg::Attack{0});
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
+    state = statements::following(rules, state, mtg::Attack{1});
+    CHECK(statements::is_legal(rules, state, mtg::Done{}));
+    state.phase = mtg::Phase::declare_blockers;
+    state.awaits = mtg::Awaits::blockers;
+    state.sides.back().battlefield.push_back({.number = 2, .card = 0});
+    state.next_number = 3;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Block{2, 0}));
+    state.sides.back().battlefield.push_back({.number = 3, .card = 0});
+    state.next_number = 4;
+    state = statements::following(rules, state, mtg::Block{2, 0});
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
+    CHECK(statements::is_legal(rules, state, mtg::Block{3, 0}));
+}
+
 // Spec: KEY-1.2 "A creature with defender is never a legal attacker."
 // Why: an otherwise eligible defender must be excluded even with vigilance.
 TEST_CASE("KEY_1_2") {

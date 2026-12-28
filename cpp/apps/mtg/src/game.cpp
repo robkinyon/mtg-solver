@@ -209,6 +209,34 @@ void add_blocks(const Catalog& catalog, const State& state, std::vector<Move>& m
     }
 }
 
+// A declaration cannot strand a creature that must attack or block with another.
+void offer_done(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
+    const auto& field = side_of(state, Rules::to_move(state)).battlefield;
+    auto declared = field | std::views::filter([](const Permanent& p) {
+                        return p.attacking || p.blocking.has_value();
+                    });
+    if (!declared.empty()) {
+        if (catalog.at(declared.front().card).needs_companion &&
+            std::ranges::distance(declared) == 1) {
+            return;
+        }
+    } else if (!moves.empty()) {
+        // Several legal blocks may all belong to the same blocker.
+        const auto number = [](const Move& move) {
+            if (const auto* attack = std::get_if<Attack>(&move)) {
+                return attack->number;
+            }
+            return std::get<Block>(move).blocker;
+        };
+        const auto first = number(moves.front());
+        if (catalog.at(find(state, first)->card).needs_companion &&
+            std::ranges::all_of(moves, [first](auto n) { return n == first; }, number)) {
+            moves.clear();
+        }
+    }
+    moves.emplace_back(Done{});
+}
+
 // The creatures of the side that block the attacker.
 auto blockers_of(auto& defender, std::size_t attacker) {
     return defender.battlefield | std::views::filter([attacker](const Permanent& permanent) {
@@ -638,10 +666,10 @@ std::vector<Move> Rules::legal_moves(const State& state) const {
                 moves.emplace_back(Attack{permanent.number});
             }
         }
-        moves.emplace_back(Done{});
+        offer_done(catalog(), state, moves);
     } else if (state.awaits == Awaits::blockers) {
         add_blocks(catalog(), state, moves);
-        moves.emplace_back(Done{});
+        offer_done(catalog(), state, moves);
     } else if (state.awaits == Awaits::damage) {
         add_assignments(catalog(), state, moves);
     } else {
