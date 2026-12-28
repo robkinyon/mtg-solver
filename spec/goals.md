@@ -157,7 +157,7 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-2.1 | 5 | No move raises a life total. Withdrawn at milestone 7. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
 | TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
-| TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block. | proved | none |
+| TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage, or declares a previously undeclared attacker or blocker. | proved | none |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
 | TURN-6.2 | 6 | In a main phase of their own turn, with the stack empty, a player with priority may cast a creature held exactly when the pool can pay its cost, with each way of paying it. | proved | none |
 | TURN-7.1 | 6 | A turn goes through its steps and phases in order, skipping declare blockers and combat damage only when no creature was declared as an attacker, and no player has priority in untap or cleanup. | proved | none |
