@@ -858,7 +858,8 @@ pub open spec fn follows(s: State, next: Phase) -> bool {
         } else {
             next is EndCombat
         },
-        Phase::DeclareBlockers => next is CombatDamage,
+        Phase::DeclareBlockers => next == next_damage(s),
+        Phase::EarlyDamage => next is CombatDamage,
         Phase::CombatDamage => next is EndCombat,
         Phase::EndCombat => next is SecondMain,
         Phase::SecondMain => next is End,
@@ -989,6 +990,15 @@ pub open spec fn COMBAT_3_1() -> bool {
     forall|s: State, side: Side, i: int|
         playable(s) && s.priority is Some && 0 <= i < s.player(side).battlefield.len() ==>
             survives_damage(s.cards, #[trigger] s.player(side).battlefield[i])
+}
+
+/// KEY-1.4: regular creatures skip the earlier step and first strike alone skips the later step.
+pub open spec fn KEY_1_4() -> bool {
+    forall|cards: Seq<Face>, p: Permanent<nat>, phase: Phase| {
+        let kw = cards[p.card as int].keywords;
+        !kw.double_strike && kw.first_strike != (phase is EarlyDamage) ==>
+            #[trigger] combat_power(cards, p, phase) == 0
+    }
 }
 
 /// KEY-1.5: only indestructible creatures can survive a deathtouch hit.

@@ -507,7 +507,46 @@ impl Table {
         }
     }
 
-    /// The power of a creature.
+    /// Only creatures still in combat can add an earlier damage step.
+    fn has_early(&self, k: usize) -> (found: bool)
+        requires
+            self.fit(),
+            k < 2,
+        ensures
+            found == has_early(faces_of(self.catalog.cards@), field_of(self.seats@[k as int].battlefield@)),
+    {
+        let ghost field = field_of(self.seats@[k as int].battlefield@);
+        let ghost cards = faces_of(self.catalog.cards@);
+        let mut i = 0;
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit(),
+                k < 2,
+                i <= field.len(),
+                field == field_of(self.seats@[k as int].battlefield@),
+                cards == faces_of(self.catalog.cards@),
+                forall|j: int| 0 <= j < i ==> {
+                    let p = #[trigger] field[j];
+                    let kw = cards[p.card as int].keywords;
+                    p.combat is Idle || !(kw.first_strike || kw.double_strike)
+                },
+            decreases field.len() - i,
+        {
+            let p = self.seats[k].battlefield[i];
+            assert(field[i as int] == permanent(p));
+            assert(fine(cards, p));
+            assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            let kw = self.catalog.cards[p.card].keywords;
+            if !matches!(p.combat, Combat::Idle) && (kw.first_strike || kw.double_strike) {
+                assert(has_early(cards, field));
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The power available in this damage step.
     fn power_of(&self, p: Permanent<usize>) -> (power: usize)
         requires
             shaped(*self),
@@ -515,11 +554,16 @@ impl Table {
             faces_of(self.catalog.cards@)[p.card as int].power <= 20,
             p.bonus_power <= MOST_POWER,
         ensures
-            power == crate::rules::power(faces_of(self.catalog.cards@), permanent(p)),
+            power == combat_power(faces_of(self.catalog.cards@), permanent(p), self.phase),
             power <= MOST_POWER + 20,
     {
         assert(faces_of(self.catalog.cards@)[p.card as int] == self.catalog.cards@[p.card as int]@);
-        self.catalog.cards[p.card].power + p.bonus_power
+        let card = &self.catalog.cards[p.card];
+        if card.keywords.double_strike || card.keywords.first_strike == matches!(self.phase, Phase::EarlyDamage) {
+            card.power + p.bonus_power
+        } else {
+            0
+        }
     }
 
     /// Whether what is added to a permanent's numbers is in range.
@@ -589,18 +633,18 @@ impl Table {
         ensures
             result.0 == total(
                 blockers(field_of(self.seats@[k as int].battlefield@), number as nat).map_values(
-                    |q: Permanent<nat>| power(faces_of(self.catalog.cards@), q),
+                    |q: Permanent<nat>| combat_power(faces_of(self.catalog.cards@), q, self.phase),
                 ),
             ),
             result.0 <= MOST_CARDS * (MOST_POWER + 20),
-            result.1 == touched_by_blockers(faces_of(self.catalog.cards@),
+            result.1 == touched_by_blockers(self.phase, faces_of(self.catalog.cards@),
                 field_of(self.seats@[k as int].battlefield@), number as nat,
                 self.seats@[k as int].battlefield@.len() as int),
     {
         let ghost field = field_of(self.seats@[k as int].battlefield@);
         let ghost cards = faces_of(self.catalog.cards@);
         let ghost holds = |p: Permanent<nat>| blocks(p, number as nat);
-        let ghost each = |q: Permanent<nat>| power(cards, q);
+        let ghost each = |q: Permanent<nat>| combat_power(cards, q, self.phase);
         let ghost shares = field.map_values(
             |p: Permanent<nat>|
                 if holds(p) {
@@ -621,7 +665,7 @@ impl Table {
                 field == field_of(self.seats@[k as int].battlefield@),
                 cards == faces_of(self.catalog.cards@),
                 holds == (|p: Permanent<nat>| blocks(p, number as nat)),
-                each == (|q: Permanent<nat>| power(cards, q)),
+                each == (|q: Permanent<nat>| combat_power(cards, q, self.phase)),
                 shares == field.map_values(
                     |p: Permanent<nat>|
                         if holds(p) {
@@ -631,7 +675,7 @@ impl Table {
                         },
                 ),
                 sum == total(shares.take(i as int)),
-                touched == touched_by_blockers(cards, field, number as nat, i as int),
+                touched == touched_by_blockers(self.phase, cards, field, number as nat, i as int),
                 sum <= i * (MOST_POWER + 20),
                 i <= field.len() <= MOST_CARDS,
             decreases field.len() - i,
@@ -652,7 +696,7 @@ impl Table {
                     }
                 }
             }
-            assert(touched == touched_by_blockers(cards, field, number as nat, i + 1));
+            assert(touched == touched_by_blockers(self.phase, cards, field, number as nat, i + 1));
             i += 1;
         }
         proof {
@@ -859,7 +903,7 @@ impl Table {
             attackers.len(),
             |i: int|
                 if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                    power(cards, attackers[i])
+                    combat_power(cards, attackers[i], self.phase)
                 } else {
                     0
                 },
@@ -882,7 +926,7 @@ impl Table {
                     attackers.len(),
                     |i: int|
                         if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                            power(cards, attackers[i])
+                            combat_power(cards, attackers[i], self.phase)
                         } else {
                             0
                         },
@@ -890,7 +934,7 @@ impl Table {
                 i <= attackers.len() <= MOST_CARDS,
                 to_attackers@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == struck_attacker(cards, blocking, attackers[j]),
+                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == struck_attacker(self.phase, cards, blocking, attackers[j]),
                 unblocked == total(open_power.take(i as int)),
                 unblocked <= i * (MOST_POWER + 20),
             decreases attackers.len() - i,
@@ -929,7 +973,7 @@ impl Table {
                 i <= blocking.len(),
                 to_blockers@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == struck_blocker(cards, attackers, blocking, blocking[j]),
+                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == struck_blocker(self.phase, cards, attackers, blocking, blocking[j]),
             decreases blocking.len() - i,
         {
             let q = self.seats[theirs].battlefield[i];
@@ -938,6 +982,9 @@ impl Table {
             let mut struck = q;
             struck.touched = false;
             if let Combat::Blocking { attacker, assigned } = q.combat {
+                if matches!(self.phase, Phase::EarlyDamage) {
+                    struck.combat = Combat::Blocking { attacker, assigned: 0 };
+                }
                 let j = find_on(self.seats[mine].battlefield.as_slice(), attacker);
                 // Its attacker may have left the battlefield.
                 if j < self.seats[mine].battlefield.len() && matches!(
@@ -1076,11 +1123,13 @@ impl Table {
                     table.give(active);
                 }
             },
-            Phase::DeclareBlockers => {
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
                 proof {
                     table.lemma_fit();
                 }
-                table.enter(Phase::CombatDamage);
+                let early = matches!(table.phase, Phase::DeclareBlockers) &&
+                    (table.has_early(0) || table.has_early(1));
+                table.enter(if early { Phase::EarlyDamage } else { Phase::CombatDamage });
                 table.damage_step();
             },
             Phase::CombatDamage => {

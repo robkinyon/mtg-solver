@@ -78,6 +78,7 @@ pub enum Phase {
     BeginCombat,
     DeclareAttackers,
     DeclareBlockers,
+    EarlyDamage,
     CombatDamage,
     EndCombat,
     SecondMain,
@@ -246,6 +247,33 @@ pub open spec fn is_creature(cards: Seq<Face>, p: Permanent<nat>) -> bool {
 
 pub open spec fn power(cards: Seq<Face>, p: Permanent<nat>) -> nat {
     cards[p.card as int].power + p.bonus_power
+}
+
+/// Only participating creatures with either strike keyword add an earlier step.
+pub open spec fn has_early(cards: Seq<Face>, field: Seq<Permanent<nat>>) -> bool {
+    exists|i: int| 0 <= i < field.len() && {
+        let p = #[trigger] field[i];
+        let kw = cards[p.card as int].keywords;
+        !(p.combat is Idle) && (kw.first_strike || kw.double_strike)
+    }
+}
+
+pub open spec fn next_damage(s: State) -> Phase {
+    if s.phase is DeclareBlockers && (has_early(s.cards, s.a.battlefield)
+        || has_early(s.cards, s.b.battlefield)) {
+        Phase::EarlyDamage
+    } else {
+        Phase::CombatDamage
+    }
+}
+
+pub open spec fn combat_power(cards: Seq<Face>, p: Permanent<nat>, phase: Phase) -> nat {
+    let kw = cards[p.card as int].keywords;
+    if kw.double_strike || kw.first_strike == (phase is EarlyDamage) {
+        power(cards, p)
+    } else {
+        0
+    }
 }
 
 pub open spec fn toughness(cards: Seq<Face>, p: Permanent<nat>) -> nat {
@@ -443,7 +471,7 @@ pub open spec fn to_give(s: State, attacker: nat) -> nat {
     let i = find(field, attacker);
     let by = blockers(s.player(s.active.spec_other()).battlefield, attacker);
     if i < field.len() && field[i].combat is Attacking && by.len() >= 2 {
-        less_by(power(s.cards, field[i]), total(by.map_values(|p: Permanent<nat>| assigned(p))))
+        less_by(combat_power(s.cards, field[i], s.phase), total(by.map_values(|p: Permanent<nat>| assigned(p))))
     } else {
         0
     }
@@ -502,7 +530,7 @@ pub open spec fn legal(s: State, m: Move) -> bool {
         },
         Move::Assign(blocker) => {
             let theirs = s.player(side.spec_other()).battlefield;
-            &&& s.priority is None && s.phase is CombatDamage
+            &&& s.priority is None && (s.phase is EarlyDamage || s.phase is CombatDamage)
             &&& on_field(theirs, blocker)
             &&& theirs[find(theirs, blocker)].combat matches Combat::Blocking { attacker, .. }
                 && to_give(s, attacker) > 0
@@ -734,6 +762,7 @@ pub open spec fn resolve(s: State) -> State {
 /// The damage the attacker `a` deals to the blocker `q`: all of it to a lone
 /// blocker, else what was divided to it.
 pub open spec fn dealt_to(
+    phase: Phase,
     cards: Seq<Face>,
     attackers: Seq<Permanent<nat>>,
     blocking: Seq<Permanent<nat>>,
@@ -744,7 +773,7 @@ pub open spec fn dealt_to(
             let i = find(attackers, attacker);
             if i < attackers.len() && attackers[i].combat is Attacking {
                 if blockers(blocking, attacker).len() == 1 {
-                    power(cards, attackers[i])
+                    combat_power(cards, attackers[i], phase)
                 } else {
                     assigned
                 }
@@ -757,13 +786,13 @@ pub open spec fn dealt_to(
 }
 
 /// The damage the defending player takes: the power of the unblocked attackers.
-pub open spec fn unblocked_power(cards: Seq<Face>, attackers: Seq<Permanent<nat>>) -> nat {
+pub open spec fn unblocked_power(phase: Phase, cards: Seq<Face>, attackers: Seq<Permanent<nat>>) -> nat {
     total(
         Seq::new(
             attackers.len(),
             |i: int|
                 if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                    power(cards, attackers[i])
+                    combat_power(cards, attackers[i], phase)
                 } else {
                     0
                 },
@@ -773,12 +802,13 @@ pub open spec fn unblocked_power(cards: Seq<Face>, attackers: Seq<Permanent<nat>
 
 /// The power of the creatures blocking `p`, if it is attacking.
 pub open spec fn blocking_power(
+    phase: Phase,
     cards: Seq<Face>,
     blocking: Seq<Permanent<nat>>,
     p: Permanent<nat>,
 ) -> nat {
     if p.combat is Attacking {
-        total(blockers(blocking, p.number).map_values(|q: Permanent<nat>| power(cards, q)))
+        total(blockers(blocking, p.number).map_values(|q: Permanent<nat>| combat_power(cards, q, phase)))
     } else {
         0
     }
@@ -786,29 +816,38 @@ pub open spec fn blocking_power(
 
 /// Whether one of the first blockers dealt positive deathtouch damage.
 pub open spec fn touched_by_blockers(
+    phase: Phase,
     cards: Seq<Face>, field: Seq<Permanent<nat>>, number: nat, end: int,
 ) -> bool {
     exists|j: int| 0 <= j < end && blocks(#[trigger] field[j], number)
-        && power(cards, field[j]) > 0 && cards[field[j].card as int].keywords.deathtouch
+        && combat_power(cards, field[j], phase) > 0 && cards[field[j].card as int].keywords.deathtouch
 }
 
 pub open spec fn struck_attacker(
+    phase: Phase,
     cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>,
 ) -> Permanent<nat> {
     Permanent {
-        damage: p.damage + blocking_power(cards, field, p),
-        touched: p.combat is Attacking && touched_by_blockers(cards, field, p.number, field.len() as int),
+        damage: p.damage + blocking_power(phase, cards, field, p),
+        touched: p.combat is Attacking && touched_by_blockers(phase, cards, field, p.number, field.len() as int),
         ..p
     }
 }
 
 pub open spec fn struck_blocker(
+    phase: Phase,
     cards: Seq<Face>, attackers: Seq<Permanent<nat>>, field: Seq<Permanent<nat>>, q: Permanent<nat>,
 ) -> Permanent<nat> {
-    let amount = dealt_to(cards, attackers, field, q);
+    let amount = dealt_to(phase, cards, attackers, field, q);
     let touched = q.combat matches Combat::Blocking { attacker, .. } && amount > 0
         && cards[attackers[find(attackers, attacker)].card as int].keywords.deathtouch;
-    Permanent { damage: q.damage + amount, touched, ..q }
+    // Assignment is per step. The block itself persists through combat.
+    let combat = match q.combat {
+        Combat::Blocking { attacker, .. } if phase is EarlyDamage =>
+            Combat::Blocking { attacker, assigned: 0 },
+        _ => q.combat,
+    };
+    Permanent { damage: q.damage + amount, touched, combat, ..q }
 }
 
 /// Every attacking and blocking creature deals its damage at once.
@@ -819,13 +858,13 @@ pub open spec fn combat_damage(s: State) -> State {
     let blocking = theirs.battlefield;
     let hurt = attackers.map_values(
         |p: Permanent<nat>|
-            struck_attacker(s.cards, blocking, p),
+            struck_attacker(s.phase, s.cards, blocking, p),
     );
     let struck = blocking.map_values(
         |q: Permanent<nat>|
-            struck_blocker(s.cards, attackers, blocking, q),
+            struck_blocker(s.phase, s.cards, attackers, blocking, q),
     );
-    let life = less_by(theirs.life, unblocked_power(s.cards, attackers));
+    let life = less_by(theirs.life, unblocked_power(s.phase, s.cards, attackers));
     s.with(s.active, Player { battlefield: hurt, ..mine }).with(
         s.active.spec_other(),
         Player { life, battlefield: struck, ..theirs },
@@ -936,7 +975,7 @@ pub open spec fn advance(s: State) -> Step<State> {
         } else {
             Step::Next(next(Phase::EndCombat))
         },
-        Phase::DeclareBlockers => Step::Next(damage_step(enter(s, Phase::CombatDamage))),
+        Phase::DeclareBlockers | Phase::EarlyDamage => Step::Next(damage_step(enter(s, next_damage(s)))),
         Phase::CombatDamage => Step::Next(next(Phase::EndCombat)),
         Phase::EndCombat => {
             let t = next(Phase::SecondMain);
@@ -1113,7 +1152,7 @@ pub open spec fn standing(s: State) -> bool {
         },
         None => {
             &&& !s.passed && s.stack.len() == 0
-            &&& s.phase is DeclareAttackers || s.phase is DeclareBlockers || (s.phase is CombatDamage
+            &&& s.phase is DeclareAttackers || s.phase is DeclareBlockers || ((s.phase is EarlyDamage || s.phase is CombatDamage)
                 && left_to_give(s) > 0) || (s.phase is Cleanup && s.player(s.active).hand.len()
                 > HAND_LIMIT)
         },
@@ -1135,13 +1174,14 @@ pub open spec fn playable(s: State) -> bool {
 /// How far a turn has to go.
 pub open spec fn phases_left(phase: Phase) -> nat {
     match phase {
-        Phase::Untap => 11,
-        Phase::Upkeep => 10,
-        Phase::Draw => 9,
-        Phase::FirstMain => 8,
-        Phase::BeginCombat => 7,
-        Phase::DeclareAttackers => 6,
-        Phase::DeclareBlockers => 5,
+        Phase::Untap => 12,
+        Phase::Upkeep => 11,
+        Phase::Draw => 10,
+        Phase::FirstMain => 9,
+        Phase::BeginCombat => 8,
+        Phase::DeclareAttackers => 7,
+        Phase::DeclareBlockers => 6,
+        Phase::EarlyDamage => 5,
         Phase::CombatDamage => 4,
         Phase::EndCombat => 3,
         Phase::SecondMain => 2,
@@ -1174,7 +1214,7 @@ pub open spec fn resources(s: State) -> nat {
     7 * (s.a.hand.len() + s.b.hand.len()) + total(s.stack.map_values(|x: StackItem<nat>| stack_weight(x)))
         + total(s.a.battlefield.map_values(|p: Permanent<nat>| weight(p))) + total(
         s.b.battlefield.map_values(|p: Permanent<nat>| weight(p)),
-    ) + if s.phase is CombatDamage && s.priority is None {
+    ) + if (s.phase is EarlyDamage || s.phase is CombatDamage) && s.priority is None {
         left_to_give(s)
     } else {
         0
@@ -1202,7 +1242,7 @@ pub open spec fn count(s: State) -> (nat, nat) {
     } else {
         1
     };
-    (((draws * 12 + phases_left(s.phase)) * 2 + waiting) as nat, 2 * resources(s) + fresh)
+    (((draws * 13 + phases_left(s.phase)) * 2 + waiting) as nat, 2 * resources(s) + fresh)
 }
 
 // ---- Paying from sources, as the strategy plans it. ----

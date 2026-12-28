@@ -121,10 +121,13 @@ pub struct Keywords {
     pub hexproof: bool,
     pub indestructible: bool,
     pub deathtouch: bool,
+    pub first_strike: bool,
+    pub double_strike: bool,
 }
 
 pub const NO_KEYWORDS: Keywords = Keywords {
     flying: false, reach: false, defender: false, vigilance: false, hexproof: false, indestructible: false, deathtouch: false,
+    first_strike: false, double_strike: false,
 };
 
 pub struct Face {
@@ -592,6 +595,10 @@ pub open spec fn keyword_prefix(items: Seq<Toml>, n: nat) -> Option<Keywords>
                 Some(Keywords { indestructible: true, ..k })
             } else if name == "deathtouch"@ && !k.deathtouch {
                 Some(Keywords { deathtouch: true, ..k })
+            } else if name == "first_strike"@ && !k.first_strike {
+                Some(Keywords { first_strike: true, ..k })
+            } else if name == "double_strike"@ && !k.double_strike {
+                Some(Keywords { double_strike: true, ..k })
             } else {
                 None
             },

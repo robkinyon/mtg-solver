@@ -279,8 +279,8 @@ proof fn lemma_advanced(s: State)
 
     if let Step::Next(t) = advance(s) {
         match s.phase {
-            Phase::DeclareBlockers => {
-                let u = enter(s, Phase::CombatDamage);
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
+                let u = enter(s, next_damage(s));
                 lemma_same_players(s, u);
                 lemma_fought(u);
             },

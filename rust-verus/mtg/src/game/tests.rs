@@ -116,9 +116,50 @@ type = "Creature"
 mana_cost = "0"
 power = 1
 toughness = 1
+[[card]]
+name = "Knight"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["first_strike"]
+[[card]]
+name = "Twin"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["double_strike"]
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
+}
+
+/// KEY-1.4: first strike hits once, double strike twice, and a blocker can
+/// kill an ordinary attacker before it deals damage.
+#[test]
+fn strike_steps() {
+    let cards = combat_catalog();
+    for (name, life) in [("Knight", 19), ("Twin", 18), ("Soldier", 20)] {
+        let mut attacker = creature(&cards, 0, name);
+        attacker.combat = Combat::Attacking { blocked: false };
+        let a = seat(&[], vec![attacker]);
+        let b = seat(&[], vec![creature(&cards, 1, "Knight")]);
+        let mut state = table(Phase::DeclareBlockers, cards.clone(), a, b);
+        state.attacked = true;
+        if name == "Soldier" {
+            state = after(state, Action::Block(1, 0));
+        }
+        state = after(state, Action::Done);
+        state = after(after(state, Action::Pass), Action::Pass);
+        assert!(matches!(state.phase, Phase::EarlyDamage));
+        assert_eq!(state.seats[1].life, if name == "Soldier" { 20 } else { 19 });
+        assert_eq!(state.seats[0].battlefield.is_empty(), name == "Soldier");
+        state = after(after(state, Action::Pass), Action::Pass);
+        assert!(matches!(state.phase, Phase::CombatDamage));
+        assert_eq!(state.seats[1].life, life);
+        assert_eq!(state.seats[1].battlefield.len(), 1);
+    }
 }
 
 /// KEY-1.5: a single point of deathtouch damage kills even a pumped attacker.

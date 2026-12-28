@@ -102,12 +102,14 @@ pub const STEP_DAMAGE: usize = MOST_CARDS * MOST_POWER;
 
 /// In addition to combat, each spell or activation can mark at most 20 damage.
 #[cfg(verus_only)]
-pub const MOST_DAMAGE: usize = STEP_DAMAGE + 20 * 6 * MOST_CARDS;
+pub const MOST_DAMAGE: usize = 2 * STEP_DAMAGE + 20 * 6 * MOST_CARDS;
 
-/// Combat has already dealt damage once priority returns in the damage step.
+/// Reserve one field of damage per step, only after damage is dealt.
 pub open spec fn combat_limit(s: State) -> nat {
     if (s.phase is CombatDamage && s.priority is Some) || s.phase is EndCombat
         || s.phase is SecondMain || s.phase is End || s.phase is Cleanup {
+        2 * STEP_DAMAGE as nat
+    } else if s.phase is CombatDamage || (s.phase is EarlyDamage && s.priority is Some) {
         STEP_DAMAGE as nat
     } else {
         0
@@ -670,7 +672,7 @@ proof fn lemma_damage_room(s: State)
     lemma_budget(s);
     let attackers = s.player(s.active).battlefield;
     let field = s.player(s.active.spec_other()).battlefield;
-    let each = |p: Permanent<nat>| power(s.cards, p);
+    let each = |p: Permanent<nat>| combat_power(s.cards, p, s.phase);
     assert forall|side: Side, i: int| 0 <= i < s.player(side).battlefield.len()
         implies power(s.cards, #[trigger] s.player(side).battlefield[i]) <= MOST_POWER by {
         let p = s.player(side).battlefield[i];
@@ -690,7 +692,7 @@ proof fn lemma_damage_room(s: State)
         if side == s.active {
             let p = attackers[i];
             lemma_sum_filtered(field, |q: Permanent<nat>| blocks(q, p.number), each);
-            assert(blocking_power(s.cards, field, p) <= STEP_DAMAGE);
+            assert(blocking_power(s.phase, s.cards, field, p) <= STEP_DAMAGE);
         } else {
             let q = field[i];
             assert(permanent_bounded(s.cards, combat_limit(s), q, budget(s), s.stack.len()));
@@ -701,7 +703,7 @@ proof fn lemma_damage_room(s: State)
                     assert(power(s.cards, attackers[j]) <= MOST_POWER);
                 }
             }
-            assert(dealt_to(s.cards, attackers, field, q) <= MOST_POWER);
+            assert(dealt_to(s.phase, s.cards, attackers, field, q) <= MOST_POWER);
         }
     }
 }
@@ -711,7 +713,7 @@ proof fn lemma_damage_room(s: State)
 proof fn lemma_damage_step_bounded(s: State)
     requires
         bounded(s),
-        s.phase is CombatDamage,
+        s.phase is CombatDamage || s.phase is EarlyDamage,
         s.priority is None,
         tame(s.cards),
         cards_known(s.cards.len(), s.a),
@@ -781,8 +783,8 @@ proof fn lemma_advance_bounded(s: State)
             Phase::Upkeep => {
                 lemma_kept(s, t);
             },
-            Phase::DeclareBlockers => {
-                let e = State { priority: None, ..enter(s, Phase::CombatDamage) };
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
+                let e = State { priority: None, ..enter(s, next_damage(s)) };
                 assert(t == damage_step(e));
                 lemma_kept(s, e);
                 lemma_damage_step_bounded(e);

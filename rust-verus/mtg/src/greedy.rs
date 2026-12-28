@@ -5081,7 +5081,7 @@ impl Strategy<Magic> for Greedy {
             None => match seen.game.phase {
                 Phase::DeclareAttackers => attack_of(seen),
                 Phase::DeclareBlockers => block_of(seen),
-                Phase::CombatDamage => assign_of(seen),
+                Phase::EarlyDamage | Phase::CombatDamage => assign_of(seen),
                 Phase::Cleanup => discard_of(seen),
                 _ => Action::Pass,
             },

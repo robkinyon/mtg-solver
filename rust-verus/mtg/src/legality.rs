@@ -849,7 +849,7 @@ proof fn lemma_declared(s: State, held: ManaCost)
                 }
             }
         },
-        Phase::CombatDamage => {
+        Phase::EarlyDamage | Phase::CombatDamage => {
             let other = theirs(v).battlefield;
             let waits = |i: int|
                 other[i].combat matches Combat::Blocking { attacker, .. } && to_give(
@@ -894,7 +894,7 @@ proof fn lemma_waiting(s: State) -> (j: int)
     requires
         playable(s),
         s.priority is None,
-        s.phase is CombatDamage,
+        s.phase is EarlyDamage || s.phase is CombatDamage,
     ensures
         ({
             let other = s.player(s.active.spec_other()).battlefield;

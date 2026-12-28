@@ -302,7 +302,7 @@ pub proof fn lemma_on_one_side(s: State, number: nat, side: Side)
 // Why: what is left to divide depends only on what is on the table.
 pub proof fn lemma_same_to_give(s: State, t: State)
     requires
-        s.a == t.a && s.b == t.b && s.active == t.active && s.cards == t.cards,
+        s.a == t.a && s.b == t.b && s.active == t.active && s.cards == t.cards && s.phase == t.phase,
     ensures
         left_to_give(s) == left_to_give(t),
 {
@@ -571,10 +571,10 @@ proof fn lemma_advance(s: State)
                     }
                 }
             },
-            Phase::DeclareBlockers => {
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
                 lemma_rearranged(s, t);
                 if t.priority is None {
-                    lemma_same_to_give(t, enter(s, Phase::CombatDamage));
+                    lemma_same_to_give(t, enter(s, next_damage(s)));
                 }
             },
             _ => {

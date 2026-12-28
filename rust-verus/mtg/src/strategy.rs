@@ -1091,7 +1091,7 @@ pub open spec fn choice(held: ManaCost, v: Sight) -> Move {
         None => match v.game.phase {
             Phase::DeclareAttackers => attack(v),
             Phase::DeclareBlockers => block(v),
-            Phase::CombatDamage => assign(v),
+            Phase::EarlyDamage | Phase::CombatDamage => assign(v),
             Phase::Cleanup => discard(v),
             _ => Move::Pass,
         },

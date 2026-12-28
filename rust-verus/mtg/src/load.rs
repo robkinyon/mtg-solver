@@ -1010,6 +1010,10 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
                 Some(Keywords { indestructible: true, ..k })
             } else if is_word(name.as_slice(), "deathtouch") && !k.deathtouch {
                 Some(Keywords { deathtouch: true, ..k })
+            } else if is_word(name.as_slice(), "first_strike") && !k.first_strike {
+                Some(Keywords { first_strike: true, ..k })
+            } else if is_word(name.as_slice(), "double_strike") && !k.double_strike {
+                Some(Keywords { double_strike: true, ..k })
             } else {
                 None
             },

@@ -1255,8 +1255,8 @@ proof fn lemma_step(s: State, m: Move)
         Move::Pass => {
             if s.passed && s.stack.len() == 0 {
                 match s.phase {
-                    Phase::DeclareBlockers => {
-                        let u = enter(s, Phase::CombatDamage);
+                    Phase::DeclareBlockers | Phase::EarlyDamage => {
+                        let u = enter(s, next_damage(s));
                         assert(damage_step(u).phase == u.phase);
                     },
                     _ => {},
@@ -1405,6 +1405,13 @@ pub proof fn combat_3_1()
     }
 }
 
+// Spec: KEY-1.4
+// Why: every combat damage calculation uses the power available in this step.
+pub proof fn key_1_4()
+    ensures KEY_1_4(),
+{
+}
+
 // Spec: KEY-1.5
 // Why: every survivor passed the simultaneous damage check.
 pub proof fn key_1_5()
@@ -1499,8 +1506,8 @@ proof fn lemma_stacked(s: State, m: Move)
             if s.passed && s.stack.len() > 0 {
                 assert(resolve(s).stack == s.stack.drop_last() && !resolve(s).passed);
             } else if s.passed {
-                if s.phase is DeclareBlockers {
-                    let u = enter(s, Phase::CombatDamage);
+                if (s.phase is DeclareBlockers || s.phase is EarlyDamage) {
+                    let u = enter(s, next_damage(s));
                     assert(damage_step(u).stack == u.stack && !damage_step(u).passed);
                 }
             }
@@ -2113,8 +2120,8 @@ proof fn lemma_pool_does_not_grow()
         if let Move::Cast(card, spend, target) = m {
             assert(spend.at(k) <= s.player(s.actor()).pool.at(k));
         }
-        if m is Pass && s.passed && s.stack.len() == 0 && s.phase is DeclareBlockers {
-            let u = enter(s, Phase::CombatDamage);
+        if m is Pass && s.passed && s.stack.len() == 0 && (s.phase is DeclareBlockers || s.phase is EarlyDamage) {
+            let u = enter(s, next_damage(s));
             assert(damage_step(u).player(side).pool == u.player(side).pool);
         }
     }
