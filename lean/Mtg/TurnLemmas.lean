@@ -569,7 +569,7 @@ theorem useAbility_some {battlefield : List Permanent} {pool : List Color} {numb
 /-! ## Combat damage -/
 
 /-- Spec: chapter 6, "combat damage is assigned and dealt".
-Why: dealing it only marks damage and lowers life. -/
+Why: dealing it only marks damage and changes life. -/
 theorem State.deal_keeps (state : State) :
     state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧
       state.deal.blocks = state.blocks ∧ state.deal.a.library = state.a.library ∧
@@ -581,7 +581,7 @@ theorem State.deal_keeps (state : State) :
           Permanent.value state.blocks (p.mark (damage p)))
         = battlefield.map (Permanent.value state.blocks) := fun _ _ => rfl
   cases side : state.active <;>
-    simp [State.deal, State.update, side, Side.other, Player.value, Function.comp_def, same]
+    simp [State.deal, Player.struck, State.update, side, Side.other, Player.value, Function.comp_def, same]
 
 /-! ## Every game ends -/
 
