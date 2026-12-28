@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['defender','flying','hexproof','indestructible','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]]
+    parse "['deathtouch','defender','flying','hexproof','indestructible','reach','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]
+  let traits = [Deathtouch, Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -356,6 +356,19 @@ rules = do
     over <- after [Pass, Pass, Pass, Pass] dealt
     phase over `shouldBe` SecondMain
     map combat (battlefield (active over)) `shouldBe` [Out, Out]
+
+  it "KEY-1.5 requires positive damage and respects indestructible" $ do
+    let asp n = (creature "asp" n 1) {keywords = Set.singleton Deathtouch}
+        bear = creature "bear" 1 4
+        fight n card = after [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Pass]
+          (attacking [onField 0 card] [onField 1 (asp n)])
+    killed <- fight 1 bear
+    battlefield (active killed) `shouldBe` []
+    battlefield (inactive killed) `shouldBe` []
+    spared <- fight 0 bear
+    map damage (battlefield (active spared)) `shouldBe` [0]
+    saved <- fight 1 (bear {keywords = Set.singleton Indestructible})
+    map damage (battlefield (active saved)) `shouldBe` [1]
 
   it "divides an attacker's damage among its blockers as its controller likes" $ do
     let big = creature "big" 3 9

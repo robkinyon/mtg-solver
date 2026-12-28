@@ -368,18 +368,18 @@ destructible :: Permanent -> Bool
 destructible = Set.notMember Indestructible . keywords . permanentCard
 
 -- | A player is about to receive priority: state-based actions first (704).
-grant :: Window -> State -> Either Side State
-grant next state = case (life (active state) == 0, life (inactive state) == 0) of
+grant :: Set.Set Natural -> Window -> State -> Either Side State
+grant touched next state = case (life (active state) == 0, life (inactive state) == 0) of
   (True, _) -> Left (other (activeSide state))
   (_, True) -> Left (activeSide state)
   _ -> Right (onBoth dying state {window = next})
   where
     dying = bury (\own -> isCreature (permanentCard own)
-      && (endurance own == 0 || (destructible own && damage own >= endurance own)))
+      && (endurance own == 0 || (destructible own && (damage own >= endurance own || Set.member (number own) touched))))
 
 -- | That player receives priority.
 priority :: Side -> State -> Either Side State
-priority side = grant (Priority side False)
+priority side = grant Set.empty (Priority side False)
 
 -- | Puts the permanents picked out into the graveyard, all at once.
 bury :: (Permanent -> Bool) -> Player -> Player
@@ -424,28 +424,27 @@ given own = case combat own of
 -- | All combat damage at once (510.2).
 combatDamage :: State -> Either Side State
 combatDamage state =
-  priority
-    (activeSide state)
+  grant touched (Priority (activeSide state) False)
     state
       { active = onPermanents struck (active state)
-      , inactive = (onPermanents blocker (inactive state)) {life = less (life (inactive state)) unblocked}
+      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state)) unblocked}
       }
   where
     attackers = filter isAttacking (battlefield (active state))
     unblocked = sum [strength own | own <- attackers, combat own == Attacking False]
-    struck own =
-      if isAttacking own then hurt (sum (map strength (blockersOf (number own) state))) own else own
-    blocker own = case combat own of
-      Blocking blocked points ->
-        hurt
-          ( sum
-              [ if length (blockersOf blocked state) == 1 then strength attacker else points
-              | attacker <- attackers
-              , number attacker == blocked
-              ]
-          )
-          own
-      _ -> own
+    -- Both sides deal damage before the state-based check for deathtouch.
+    strikes =
+      [ hit
+      | attacker <- attackers
+      , let blockers = blockersOf (number attacker) state
+      , blocker <- blockers
+      , hit <- [(attacker, number blocker, if length blockers == 1 then strength attacker else given blocker)
+               , (blocker, number attacker, strength blocker)]
+      ]
+    touched = Set.fromList
+      [ victim | (source, victim, amount) <- strikes, amount > 0
+      , Set.member Deathtouch (keywords (permanentCard source)) ]
+    struck own = hurt (sum [amount | (_, victim, amount) <- strikes, victim == number own]) own
 
 hurt :: Natural -> Permanent -> Permanent
 hurt points own = own {damage = damage own + points}
@@ -631,7 +630,7 @@ make move state = case move of
   Pass -> case (window state, stack state) of
     (Priority _ True, []) -> advance state
     (Priority _ True, top : rest) -> priority (activeSide state) (resolve top state {stack = rest})
-    _ -> grant (Priority (other mine) True) state
+    _ -> grant Set.empty (Priority (other mine) True) state
   Attack attacker ->
     let declare own = own {tapped = Set.notMember Vigilance (keywords (permanentCard own)), combat = Attacking False}
      in Right (onPlayer mine (onNumber attacker declare) state {attacked = True})
