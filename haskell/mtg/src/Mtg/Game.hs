@@ -407,9 +407,9 @@ bury picked player =
 
 -- | Double strike participates twice, first strike only in the earlier step.
 strikes :: Phase -> Permanent -> Bool
-strikes step own =
+strikes damagePhase own =
   let traits = keywords (permanentCard own)
-   in Set.member DoubleStrike traits || Set.member FirstStrike traits == (step == EarlyDamage)
+   in Set.member DoubleStrike traits || Set.member FirstStrike traits == (damagePhase == EarlyDamage)
 
 blockersOf :: Natural -> [Permanent] -> [Permanent]
 blockersOf attacker defenders =
@@ -417,10 +417,10 @@ blockersOf attacker defenders =
 
 -- | Only an attacker dealing damage this step has points to assign.
 assignments :: Phase -> [Permanent] -> [Permanent] -> [Move]
-assignments step attackers defenders =
+assignments damagePhase attackers defenders =
   [ Assign (number blocker)
   | attacker <- attackers
-  , isAttacking attacker && strikes step attacker
+  , isAttacking attacker && strikes damagePhase attacker
   , let several = blockersOf (number attacker) defenders
   , length several > 1
   , sum (map given several) < strength attacker
@@ -581,8 +581,8 @@ declarations state = case phase state of
     , canReach own attacker
     ]
       <> [Done]
-  step | step `elem` [EarlyDamage, CombatDamage] ->
-    assignments step (battlefield (active state)) (battlefield (inactive state))
+  damagePhase | damagePhase `elem` [EarlyDamage, CombatDamage] ->
+    assignments damagePhase (battlefield (active state)) (battlefield (inactive state))
   Cleanup -> map Discard (nubOrd (knownCards (hand (active state))))
   _ -> []
 
