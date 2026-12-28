@@ -1,5 +1,5 @@
 import LSpec
-import Mtg.Turn
+import Mtg.Game
 
 open LSpec Mtg TurnGame
 
