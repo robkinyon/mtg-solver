@@ -1203,7 +1203,9 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
         refine Nat.add_le_add ?_ ih
         simp only [Function.comp_apply]
         split
-        · cases tap : p.tapped <;> simp [Permanent.value, Permanent.onAttack, tap] <;> split <;> omega
+        · unfold Permanent.value
+          refine Nat.add_le_add ?_ (Nat.le_refl _)
+          cases tap : p.tapped <;> simp [Permanent.onAttack, tap] <;> split <;> omega
         · exact Nat.le_refl _
     have less : (((state.player state.acting).change number Permanent.onAttack).battlefield.map
           fun p => if p.number ∈ number :: state.attackers then 0 else 1).sum
