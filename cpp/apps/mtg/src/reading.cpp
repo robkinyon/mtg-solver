@@ -124,14 +124,18 @@ const toml::table& table_of(const toml::node& node) {
     return *table;
 }
 
-// The tables of an array of them.
-std::vector<const toml::table*> tables_of(const toml::node& node) {
+const toml::array& array_of(const toml::node& node) {
     const toml::array* array = node.as_array();
     if (array == nullptr) {
         throw std::invalid_argument{"a value that should be an array is not"};
     }
+    return *array;
+}
+
+// The tables of an array of them.
+std::vector<const toml::table*> tables_of(const toml::node& node) {
     std::vector<const toml::table*> tables;
-    for (const toml::node& item : *array) {
+    for (const toml::node& item : array_of(node)) {
         tables.push_back(&table_of(item));
     }
     return tables;
@@ -247,6 +251,16 @@ CardType read_type(std::string_view text) {
     throw std::invalid_argument{"a type is Land, Creature or Instant"};
 }
 
+bool& keyword(CardInfo& card, std::string_view name) {
+    if (name == "defender") {
+        return card.defender;
+    }
+    if (name == "vigilance") {
+        return card.vigilance;
+    }
+    throw std::invalid_argument{"unknown keyword"};
+}
+
 CardInfo read_card(const toml::table& table) {
     CardInfo card{
         .name = std::string{text_of(required(table, "name"))},
@@ -271,7 +285,15 @@ CardInfo read_card(const toml::table& table) {
             throw std::invalid_argument{"a land's cost is 0"};
         }
     } else if (is_creature(card)) {
-        allow(table, {"name", "type", "mana_cost", "colors", "ability", "power", "toughness"});
+        allow(table,
+              {"name", "type", "mana_cost", "colors", "ability", "power", "toughness", "keywords"});
+        if (const auto* keywords = table.get("keywords")) {
+            for (const auto& item : array_of(*keywords)) {
+                if (std::exchange(keyword(card, text_of(item)), true)) {
+                    throw std::invalid_argument{"repeated keyword"};
+                }
+            }
+        }
         card.power = number_of(required(table, "power"), 0);
         card.toughness = number_of(required(table, "toughness"), 0);
     } else {

@@ -507,7 +507,7 @@ struct Doing {
 
     turn_game::Outcome<State> operator()(const Attack& move) {
         Permanent& attacker = *find(state, move.number);
-        attacker.tapped = true;
+        attacker.tapped = !catalog.at(attacker.card).vigilance;
         attacker.attacking = true;
         state.attacked = true;
         return std::move(state);
@@ -564,8 +564,9 @@ std::vector<Move> Rules::legal_moves(const State& state) const {
         add_activations(catalog(), state, moves);
     } else if (state.awaits == Awaits::attackers) {
         for (const Permanent& permanent : side_of(state, state.active).battlefield) {
-            if (is_creature(catalog().at(permanent.card)) && !permanent.tapped &&
-                permanent.since_turn_began) {
+            const auto& card = catalog().at(permanent.card);
+            if (is_creature(card) && !card.defender && !permanent.tapped &&
+                permanent.since_turn_began && !permanent.attacking) {
                 moves.emplace_back(Attack{permanent.number});
             }
         }
@@ -652,7 +653,9 @@ std::size_t Rules::count(const State& state) {
         left += side.library.size();
         now += in_hand * side.hand.size();
         for (const Permanent& permanent : side.battlefield) {
-            now += (permanent.tapped ? tapped : untapped) + (permanent.blocking ? 0 : 1);
+            // Vigilance spends a declaration without tapping the attacker.
+            now += (permanent.tapped ? tapped : untapped) +
+                   (permanent.attacking || permanent.blocking ? 0 : 1);
             power += permanent.power_bonus;
             given += permanent.assigned;
         }

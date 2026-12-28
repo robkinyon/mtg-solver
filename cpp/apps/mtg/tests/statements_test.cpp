@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
+#include <mtg/reading.hpp>
 #include <optional>
 #include <string>
 #include <utility>
@@ -462,6 +463,48 @@ TEST_CASE("TURN_7_3") {
         const Position position = *any_position();
         RC_ASSERT(statements::TURN_7_3(rules_of(position), state_of(position)));
     }));
+}
+
+namespace {
+mtg::State declaring_attack() {
+    mtg::State state;
+    state.phase = mtg::Phase::declare_attackers;
+    state.awaits = mtg::Awaits::attackers;
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
+    state.next_number = 1;
+    return state;
+}
+
+mtg::Catalog attacker_with(const std::string& keywords) {
+    return mtg::read_catalog(
+        "[[card]]\nname = 'Guard'\ntype = 'Creature'\nmana_cost = '0'\n"
+        "power = 1\ntoughness = 1\nkeywords = " +
+        keywords);
+}
+}  // namespace
+
+// Spec: KEY-1.2 "A creature with defender is never a legal attacker."
+// Why: an otherwise eligible defender must be excluded even with vigilance.
+TEST_CASE("KEY_1_2") {
+    const auto catalog = attacker_with("['defender', 'vigilance']");
+    REQUIRE(catalog.front().defender);
+    CHECK(statements::KEY_1_2(Rules{catalog}, declaring_attack()));
+}
+
+// Spec: KEY-1.3 "Attacking taps a creature exactly when it lacks vigilance."
+// Why: a vigilant creature must still spend its one attack declaration.
+TEST_CASE("KEY_1_3") {
+    for (bool vigilant : {false, true}) {
+        const auto catalog = attacker_with(vigilant ? "['vigilance']" : "[]");
+        REQUIRE(catalog.front().vigilance == vigilant);
+        const Rules rules{catalog};
+        const auto state = declaring_attack();
+        REQUIRE(statements::TURN_7_3(rules, state));
+        CHECK(statements::KEY_1_3(rules, state));
+        const auto after = statements::following(rules, state, mtg::Attack{0});
+        CHECK(statements::TURN_7_3(rules, after));
+        CHECK(Rules::count(after) < Rules::count(state));
+    }
 }
 
 // Spec: COMBAT-1.1 "A block is legal only for an untapped creature of the defending player that

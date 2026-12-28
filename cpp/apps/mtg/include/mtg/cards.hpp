@@ -135,6 +135,8 @@ struct CardInfo {
     std::size_t power = 0;
     std::size_t toughness = 0;
     Colours colours = 0;
+    bool defender = false;
+    bool vigilance = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };

@@ -1156,7 +1156,9 @@ inline bool TURN_7_3(const Rules& rules, const State& state) {
     if (state.awaits == Awaits::attackers) {
         for (const auto& permanent : mover(state).battlefield) {
             const bool eligible = creature(rules.catalog(), permanent) &&
-                                  permanent.since_turn_began && !permanent.tapped;
+                                  permanent.since_turn_began && !permanent.tapped &&
+                                  !permanent.attacking &&
+                                  !rules.catalog().at(permanent.card).defender;
             if (std::ranges::contains(moves, Move{mtg::Attack{permanent.number}}) != eligible) {
                 return false;
             }
@@ -1176,6 +1178,29 @@ inline bool TURN_7_3(const Rules& rules, const State& state) {
             return before != nullptr && player == state.active && !before->tapped &&
                    before->since_turn_began && creature(rules.catalog(), *before);
         });
+    });
+}
+
+// Defender excludes the creature from the attack declaration.
+inline bool KEY_1_2(const Rules& rules, const State& state) {
+    const auto moves = rules.legal_moves(state);
+    return std::ranges::none_of(mover(state).battlefield, [&](const Permanent& permanent) {
+        return rules.catalog().at(permanent.card).defender &&
+               std::ranges::contains(moves, Move{mtg::Attack{permanent.number}});
+    });
+}
+
+// Check the tap immediately after declaration, before either player gets priority.
+inline bool KEY_1_3(const Rules& rules, const State& state) {
+    return std::ranges::all_of(rules.legal_moves(state), [&](const Move& move) {
+        const auto* attack = std::get_if<mtg::Attack>(&move);
+        if (attack == nullptr) {
+            return true;
+        }
+        const State after = following(rules, state, move);
+        const auto* attacker = on_battlefield(side_of(after, state.active), attack->number);
+        return attacker != nullptr &&
+               attacker->tapped != rules.catalog().at(attacker->card).vigilance;
     });
 }
 

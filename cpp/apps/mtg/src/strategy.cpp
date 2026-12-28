@@ -167,7 +167,8 @@ class Choice {
         return std::ranges::any_of(view_.own.battlefield, [&](const Permanent& one) {
             const CardInfo& info = catalog_.at(one.card);
             const bool paying = view_.own.pool != ManaPool{} && !taps_of(info).empty();
-            return is_creature(info) && one.since_turn_began && (!one.tapped || paying);
+            return is_creature(info) && !info.defender && one.since_turn_began &&
+                   (!one.tapped || paying);
         });
     }
 

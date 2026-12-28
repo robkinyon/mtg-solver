@@ -235,7 +235,8 @@ std::vector<Move> declarations(const mtg::Catalog& catalog, const State& state) 
             continue;
         }
         if (state.awaits == mtg::Awaits::attackers) {
-            if (permanent.since_turn_began && !permanent.attacking) {
+            if (permanent.since_turn_began && !permanent.attacking &&
+                !catalog.at(permanent.card).defender) {
                 result.emplace_back(mtg::Attack{permanent.number});
             }
         } else if (!permanent.blocking) {
