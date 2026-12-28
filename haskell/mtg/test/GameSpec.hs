@@ -357,6 +357,8 @@ rules = do
     phase over `shouldBe` SecondMain
     map combat (battlefield (active over)) `shouldBe` [Out, Out]
 
+  -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
+  -- Why: A blocker with zero power deals no damage, and both creatures strike together.
   it "KEY-1.5 requires positive damage and respects indestructible" $ do
     let asp n = (creature "asp" n 1) {keywords = Set.singleton Deathtouch}
         bear = creature "bear" 1 4
@@ -659,6 +661,8 @@ strategy = do
     intent (ManaCost 0 [Red]) [] (view creatureGame state) `shouldBe` Pass
     intent (ManaCost 0 []) [] (view creatureGame state) `shouldBe` tap 0 Red
 
+  -- Spec: "Damage never takes an indestructible creature from the battlefield."
+  -- Why: Damage remains marked, but zero toughness still puts the creature in the graveyard.
   it "KEY-1.8 retains lethal damage, ignores destruction and still dies at zero toughness" $ do
     let protected tough = (creature "guard" 1 tough) {keywords = Set.singleton Indestructible}
         murder = instantCard "murder" [] (Destroy False)
@@ -671,6 +675,8 @@ strategy = do
     saved <- after [cast murder, Pass, Pass] hurtGuard
     battlefield (inactive saved) `shouldBe` battlefield (inactive hurtGuard)
 
+  -- Spec: "No target of a player's spell or ability is a hexproof creature of the opponent's."
+  -- Why: Target legality depends on the controller even when both creatures have the same card.
   it "KEY-1.9 allows only the controller to target a hexproof creature" $ do
     let guard = (creature "guard" 1 1) {keywords = Set.singleton Hexproof}
         murder = instantCard "murder" [] (Destroy False)
