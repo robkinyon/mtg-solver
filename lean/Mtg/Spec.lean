@@ -55,8 +55,8 @@ noncomputable def following (state : State) : Phase :=
   | .firstMain => .beginCombat
   | .beginCombat => .attackers
   | .attackers => if state.attackers = [] then .endCombat else .blockers
-  | .blockers => if state.attackers = [] then .endCombat else .damage
-  | .damage => .endCombat
+  | .blockers => if state.attackers = [] then .endCombat else .damage state.hasEarly
+  | .damage early => if early then .damage false else .endCombat
   | .endCombat => .secondMain
   | .secondMain => .ending
   | .ending => .cleanup
@@ -583,6 +583,13 @@ def COMBAT_3_1 : Prop :=
       ∀ permanent ∈ permanents state, permanent.card.isCreature = true →
         0 < permanent.toughness ∧
           (.indestructible ∉ permanent.card.keywords → permanent.damage < permanent.toughness)
+
+def KEY_1_4 : Prop :=
+  ∀ p : Permanent,
+    (.firstStrike ∉ p.card.keywords → .doubleStrike ∉ p.card.keywords →
+      p.combatPower (.damage true) = 0) ∧
+    (.firstStrike ∈ p.card.keywords → .doubleStrike ∉ p.card.keywords →
+      p.combatPower (.damage false) = 0)
 
 def KEY_1_5 : Prop :=
   ∀ (p source : Permanent) (amount : Nat) (hits : Strikes),

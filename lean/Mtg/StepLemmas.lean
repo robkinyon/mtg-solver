@@ -348,6 +348,16 @@ theorem State.advance_advanced {state next : State} (moved : state.advance = .ne
     cases done
     exact State.entered_advanced rfl rfl follows rfl unpassed (fun upkeep => absurd upkeep other)
       during (entered phase)
+  have damageStep : ∀ early, state.begin (.damage early) = .next next →
+      Phase.damage early = Spec.following state → state.phase ≠ .upkeep → Advanced state next := by
+    intro early step follows later
+    simp only [State.begin] at step
+    split at step
+    · have dealt := State.deal_next (state.enter (.damage early))
+      refine State.granted_advanced step dealt.1 dealt.2.2.1 (dealt.2.1.trans follows)
+        dealt.2.2.2.1 (fun h => absurd h later) during fun s => ?_
+      exact (entered (.damage early) s).trans (dealt.2.2.2.2.2.2.2 s)
+    · exact awaited (.damage early) _ _ step follows nofun later
   have declared : (state.attackers.isEmpty = true) ↔ state.attackers = [] :=
     List.isEmpty_iff
   unfold State.advance at moved
@@ -446,17 +456,12 @@ theorem State.advance_advanced {state next : State} (moved : state.advance = .ne
       exact granted .endCombat _ moved (by simp [Spec.following, now, declared.mp none])
         (by simp [now])
     rename_i some
-    have follows : Phase.damage = Spec.following state := by
-      simp [Spec.following, now, mt declared.mpr some]
-    simp only [State.begin] at moved
-    split at moved
-    · have dealt := State.deal_next (state.enter .damage)
-      refine State.granted_advanced moved dealt.1 dealt.2.2.1 (dealt.2.1.trans follows)
-        dealt.2.2.2.1 (by simp [now]) during fun s => ?_
-      exact (entered .damage s).trans (dealt.2.2.2.2.2.2.2 s)
-    · exact awaited .damage _ _ moved follows nofun (by simp [now])
-  case damage =>
-    exact granted .endCombat _ moved (by simp [Spec.following, now]) (by simp [now])
+    exact damageStep state.hasEarly moved (by simp [Spec.following, now, mt declared.mpr some])
+      (by simp [now])
+  case damage early =>
+    cases early
+    · exact granted .endCombat _ moved (by simp [Spec.following, now]) (by simp [now])
+    · exact damageStep false moved (by simp [Spec.following, now]) (by simp [now])
   case endCombat =>
     refine State.granted_advanced moved rfl rfl (by simp [Spec.following, now, State.enter,
       State.both]) rfl (by simp [now]) during fun s => ?_
@@ -735,7 +740,7 @@ def Step (state next : State) (move : Move) : Prop :=
       ((before = state ∧ (move = .pass ∨ move = .done)) ∨
         ((∃ card, move = .discard card) ∧ Within state before 0 (move ∈ state.moves) ∧
           before.stack = state.stack ∧
-          before.attackers = state.attackers))
+          Spec.following before = Spec.following state))
 
 /-- Spec: chapter 6, "moves".
 Why: every move, once: what it keeps, and where a step can end. -/
@@ -1030,7 +1035,7 @@ theorem State.apply_step {state next : State} {move : Move}
   | discard card =>
     let change : Player → Player := fun player =>
       { player with hand := player.hand.erase card, graveyard := player.graveyard ++ [card] }
-    obtain ⟨turn, phase, active, _, _, stack, blocks, _, attackers, _⟩ :=
+    obtain ⟨turn, phase, active, _, _, stack, _, _, _, _⟩ :=
       State.update_rest state state.acting change
     have within : Within state (state.update state.acting change) 0
         (.discard card ∈ state.moves) := by
@@ -1067,6 +1072,9 @@ theorem State.apply_step {state next : State} {move : Move}
     split at moved
     · cases moved
       exact .inl within
-    · exact .inr ⟨_, moved, .inr ⟨⟨card, rfl⟩, within, stack, attackers⟩⟩
+    · refine .inr ⟨_, moved, .inr ⟨⟨card, rfl⟩, within, stack, ?_⟩⟩
+      cases side : state.acting <;> cases activeSide : state.active <;>
+        simp [Spec.following, State.hasEarly, State.attacking, State.update, State.player,
+          change, side, activeSide, Side.other]
 
 end Mtg

@@ -118,7 +118,7 @@ def rich : String :=
       "{ damage = 1, target = \"any\" }"],
     creature "Fanatic" "R" "1" "1" ["keywords = [\"flying\", \"vigilance\", \"hexproof\", \"indestructible\"]", ability "{ sacrifice = true }, { mana = \"R\" }"
       "{ damage = 20, target = \"any\" }"],
-    creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\", \"deathtouch\"]", "colors = \"\"",
+    creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\", \"deathtouch\", \"first_strike\", \"double_strike\"]", "colors = \"\"",
       ability "{ tap = true }, { sacrifice = true }" "{ pump = [20, 0], target = \"creature\" }",
       ability tap "{ add_mana = \"WUBRGWUBRGWUBRGWUBRG\" }"],
     instant "Doom" "2" "{ destroy = true, target = \"creature\" }",
@@ -257,7 +257,7 @@ def emptiedCombat : Bool :=
   let blocking := after declaring [.attack 1, .done, .pass,
     .activate 2 ability [] (some (.permanent 1)), .pass, .pass, .pass, .pass]
   blocking.any (fun state => (state.phase matches .blockers) && state.attacking.isEmpty) &&
-    (blocking.bind (after · [.done, .pass, .pass])).any (·.phase matches .damage)
+    (blocking.bind (after · [.done, .pass, .pass])).any (·.phase matches .damage false)
 
 /-- Runs each vector. -/
 def checked (all : List (List String × String)) :

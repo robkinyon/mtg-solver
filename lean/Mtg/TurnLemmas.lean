@@ -800,6 +800,15 @@ theorem State.lower_advance {state next : State} (moved : state.advance = .next 
     intro s side stage done turn one two less
     cases done
     exact State.lower_wait turn one two (less _ turn rfl)
+  have damageStep : ∀ early, state.begin (.damage early) = .next next →
+      (∀ n : State, n.turn = state.turn → n.phase = .damage early → n.wait < state.wait) →
+      Lower next state := by
+    intro early step less
+    simp only [State.begin] at step
+    split at step
+    · obtain ⟨turn, phase, _, one, two, _⟩ := State.deal_keeps (state.enter (.damage early))
+      exact granted _ _ step turn one two fun n same phased => less n same (phased.trans phase)
+    · exact awaited (state.enter (.damage early)) _ _ step rfl rfl rfl less
   unfold State.advance at moved
   split at moved
   · rename_i cleanup
@@ -877,24 +886,15 @@ theorem State.lower_advance {state next : State} (moved : state.advance = .next 
     · refine granted (state.enter .endCombat) _ moved rfl rfl rfl fun n _ phase => ?_
       have : n.phase = .endCombat := phase
       simp [State.wait, this, now]
-    · simp only [State.begin] at moved
-      have less : ∀ n : State, n.turn = state.turn → n.phase = .damage → n.wait < state.wait := by
-        intro n _ phase
-        simp [State.wait, phase, now]
-      split at moved
-      · have libraries : (state.enter .damage).deal.a.library = state.a.library ∧
-            (state.enter .damage).deal.b.library = state.b.library ∧
-            (state.enter .damage).deal.turn = state.turn ∧
-            (state.enter .damage).deal.phase = .damage := by
-          cases side : state.active <;>
-            simp [State.deal, State.update, State.enter, State.both, side, Side.other]
-        exact granted _ _ moved libraries.2.2.1 libraries.1 libraries.2.1
-          fun n turn phase => less n turn (phase.trans libraries.2.2.2)
-      · exact awaited (state.enter .damage) _ _ moved rfl rfl rfl less
-  case damage =>
-    refine granted (state.enter .endCombat) _ moved rfl rfl rfl fun n _ phase => ?_
-    have : n.phase = .endCombat := phase
-    simp [State.wait, this, now]
+    · refine damageStep state.hasEarly moved fun n _ phase => ?_
+      cases early : state.hasEarly <;> simp [State.wait, phase, now, early]
+  case damage early =>
+    cases early
+    · refine granted (state.enter .endCombat) _ moved rfl rfl rfl fun n _ phase => ?_
+      have : n.phase = .endCombat := phase
+      simp [State.wait, this, now]
+    · refine damageStep false moved fun n _ phase => ?_
+      simp [State.wait, phase, now]
   case endCombat =>
     refine granted _ _ moved rfl rfl rfl fun n _ phase => ?_
     have : n.phase = .secondMain := phase

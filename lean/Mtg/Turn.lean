@@ -239,7 +239,7 @@ inductive Phase where
   | beginCombat
   | attackers
   | blockers
-  | damage
+  | damage (early : Bool)
   | endCombat
   | secondMain
   | ending
@@ -337,11 +337,23 @@ def State.blockersOf (state : State) (number : Nat) : List Permanent :=
   (state.player state.active.other).battlefield.filter fun permanent =>
     permanent.card.isCreature && decide ((permanent.number, number) ∈ state.blocks)
 
+/-- Double strike deals damage in both steps, first strike only in the earlier one. -/
+def Permanent.strikes (p : Permanent) (early : Bool) : Bool :=
+  decide (.doubleStrike ∈ p.card.keywords) || (decide (.firstStrike ∈ p.card.keywords) == early)
+
+def State.hasEarly (state : State) : Bool :=
+  state.attacking.any (·.strikes true) ||
+    (state.player state.active.other).battlefield.any fun p =>
+      p.strikes true && state.blocks.any (·.1 == p.number)
+
+def Permanent.combatPower (p : Permanent) (phase : Phase) : Nat :=
+  if p.strikes (decide (phase = .damage true)) then p.power else 0
+
 /-- The points of this attacker's damage still to be divided. -/
 def State.owed (state : State) (attacker : Permanent) : Nat :=
   let blockers := state.blockersOf attacker.number
   if 2 ≤ blockers.length then
-    attacker.power - state.assigned.countP (· ∈ blockers.map (·.number))
+    attacker.combatPower state.phase - state.assigned.countP (· ∈ blockers.map (·.number))
   else 0
 
 /-- The blockers a point of damage may be given to. -/
@@ -355,13 +367,13 @@ abbrev Strikes := List (Permanent × Nat)
 def State.toBlocker (state : State) (blocker : Permanent) : Strikes :=
   state.attacking.filterMap fun attacker =>
     let blockers := state.blockersOf attacker.number
-    if blockers.any (·.number = blocker.number) then
+    if attacker.strikes (decide (state.phase = .damage true)) && blockers.any (·.number = blocker.number) then
       some (attacker, if blockers.length = 1 then attacker.power else state.assigned.count blocker.number)
     else none
 
 def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
   if attacker.card.isCreature && decide (attacker.number ∈ state.attackers) then
-    (state.blockersOf attacker.number).map fun p => (p, p.power)
+    (state.blockersOf attacker.number).map fun p => (p, p.combatPower state.phase)
   else []
 
 /-- Zero damage never triggers deathtouch. -/
@@ -372,7 +384,7 @@ def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
 /-- The damage to the defending player: that of the attackers no creature ever blocked. -/
 def State.unblocked (state : State) : Nat :=
   ((state.attacking.filter fun attacker => !state.blocks.any (·.2 = attacker.number)).map
-    (·.power)).sum
+    (·.combatPower state.phase)).sum
 
 /-- Combat damage, all at once. -/
 def State.deal (state : State) : State :=
@@ -393,7 +405,7 @@ def State.grant (state : State) (side : Side) (passed : Bool) : Outcome State :=
 
 /-- A change of step or phase: both mana pools empty. -/
 def State.enter (state : State) (phase : Phase) : State :=
-  { state.both ({ · with pool := [] }) with phase }
+  { state.both ({ · with pool := [] }) with phase, assigned := [] }
 
 /-- A move awaited from `side` without priority. -/
 def State.await (state : State) (side : Side) (stage : Stage) : Outcome State :=
@@ -417,8 +429,8 @@ def State.following (state : State) : Phase :=
   | .firstMain => .beginCombat
   | .beginCombat => .attackers
   | .attackers => if state.attackers.isEmpty then .endCombat else .blockers
-  | .blockers => if state.attackers.isEmpty then .endCombat else .damage
-  | .damage => .endCombat
+  | .blockers => if state.attackers.isEmpty then .endCombat else .damage state.hasEarly
+  | .damage early => if early then .damage false else .endCombat
   | .endCombat => .secondMain
   | .secondMain => .ending
   | .ending => .cleanup
@@ -436,7 +448,7 @@ def State.begin (state : State) (phase : Phase) : Outcome State :=
       | some drawn => (state.update state.active fun _ => drawn).grant state.active false
   | .attackers => state.await state.active .attacking
   | .blockers => state.await state.active.other .blocking
-  | .damage =>
+  | .damage _ =>
     if state.divisions.isEmpty then state.deal.grant state.active false
     else state.await state.active .dividing
   | .secondMain =>
@@ -731,11 +743,11 @@ noncomputable def State.wait (state : State) : Nat :=
   | .beginCombat => 10
   | .attackers => 9
   | .blockers => 8
-  | .damage => 7
-  | .endCombat => 6
-  | .secondMain => 5
-  | .ending => 4
-  | .cleanup => 3
+  | .damage early => if early then 7 else 6
+  | .endCombat => 5
+  | .secondMain => 4
+  | .ending => 3
+  | .cleanup => 2
 
 noncomputable def State.measure (state : State) : Nat × Nat × Nat × Nat :=
   (if state.turn = 0 then 1 else 0,

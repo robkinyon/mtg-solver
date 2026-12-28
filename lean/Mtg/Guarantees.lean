@@ -54,20 +54,20 @@ theorem State.apply_cases {state next : State} {move : Move}
     (moved : state.apply move = .next next) :
     Within state next move.landed (move ∈ state.moves) ∨
       ∃ before, Within state before 0 (move ∈ state.moves) ∧ before.stack = state.stack ∧
-        before.attackers = state.attackers ∧ Advanced before next ∧ move.landed = 0 ∧
+        Spec.following before = Spec.following state ∧ Advanced before next ∧ move.landed = 0 ∧
         (move = .pass ∨ move = .done ∨ ∃ card, move = .discard card) ∧
         (move = .pass → before = state) := by
   rcases State.apply_step moved with within | ⟨before, advanced, from_⟩
   · exact .inl within
   refine .inr ⟨before, ?_⟩
   have advanced := State.advance_advanced advanced
-  rcases from_ with ⟨rfl, kind⟩ | ⟨⟨card, rfl⟩, within, stack, attackers⟩
+  rcases from_ with ⟨rfl, kind⟩ | ⟨⟨card, rfl⟩, within, stack, follows⟩
   · refine ⟨.of_kept rfl rfl rfl rfl fun _ => .refl _, rfl, rfl, advanced, ?_, ?_, fun _ => rfl⟩
     · rcases kind with rfl | rfl <;> rfl
     · rcases kind with same | same
       · exact .inl same
       · exact .inr (.inl same)
-  · exact ⟨within, stack, attackers, advanced, rfl, .inr (.inr ⟨card, rfl⟩), nofun⟩
+  · exact ⟨within, stack, follows, advanced, rfl, .inr (.inr ⟨card, rfl⟩), nofun⟩
 
 /-- Spec: GAME-1.1, "after a turn that does not end the game, the other player moves".
 Why: a player taking two turns in a row would be another game. -/
@@ -1095,10 +1095,8 @@ Why: what may be done when is the order of the turn. -/
 theorem turn_7_1 : Spec.TURN_7_1 := by
   constructor
   · intro state next move _ moved changed
-    rcases State.apply_cases moved with within | ⟨before, within, _, attackers, advanced, _⟩
+    rcases State.apply_cases moved with within | ⟨before, within, _, follows, advanced, _⟩
     · exact absurd within.phase changed
-    have follows : Spec.following before = Spec.following state := by
-      simp only [Spec.following, within.phase, attackers]
     rcases advanced.turn with ⟨_, _, phase, _⟩ | ⟨_, _, _, upkeep, ending | cleanup⟩
     · exact .inl (phase.trans follows)
     · exact .inr ⟨within.phase ▸ ending, upkeep⟩
@@ -1388,6 +1386,12 @@ theorem combat_3_1 : Spec.COMBAT_3_1 := by
   simp only [Permanent.dies, creature, Bool.true_and, decide_eq_false_iff_not] at alive
   exact ⟨Nat.pos_of_ne_zero (fun zero => alive (.inl zero)),
     fun destructible => Nat.lt_of_not_le (fun lethal => alive (.inr ⟨.inl lethal, destructible⟩))⟩
+
+/-- Spec: KEY-1.4.
+Why: a creature outside its damage step contributes no power. -/
+theorem key_1_4 : Spec.KEY_1_4 := by
+  intro p
+  constructor <;> intro first twice <;> simp [Permanent.combatPower, Permanent.strikes, first, twice]
 
 /-- Spec: KEY-1.5.
 Why: one positive strike is enough, even when several blockers deal damage together. -/

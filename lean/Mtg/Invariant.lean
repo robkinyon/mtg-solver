@@ -42,6 +42,14 @@ theorem Inv.advanced {state next : State} (settled : Spec.Settled state)
     intro phase side stage done untap cleanup blocking
     cases done
     exact ⟨settled, untap, cleanup, blocking⟩
+  have damageStep : ∀ early, state.begin (.damage early) = .next next → Inv next := by
+    intro early step
+    simp only [State.begin] at step
+    split at step
+    · have phase := (State.deal_next (state.enter (.damage early))).2.1
+      exact Inv.granted step (by rw [phase]; exact (show Phase.damage early ≠ .untap by nofun))
+        (by rw [phase]; exact (show Phase.damage early ≠ .cleanup by nofun))
+    · exact awaited (.damage early) _ _ step nofun ⟨nofun, nofun⟩ nofun
   unfold State.advance at moved
   split at moved
   · exact finished moved
@@ -80,15 +88,12 @@ theorem Inv.advanced {state next : State} (settled : Spec.Settled state)
     split at moved
     · exact granted (state.enter .endCombat) _ (show Phase.endCombat ≠ .untap by decide)
         (show Phase.endCombat ≠ .cleanup by decide) moved
-    simp only [State.begin] at moved
+    exact damageStep state.hasEarly moved
+  case damage early =>
     split at moved
-    · have phase := (State.deal_next (state.enter .damage)).2.1
-      exact Inv.granted moved (by rw [phase]; exact (show Phase.damage ≠ .untap by decide))
-        (by rw [phase]; exact (show Phase.damage ≠ .cleanup by decide))
-    · exact awaited .damage _ _ moved (by decide) ⟨nofun, nofun⟩ nofun
-  case damage =>
-    exact granted (state.enter .endCombat) _ (show Phase.endCombat ≠ .untap by decide)
-      (show Phase.endCombat ≠ .cleanup by decide) moved
+    · exact damageStep false moved
+    · exact granted (state.enter .endCombat) _ (show Phase.endCombat ≠ .untap by decide)
+        (show Phase.endCombat ≠ .cleanup by decide) moved
   case endCombat =>
     exact Inv.granted moved (show Phase.secondMain ≠ .untap by decide)
       (show Phase.secondMain ≠ .cleanup by decide)
