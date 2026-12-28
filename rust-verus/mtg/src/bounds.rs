@@ -96,7 +96,26 @@ pub open spec fn zones(s: State, side: Side) -> nat {
     )
 }
 
-pub open spec fn permanent_bounded(cards: Seq<Face>, p: Permanent<nat>, b: nat, waiting: nat) -> bool {
+/// At most one battlefield of creatures can deal damage to one permanent in a step.
+#[cfg(verus_only)]
+pub const STEP_DAMAGE: usize = MOST_CARDS * MOST_POWER;
+
+/// In addition to combat, each spell or activation can mark at most 20 damage.
+#[cfg(verus_only)]
+pub const MOST_DAMAGE: usize = STEP_DAMAGE + 20 * 6 * MOST_CARDS;
+
+/// Combat has already dealt damage once priority returns in the damage step.
+pub open spec fn combat_limit(s: State) -> nat {
+    if (s.phase is CombatDamage && s.priority is Some) || s.phase is EndCombat
+        || s.phase is SecondMain || s.phase is End || s.phase is Cleanup {
+        STEP_DAMAGE as nat
+    } else {
+        0
+    }
+}
+
+pub open spec fn permanent_bounded(cards: Seq<Face>, cap: nat, p: Permanent<nat>, b: nat, waiting: nat) -> bool {
+    &&& p.damage + 20 * waiting <= cap + 20 * b
     &&& p.bonus_power + 20 * waiting <= 20 * b
     &&& p.bonus_toughness + 20 * waiting <= 20 * b
     &&& assigned(p) <= MOST_POWER
@@ -113,8 +132,8 @@ pub open spec fn item_ok(cards: Seq<Face>, x: StackItem<nat>) -> bool {
     }
 }
 
-/// What holds of the numbers, damage aside.
-pub open spec fn loosely_bounded(s: State) -> bool {
+/// Limits on state and the effects still waiting to resolve.
+pub open spec fn bounded(s: State) -> bool {
     &&& zones(s, Side::A) <= MOST_CARDS && zones(s, Side::B) <= MOST_CARDS
     &&& s.next <= s.a.battlefield.len() + s.a.graveyard.len() + s.b.battlefield.len()
         + s.b.graveyard.len()
@@ -132,28 +151,18 @@ pub open spec fn loosely_bounded(s: State) -> bool {
     &&& mana_total(s.a.pool) <= 20 * budget(s) && mana_total(s.b.pool) <= 20 * budget(s)
     &&& forall|i: int|
         0 <= i < s.a.battlefield.len() ==> permanent_bounded(
-            s.cards,
+            s.cards, combat_limit(s),
             #[trigger] s.a.battlefield[i],
             budget(s),
             s.stack.len(),
         )
     &&& forall|i: int|
         0 <= i < s.b.battlefield.len() ==> permanent_bounded(
-            s.cards,
+            s.cards, combat_limit(s),
             #[trigger] s.b.battlefield[i],
             budget(s),
             s.stack.len(),
         )
-}
-
-pub open spec fn damage_bounded(field: Seq<Permanent<nat>>, b: nat) -> bool {
-    forall|i: int| 0 <= i < field.len() ==> (#[trigger] field[i]).damage <= 20 + 20 * b
-}
-
-pub open spec fn bounded(s: State) -> bool {
-    &&& loosely_bounded(s)
-    &&& damage_bounded(s.a.battlefield, budget(s))
-    &&& damage_bounded(s.b.battlefield, budget(s))
 }
 
 // Spec: SAFE-1, no number overflows.
@@ -190,7 +199,7 @@ proof fn lemma_spells(stack: Seq<StackItem<nat>>)
 // Why: there are only so many cards, so only so much can have been used.
 pub proof fn lemma_budget(s: State)
     requires
-        loosely_bounded(s),
+        bounded(s),
     ensures
         budget(s) <= 6 * MOST_CARDS,
 {
@@ -200,48 +209,41 @@ pub proof fn lemma_budget(s: State)
 }
 
 // Spec: SAFE-1, no number overflows.
-// Why: once the dead are gone, damage is less than toughness.
+// Why: removing creatures never increases marked damage or reduces the budget.
 proof fn lemma_settle_bounded(t: State)
     requires
-        loosely_bounded(t),
-        formed(t),
-        tame(t.cards),
+        bounded(t),
     ensures
         settle(t) matches Step::Next(u) ==> bounded(u),
 {
     if settle(t) is Next {
         let u = settle(t)->Next_0;
-        let lives = |p: Permanent<nat>| !dies(t.cards, p);
         lemma_bury_used(t.cards, t.a);
         lemma_bury_used(t.cards, t.b);
         lemma_bury(t.cards, t.a);
         lemma_bury(t.cards, t.b);
         assert(budget(u) >= budget(t));
         assert forall|i: int| 0 <= i < u.a.battlefield.len() implies permanent_bounded(
-            u.cards,
+            u.cards, combat_limit(u),
             #[trigger] u.a.battlefield[i],
             budget(u),
             u.stack.len(),
-        ) && u.a.battlefield[i].damage <= 20 + 20 * budget(u) by {
+        ) by {
             let x = u.a.battlefield[i];
             assert(t.a.battlefield.contains(x));
             let j = choose|j: int| 0 <= j < t.a.battlefield.len() && t.a.battlefield[j] == x;
-            assert(permanent_bounded(t.cards, t.a.battlefield[j], budget(t), t.stack.len()));
-            assert(t.a.battlefield[j].card < t.cards.len());
-            assert(t.cards[x.card as int].toughness <= 20);
+            assert(permanent_bounded(t.cards, combat_limit(t), t.a.battlefield[j], budget(t), t.stack.len()));
         }
         assert forall|i: int| 0 <= i < u.b.battlefield.len() implies permanent_bounded(
-            u.cards,
+            u.cards, combat_limit(u),
             #[trigger] u.b.battlefield[i],
             budget(u),
             u.stack.len(),
-        ) && u.b.battlefield[i].damage <= 20 + 20 * budget(u) by {
+        ) by {
             let x = u.b.battlefield[i];
             assert(t.b.battlefield.contains(x));
             let j = choose|j: int| 0 <= j < t.b.battlefield.len() && t.b.battlefield[j] == x;
-            assert(permanent_bounded(t.cards, t.b.battlefield[j], budget(t), t.stack.len()));
-            assert(t.b.battlefield[j].card < t.cards.len());
-            assert(t.cards[x.card as int].toughness <= 20);
+            assert(permanent_bounded(t.cards, combat_limit(t), t.b.battlefield[j], budget(t), t.stack.len()));
         }
     }
 }
@@ -294,6 +296,7 @@ pub open spec fn no_larger(a: Seq<Permanent<nat>>, b: Seq<Permanent<nat>>) -> bo
 // fall.
 proof fn lemma_carried(
     cards: Seq<Face>,
+    cap: nat,
     a: Seq<Permanent<nat>>,
     b: Seq<Permanent<nat>>,
     had: nat,
@@ -303,26 +306,20 @@ proof fn lemma_carried(
 )
     requires
         forall|i: int|
-            0 <= i < a.len() ==> permanent_bounded(cards, #[trigger] a[i], had, waited),
+            0 <= i < a.len() ==> permanent_bounded(cards, cap, #[trigger] a[i], had, waited),
         no_larger(a, b),
         has >= had,
         has - waits >= had - waited,
     ensures
-        forall|i: int| 0 <= i < b.len() ==> permanent_bounded(cards, #[trigger] b[i], has, waits),
-        damage_bounded(a, had) ==> damage_bounded(b, has),
+        forall|i: int| 0 <= i < b.len() ==> permanent_bounded(cards, cap, #[trigger] b[i], has, waits),
 {
     assert forall|i: int| 0 <= i < b.len() implies permanent_bounded(
-        cards,
+        cards, cap,
         #[trigger] b[i],
         has,
         waits,
     ) by {
-        assert(permanent_bounded(cards, a[i], had, waited));
-    }
-    if damage_bounded(a, had) {
-        assert forall|i: int| 0 <= i < b.len() implies (#[trigger] b[i]).damage <= 20 + 20 * has by {
-            assert(a[i].damage <= 20 + 20 * had);
-        }
+        assert(permanent_bounded(cards, cap, a[i], had, waited));
     }
 }
 
@@ -330,6 +327,7 @@ proof fn lemma_carried(
 // Why: a permanent leaving takes its bounds with it.
 proof fn lemma_without_one(
     cards: Seq<Face>,
+    cap: nat,
     a: Seq<Permanent<nat>>,
     i: int,
     had: nat,
@@ -340,29 +338,27 @@ proof fn lemma_without_one(
     requires
         0 <= i < a.len(),
         forall|k: int|
-            0 <= k < a.len() ==> permanent_bounded(cards, #[trigger] a[k], had, waited),
+            0 <= k < a.len() ==> permanent_bounded(cards, cap, #[trigger] a[k], had, waited),
         has >= had,
         has - waits >= had - waited,
     ensures
         forall|k: int|
             0 <= k < a.remove(i).len() ==> permanent_bounded(
-                cards,
+                cards, cap,
                 #[trigger] a.remove(i)[k],
                 has,
                 waits,
             ),
-        damage_bounded(a, had) ==> damage_bounded(a.remove(i), has),
 {
     let b = a.remove(i);
-    assert forall|k: int| 0 <= k < b.len() implies permanent_bounded(cards, #[trigger] b[k], has, waits)
-        && (damage_bounded(a, had) ==> b[k].damage <= 20 + 20 * has) by {
+    assert forall|k: int| 0 <= k < b.len() implies permanent_bounded(cards, cap, #[trigger] b[k], has, waits) by {
         let j = if k < i {
             k
         } else {
             k + 1
         };
         assert(b[k] == a[j]);
-        assert(permanent_bounded(cards, a[j], had, waited));
+        assert(permanent_bounded(cards, cap, a[j], had, waited));
     }
 }
 
@@ -372,7 +368,7 @@ proof fn lemma_without_one(
 #[verifier::rlimit(30)]
 proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
     requires
-        loosely_bounded(s),
+        bounded(s),
         legal_target(s, effect, target),
         apart(s),
         small(effect),
@@ -380,20 +376,20 @@ proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
         s.stack.len() + 1 <= budget(s),
         forall|i: int|
             0 <= i < s.a.battlefield.len() ==> permanent_bounded(
-                s.cards,
+                s.cards, combat_limit(s),
                 #[trigger] s.a.battlefield[i],
                 budget(s),
                 s.stack.len() + 1,
             ),
         forall|i: int|
             0 <= i < s.b.battlefield.len() ==> permanent_bounded(
-                s.cards,
+                s.cards, combat_limit(s),
                 #[trigger] s.b.battlefield[i],
                 budget(s),
                 s.stack.len() + 1,
             ),
     ensures
-        loosely_bounded(affect(s, effect, target)),
+        bounded(affect(s, effect, target)),
         budget(affect(s, effect, target)) >= budget(s),
 {
     let t = affect(s, effect, target);
@@ -429,13 +425,13 @@ proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
                     lemma_sum_remove(field, i, tapped_one());
                     assert(used(destroyed(p, c)) >= used(p));
                     assert(budget(t) >= b);
-                    lemma_without_one(s.cards, field, i, b, budget(t), n, n);
+                    lemma_without_one(s.cards, combat_limit(s), field, i, b, budget(t), n, n);
                     let other = if in_a {
                         s.b.battlefield
                     } else {
                         s.a.battlefield
                     };
-                    lemma_carried(s.cards, other, other, b, n, budget(t), n);
+                    lemma_carried(s.cards, combat_limit(s), other, other, b, n, budget(t), n);
                 },
                 _ => {
                     let after = if in_a {
@@ -445,15 +441,15 @@ proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
                     };
                     lemma_sum_same(field, after, tapped_one());
                     assert(budget(t) == b);
-                    assert(permanent_bounded(s.cards, field[i], b, n + 1));
+                    assert(permanent_bounded(s.cards, combat_limit(s), field[i], b, n + 1));
                     assert(is_creature(s.cards, field[i]));
                     assert forall|k: int| 0 <= k < after.len() implies permanent_bounded(
-                        s.cards,
+                        s.cards, combat_limit(s),
                         #[trigger] after[k],
                         b,
                         n,
                     ) by {
-                        assert(permanent_bounded(s.cards, field[k], b, n + 1));
+                        assert(permanent_bounded(s.cards, combat_limit(s), field[k], b, n + 1));
                     }
                 },
             }
@@ -473,7 +469,7 @@ proof fn lemma_resolve_bounded(s: State)
         s.priority is Some,
         s.stack.len() > 0,
     ensures
-        loosely_bounded(resolve(s)),
+        bounded(resolve(s)),
 {
     let item = s.stack.last();
     let u = give(State { stack: s.stack.drop_last(), ..s }, s.active);
@@ -492,11 +488,11 @@ proof fn lemma_resolve_bounded(s: State)
         assert(budget(t) == budget(s));
         let had = budget(s);
         let n = s.stack.len();
-        lemma_carried(s.cards, s.a.battlefield, s.a.battlefield, had, n, had, (n - 1) as nat);
-        lemma_carried(s.cards, s.b.battlefield, s.b.battlefield, had, n, had, (n - 1) as nat);
+        lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, had, n, had, (n - 1) as nat);
+        lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, had, n, had, (n - 1) as nat);
         let q = t.player(item.controller);
         assert forall|k: int| 0 <= k < q.battlefield.len() implies permanent_bounded(
-            t.cards,
+            t.cards, combat_limit(t),
             #[trigger] q.battlefield[k],
             had,
             t.stack.len(),
@@ -524,9 +520,9 @@ proof fn lemma_resolve_bounded(s: State)
         assert(budget(v) >= budget(s));
         let has = budget(v);
         let n = s.stack.len();
-        lemma_carried(s.cards, s.a.battlefield, s.a.battlefield, budget(s), n, has, n);
-        lemma_carried(s.cards, s.b.battlefield, s.b.battlefield, budget(s), n, has, n);
-        assert(loosely_bounded(v));
+        lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, budget(s), n, has, n);
+        lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, budget(s), n, has, n);
+        assert(bounded(v));
         if let Effect::AddMana(mana) = effect {
             let filled = add_mana(v, item.controller, mana);
             assert(mana_total(mana) <= 20);
@@ -557,9 +553,9 @@ pub open spec fn but_order(p: Player, q: Player) -> bool {
 proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         legal_target(u, effect, target),
-        loosely_bounded(affect(spent(u, item), effect, target)),
+        bounded(affect(spent(u, item), effect, target)),
     ensures
-        loosely_bounded(spent(affect(u, effect, target), item)),
+        bounded(spent(affect(u, effect, target), item)),
 {
     let x = affect(spent(u, item), effect, target);
     let y = spent(affect(u, effect, target), item);
@@ -573,7 +569,8 @@ proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, targe
 // the permanents' flags keeps the bounds.
 proof fn lemma_kept(s: State, t: State)
     requires
-        loosely_bounded(s),
+        bounded(s),
+        combat_limit(t) >= combat_limit(s),
         t.cards == s.cards && t.stack == s.stack && t.next == s.next,
         t.turn + t.a.library.len() + t.b.library.len() <= 1 + 2 * MOST_CARDS + if t.phase is Upkeep
             && t.turn > 1 {
@@ -599,21 +596,19 @@ proof fn lemma_kept(s: State, t: State)
             s.b.battlefield.map_values(tapped_one()),
         ),
     ensures
-        loosely_bounded(t),
+        bounded(t),
         budget(t) >= budget(s),
-        damage_bounded(s.a.battlefield, budget(s)) ==> damage_bounded(t.a.battlefield, budget(t)),
-        damage_bounded(s.b.battlefield, budget(s)) ==> damage_bounded(t.b.battlefield, budget(t)),
 {
     let n = s.stack.len();
-    lemma_carried(s.cards, s.a.battlefield, t.a.battlefield, budget(s), n, budget(t), n);
-    lemma_carried(s.cards, s.b.battlefield, t.b.battlefield, budget(s), n, budget(t), n);
+    lemma_carried(s.cards, combat_limit(s), s.a.battlefield, t.a.battlefield, budget(s), n, budget(t), n);
+    lemma_carried(s.cards, combat_limit(s), s.b.battlefield, t.b.battlefield, budget(s), n, budget(t), n);
 }
 
 // Spec: SAFE-1, no number overflows.
 // Why: a new turn starts with nothing added, divided or unspent.
 proof fn lemma_end_turn_bounded(s: State)
     requires
-        loosely_bounded(s),
+        bounded(s),
         s.stack.len() == 0,
         s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS,
     ensures
@@ -621,20 +616,93 @@ proof fn lemma_end_turn_bounded(s: State)
 {
     let t = end_turn(s);
     assert forall|i: int| 0 <= i < t.a.battlefield.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] t.a.battlefield[i],
         budget(t),
         0,
     ) && t.a.battlefield[i].damage == 0 by {
-        assert(permanent_bounded(s.cards, s.a.battlefield[i], budget(s), 0));
+        assert(permanent_bounded(s.cards, combat_limit(s), s.a.battlefield[i], budget(s), 0));
     }
     assert forall|i: int| 0 <= i < t.b.battlefield.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] t.b.battlefield[i],
         budget(t),
         0,
     ) && t.b.battlefield[i].damage == 0 by {
-        assert(permanent_bounded(s.cards, s.b.battlefield[i], budget(s), 0));
+        assert(permanent_bounded(s.cards, combat_limit(s), s.b.battlefield[i], budget(s), 0));
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: each blocker contributes at most one creature's power.
+proof fn lemma_damage_sum(v: Seq<nat>)
+    requires
+        forall|i: int| 0 <= i < v.len() ==> #[trigger] v[i] <= MOST_POWER,
+    ensures
+        total(v) <= v.len() * MOST_POWER,
+    decreases v.len(),
+{
+    if v.len() > 0 {
+        assert forall|i: int| 0 <= i < v.len() - 1 implies
+            #[trigger] v.drop_last()[i] <= MOST_POWER by {
+            assert(v.drop_last()[i] == v[i]);
+        }
+        lemma_damage_sum(v.drop_last());
+        assert(v[v.len() - 1] <= MOST_POWER);
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: the attacker receives at most the whole defending field's power;
+// each blocker receives at most one attacker's power or its assigned share.
+#[verifier::spinoff_prover]
+proof fn lemma_damage_room(s: State)
+    requires
+        bounded(s),
+        tame(s.cards),
+        cards_known(s.cards.len(), s.a),
+        cards_known(s.cards.len(), s.b),
+    ensures
+        forall|side: Side, i: int| 0 <= i < s.player(side).battlefield.len() ==>
+            (#[trigger] combat_damage(s).player(side).battlefield[i]).damage <=
+                s.player(side).battlefield[i].damage + STEP_DAMAGE,
+{
+    lemma_budget(s);
+    let attackers = s.player(s.active).battlefield;
+    let field = s.player(s.active.spec_other()).battlefield;
+    let each = |p: Permanent<nat>| power(s.cards, p);
+    assert forall|side: Side, i: int| 0 <= i < s.player(side).battlefield.len()
+        implies power(s.cards, #[trigger] s.player(side).battlefield[i]) <= MOST_POWER by {
+        let p = s.player(side).battlefield[i];
+        assert(permanent_bounded(s.cards, combat_limit(s), p, budget(s), s.stack.len()));
+        assert(cards_known(s.cards.len(), s.player(side)));
+        assert(s.cards[p.card as int].power <= 20);
+    }
+    assert forall|j: int| 0 <= j < field.len() implies
+        #[trigger] field.map_values(each)[j] <= MOST_POWER by {
+        assert(power(s.cards, field[j]) <= MOST_POWER);
+    }
+    lemma_damage_sum(field.map_values(each));
+    assert(field.len() <= zones(s, s.active.spec_other()));
+    assert forall|side: Side, i: int| 0 <= i < s.player(side).battlefield.len() implies
+        (#[trigger] combat_damage(s).player(side).battlefield[i]).damage <=
+            s.player(side).battlefield[i].damage + STEP_DAMAGE by {
+        if side == s.active {
+            let p = attackers[i];
+            lemma_sum_filtered(field, |q: Permanent<nat>| blocks(q, p.number), each);
+            assert(blocking_power(s.cards, field, p) <= STEP_DAMAGE);
+        } else {
+            let q = field[i];
+            assert(permanent_bounded(s.cards, combat_limit(s), q, budget(s), s.stack.len()));
+            if let Combat::Blocking { attacker, .. } = q.combat {
+                lemma_find(attackers, attacker);
+                let j = find(attackers, attacker);
+                if j < attackers.len() {
+                    assert(power(s.cards, attackers[j]) <= MOST_POWER);
+                }
+            }
+            assert(dealt_to(s.cards, attackers, field, q) <= MOST_POWER);
+        }
     }
 }
 
@@ -644,10 +712,13 @@ proof fn lemma_damage_step_bounded(s: State)
     requires
         bounded(s),
         s.phase is CombatDamage,
+        s.priority is None,
+        tame(s.cards),
+        cards_known(s.cards.len(), s.a),
+        cards_known(s.cards.len(), s.b),
         s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS,
     ensures
-        loosely_bounded(damage_step(s)),
-        damage_step(s).priority is None ==> bounded(damage_step(s)),
+        bounded(damage_step(s)),
 {
     let t = damage_step(s);
     let n = s.stack.len();
@@ -655,24 +726,30 @@ proof fn lemma_damage_step_bounded(s: State)
     if left_to_give(s) > 0 {
         lemma_kept(s, t);
     } else {
+        lemma_damage_room(s);
+        assert(combat_limit(t) == combat_limit(s) + STEP_DAMAGE);
         lemma_sum_same(s.a.battlefield, t.a.battlefield, tapped_one());
         lemma_sum_same(s.b.battlefield, t.b.battlefield, tapped_one());
         assert(budget(t) == b);
         assert forall|i: int| 0 <= i < t.a.battlefield.len() implies permanent_bounded(
-            t.cards,
+            t.cards, combat_limit(t),
             #[trigger] t.a.battlefield[i],
             b,
             n,
         ) by {
-            assert(permanent_bounded(s.cards, s.a.battlefield[i], b, n));
+            assert(combat_damage(s).player(Side::A).battlefield[i].damage <=
+                s.a.battlefield[i].damage + STEP_DAMAGE);
+            assert(permanent_bounded(s.cards, combat_limit(s), s.a.battlefield[i], b, n));
         }
         assert forall|i: int| 0 <= i < t.b.battlefield.len() implies permanent_bounded(
-            t.cards,
+            t.cards, combat_limit(t),
             #[trigger] t.b.battlefield[i],
             b,
             n,
         ) by {
-            assert(permanent_bounded(s.cards, s.b.battlefield[i], b, n));
+            assert(combat_damage(s).player(Side::B).battlefield[i].damage <=
+                s.b.battlefield[i].damage + STEP_DAMAGE);
+            assert(permanent_bounded(s.cards, combat_limit(s), s.b.battlefield[i], b, n));
         }
     }
 }
@@ -682,13 +759,12 @@ proof fn lemma_damage_step_bounded(s: State)
 proof fn lemma_advance_bounded(s: State)
     requires
         bounded(s),
+        tame(s.cards),
         playable(s),
         s.priority is Some,
         s.stack.len() == 0,
     ensures
-        advance(s) matches Step::Next(t) ==> loosely_bounded(t) && (t.priority is None ==> bounded(
-            t,
-        )),
+        advance(s) matches Step::Next(t) ==> bounded(t),
 {
     if advance(s) is Next {
         let t = advance(s)->Next_0;
@@ -706,7 +782,8 @@ proof fn lemma_advance_bounded(s: State)
                 lemma_kept(s, t);
             },
             Phase::DeclareBlockers => {
-                let e = enter(s, Phase::CombatDamage);
+                let e = State { priority: None, ..enter(s, Phase::CombatDamage) };
+                assert(t == damage_step(e));
                 lemma_kept(s, e);
                 lemma_damage_step_bounded(e);
             },
@@ -733,6 +810,8 @@ pub proof fn lemma_assign_bounded(s: State, blocker: nat, t: State)
         legal(s, Move::Assign(blocker)),
         t == on_creature(s, blocker, assign_one()),
     ensures
+        cards_known(s.cards.len(), t.a),
+        cards_known(s.cards.len(), t.b),
         bounded(t),
 {
     let side = s.actor();
@@ -771,19 +850,19 @@ pub proof fn lemma_assign_bounded(s: State, blocker: nat, t: State)
         assert(cards_known(s.cards.len(), s.player(side)));
     }
     assert(s.cards[mine[i].card as int].power <= 20);
-    assert(permanent_bounded(s.cards, mine[i], budget(s), s.stack.len()));
+    assert(permanent_bounded(s.cards, combat_limit(s), mine[i], budget(s), s.stack.len()));
     let after = t.player(other).battlefield;
     assert(t.player(side) == s.player(side));
     lemma_sum_same(theirs, after, tapped_one());
     assert(budget(t) == budget(s));
     assert forall|k: int| 0 <= k < after.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] after[k],
         budget(t),
         t.stack.len(),
-    ) && after[k].damage <= 20 + 20 * budget(t) by {
-        assert(permanent_bounded(s.cards, theirs[k], budget(s), s.stack.len()));
-        assert(theirs[k].damage <= 20 + 20 * budget(s));
+    ) by {
+        assert(permanent_bounded(s.cards, combat_limit(s), theirs[k], budget(s), s.stack.len()));
+        assert(after[k].card == theirs[k].card);
     }
 }
 
@@ -801,7 +880,7 @@ proof fn lemma_bounded_land(s: State, card: nat)
     ensures
         ({
             let t = effect_of_move(s, Move::PlayLand(card))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::PlayLand(card);
@@ -815,19 +894,18 @@ proof fn lemma_bounded_land(s: State, card: nat)
     let x = arriving(s.next, card);
     lemma_sum_push(me.battlefield, x, tapped_one());
     assert(budget(t) == b + 1);
-    lemma_carried(s.cards, s.a.battlefield, s.a.battlefield, b, n, budget(t), n);
-    lemma_carried(s.cards, s.b.battlefield, s.b.battlefield, b, n, budget(t), n);
+    lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, b, n, budget(t), n);
+    lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, b, n, budget(t), n);
     let mine = t.player(side).battlefield;
     assert forall|k: int| 0 <= k < mine.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] mine[k],
         budget(t),
         n,
-    ) && mine[k].damage <= 20 + 20 * budget(t) by {
+    ) by {
         if k < me.battlefield.len() {
             assert(mine[k] == me.battlefield[k]);
-            assert(permanent_bounded(s.cards, me.battlefield[k], b, n));
-            assert(me.battlefield[k].damage <= 20 + 20 * b);
+            assert(permanent_bounded(s.cards, combat_limit(s), me.battlefield[k], b, n));
         } else {
             assert(mine[k] == x);
             assert(n <= b);
@@ -850,7 +928,7 @@ proof fn lemma_bounded_cast(s: State, card: nat, spend: Five<nat>, target: Optio
     ensures
         ({
             let t = effect_of_move(s, Move::Cast(card, spend, target))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Cast(card, spend, target);
@@ -866,8 +944,8 @@ proof fn lemma_bounded_cast(s: State, card: nat, spend: Five<nat>, target: Optio
     lemma_sum_push(s.stack, item, spell_of(Side::A));
     lemma_sum_push(s.stack, item, spell_of(Side::B));
     assert(budget(t) == b + 1);
-    lemma_carried(s.cards, s.a.battlefield, s.a.battlefield, b, n, b + 1, n + 1);
-    lemma_carried(s.cards, s.b.battlefield, s.b.battlefield, b, n, b + 1, n + 1);
+    lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, b, n, b + 1, n + 1);
+    lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, b, n, b + 1, n + 1);
     assert(item_ok(s.cards, item));
     assert forall|k: int| 0 <= k < t.stack.len() implies item_ok(t.cards, #[trigger] t.stack[k]) by {
         if k < s.stack.len() {
@@ -892,7 +970,7 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     ensures
         ({
             let t = effect_of_move(s, Move::Activate(number, ability, spend, target))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Activate(number, ability, spend, target);
@@ -947,12 +1025,12 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     assert(has >= b + 1);
     let other = s.player(side.spec_other()).battlefield;
     assert(t.player(side.spec_other()).battlefield == other);
-    lemma_carried(s.cards, other, other, b, n, has, waits);
+    lemma_carried(s.cards, combat_limit(s), other, other, b, n, has, waits);
     if sacrifices_in(used_ability.cost) > 0 {
-        lemma_without_one(s.cards, me.battlefield, i, b, has, n, waits);
+        lemma_without_one(s.cards, combat_limit(s), me.battlefield, i, b, has, n, waits);
     } else {
         lemma_carried(
-            s.cards,
+            s.cards, combat_limit(s),
             me.battlefield,
             t.player(side).battlefield,
             b,
@@ -978,7 +1056,7 @@ proof fn lemma_bounded_attack(s: State, number: nat)
     ensures
         ({
             let t = effect_of_move(s, Move::Attack(number))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Attack(number);
@@ -994,16 +1072,15 @@ proof fn lemma_bounded_attack(s: State, number: nat)
     lemma_sum_update(me.battlefield, i, p, tapped_one());
     assert(budget(t) >= b);
     let other = s.player(side.spec_other()).battlefield;
-    lemma_carried(s.cards, other, other, b, n, budget(t), n);
+    lemma_carried(s.cards, combat_limit(s), other, other, b, n, budget(t), n);
     let mine = t.player(side).battlefield;
     assert forall|k: int| 0 <= k < mine.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] mine[k],
         budget(t),
         n,
-    ) && mine[k].damage <= 20 + 20 * budget(t) by {
-        assert(permanent_bounded(s.cards, me.battlefield[k], b, n));
-        assert(me.battlefield[k].damage <= 20 + 20 * b);
+    ) by {
+        assert(permanent_bounded(s.cards, combat_limit(s), me.battlefield[k], b, n));
     }
 }
 
@@ -1021,7 +1098,7 @@ proof fn lemma_bounded_block(s: State, blocker: nat, attacker: nat)
     ensures
         ({
             let t = effect_of_move(s, Move::Block(blocker, attacker))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Block(blocker, attacker);
@@ -1053,27 +1130,25 @@ proof fn lemma_bounded_block(s: State, blocker: nat, attacker: nat)
     lemma_sum_same(theirs, theirs.update(k, hit), tapped_one());
     lemma_sum_same(me.battlefield, me.battlefield.update(i, q), tapped_one());
     assert(budget(t) == b);
-    assert(permanent_bounded(s.cards, theirs[k], b, n));
-    assert(permanent_bounded(s.cards, me.battlefield[i], b, n));
+    assert(permanent_bounded(s.cards, combat_limit(s), theirs[k], b, n));
+    assert(permanent_bounded(s.cards, combat_limit(s), me.battlefield[i], b, n));
     let mine = t.player(side).battlefield;
     let struck = t.player(s.active).battlefield;
     assert forall|x: int| 0 <= x < mine.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] mine[x],
         b,
         n,
-    ) && mine[x].damage <= 20 + 20 * b by {
-        assert(permanent_bounded(s.cards, me.battlefield[x], b, n));
-        assert(me.battlefield[x].damage <= 20 + 20 * b);
+    ) by {
+        assert(permanent_bounded(s.cards, combat_limit(s), me.battlefield[x], b, n));
     }
     assert forall|x: int| 0 <= x < struck.len() implies permanent_bounded(
-        t.cards,
+        t.cards, combat_limit(t),
         #[trigger] struck[x],
         b,
         n,
-    ) && struck[x].damage <= 20 + 20 * b by {
-        assert(permanent_bounded(s.cards, theirs[x], b, n));
-        assert(theirs[x].damage <= 20 + 20 * b);
+    ) by {
+        assert(permanent_bounded(s.cards, combat_limit(s), theirs[x], b, n));
     }
         
 }
@@ -1092,7 +1167,7 @@ proof fn lemma_bounded_assign_move(s: State, blocker: nat)
     ensures
         ({
             let t = effect_of_move(s, Move::Assign(blocker))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Assign(blocker);
@@ -1117,7 +1192,7 @@ proof fn lemma_bounded_discard(s: State, card: nat)
     ensures
         ({
             let t = effect_of_move(s, Move::Discard(card))->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Discard(card);
@@ -1135,8 +1210,8 @@ proof fn lemma_bounded_discard(s: State, card: nat)
     };
     let u = s.with(side, p);
     assert(budget(u) == b + 3);
-    lemma_carried(s.cards, s.a.battlefield, s.a.battlefield, b, n, b + 3, n);
-    lemma_carried(s.cards, s.b.battlefield, s.b.battlefield, b, n, b + 3, n);
+    lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, b, n, b + 3, n);
+    lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, b, n, b + 3, n);
     assert(bounded(u));
     if u.player(u.active).hand.len() <= HAND_LIMIT {
         lemma_end_turn_bounded(u);
@@ -1160,7 +1235,7 @@ proof fn lemma_bounded_pass(s: State)
     ensures
         ({
             let t = effect_of_move(s, Move::Pass)->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Pass;
@@ -1169,12 +1244,12 @@ proof fn lemma_bounded_pass(s: State)
     let n = s.stack.len();
     lemma_keeps_formed(s, m);
     if !s.passed {
-    lemma_kept(s, t);
-        } else if n > 0 {
-    lemma_resolve_bounded(s);
-        } else {
-    lemma_advance_bounded(s);
-        }
+        lemma_kept(s, t);
+    } else if n > 0 {
+        lemma_resolve_bounded(s);
+    } else {
+        lemma_advance_bounded(s);
+    }
 }
 
 // Spec: SAFE-1, no number overflows.
@@ -1191,7 +1266,7 @@ proof fn lemma_bounded_done(s: State)
     ensures
         ({
             let t = effect_of_move(s, Move::Done)->Next_0;
-            loosely_bounded(t) && (t.priority is None ==> bounded(t))
+            bounded(t)
         }),
 {
     let m = Move::Done;
@@ -1211,7 +1286,7 @@ pub proof fn lemma_keeps_bounded(s: State, m: Move)
         tame(s.cards),
         legal(s, m),
     ensures
-        effect_of_move(s, m) matches Step::Next(t) ==> loosely_bounded(t) && t.cards == s.cards,
+        effect_of_move(s, m) matches Step::Next(t) ==> bounded(t) && t.cards == s.cards,
         apply(s, m) matches Step::Next(t) ==> bounded(t),
 {
     if effect_of_move(s, m) is Won {

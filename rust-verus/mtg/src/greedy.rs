@@ -2771,7 +2771,7 @@ pub open spec fn needed_by(v: Sight, need: Need, a: Ability) -> bool {
 fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>) -> (does: bool)
     requires
         ready(*seen),
-        p.damage <= 20 + 20 * 6 * MOST_CARDS,
+        p.damage <= MOST_DAMAGE,
         p.bonus_toughness <= MOST_POWER,
         small(effect@),
         p.card < seen.game.catalog.cards@.len(),
@@ -2879,7 +2879,7 @@ fn victim_of(seen: &Seen, effect: Deed) -> (found: Option<usize>)
         let p = field[i];
         assert(other[i as int] == permanent(p));
         assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[i as int]));
-        assert(seen.game.seats@[j as int].battlefield@[i as int].damage <= 20 + 20 * 6 * MOST_CARDS);
+        assert(seen.game.seats@[j as int].battlefield@[i as int].damage <= MOST_DAMAGE);
         let key = if hits_it(seen, effect, p) {
             let power = seen.game.catalog.cards[p.card].power + p.bonus_power;
             assert(state_of(seen.game).cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
@@ -5024,7 +5024,7 @@ proof fn lemma_seen(seen: Seen)
     assert forall|k: int, i: int|
         0 <= k < 2 && 0 <= i < seen.game.seats@[k].battlefield@.len() implies {
         &&& fine(faces_of(seen.game.catalog.cards@), #[trigger] seen.game.seats@[k].battlefield@[i])
-        &&& seen.game.seats@[k].battlefield@[i].damage <= 20 + 20 * 6 * MOST_CARDS
+        &&& seen.game.seats@[k].battlefield@[i].damage <= MOST_DAMAGE
     } by {
         let side = if k == 0 {
             turn_game::Side::A
@@ -5035,11 +5035,11 @@ proof fn lemma_seen(seen: Seen)
         let field = s.player(side).battlefield;
         assert(g.player(side).battlefield == field);
         assert(field[i] == permanent(p));
-        assert(permanent_bounded(s.cards, field[i], budget(s), s.stack.len()));
+        assert(permanent_bounded(s.cards, combat_limit(s), field[i], budget(s), s.stack.len()));
         assert(cards_known(s.cards.len(), s.player(side)));
         assert(p.card < s.cards.len());
         assert(s.cards[p.card as int].power <= 20);
-        assert(field[i].damage <= 20 + 20 * budget(s));
+        assert(field[i].damage <= combat_limit(s) + 20 * budget(s));
     }
     assert(g.a.battlefield.len() <= zones(g, turn_game::Side::A));
     assert(g.b.battlefield.len() <= zones(g, turn_game::Side::B));

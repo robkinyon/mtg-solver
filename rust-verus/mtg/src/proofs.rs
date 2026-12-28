@@ -1291,6 +1291,8 @@ pub proof fn game_1_1()
 
 // Spec: GAME-1.2
 // Why: a new turn is numbered one more, and its upkeep draws.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn game_1_2()
     ensures GAME_1_2(),
 {

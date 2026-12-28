@@ -539,7 +539,7 @@ impl Table {
         &&& self.fit()
         &&& forall|k: int, i: int|
             0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() ==> (
-            #[trigger] self.seats@[k].battlefield@[i]).damage <= 20 + 20 * 6 * MOST_CARDS
+            #[trigger] self.seats@[k].battlefield@[i]).damage <= MOST_DAMAGE
     }
 
     // Spec: SAFE-1, no number overflows.
@@ -549,18 +549,17 @@ impl Table {
             shaped(*self),
             cards_known(state_of(*self).cards.len(), state_of(*self).a),
             cards_known(state_of(*self).cards.len(), state_of(*self).b),
-            loosely_bounded(state_of(*self)),
+            bounded(state_of(*self)),
             tame(state_of(*self).cards),
         ensures
-            self.fit(),
-            bounded(state_of(*self)) ==> self.fit_to_add(),
+            self.fit_to_add(),
     {
         let s = state_of(*self);
         lemma_budget(s);
         assert forall|k: int, i: int|
             0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() implies {
             &&& fine(faces_of(self.catalog.cards@), #[trigger] self.seats@[k].battlefield@[i])
-            &&& bounded(s) ==> self.seats@[k].battlefield@[i].damage <= 20 + 20 * 6 * MOST_CARDS
+            &&& self.seats@[k].battlefield@[i].damage <= MOST_DAMAGE
         } by {
             let side = if k == 0 {
                 Side::A
@@ -570,13 +569,11 @@ impl Table {
             let field = s.player(side).battlefield;
             let p = self.seats@[k].battlefield@[i];
             assert(field[i] == permanent(p));
-            assert(permanent_bounded(s.cards, field[i], budget(s), s.stack.len()));
+            assert(permanent_bounded(s.cards, combat_limit(s), field[i], budget(s), s.stack.len()));
             assert(cards_known(s.cards.len(), s.player(side)));
             assert(p.card < s.cards.len());
             assert(s.cards[p.card as int].power <= 20);
-            if bounded(s) {
-                assert(field[i].damage <= 20 + 20 * budget(s));
-            }
+            assert(field[i].damage <= combat_limit(s) + 20 * budget(s));
         }
         assert(s.a.battlefield.len() <= zones(s, Side::A));
         assert(s.b.battlefield.len() <= zones(s, Side::B));
@@ -1760,24 +1757,6 @@ impl Refresh {
     }
 }
 
-// Spec: SAFE-1, no number overflows.
-// Why: dividing a point changes no card.
-proof fn lemma_assigned_known(s: State, blocker: nat, t: State, side: Side)
-    requires
-        t == on_creature(s, blocker, assign_one()),
-        playable(s),
-    ensures
-        cards_known(s.cards.len(), t.player(side)),
-{
-    lemma_find(s.a.battlefield, blocker);
-    lemma_find(s.b.battlefield, blocker);
-    let before = s.player(side);
-    let after = t.player(side);
-    assert(cards_known(s.cards.len(), before));
-    assert forall|i: int| 0 <= i < after.battlefield.len() implies (
-    #[trigger] after.battlefield[i]).card == before.battlefield[i].card by {}
-}
-
 // Spec: SAFE-1, no count goes wrong.
 // Why: as many ones as there are things.
 proof fn lemma_count_ones(v: Seq<Permanent<nat>>)
@@ -2042,10 +2021,6 @@ impl Game for Magic {
                     assert(u.b.battlefield =~= v.b.battlefield);
                     assert(u == v);
                     lemma_assign_bounded(s, blocker as nat, u);
-                    assert forall|side: Side| cards_known(s.cards.len(), #[trigger] u.player(side)) by {
-                        lemma_assigned_known(s, blocker as nat, u, side);
-                    }
-                    assert(u.a == u.player(Side::A) && u.b == u.player(Side::B));
                     table.lemma_fit();
                 }
                 table.damage_step();
