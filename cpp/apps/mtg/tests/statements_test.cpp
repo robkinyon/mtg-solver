@@ -534,6 +534,19 @@ void advance_damage(const Rules& rules, mtg::State& state) {
     state = statements::following(rules, state, mtg::Pass{});
 }
 
+mtg::State one_blocked_attacker(std::size_t blocker) {
+    mtg::State state;
+    state.phase = mtg::Phase::declare_blockers;
+    state.attacked = true;
+    state.sides.front().battlefield = {
+        {.number = 0, .card = 0, .attacking = true, .blocked = true},
+        {.number = 1, .card = 0, .attacking = true},
+    };
+    state.sides.back().battlefield = {{.number = 2, .card = blocker, .blocking = 0}};
+    state.next_number = 3;
+    return state;
+}
+
 void check_early_damage(const Rules& rules, mtg::State& state, bool protects) {
     advance_damage(rules, state);
     REQUIRE(state.phase == mtg::Phase::first_strike_damage);
@@ -554,36 +567,20 @@ TEST_CASE("KEY_1_4") {
         mtg::read_catalog(guard(twice ? "['double_strike']" : "['first_strike']", "Asp") +
                           guard(protects ? "['indestructible']" : "[]", "Bear"));
     const Rules rules{catalog};
-    mtg::State state;
-    state.phase = mtg::Phase::declare_blockers;
-    state.attacked = true;
-    state.sides.front().battlefield = {
-        {.number = 0, .card = 0, .attacking = true, .blocked = true},
-        {.number = 1, .card = 0, .attacking = true},
-    };
-    state.sides.back().battlefield = {{.number = 2, .card = 1, .blocking = 0}};
-    state.next_number = 3;
+    auto state = one_blocked_attacker(1);
     check_early_damage(rules, state, protects);
     advance_damage(rules, state);
     CHECK(state.phase == mtg::Phase::combat_damage);
-    CHECK(state.sides.back().life == (twice ? 18 : 19));
-    CHECK(state.sides.front().battlefield.size() == (protects ? 1U : 2U));
+    CHECK(state.sides.back().life == 19U - static_cast<unsigned>(twice));
+    CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
 }
 
 // Spec: KEY-1.7 "A player's life rises by the damage their lifelink creatures deal."
 // Why: a dying blocker can save its controller from otherwise lethal damage.
 TEST_CASE("KEY_1_7") {
     const auto catalog = mtg::read_catalog(guard("['lifelink']"));
-    mtg::State state;
-    state.phase = mtg::Phase::declare_blockers;
-    state.attacked = true;
-    state.sides.front().battlefield = {
-        {.number = 0, .card = 0, .attacking = true, .blocked = true},
-        {.number = 1, .card = 0, .attacking = true},
-    };
+    auto state = one_blocked_attacker(0);
     state.sides.back().life = 1;
-    state.sides.back().battlefield = {{.number = 2, .card = 0, .blocking = 0}};
-    state.next_number = 3;
     advance_damage(Rules{catalog}, state);
     CHECK(state.sides.front().life == 22);
     CHECK(state.sides.back().life == 1);
