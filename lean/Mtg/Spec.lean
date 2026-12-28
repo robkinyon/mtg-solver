@@ -591,11 +591,18 @@ def SPELL_1_1 : Prop :=
     state.stack = top :: rest → state.apply .pass = .next next →
       next.turn = state.turn ∧ next.phase = state.phase
 
+def aimedAt (state : State) (target : Target) : Prop :=
+  (∃ card spent, .cast card spent (some target) ∈ state.moves) ∨
+  ∃ number ability spent, .activate number ability spent (some target) ∈ state.moves
+
 def SPELL_2_1 : Prop :=
-  ∀ (state : State) (target : Target), ((∃ card spent, .cast card spent (some target) ∈ state.moves)
-    ∨ ∃ number ability spent, .activate number ability spent (some target) ∈ state.moves) →
-      (∃ side, target = .player side) ∨
-        ∃ permanent ∈ permanents state, target = .permanent permanent.number
+  ∀ (state : State) (target : Target), aimedAt state target →
+    (∃ side, target = .player side) ∨
+      ∃ permanent ∈ permanents state, target = .permanent permanent.number
+
+def KEY_1_9 : Prop :=
+  ∀ (state : State) (p : Permanent), p ∈ (state.player state.acting.other).battlefield →
+    .hexproof ∈ p.card.keywords → ¬ aimedAt state (.permanent p.number)
 
 /-- The stack grows and shrinks at its front, and the object that resolves is the one there. -/
 def SPELL_3_1 : Prop :=
@@ -621,7 +628,7 @@ def SPELL_3_2 : Prop :=
 /-- Resolving is done to the state with the object already off the stack. -/
 def SPELL_4_1 : Prop :=
   ∀ (state : State) (controller : Side) (card : Card) (effect : Effect) (target : Target),
-    state.legal effect target = false →
+    state.legal controller effect target = false →
       state.resolve (.ability controller card effect target) = state ∧
       (card.isCreature = false → card.effect = some effect →
         -- A mana spell has no target.

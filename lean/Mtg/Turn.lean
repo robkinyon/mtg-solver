@@ -308,18 +308,20 @@ def Effect.reaches (effect : Effect) (permanent : Permanent) : Bool :=
     | .destroy nonblack => !(nonblack && decide (.black ∈ permanent.card.colors))
 
 /-- Whether the effect may be aimed there. -/
-def State.legal (state : State) (effect : Effect) : Target → Bool
+def State.legal (state : State) (controller : Side) (effect : Effect) : Target → Bool
   | .player _ => (effect matches .damage _)
   | .permanent number =>
     match state.find number with
     | none => false
-    | some permanent => effect.reaches permanent
+    | some permanent => effect.reaches permanent &&
+        !(state.player controller.other).battlefield.any (fun p =>
+          p.number == number && decide (.hexproof ∈ p.card.keywords))
 
 /-- Every legal target of the effect. -/
 def State.targets (state : State) (effect : Effect) : List Target :=
   ([Target.player .a, .player .b]
     ++ (state.a.battlefield ++ state.b.battlefield).map (Target.permanent ·.number)).filter
-      (state.legal effect)
+      (state.legal state.acting effect)
 
 /-! ## Combat -/
 
@@ -461,8 +463,8 @@ def State.affect (state : State) : Effect → Target → State
   | _, _ => state
 
 /-- An effect aimed at a target that is no longer legal does nothing. -/
-def State.attempt (state : State) (effect : Effect) (target : Target) : State :=
-  if state.legal effect target then state.affect effect target else state
+def State.attempt (state : State) (controller : Side) (effect : Effect) (target : Target) : State :=
+  if state.legal controller effect target then state.affect effect target else state
 
 /-- Resolve an object, already taken off the stack. -/
 def State.resolve (state : State) : Object → State
@@ -475,10 +477,10 @@ def State.resolve (state : State) : Object → State
       let after := match card.effect, target with
         | some (.addMana colors), _ => state.update controller fun player =>
             { player with pool := Color.sorted (colors ++ player.pool) }
-        | some effect, some target => state.attempt effect target
+        | some effect, some target => state.attempt controller effect target
         | _, _ => state
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
-  | .ability _ _ effect target => state.attempt effect target
+  | .ability controller _ effect target => state.attempt controller effect target
 
 /-! ## Moves -/
 

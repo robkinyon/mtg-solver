@@ -594,12 +594,12 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
       rw [keeps, ← mine]
       exact same
     · exact same
-  have tried : ∀ effect target,
-      ((state.attempt effect target).player side).pool = (state.player side).pool :=
-    fun effect target => ((State.attempt_kept state effect target).2.2.2.2 side).pool
+  have tried : ∀ controller effect target,
+      ((state.attempt controller effect target).player side).pool = (state.player side).pool :=
+    fun controller effect target => ((State.attempt_kept state controller effect target).2.2.2.2 side).pool
   unfold State.resolve
   cases object with
-  | ability => exact congrArg List.length (tried _ _)
+  | ability => exact congrArg List.length (tried _ _ _)
   | spell controller card target =>
     simp only
     split
@@ -628,7 +628,7 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
           rw [← mine, none]
           exact (sorted_same _).length_eq
         · rfl
-      · exact congrArg List.length (tried _ _)
+      · exact congrArg List.length (tried _ _ _)
       · rfl
 
 /-- Spec: MANA-4, "mana is made only by paying an ability's cost".
@@ -1282,16 +1282,16 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       · exact .inl (fewer moved fun _ => .refl _)
       · split at moved
         · rename_i top rest _
-          have kept : ∀ (effect : Effect) (target : Target) (side : Side),
-              ((({ state with stack := rest } : State).attempt effect target).player
+          have kept : ∀ (controller : Side) (effect : Effect) (target : Target) (side : Side),
+              ((({ state with stack := rest } : State).attempt controller effect target).player
                 side).battlefield.map (·.number) |>.Sublist
                   ((state.player side).battlefield.map (·.number)) := by
-            intro effect target side
-            have := ((State.attempt_kept { state with stack := rest } effect target).2.2.2.2
+            intro controller effect target side
+            have := ((State.attempt_kept { state with stack := rest } controller effect target).2.2.2.2
               side).numbers
             cases side <;> exact this
           cases top with
-          | ability controller card effect target => exact .inl (fewer moved (kept effect target))
+          | ability controller card effect target => exact .inl (fewer moved (kept controller effect target))
           | spell controller card target =>
             simp only [State.resolve] at moved
             split at moved
@@ -1320,7 +1320,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
                   rw [← mine]
                   cases side <;> exact .refl _
                 · cases side <;> exact .refl _
-              · exact kept _ _ side
+              · exact kept controller _ _ side
               · cases side <;> exact .refl _
         · exact .inl (ended (fun _ => rfl) moved)
       · cases moved
@@ -1400,19 +1400,10 @@ theorem spell_1_1 : Spec.SPELL_1_1 := by
     (legal := True)).granted moved
   exact ⟨within.turn, within.phase⟩
 
-/-- Spec: SPELL-2.1, "a target is a player or a permanent on the battlefield".
-Why: nothing else can be aimed at. -/
-theorem spell_2_1 : Spec.SPELL_2_1 := by
-  intro state target aimed
-  have among : ∀ effect : Effect, target ∈ state.targets effect →
-      (∃ side, target = .player side) ∨
-        ∃ permanent ∈ Spec.permanents state, target = .permanent permanent.number := by
-    intro effect member
-    rcases List.mem_append.mp (List.mem_filter.mp member).1 with player | permanent
-    · simp only [List.mem_cons, List.not_mem_nil, or_false] at player
-      rcases player with rfl | rfl <;> exact .inl ⟨_, rfl⟩
-    · obtain ⟨p, inside, rfl⟩ := List.mem_map.mp permanent
-      exact .inr ⟨p, inside, rfl⟩
+/-- Spec: SPELL-2.1 and KEY-1.9.
+Why: spells and abilities select from the same filtered target list. -/
+private theorem aimed_target {state : State} {target : Target} (aimed : Spec.aimedAt state target) :
+    ∃ effect, target ∈ state.targets effect := by
   rcases aimed with ⟨card, spent, legal⟩ | ⟨number, ability, spent, legal⟩
   · obtain ⟨_, _, _, casting⟩ := State.cast_mem legal
     obtain ⟨_, _, same, _, creature, other⟩ := State.casts_shape casting
@@ -1421,7 +1412,7 @@ theorem spell_2_1 : Spec.SPELL_2_1 := by
     · obtain ⟨effect, _, ⟨_, none⟩ | ⟨chosen, same, member⟩⟩ := other kind
       · cases none
       cases same
-      exact among effect member
+      exact ⟨effect, member⟩
     · cases (creature kind).2
   · obtain ⟨_, used⟩ := State.activate_mem legal
     obtain ⟨_, ability', _, _, _, _, _, same, mana, other⟩ := State.uses_shape used
@@ -1429,8 +1420,31 @@ theorem spell_2_1 : Spec.SPELL_2_1 := by
     cases kind : ability.isMana
     · obtain ⟨chosen, same, member⟩ := other kind
       cases same
-      exact among _ member
+      exact ⟨_, member⟩
     · cases mana kind
+
+/-- Spec: SPELL-2.1, "a target is a player or a permanent on the battlefield".
+Why: nothing else can be aimed at. -/
+theorem spell_2_1 : Spec.SPELL_2_1 := by
+  intro state target aimed
+  obtain ⟨effect, member⟩ := aimed_target aimed
+  rcases List.mem_append.mp (List.mem_filter.mp member).1 with player | permanent
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at player
+    rcases player with rfl | rfl <;> exact .inl ⟨_, rfl⟩
+  · obtain ⟨p, inside, rfl⟩ := List.mem_map.mp permanent
+    exact .inr ⟨p, inside, rfl⟩
+
+/-- Spec: KEY-1.9.
+Why: a protected opposing permanent fails the target filter for every effect. -/
+theorem key_1_9 : Spec.KEY_1_9 := by
+  intro state p present protectedCard aimed
+  obtain ⟨effect, member⟩ := aimed_target aimed
+  have legal := (List.mem_filter.mp member).2
+  have blocked : (state.player state.acting.other).battlefield.any (fun q =>
+      q.number == p.number && decide (.hexproof ∈ q.card.keywords)) = true :=
+    List.any_eq_true.mpr ⟨p, present, by simp [protectedCard]⟩
+  simp only [State.legal] at legal
+  split at legal <;> simp [blocked] at legal
 
 /-- Spec: SPELL-3.1 and SPELL-3.2.
 Why: what each legal move does to the stack. -/
@@ -1611,7 +1625,7 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
 Why: a creature that has gone cannot be damaged. -/
 theorem spell_4_1 : Spec.SPELL_4_1 := by
   intro state controller card effect target illegal
-  have nothing : state.attempt effect target = state := by
+  have nothing : state.attempt controller effect target = state := by
     simp [State.attempt, illegal]
   refine ⟨nothing, fun noncreature has harms => ?_⟩
   cases effect with

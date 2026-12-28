@@ -574,8 +574,8 @@ theorem State.affect_kept (state : State) (effect : Effect) (target : Target) :
 
 /-- Spec: chapter 6, "a spell or ability whose target is no longer legal does nothing".
 Why: the same for an effect that is only tried. -/
-theorem State.attempt_kept (state : State) (effect : Effect) (target : Target) :
-    let after := state.attempt effect target
+theorem State.attempt_kept (state : State) (controller : Side) (effect : Effect) (target : Target) :
+    let after := state.attempt controller effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.active = state.active ∧
       after.stack = state.stack ∧ ∀ s, Kept (state.player s) (after.player s) := by
   intro after
@@ -653,7 +653,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
   cases top with
   | ability controller card effect target =>
     obtain ⟨turn, phase, active, stacked, kept⟩ :=
-      State.attempt_kept { state with stack := rest } effect target
+      State.attempt_kept { state with stack := rest } controller effect target
     exact gone _ controller card effect target rfl (stacked.trans under)
       (fun s => same s ▸ kept s) turn phase active
   | spell controller card target =>
@@ -688,7 +688,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
           cases controller <;> cases s <;> exact this⟩
     · have tried : ∀ after : State,
           (after = { state with stack := rest } ∨ ∃ effect aimed,
-            after = ({ state with stack := rest } : State).attempt effect aimed) →
+            after = ({ state with stack := rest } : State).attempt controller effect aimed) →
           Within state (after.update controller fun player =>
             { player with graveyard := player.graveyard ++ [card] }) 0 legal := by
         intro after from_
@@ -698,7 +698,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
           rcases from_ with rfl | ⟨effect, aimed, rfl⟩
           · exact ⟨rfl, rfl, rfl, rfl, fun s => same s ▸ .refl _⟩
           · obtain ⟨turn, phase, active, stacked, kept⟩ :=
-              State.attempt_kept { state with stack := rest } effect aimed
+              State.attempt_kept { state with stack := rest } controller effect aimed
             exact ⟨turn, phase, active, stacked, fun s => same s ▸ kept s⟩
         obtain ⟨turn, phase, active, stacked, kept⟩ := facts
         refine moved after controller card target _ rfl stacked kept

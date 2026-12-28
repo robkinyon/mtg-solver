@@ -235,7 +235,7 @@ def finishes (view : View) : List Use :=
 /-- The strongest creature of the opponent that the effect destroys or can kill. -/
 def victim (view : View) (effect : Effect) : Option Permanent :=
   strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
-    match effect with
+    decide (.hexproof ∉ creature.card.keywords) && match effect with
     | .destroy _ => effect.reaches creature
     | .damage amount => killable amount creature
     | _ => false)

@@ -944,8 +944,8 @@ theorem State.affect_keeps (state : State) (effect : Effect) (target : Target) :
 
 /-- Spec: PLAY-2.1.
 Why: the same for an effect that is only tried. -/
-theorem State.attempt_keeps (state : State) (effect : Effect) (target : Target) :
-    let after := state.attempt effect target
+theorem State.attempt_keeps (state : State) (controller : Side) (effect : Effect) (target : Target) :
+    let after := state.attempt controller effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.blocks = state.blocks ∧
       after.stack = state.stack ∧ after.a.library = state.a.library ∧
       after.b.library = state.b.library ∧
@@ -971,7 +971,7 @@ theorem State.resolve_keeps (state : State) (object : Object) :
   cases object with
   | ability controller card effect target =>
     obtain ⟨one, two, three, four, five, six, seven, eight⟩ :=
-      State.attempt_keeps state effect target
+      State.attempt_keeps state controller effect target
     refine ⟨one, two, three, four, five, six, ?_⟩
     simp only [Object.value]
     omega
@@ -1006,7 +1006,7 @@ theorem State.resolve_keeps (state : State) (object : Object) :
             out.b.value state.blocks = s.b.value state.blocks := by
         intro s
         cases controller <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      have tried : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt effect aimed) ∨
+      have tried : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt controller effect aimed) ∨
             ∃ pool : List Color → List Color,
               s = state.update controller fun player => { player with pool := pool player.pool }) →
           s.turn = state.turn ∧ s.phase = state.phase ∧ s.blocks = state.blocks ∧
@@ -1015,10 +1015,10 @@ theorem State.resolve_keeps (state : State) (object : Object) :
           s.b.value state.blocks ≤ state.b.value state.blocks := by
         rintro s (rfl | ⟨effect, aimed, rfl⟩ | ⟨pool, rfl⟩)
         · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
-        · exact State.attempt_keeps state effect aimed
+        · exact State.attempt_keeps state controller effect aimed
         · cases controller <;>
             exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
-      have kind : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt effect aimed) ∨
+      have kind : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt controller effect aimed) ∨
             ∃ pool : List Color → List Color,
               s = state.update controller fun player => { player with pool := pool player.pool }) →
           let out := s.update controller fun player =>
