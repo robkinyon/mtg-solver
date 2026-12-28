@@ -549,7 +549,7 @@ std::size_t Program::operator()(const View& view, std::span<const Move> moves) c
             return index_of(block ? Move{*block} : Move{Done{}});
         }
         case Awaits::damage:
-            // Its own blocks leave no damage to divide; any other division will do.
+            // Necessary assignments come first, then Done before any excess.
             return 0;
         case Awaits::discard:
             break;

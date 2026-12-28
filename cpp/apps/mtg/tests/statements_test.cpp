@@ -566,6 +566,29 @@ TEST_CASE("KEY_1_4") {
     CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
 }
 
+// Spec: KEY-1.6 "A trampling attacker deals the player damage only when every
+// blocker left has been given lethal damage."
+// Why: one point of deathtouch is lethal, and extra damage stays optional.
+TEST_CASE("KEY_1_6") {
+    auto catalog =
+        mtg::read_catalog(guard("['trample','deathtouch']", "Asp") + guard("[]", "Bear"));
+    catalog.front().power = 4;
+    catalog.back().toughness = 3;
+    const Rules rules{catalog};
+    auto state = one_blocked_attacker(1);
+    state.sides.front().battlefield.pop_back();
+    state.sides.back().battlefield.push_back({.number = 3, .card = 1, .blocking = 0});
+    state.next_number = 4;
+    advance_damage(rules, state);
+    state = statements::following(rules, state, mtg::Assign{2});
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
+    state = statements::following(rules, state, mtg::Assign{3});
+    REQUIRE(statements::is_legal(rules, state, mtg::Done{}));
+    CHECK(statements::is_legal(rules, state, mtg::Assign{3}));
+    state = statements::following(rules, state, mtg::Done{});
+    CHECK(state.sides.back().life == 18);
+}
+
 // Spec: KEY-1.7 "A player's life rises by the damage their lifelink creatures deal."
 // Why: a dying blocker can save its controller from otherwise lethal damage.
 TEST_CASE("KEY_1_7") {

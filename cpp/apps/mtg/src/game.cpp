@@ -221,8 +221,7 @@ bool strikes(const CardInfo& card, Phase phase) {
     return card.double_strike || card.first_strike == (phase == Phase::first_strike_damage);
 }
 
-// Calls act with the blockers of each attacker that has damage still to be
-// divided: only one with several blockers has any to divide.
+// Trample allows a choice even with one blocker.
 void for_each_undivided(const Catalog& catalog, const State& state, const auto& act) {
     const Side& defender = side_of(state, opponent(state.active));
     for (const Permanent& attacker : side_of(state, state.active).battlefield) {
@@ -236,16 +235,35 @@ void for_each_undivided(const Catalog& catalog, const State& state, const auto& 
             ++count;
             given += blocker.assigned;
         }
-        if (count > 1 && given < power_of(catalog, attacker)) {
-            act(blockers);
+        const auto& card = catalog.at(attacker.card);
+        if (count > 0 && (count > 1 || card.trample) && given < power_of(catalog, attacker)) {
+            act(card, blockers);
         }
     }
 }
 
 bool any_undivided(const Catalog& catalog, const State& state) {
     bool found = false;
-    for_each_undivided(catalog, state, [&found](auto&) { found = true; });
+    for_each_undivided(catalog, state, [&found](const CardInfo&, auto&) { found = true; });
     return found;
+}
+
+// List necessary assignments first. Done sends excess to the player only
+// once all remaining assignments are optional.
+void add_assignments(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
+    std::vector<Move> extra;
+    for_each_undivided(catalog, state, [&](const CardInfo& card, auto& blockers) {
+        for (const Permanent& blocker : blockers) {
+            const bool lethal =
+                blocker.damage + blocker.assigned >= toughness_of(catalog, blocker) ||
+                (card.deathtouch && blocker.assigned > 0);
+            (card.trample && lethal ? extra : moves).emplace_back(Assign{blocker.number});
+        }
+    });
+    if (moves.empty() && !extra.empty()) {
+        moves.emplace_back(Done{});
+    }
+    moves.append_range(extra);
 }
 
 // State-based actions, then priority for the player.
@@ -292,15 +310,13 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         }
         const std::size_t power =
             strikes(catalog.at(attacker.card), state.phase) ? power_of(catalog, attacker) : 0;
-        if (!attacker.blocked) {
-            unblocked += power;
-            gain(attacking, attacker, power);
-            continue;
-        }
         auto blockers = blockers_of(defending, attacker.number);
-        const bool alone = std::ranges::distance(blockers) == 1;
+        const bool trample = catalog.at(attacker.card).trample;
+        const bool alone = !trample && std::ranges::distance(blockers) == 1;
+        std::size_t remaining = power;
         for (Permanent& blocker : blockers) {
             const auto amount = alone ? power : blocker.assigned;
+            remaining -= amount;
             strike(attacker, blocker, amount);
             gain(attacking, attacker, amount);
             if (strikes(catalog.at(blocker.card), state.phase)) {
@@ -308,6 +324,10 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
                 strike(blocker, attacker, retaliation);
                 gain(defending, blocker, retaliation);
             }
+        }
+        if (!attacker.blocked || trample) {
+            unblocked += remaining;
+            gain(attacking, attacker, remaining);
         }
     }
     // Apply the loss after simultaneous gains so subtraction clamps only once.
@@ -583,6 +603,9 @@ struct Doing {
     }
 
     turn_game::Outcome<State> operator()(const Done& /*move*/) {
+        if (state.awaits == Awaits::damage) {
+            return deal_damage(catalog, std::move(state));
+        }
         const Player active = state.active;
         return give_priority(catalog, std::move(state), active);
     }
@@ -620,11 +643,7 @@ std::vector<Move> Rules::legal_moves(const State& state) const {
         add_blocks(catalog(), state, moves);
         moves.emplace_back(Done{});
     } else if (state.awaits == Awaits::damage) {
-        for_each_undivided(catalog(), state, [&moves](auto& blockers) {
-            for (const Permanent& blocker : blockers) {
-                moves.emplace_back(Assign{blocker.number});
-            }
-        });
+        add_assignments(catalog(), state, moves);
     } else {
         const std::vector<bool> holds = held(catalog(), side_of(state, state.active));
         for (Card card = 0; card < catalog().size(); ++card) {
