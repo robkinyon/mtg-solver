@@ -1073,6 +1073,6 @@ theorem State.apply_step {state next : State} {move : Move}
     · refine .inr ⟨_, moved, .inr ⟨⟨card, rfl⟩, within, stack, ?_⟩⟩
       cases side : state.acting <;> cases activeSide : state.active <;>
         simp [Spec.following, State.hasEarly, State.attacking, State.update, State.player,
-          change, side, activeSide, Side.other]
+          side, activeSide, Side.other]
 
 end Mtg
