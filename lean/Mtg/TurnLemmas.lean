@@ -576,9 +576,9 @@ theorem State.deal_keeps (state : State) :
       state.deal.b.library = state.b.library ∧ state.deal.stack = state.stack ∧
       state.deal.a.value state.blocks = state.a.value state.blocks ∧
       state.deal.b.value state.blocks = state.b.value state.blocks := by
-  have same : ∀ (damage : Permanent → Nat) (battlefield : List Permanent),
+  have same : ∀ (damage : Permanent → Strikes) (battlefield : List Permanent),
       (battlefield.map fun p =>
-          Permanent.value state.blocks { p with damage := p.damage + damage p })
+          Permanent.value state.blocks (p.mark (damage p)))
         = battlefield.map (Permanent.value state.blocks) := fun _ _ => rfl
   cases side : state.active <;>
     simp [State.deal, State.update, side, Side.other, Player.value, Function.comp_def, same]

@@ -1387,7 +1387,16 @@ theorem combat_3_1 : Spec.COMBAT_3_1 := by
   have alive := (Inv.reached reached).settled permanent member
   simp only [Permanent.dies, creature, Bool.true_and, decide_eq_false_iff_not] at alive
   exact ⟨Nat.pos_of_ne_zero (fun zero => alive (.inl zero)),
-    fun destructible => Nat.lt_of_not_le (fun lethal => alive (.inr ⟨lethal, destructible⟩))⟩
+    fun destructible => Nat.lt_of_not_le (fun lethal => alive (.inr ⟨.inl lethal, destructible⟩))⟩
+
+/-- Spec: KEY-1.5.
+Why: one positive strike is enough, even when several blockers deal damage together. -/
+theorem key_1_5 : Spec.KEY_1_5 := by
+  intro p source amount hits creature vulnerable member positive deadly
+  have touched : (p.mark hits).touched = true :=
+    List.any_eq_true.mpr ⟨(source, amount), member, by simp [positive, deadly]⟩
+  have same : (p.mark hits).card = p.card := rfl
+  simp [Permanent.dies, same, creature, vulnerable, touched]
 
 /-- Spec: KEY-1.8.
 Why: sweeping keeps a positive-toughness indestructible permanent with all its damage. -/

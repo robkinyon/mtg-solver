@@ -32,11 +32,12 @@ structure Permanent where
   /-- What it has been given until end of turn. -/
   bonusPower : Nat
   bonusToughness : Nat
+  touched : Bool
 deriving DecidableEq
 
 /-- A card as it enters the battlefield. -/
 def Permanent.entering (number : Nat) (card : Card) : Permanent :=
-  ⟨number, card, false, false, 0, 0, 0⟩
+  ⟨number, card, false, false, 0, 0, 0, false⟩
 
 def Permanent.power (permanent : Permanent) : Nat := permanent.card.power + permanent.bonusPower
 
@@ -46,7 +47,7 @@ def Permanent.toughness (permanent : Permanent) : Nat :=
 /-- A creature that state-based actions put into the graveyard. -/
 def Permanent.dies (permanent : Permanent) : Bool :=
   permanent.card.isCreature && decide (permanent.toughness = 0 ∨
-    (permanent.toughness ≤ permanent.damage ∧ .indestructible ∉ permanent.card.keywords))
+    ((permanent.toughness ≤ permanent.damage ∨ permanent.touched = true) ∧ .indestructible ∉ permanent.card.keywords))
 
 /-- Whether it may be declared as an attacker: an untapped creature its controller has had since
 their turn began, without defender. -/
@@ -195,7 +196,7 @@ def Player.untap (player : Player) : Player :=
 /-- Marked damage is removed and bonuses end. -/
 def Player.heal (player : Player) : Player :=
   { player with battlefield := player.battlefield.map fun permanent =>
-      { permanent with damage := 0, bonusPower := 0, bonusToughness := 0 } }
+      { permanent with damage := 0, touched := false, bonusPower := 0, bonusToughness := 0 } }
 
 /-- State-based actions: every creature that dies goes to the graveyard, all at once. -/
 def Player.sweep (player : Player) : Player :=
@@ -348,19 +349,25 @@ def State.divisions (state : State) : List Nat :=
   state.attacking.flatMap fun attacker =>
     if state.owed attacker = 0 then [] else (state.blockersOf attacker.number).map (·.number)
 
-/-- The damage the attackers deal to this blocker. -/
-def State.toBlocker (state : State) (blocker : Permanent) : Nat :=
-  (state.attacking.map fun attacker =>
+/-- Each source and its share of the simultaneous combat damage to one permanent. -/
+abbrev Strikes := List (Permanent × Nat)
+
+def State.toBlocker (state : State) (blocker : Permanent) : Strikes :=
+  state.attacking.filterMap fun attacker =>
     let blockers := state.blockersOf attacker.number
     if blockers.any (·.number = blocker.number) then
-      if blockers.length = 1 then attacker.power else state.assigned.count blocker.number
-    else 0).sum
+      some (attacker, if blockers.length = 1 then attacker.power else state.assigned.count blocker.number)
+    else none
 
-/-- The damage the blockers deal to this attacker. -/
-def State.toAttacker (state : State) (attacker : Permanent) : Nat :=
+def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
   if attacker.card.isCreature && decide (attacker.number ∈ state.attackers) then
-    ((state.blockersOf attacker.number).map (·.power)).sum
-  else 0
+    (state.blockersOf attacker.number).map fun p => (p, p.power)
+  else []
+
+/-- Zero damage never triggers deathtouch. -/
+def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
+  { p with damage := p.damage + (hits.map Prod.snd).sum
+           touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.card.keywords) }
 
 /-- The damage to the defending player: that of the attackers no creature ever blocked. -/
 def State.unblocked (state : State) : Nat :=
@@ -369,14 +376,12 @@ def State.unblocked (state : State) : Nat :=
 
 /-- Combat damage, all at once. -/
 def State.deal (state : State) : State :=
-  let mark (damage : Permanent → Nat) (permanent : Permanent) : Permanent :=
-    { permanent with damage := permanent.damage + damage permanent }
   (state.update state.active fun player =>
-      { player with battlefield := player.battlefield.map (mark state.toAttacker) }).update
+      { player with battlefield := player.battlefield.map (fun p => p.mark (state.toAttacker p)) }).update
     state.active.other fun player =>
       { player with
         life := player.life - state.unblocked
-        battlefield := player.battlefield.map (mark state.toBlocker) }
+        battlefield := player.battlefield.map (fun p => p.mark (state.toBlocker p)) }
 
 /-! ## Steps -/
 

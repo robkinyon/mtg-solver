@@ -584,6 +584,12 @@ def COMBAT_3_1 : Prop :=
         0 < permanent.toughness ∧
           (.indestructible ∉ permanent.card.keywords → permanent.damage < permanent.toughness)
 
+def KEY_1_5 : Prop :=
+  ∀ (p source : Permanent) (amount : Nat) (hits : Strikes),
+    p.card.isCreature = true → .indestructible ∉ p.card.keywords →
+    (source, amount) ∈ hits → 0 < amount → .deathtouch ∈ source.card.keywords →
+    (p.mark hits).dies = true
+
 def KEY_1_8 : Prop :=
   ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →
     .indestructible ∈ p.card.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield

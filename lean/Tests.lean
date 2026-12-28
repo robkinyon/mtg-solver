@@ -118,7 +118,7 @@ def rich : String :=
       "{ damage = 1, target = \"any\" }"],
     creature "Fanatic" "R" "1" "1" ["keywords = [\"flying\", \"vigilance\", \"hexproof\", \"indestructible\"]", ability "{ sacrifice = true }, { mana = \"R\" }"
       "{ damage = 20, target = \"any\" }"],
-    creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\"]", "colors = \"\"",
+    creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\", \"deathtouch\"]", "colors = \"\"",
       ability "{ tap = true }, { sacrifice = true }" "{ pump = [20, 0], target = \"creature\" }",
       ability tap "{ add_mana = \"WUBRGWUBRGWUBRGWUBRG\" }"],
     instant "Doom" "2" "{ destroy = true, target = \"creature\" }",
@@ -232,8 +232,8 @@ def clearingAfterTap : Bool :=
   let view := (State.start .a [] []).view
   let tapped := { view with
     phase := .firstMain
-    battlefield := [⟨0, source, true, true, 0, 0, 0⟩]
-    theirBattlefield := [⟨1, source, false, true, 0, 0, 0⟩] }
+    battlefield := [⟨0, source, true, true, 0, 0, 0, false⟩]
+    theirBattlefield := [⟨1, source, false, true, 0, 0, 0, false⟩] }
   !clearing tapped && clearing { tapped with pool := [.red] }
 
 /-- A mana spell for a creature needs a main phase in which the player can cast it. -/
@@ -249,7 +249,7 @@ after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
   let ability : Ability := ⟨[.sacrifice], .destroy false, rfl⟩
   let permanent (number : Nat) (kind : Kind) (abilities : List Ability) : Permanent :=
-    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, []⟩, false, true, 0, 0, 0⟩
+    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, []⟩, false, true, 0, 0, 0, false⟩
   let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
   let declaring : State :=
     ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,

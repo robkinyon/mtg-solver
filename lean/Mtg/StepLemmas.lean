@@ -152,12 +152,12 @@ theorem State.deal_next (state : State) :
   have shape : ∀ side, state.active = side →
       state.deal = (state.update side fun player =>
           { player with battlefield := player.battlefield.map (fun p =>
-              { p with damage := p.damage + state.toAttacker p }) }).update side.other
+              p.mark (state.toAttacker p)) }).update side.other
         (fun player =>
           { player with
             life := player.life - state.unblocked
             battlefield := player.battlefield.map (fun p =>
-              { p with damage := p.damage + state.toBlocker p }) }) := by
+              p.mark (state.toBlocker p)) }) := by
     rintro side rfl
     rfl
   have rest : state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧
@@ -168,15 +168,15 @@ theorem State.deal_next (state : State) :
     cases side : state.active <;> exact ⟨rfl, rfl, side, rfl, rfl, rfl, rfl⟩
   refine ⟨rest.1, rest.2.1, rest.2.2.1, rest.2.2.2.1, rest.2.2.2.2.1, rest.2.2.2.2.2.1,
     rest.2.2.2.2.2.2, fun s => ?_⟩
-  have marked : ∀ (player : Player) (damage : Permanent → Nat),
+  have marked : ∀ (player : Player) (damage : Permanent → Strikes),
       Kept player { player with battlefield := player.battlefield.map fun p =>
-        { p with damage := p.damage + damage p } } :=
+        p.mark (damage p) } :=
     fun player damage => Kept.permanents player _ (fun _ => rfl) fun _ => rfl
-  have struck : ∀ (player : Player) (damage : Permanent → Nat),
+  have struck : ∀ (player : Player) (damage : Permanent → Strikes),
       Kept player { player with
         life := player.life - state.unblocked
         battlefield := player.battlefield.map fun p =>
-          { p with damage := p.damage + damage p } } := fun player damage => by
+          p.mark (damage p) } := fun player damage => by
     have one := marked player damage
     exact ⟨one.pool, one.hand, one.library, one.allowance, one.landsPlayed, Nat.sub_le _ _,
       one.cards, one.numbers⟩
