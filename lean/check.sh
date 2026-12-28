@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The latest finished milestone.
-milestone=5
+milestone=6
 
 if grep -rnwE 'sorry|native_decide|unsafe|partial|extern' --include='*.lean' --exclude-dir=.lake .; then
   echo "forbidden word in a Lean source" >&2
@@ -83,3 +83,6 @@ lake env "${audit[@]}" scripts/Audit.lean "${program[@]}" "${package_modules[@]}
 
 for module in "${program[@]}"; do sources+=(".lake/build/ir/${module//.//}.c"); done
 scripts/coverage.sh "${sources[@]}"
+
+# Check the built program against the shared command-line contract.
+python3 "${guarantees%/*}"/vectors/check_cli.py .lake/build/bin/mtg

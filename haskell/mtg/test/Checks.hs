@@ -2,20 +2,21 @@
 -- fails a check whose inputs rarely reach what the claim is about.
 module Checks (checks) where
 
-import Data.Either (isRight)
-import Data.List.NonEmpty (toList)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, sortOn)
+import Data.Either (isRight)
+import Data.List (delete, sort, sortOn)
+import Data.List.NonEmpty (toList)
 import Data.Set qualified as Set
+import Document
 import Generators
 import Mtg.Card
 import Mtg.Game
 import Mtg.Strategy
 import Statements
-import Test.Hspec
+import Test.Hspec hiding (after, before)
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck
-import TurnGame (Game (..), Side (..), Strategy (..))
+import TurnGame (Game (..), Side (..), Strategy (..), other)
 
 checks :: Spec
 checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
@@ -34,22 +35,22 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Spec: "After a turn that does not end the game, the other player moves."
   -- Why: GAME-1 says turns alternate between the players.
   prop "GAME-1.1: the other player moves next" $
-    checkCoverage . forAll states $ \state ->
-      cover 5 (endsATurn state) "the turn can end and the game go on" $
+    checkCoverage . forAll (oneof [states, states >>= atEnd]) $ \state ->
+      cover 5 (turnCanEnd state) "the turn can end and the game go on" $
         cover 60 (canPlay state) "there is more than passing" (game_1_1 state)
 
   -- Spec: "No turn after the first is a first turn."
   -- Why: GAME-1 lets only the opening player skip a draw, so no later turn may skip one.
   prop "GAME-1.2: no later turn is a first turn" $
     checkCoverage . forAll states $ \state ->
-      cover 40 (not (null (library (waiting state)))) "there is a card to take" (game_1_2 state)
+      cover 40 (not (null (library (inactive state)))) "there is a card to take" (game_1_2 state)
 
   -- Spec: "The first turn takes no card from a library."
   -- Why: GAME-1 says the player who opens skips a draw.
   prop "GAME-1.3: the first turn draws nothing" $
     checkCoverage . forAll games $ \(opener, libraryA, libraryB, state) ->
       cover 40 (length libraryA > 7 && length libraryB > 7) "cards are left" $
-        cover 20 (canPlayInTurn state) "a card can be played" (game_1_3 opener libraryA libraryB)
+        cover 20 (holdsPlay state {phase = FirstMain}) "a card can be played" (game_1_3 opener libraryA libraryB)
 
   -- Spec: "Every later turn takes the front card of the mover's library."
   -- Why: GAME-1 says only the opening turn skips the draw.
@@ -83,9 +84,9 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Spec: "In the creature game, every legal move that does not end it lowers the count."
   -- Why: PLAY-2 says every game ends; a count that only falls cannot fall for ever.
   prop "PLAY-2.1: every move lowers the count" $
-    checkCoverage . forAll fileStates $ \state ->
+    checkCoverage . forAll (oneof [fileStates, fileStates >>= atEnd]) $ \state ->
       cover 60 (canPlay state) "there is more than passing" $
-        cover 5 (endsATurn state) "the turn can end and the game go on" (play_2_1 state)
+        cover 5 (turnCanEnd state) "the turn can end and the game go on" (play_2_1 state)
 
   -- Spec: "Making the chosen moves from any state reaches a winner, the one reported."
   -- Why: PLAY-2 says every game ends with one winner, under any strategies.
@@ -96,12 +97,16 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Why: PLAY-3 lets a choice depend only on what its player can see, and nobody sees a library's order or another's hand.
   prop "PLAY-3.1: a library's order and the opponent's hand are not seen" $
     checkCoverage . forAll states $ \state ->
-      forAll (shuffle (library (moving state))) $ \mine ->
-        forAll (shuffle (library (waiting state))) $ \theirs ->
-          forAll (vectorOf (length (hand (waiting state))) (Known <$> anyCard)) $ \otherHand ->
-            cover 40 (mine /= library (moving state) && theirs /= library (waiting state)) "both are reordered" $
-              cover 70 (otherHand /= hand (waiting state)) "the hand differs" $
-                play_3_1 state mine theirs otherHand
+      let me = toMove creatureGame state
+          mine = playerOf me state
+          theirs = playerOf (other me) state
+       in forAll (shuffle (library mine)) $ \drawn ->
+            forAll (shuffle (library theirs)) $ \otherLibrary ->
+              forAll (vectorOf (length (hand theirs)) (Known <$> anyCard)) $ \otherHand ->
+                cover 40 (drawn /= library mine && otherLibrary /= library theirs) "both are reordered" $
+                  cover 70 (otherHand /= hand theirs) "the hand differs" $
+                    cover 20 (me /= activeSide state) "it is not the mover's turn" $
+                      play_3_1 state drawn otherLibrary otherHand
 
   -- Spec: "Two games that agree on what a player knows give the same choice, whatever the opponent's deck and hand and the order of either library."
   -- Why: PLAY-3; a choice that leaned on anything hidden would be one no player could make.
@@ -112,12 +117,12 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           forAll (unknownTo state) $ \changed ->
             case (deck catalog ownEntries, deck catalog theirEntries, deck catalog otherEntries) of
               (Right own, Right theirs, Right others) ->
-                let seated opposing from = case mover from of
+                let seated opposing from = case toMove creatureGame from of
                       A -> (own, opposing, from)
                       B -> (opposing, own, from)
-                 in cover 10 (playsLand own state) "a land is played" $
-                      cover 1 (counting own theirs state) "counting the opponent's creatures would differ" $
-                        cover 50 (waiting changed /= waiting state) "what is hidden differs" $
+                 in cover 3 (playsLand own state) "a land is played" $
+                      cover 0.5 (counting own theirs state) "counting the opponent's creatures would differ" $
+                        cover 50 (changed /= state) "what is hidden differs" $
                           play_3_2 (seated theirs state) (seated others changed)
               _ -> property False
 
@@ -146,26 +151,27 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Spec: "A card file that is accepted gives cards with non-empty names, no two alike."
   -- Why: CARDS-1; a deck names its cards, so a name has to mean one card.
   prop "CARDS-1.1: accepted cards have names, no two alike" $
-    checkCoverage . forAll catalogRows $ \rows ->
-      let text = cardText rows
-       in cover 50 (accepted text) "accepted" $
-            cover 10 (not (accepted text)) "refused" (cards_1_1 text)
+    checkCoverage . forAll cardFiles $ \file ->
+      cover 50 (accepted file) "accepted" $
+        cover 10 (not (accepted file)) "refused" (cards_1_1 (render file))
 
-  -- Spec: "Reordering a card file's rows changes nothing: the same cards in the same order, or a refusal."
+  -- Spec: "Reordering a card file's cards, a card's abilities, a cost's items or any keys changes nothing: the same cards in the same order, or a refusal."
   -- Why: CARDS-2; card order, not the file, decides how decks are shuffled and ties broken.
-  prop "CARDS-2.1: the order of the rows changes nothing" $
-    checkCoverage . forAll catalogRows $ \rows ->
-      forAll (shuffle rows) $ \reordered ->
-        cover 50 (rows /= reordered && accepted (cardText rows)) "accepted and reordered" $
-          cards_2_1 rows reordered
+  prop "CARDS-2.1: the order of a file's parts changes nothing" $
+    checkCoverage . forAll cardFiles $ \file ->
+      forAll (reorder file) $ \reordered ->
+        cover 50 (file /= reordered && accepted file) "accepted and reordered" $
+          cover 8 (file /= reordered && not (accepted file)) "refused and reordered" $
+            cover 8 (abilityOrder file /= abilityOrder reordered) "abilities or costs reordered" $
+              cards_2_1 file reordered
 
   -- Spec: "Reordering the colour letters in a line changes nothing read from it."
   -- Why: CARDS-3; a cost or a land's colours are sets of letters, however written.
   prop "CARDS-3.1: the order of colour letters changes nothing" $
-    checkCoverage . forAll catalogRows $ \rows ->
-      forAll (mapM reorderLetters rows) $ \reordered ->
-        cover 25 (rows /= reordered && accepted (cardText rows)) "accepted and reordered" $
-          cards_3_1 rows reordered
+    checkCoverage . forAll cardFiles $ \file ->
+      forAll (reorderLetters file) $ \reordered ->
+        cover 25 (file /= reordered && accepted file) "accepted and reordered" $
+          cards_3_1 file reordered
 
   -- Spec: "At the deal, each player's hand and library together hold each card as often as their deck."
   -- Why: DECK-2; a card lost or doubled at the deal would sample the wrong deck.
@@ -173,6 +179,15 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll matchups $ \(catalog, entriesA, entriesB) seed game ->
       cover 40 (sum (map snd entriesA) > 7 && sum (map snd entriesB) > 0) "cards are dealt and left" $
         deck_2_1 catalog entriesA entriesB seed game
+
+  -- Spec: "In every state reached from the deal, each player's library, hand, spells on the stack, permanents and graveyard together hold each card as often as their deck."
+  -- Why: DECK-3; every card of a deck is in exactly one place.
+  modifyMaxSuccess (const 300) $
+    prop "DECK-3.1: every card of a deck stays in one place" $
+      checkCoverage . forAll playedGames $ \(PlayedGame deckA deckB steps) ->
+        cover 60 (any (\(state, _, _) -> any isSpell (stack state)) steps) "a spell goes on the stack" $
+          cover 30 (any (\(_, _, next) -> not (all (null . graveyard) [active next, inactive next])) steps) "a card goes to a graveyard" $
+            conjoin [property (deck_3_1 deckA deckB state) | (before, _, after) <- steps, state <- [before, after]]
 
   -- Spec: "A legal cast spends from the pool as much mana as the cost's total."
   -- Why: MANA-1; casting spends exactly the cost's total, and only mana that was in the pool.
@@ -191,9 +206,12 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   prop "MANA-1.3: every creature chosen is cast" $
     checkCoverage . forAll casting $ \state ->
       forAll (listOf anyCard) $ \own ->
-        cover 25 (length (casts own state) > 1) "several are cast" $
-          cover 1 (strands own (afterLand own state)) "tapping the first lands that do would strand one" $
-            mana_1_3 own state
+        cover 20 (length (casts own state) > 1) "several are cast" $
+          cover 0.5 (strands own state) "tapping the first sources that do would strand one" $
+            cover 5 (any isRitual (casts own state)) "a spell that adds mana is cast" $
+              cover 5 (landFirst own state) "a land is played first" $
+                cover 5 (any (isCreature . permanentCard) (battlefield (active state))) "a creature makes mana" $
+                  mana_1_3 own state
 
   -- Spec: "The mana a cast does not spend stays in the pool, and a cast taps nothing."
   -- Why: MANA-2; what a payment does not use stays as it was.
@@ -201,33 +219,35 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll spending $ \state ->
       cover 20 (leftOver state) "mana is left over" (mana_2_1 state)
 
-  -- Spec: "The pool is empty after the phase changes."
+  -- Spec: "The pool is empty after a step or phase ends."
   -- Why: MANA-3; a pool does not carry over from one phase to the next.
-  prop "MANA-3.1: changing the phase empties the pools" $
-    checkCoverage . forAll states $ \state ->
-      cover 40 (not (null (pool (moving state))) && not (null (pool (waiting state)))) "both hold mana" $
+  prop "MANA-3.1: ending a step empties the pools" $
+    checkCoverage . forAll (states >>= justPassed) $ \state ->
+      cover 25 (endsStep state && not (null (pool (active state)))) "a step ends with mana in a pool" $
         mana_3_1 state
 
-  -- Spec: "An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and adds its effect, and changes nothing else."
+  -- Spec: "An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and, for a mana ability, adds its mana, changing nothing else; another goes on the stack."
   -- Why: MANA-4; mana is made only by paying an ability's cost.
-  prop "MANA-4.1: an ability pays its whole cost and adds its mana" $
+  prop "MANA-4.1: an ability pays its whole cost" $
     checkCoverage . forAll states $ \state ->
-      cover 60 (canTap state) "an ability can be used" $
-        cover 30 (any tapped (battlefield (moving state))) "something is tapped" $
-          cover 10 (costly state) "an ability asks for something other than one tap" (mana_4_1 state)
+      cover 40 (any isActivate (moves state)) "an ability can be used" $
+        cover 20 (not (all isManaMove (filter isActivate (moves state)))) "one that goes on the stack" $
+          cover 8 (any (costs SacrificeSelf) (moves state)) "one that sacrifices" $
+            cover 8 (any costsMana (moves state)) "one that asks for mana" $
+              cover 3 (any sick (battlefield (active state))) "a new creature with a tap ability" $
+                mana_4_1 state
 
-  -- Spec: "Passing in the end phase, when the game goes on, raises the turn number by one; no other move changes it."
+  -- Spec: "The end of a cleanup, when the game goes on, raises the turn number by one; no move that does not end it changes it."
   -- Why: TURN-1; a turn advances the turn number by exactly one.
-  prop "TURN-1.1: only passing in the end phase raises the turn number, by one" $
-    checkCoverage . forAll states $ \state ->
-      cover 5 (endsATurn state) "the turn can end and the game go on" $
-        cover 60 (canPlay state) "there is more than passing" (turn_1_1 state)
+  prop "TURN-1.1: only the end of a cleanup raises the turn number, by one" $
+    checkCoverage . forAll (oneof [states, states >>= atEnd]) $ \state ->
+      cover 10 (turnCanEnd state) "the turn can end and the game go on" (turn_1_1 state)
 
   -- Spec: "No move raises a life total."
   -- Why: TURN-2.
   prop "TURN-2.1: no move raises a life total" $
-    checkCoverage . forAll states $ \state ->
-      cover 3 (attacked state) "an attack lands" (turn_2_1 state)
+    checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
+      cover 5 (harmed state) "a player is damaged" (turn_2_1 state)
 
   -- Spec: "Playing a card adds no card to a hand."
   -- Why: TURN-3; only draws and returns add to a hand.
@@ -238,18 +258,21 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Spec: "A land play is legal only while fewer lands have been played this turn than the player's allowance."
   -- Why: TURN-4; a player plays no more lands in a turn than their allowance.
   prop "TURN-4.1: a land play only within the allowance" $
-    checkCoverage . forAll states $ \state ->
+    checkCoverage . forAll (oneof [states, states >>= inMain]) $ \state ->
       cover 10 (canPlayLand state) "a land can be played" $
-        cover 10 (holdsLand state && not (canPlayLand state)) "the allowance is used up" $
-          cover 2 (canPlayLand state && landsPlayed (moving state) > 0) "a second land can be played" $
+        cover 5 (holdsLand state && not (canPlayLand state {phase = FirstMain})) "no land may be played" $
+          cover 2 (canPlayLand state && landsPlayed (active state) > 0) "a second land can be played" $
             turn_4_1 state
 
-  -- Spec: "With cards from a card file, every move but a pass takes a card from the mover's hand or taps an untapped permanent."
-  -- Why: TURN-5; every action uses something up, so a phase ends.
-  prop "TURN-5.1: a move takes a card or taps a permanent" $
-    checkCoverage . forAll fileGames $ \(catalog, state) ->
-      cover 20 (holdsPlay state) "a card can be played" $
-        cover 30 (canTap state) "a land can be tapped" (turn_5_1 catalog state)
+  -- Spec: "With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block."
+  -- Why: TURN-5; every action uses something up, so a step ends.
+  prop "TURN-5.1: a move uses something up" $
+    checkCoverage . forAll (oneof [fileGames statesFrom, fileGames dividingFrom, fileGames blockersFrom]) $ \(catalog, state) ->
+      cover 10 (holdsPlay state) "a card can be played" $
+        cover 15 (any isActivate (moves state)) "an ability can be used" $
+          cover 10 (any isAssign (moves state)) "damage can be divided" $
+            cover 3 (any isBlock (moves state)) "a creature can block" $
+              turn_5_1 catalog state
 
   -- Spec: "A legal play is of a card the mover holds."
   -- Why: TURN-6; a card is played only if it is held.
@@ -257,116 +280,288 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll states $ \state ->
       cover 20 (holdsPlay state) "a card can be played" (turn_6_1 state)
 
-  -- Spec: "In a main phase, a creature held may be cast exactly when the pool can pay its cost, with each way of paying it."
+  -- Spec: "In a main phase of their own turn, with the stack empty, a player with priority may cast a creature held exactly when the pool can pay its cost, with each way of paying it."
   -- Why: TURN-6; a card is played only if it is affordable, and every way of paying is the player's choice.
   prop "TURN-6.2: a creature may be cast in each way the pool can pay" $
     checkCoverage . forAll spending $ \state ->
-      cover 40 (canCast state) "a creature can be cast" $
-        cover 10 (severalWays state) "there are several ways to pay" $
-          cover 20 (unaffordable state) "a creature held cannot be paid for" (turn_6_2 state)
+      cover 30 (canCast state) "a creature can be cast" $
+        cover 5 (severalWays state) "there are several ways to pay" $
+          cover 15 (unaffordable state) "a creature held cannot be cast" (turn_6_2 state)
 
-  -- Spec: "A turn goes through untap, upkeep, draw, first main, combat, second main and end, in that order, and no move is made in untap."
+  -- Spec: "A turn goes through its steps and phases in order, skipping declare blockers and combat damage only when nothing attacks, and no player has priority in untap or cleanup."
   -- Why: TURN-7; each phase of a turn allows only what belongs to it.
-  prop "TURN-7.1: the phases follow in order, with no move in untap" $
-    checkCoverage . forAll states $ \state ->
-      cover 2 (phase state == Untap) "in untap" $
-        cover 5 (endsATurn state) "a new turn begins" (turn_7_1 state)
+  prop "TURN-7.1: the steps follow in order" $
+    checkCoverage . forAll (frequency [(5, states >>= justPassed), (1, declaringAttackers <$> states)]) $ \state ->
+      cover 3 (phase state == DeclareAttackers && endsStep state && not (attacked state)) "combat is skipped" $
+        cover 2 (phase state == DeclareAttackers && endsStep state && attacking state) "blockers come next" $
+          cover 2 (phase state == DeclareAttackers && endsStep state && attacked state && not (attacking state)) "blockers come next with the attackers gone" $
+            cover 2 (any isAttack (moves state)) "an attacker can be declared" $
+              cover 3 (turnCanEnd state) "a new turn begins" (turn_7_1 state)
 
-  -- Spec: "Lands are played and creatures cast only in a main phase."
-  -- Why: TURN-7; playing a card belongs to the main phases.
-  prop "TURN-7.2: cards are played only in a main phase" $
+  -- Spec: "Lands are played and creatures cast only in a main phase of their player's turn with the stack empty."
+  -- Why: TURN-7; playing these belongs to a player's own main phases.
+  prop "TURN-7.2: lands and creatures only in a main phase" $
     checkCoverage . forAll (oneof [states, pooled >>= inAnyPhase]) $ \state ->
-      cover 20 (phase state `notElem` [FirstMain, SecondMain] && couldPlay state) "a card could be played in a main phase" $
-        turn_7_2 state
+      cover 15 (not (sorceryTime' state) && couldPlay state) "a card could be played at another time" $
+        cover 5 (not (null (stack state))) "something is on the stack" (turn_7_2 state)
 
   -- Spec: "A creature attacks only if it is untapped and its player has had it since the turn began."
   -- Why: TURN-7; attacking belongs to combat, and to creatures that may.
   prop "TURN-7.3: only untapped creatures had since the turn began attack" $
     checkCoverage . forAll states $ \state ->
-      forAll (elements [state, state {phase = FirstMain}]) $ \from ->
-        cover 5 (attacks from && any new (battlefield (moving from))) "attacks with a new creature there" $
-          cover 2 (attacks from && any idle (battlefield (moving from))) "attacks with a tapped creature there" $
-            turn_7_3 from
+      forAll (elements [state, state {phase = DeclareAttackers, window = Declaring, stack = []}]) $ \from ->
+        cover 10 (any isAttack (moves from)) "a creature can attack" $
+          cover 2 (any isAttack (moves from) && any new (battlefield (active from))) "with a new creature there" $
+            cover 2 (any isAttack (moves from) && any idle (battlefield (active from))) "with a tapped creature there" $
+              turn_7_3 from
+
+  -- Spec: "A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker."
+  -- Why: COMBAT-1; a creature that has blocked is not available to block again.
+  prop "COMBAT-1.1: only a free untapped creature blocks an attacker" $
+    checkCoverage . forAll (frequency [(1, states), (2, blockers)]) $ \state ->
+      cover 20 (any isBlock (moves state)) "a creature can block" $
+        cover 5 (any isBlock (moves state) && any blocks (battlefield (inactive state))) "another already blocks" $
+          combat_1_1 state
+
+  -- Spec: "A move that takes a creature from the battlefield adds no permanent."
+  -- Why: COMBAT-2; removing a creature never increases what is on the battlefield.
+  prop "COMBAT-2.1: removing a creature adds nothing" $
+    checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
+      cover 15 (removes state) "a creature can be removed" (combat_2_1 state)
+
+  -- Spec: "In every state where a player has priority, every creature has toughness above its marked damage."
+  -- Why: COMBAT-3; a creature with lethal damage leaves before any player moves again.
+  prop "COMBAT-3.1: no creature with lethal damage is there at priority" $
+    checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
+      cover 15 (removes state) "a creature can die" $
+        conjoin [property (combat_3_1 next) | move <- moves state, Right next <- [apply creatureGame move state]]
+
+  -- Spec: "Resolving an object on the stack leaves the turn number and the phase as they were."
+  -- Why: SPELL-1; resolving spells never changes the turn or the phase.
+  prop "SPELL-1.1: resolving changes neither turn nor phase" $
+    checkCoverage . forAll (oneof [states, resolving]) $ \state ->
+      cover 30 (canResolve state) "something resolves" (spell_1_1 state)
+
+  -- Spec: "A legal cast or activation with a target names a player or a permanent on the battlefield."
+  -- Why: SPELL-2; a chosen target is on the battlefield or is a player.
+  prop "SPELL-2.1: a target is a player or on the battlefield" $
+    checkCoverage . forAll states $ \state ->
+      cover 15 (any (permanentAimed . aimOf) (moves state)) "a permanent can be targeted" $
+        cover 5 (any (playerAimed . aimOf) (moves state)) "a player can be targeted" (spell_2_1 state)
+
+  -- Spec: "The object that resolves is the last one put on the stack."
+  -- Why: SPELL-3; the stack resolves last in, first out.
+  prop "SPELL-3.1: the last object put on resolves" $
+    checkCoverage . forAll (oneof [states, resolving]) $ \state ->
+      cover 10 (canResolve state && length (stack state) > 1) "one of several resolves" $
+        cover 10 (any isCast (moves state)) "something can be put on" (spell_3_1 state)
+
+  -- Spec: "An object resolves only on the second of two passes in a row, by different players."
+  -- Why: SPELL-3; the stack resolves only after both players pass one after the other.
+  modifyMaxSuccess (const 300) $
+    prop "SPELL-3.2: an object resolves only after both players pass" $
+      checkCoverage . forAll playedGames $ \(PlayedGame _ _ steps) ->
+        cover 50 (any (\(before, _, after) -> length (stack after) < length (stack before)) steps) "something resolves" $
+          spell_3_2 steps
+
+  -- Spec: "Resolving with an illegal target changes only the stack and, for a spell, its owner's graveyard."
+  -- Why: SPELL-4; a spell whose target is no longer legal changes nothing but its own place.
+  prop "SPELL-4.1: an illegal target changes nothing else" $
+    checkCoverage . forAll resolving $ \state ->
+      cover 8 (fizzles state && isSpellTop state) "a spell fizzles" $
+        cover 5 (fizzles state && not (isSpellTop state)) "an ability fizzles" (spell_4_1 state)
+
+  -- Spec: "If a held cost can be paid before the strategy casts or activates, it can be paid after."
+  -- Why: HOLD-1; the strategy must still be able to cast what it holds.
+  prop "HOLD-1.1: what is held stays payable" $
+    checkCoverage . forAll (oneof [casting, pooled, states]) $ \state ->
+      forAll (elements [ManaCost 0 [Red], ManaCost 0 [Green], ManaCost 1 [], ManaCost 1 [Red], ManaCost 0 []]) $ \held ->
+        forAll (listOf anyCard) $ \own ->
+          cover 15 (uses held own state && totalCost held > 0) "it casts or activates while holding" $
+            cover 3 (chooses (holding held own) state /= chooses (greedy own) state) "holding changes the move" $
+              hold_1_1 held own state
   where
-    -- A card file with lands and creatures, and a state of its cards.
-    fileGames = do
-      catalog <- catalogs `suchThat` (\c -> any ((== Land) . kind) (catalogCards c) && any ((== Creature) . kind) (catalogCards c))
-      (,) catalog <$> statesFrom (catalogCards catalog)
+    -- A card file and a state of its cards.
+    fileGames made = do
+      catalog <- catalogs `suchThat` (\c -> any ((== Land) . kind) (catalogCards c) && any fighter (catalogCards c))
+      (,) catalog <$> made (catalogCards catalog)
+    -- A creature that stays on the battlefield and has damage to deal.
+    fighter card = isCreature card && power card > 0 && toughness card > 0
     -- Half of them have several cheap creatures and the lands for them.
     spending = oneof [states, pooled]
-    moves = toList . legalMoves creatureGame
-    casts' state = [(card, spent) | Cast card spent <- moves state]
-    endsATurn state = phase state == End && isRight (apply creatureGame Pass state)
-    holdsPlay state = canCast state || canPlayLand state
-    canPlayInTurn state =
-      holdsPlay state || holdsPlay state {phase = FirstMain}
-    couldPlay state = holdsPlay state {phase = FirstMain}
-    inAnyPhase state = (\now -> state {phase = now}) <$> elements phases
-    costly state = any (\case Activate _ (Ability price _) _ -> price /= [TapSelf]; _ -> False) (moves state)
-    new own = not (ready own) && kind (permanentCard own) == Creature
-    idle own = ready own && tapped own && kind (permanentCard own) == Creature
-    attacks state = phase state == FirstMain && attacked state
     canPlay = (> 1) . length . moves
+    moves = toList . legalMoves creatureGame
+    casts' state = [(card, spent) | Cast card spent Nothing <- moves state]
+    holdsPlay state = canPlayLand state || any isCast (moves state)
+    couldPlay state = holdsPlay state {phase = FirstMain, stack = [], window = Priority (activeSide state) False}
+    sorceryTime' state = window state == Priority (activeSide state) (passedIn state) && mainPhase (phase state) && null (stack state)
+    passedIn state = case window state of
+      Priority _ yes -> yes
+      Declaring -> False
+    inAnyPhase state = (\now -> state {phase = now}) <$> elements [Upkeep, Draw, FirstMain, EndCombat, SecondMain, End]
+    inMain state =
+      pure $
+        if state == state {window = Declaring}
+          then state
+          else state {phase = SecondMain, window = Priority (activeSide state) False, stack = []}
+    -- Priority, the other player having just passed, so a pass goes on.
+    justPassed state = do
+      side <- elements [A, B]
+      frequency
+        [ (1, pure state)
+        , (2, pure (if window state == Declaring then state else state {window = Priority side True, stack = []}))
+        , (1, pure state {phase = DeclareAttackers, window = Priority side True, stack = []})
+        ]
+    declaringAttackers state = state {phase = DeclareAttackers, window = Declaring, stack = []}
+    atEnd state = pure state {phase = End, window = Priority (other (activeSide state)) True, stack = []}
+    endsStep state = case (window state, stack state) of
+      (Priority _ True, []) -> True
+      _ -> False
+    attacking state = any (isAttacker . combat) (battlefield (active state))
+    isAttacker = \case
+      Attacking _ -> True
+      _ -> False
+    blocks own = case combat own of
+      Blocking _ _ -> True
+      _ -> False
+    turnCanEnd state = any (\move -> either (const False) ((/= turnNumber state) . turnNumber) (apply creatureGame move state)) (moves state)
+    canResolve state = any (\move -> either (const False) ((< length (stack state)) . length . stack) (apply creatureGame move state)) (moves state)
+    harmed state =
+      or
+        [ life (playerOf side next) < life (playerOf side state)
+        | move <- moves state
+        , Right next <- [apply creatureGame move state]
+        , side <- [A, B]
+        ]
+    removes state =
+      or
+        [ length (battlefield (active next)) + length (battlefield (inactive next)) < length (battlefield (active state)) + length (battlefield (inactive state))
+        | move <- moves state
+        , Right next <- [apply creatureGame move state]
+        , turnNumber next == turnNumber state
+        ]
+    new own = not (ready own) && isCreature (permanentCard own)
+    idle own = ready own && tapped own && isCreature (permanentCard own)
+    sick own = new own && any (\(Ability price _) -> TapSelf `elem` price) (abilities (permanentCard own))
     canCast state = not (null (casts' state))
     canSpend state = any (\(_, spent) -> not (null spent)) (casts' state)
-    leftOver state = any (\(_, spent) -> length spent < length (pool (moving state))) (casts' state)
+    leftOver state = any (\(_, spent) -> length spent < length (pool (playerOf (toMove creatureGame state) state))) (casts' state)
     lettered state = any (\(card, _) -> pips (manaCost card) /= []) (casts' state)
-    canTap = any (\case Activate {} -> True; _ -> False) . moves
-    holdsLand state = any ((== Land) . kind) (knownCards (hand (moving state)))
+    holdsLand state = any ((== Land) . kind) (knownCards (hand (active state)))
     severalWays state = let ways = map fst (casts' state) in length ways > length (nubOrd ways)
     canPlayLand = any (\case PlayLand _ -> True; _ -> False) . moves
     unaffordable state =
       any
-        (\card -> kind card == Creature && card `notElem` map fst (casts' state))
-        (knownCards (hand (moving state)))
-    attacked state = case apply creatureGame Pass state of
-      Right next | mover next == mover state -> life (waiting next) < life (waiting state)
+        (\card -> isCreature card && card `notElem` map fst (casts' state))
+        (knownCards (hand (playerOf (toMove creatureGame state) state)))
+    isActivate = \case
+      Activate {} -> True
       _ -> False
-    accepted = isRight . readCatalog
+    isManaMove = \case
+      Activate _ (Ability _ (AddMana _)) _ _ -> True
+      _ -> False
+    costs part = \case
+      Activate _ (Ability price _) _ _ -> part `elem` price
+      _ -> False
+    costsMana = \case
+      Activate _ (Ability price _) _ _ -> totalCost (manaIn price) > 0
+      _ -> False
+    isAssign = \case
+      Assign _ -> True
+      _ -> False
+    isBlock = \case
+      Block _ _ -> True
+      _ -> False
+    isAttack = \case
+      Attack _ -> True
+      _ -> False
+    isCast = \case
+      Cast {} -> True
+      _ -> False
+    isSpell object = case thing object of
+      Spell _ -> True
+      Activated _ _ -> False
+    isSpellTop = any isSpell . take 1 . stack
+    aimOf = \case
+      Cast _ _ aim -> aim
+      Activate _ _ _ aim -> aim
+      _ -> Nothing
+    permanentAimed = \case
+      Just (AtPermanent _) -> True
+      _ -> False
+    playerAimed = \case
+      Just (AtPlayer _) -> True
+      _ -> False
+    -- Whether the top object has a target that is not legal: nothing but the
+    -- stack and a graveyard changes.
+    fizzles state = case (stack state, apply creatureGame Pass state) of
+      (Object _ _ (Just _) : rest, Right next) ->
+        stack next == rest && map (map bare . battlefield) [active next, inactive next] == map (map bare . battlefield) [active state, inactive state] && map life [active next, inactive next] == map life [active state, inactive state]
+      _ -> False
+    bare own = (number own, damage own, bonus own)
+    accepted = isRight . readCatalog . render
+    abilityOrder file = [value | T keys <- sortOn ofName file, ("ability", value) <- keys]
+    ofName = \case
+      T keys -> lookup "name" keys
+      _ -> Nothing
 
     -- The same state but for what the mover cannot know: the order of their own
     -- cards, and the opponent's hand and library.
     unknownTo state = do
-      let mine = moving state
-          theirs = waiting state
+      let me = toMove creatureGame state
+          mine = playerOf me state
+          theirs = playerOf (other me) state
       held <- shuffle (hand mine)
       drawn <- shuffle (library mine)
       otherHand <- vectorOf (length (hand theirs)) (Known <$> anyCard)
       otherLibrary <- vectorOf (length (library theirs)) anyCard
-      pure
-        state
-          { moving = mine {hand = held, library = drawn}
-          , waiting = theirs {hand = otherHand, library = otherLibrary}
-          }
+      let mine' = mine {hand = held, library = drawn}
+          theirs' = theirs {hand = otherHand, library = otherLibrary}
+      pure $
+        if me == activeSide state
+          then state {active = mine', inactive = theirs'}
+          else state {active = theirs', inactive = mine'}
 
-    chooses own state = case greedy own of
+    chooses strategy state = case strategy of
       Strategy pick -> pick id (view creatureGame state) (legalMoves creatureGame state)
-    -- The creatures the strategy casts in the rest of its turn.
-    casts own state = case (chooses own state, apply creatureGame (chooses own state) state) of
-      (Pass, _) -> []
-      (move, Right next) -> [card | Cast card _ <- [move]] <> casts own next
-      (_, Left _) -> []
-    afterLand own state = case (chooses own state, apply creatureGame (chooses own state) state) of
-      (PlayLand _, Right next) -> next
-      _ -> state
-    -- Whether tapping for each the first land that makes each mana fails.
+    uses held own state = case chooses (holding held own) state of
+      Cast {} -> True
+      Activate {} -> True
+      _ -> False
+    -- The spells the strategy casts from here, the opponent passing.
+    casts own state = follow state
+      where
+        follow from
+          | toMove creatureGame from /= activeSide state = continue Pass
+          | otherwise = case chooses (greedy own) from of
+              Pass | null (stack from) -> []
+              move@(Cast card _ _) -> card : continue move
+              move -> continue move
+          where
+            continue move = either (const []) follow (apply creatureGame move from)
+    isRitual card = case kind card of
+      Instant (AddMana _) -> True
+      _ -> False
+    -- Whether tapping for each the first source that makes each mana fails.
     strands own state =
       let wanted card =
             map Just (pips (manaCost card))
               <> replicate (fromIntegral (generic (manaCost card))) Nothing
-          tap lands mana = do
-            left <- lands
-            land : _ <- Just (filter (\l -> maybe True (`Set.member` makes l) mana) (sortOn id left))
-            pure (delete land left)
+          tap left mana = do
+            from <- left
+            first : _ <- Just (filter (\l -> maybe True (`Set.member` makes l) mana) (sort from))
+            pure (delete first from)
           untapped =
-            [ permanentCard land
-            | land <- battlefield (moving state)
-            , not (tapped land)
-            , kind (permanentCard land) == Land
+            [ permanentCard there
+            | there <- battlefield (active state)
+            , mayPay [TapSelf] there
             ]
-       in null (foldl' tap (Just untapped) (concatMap wanted (casts own state)))
+       in null (foldl' tap (Just untapped) (concatMap wanted (filter isCreature (casts own state))))
 
-    playsLand own state = case chooses (cards own) state of
+    landFirst own state = case chooses (greedy own) state of
       PlayLand _ -> True
       _ -> False
-    counting own theirs state = chooses (cards own) state /= chooses (cards own <> cards theirs) state
+    playsLand own state = case chooses (greedy (cards own)) state of
+      PlayLand _ -> True
+      _ -> False
+    counting own theirs state = chooses (greedy (cards own)) state /= chooses (greedy (cards own <> cards theirs)) state

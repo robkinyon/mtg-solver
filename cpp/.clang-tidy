@@ -13,5 +13,5 @@ Checks: >
 WarningsAsErrors: "*"
 HeaderFilterRegex: "(apps|packages)/"
 CheckOptions:
-  # RapidCheck is used through its one umbrella header.
-  misc-include-cleaner.IgnoreHeaders: "rapidcheck.*"
+  # RapidCheck and toml++ are used through their one umbrella header each.
+  misc-include-cleaner.IgnoreHeaders: "rapidcheck.*;toml\\+\\+/.*"

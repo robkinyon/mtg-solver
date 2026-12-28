@@ -6,23 +6,31 @@ use crate::cards::*;
 #[cfg(verus_only)]
 use crate::choices::*;
 #[cfg(verus_only)]
-use crate::deck::*;
+use crate::counting::lemma_move_counts;
+#[cfg(verus_only)]
+use crate::deck::listing;
 #[cfg(verus_only)]
 use crate::deck_list::*;
 #[cfg(verus_only)]
-use crate::mana::*;
+use crate::greedy::{lemma_first, lemma_least, lemma_gives_tap, runs};
 #[cfg(verus_only)]
-use crate::moves::*;
+use crate::invariants::*;
+#[cfg(verus_only)]
+use crate::legality::*;
+#[cfg(verus_only)]
+use crate::mana::*;
 #[cfg(verus_only)]
 use crate::rules::*;
 #[cfg(verus_only)]
-use crate::statements::cast_by;
+use crate::statements::{cast_by, resolved};
 #[cfg(verus_only)]
 use crate::strategy::*;
 #[cfg(verus_only)]
-use crate::sums::*;
+use crate::holding::lemma_paid_sources;
 #[cfg(verus_only)]
-use turn_game::spec::Step;
+use turn_game::Side;
+#[cfg(verus_only)]
+use turn_game::spec::{lower, Step};
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::seq_lib::*;
@@ -48,470 +56,36 @@ proof fn lemma_together_joined(cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>)
     }
 }
 
-// Spec: MANA-1.3
-// Why: a list that can be paid for has a part that can.
-proof fn lemma_payable_less(cards: Seq<Face>, lands: Seq<nat>, more: ManaCost, less: ManaCost)
+// Spec: MANA-1.3, HOLD-1.1
+// Why: every new addition to the plan has to be payable together with
+// the cards already chosen and the cost held back.
+proof fn lemma_funded(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat>)
     requires
-        payable(cards, lands, more),
-        less.generic <= more.generic,
-        forall|k: int| 0 <= k < 5 ==> #[trigger] less.pips.at(k) <= more.pips.at(k),
-    ensures
-        payable(cards, lands, less),
-{
-    assert(less.pips.at(0) <= more.pips.at(0) && less.pips.at(1) <= more.pips.at(1));
-    assert(less.pips.at(2) <= more.pips.at(2) && less.pips.at(3) <= more.pips.at(3));
-    assert(less.pips.at(4) <= more.pips.at(4));
-    lemma_payable_is_hall(cards, lands, more);
-    lemma_less_demanding(cards, lands, more, less);
-    lemma_payable_is_hall(cards, lands, less);
-}
-
-// Spec: MANA-1.3
-// Why: what the first creatures of a plan ask for, the plan asks for too.
-proof fn lemma_needed_prefix(cards: Seq<Face>, pool: Five<nat>, q: Seq<nat>, p: Seq<nat>)
-    requires
-        q.len() > 0,
-        q.is_prefix_of(p),
-    ensures
-        needed(cards, pool, q).generic <= needed(cards, pool, p).generic,
-        forall|k: int|
-            0 <= k < 5 ==> #[trigger] needed(cards, pool, q).pips.at(k) <= needed(
-                cards,
-                pool,
-                p,
-            ).pips.at(k),
-{
-    let tail = p.skip(q.len() as int);
-    assert(p.drop_first() =~= q.drop_first() + tail);
-    assert(p[0] == q[0]);
-    lemma_together_joined(cards, q.drop_first(), tail);
-}
-
-// ---- What a plan is. ----
-
-// Spec: MANA-1.3
-// Why: the walk only adds to what it has chosen.
-proof fn lemma_walk_extends(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    queue: Seq<nat>,
-    chosen: Seq<nat>,
-)
-    requires
-        chosen.len() == 0 || payable(cards, lands, needed(cards, pool, chosen)),
+        chosen.len() > 0 ==> counts(held, v, together(v.game.cards, chosen), None),
     ensures
         ({
-            let result = walk(cards, lands, pool, queue, chosen);
-            &&& chosen.is_prefix_of(result)
-            &&& result.len() == 0 || payable(cards, lands, needed(cards, pool, result))
+            let result = walk(held, v, queue, chosen);
+            result.len() > 0 ==> counts(held, v, together(v.game.cards, result), None)
         }),
     decreases queue.len(),
 {
     if queue.len() > 0 {
         let more = chosen.push(queue[0]);
-        if payable(cards, lands, needed(cards, pool, more)) {
-            lemma_walk_extends(cards, lands, pool, queue.drop_first(), more);
-            let result = walk(cards, lands, pool, queue.drop_first(), more);
-            assert(chosen =~= result.take(chosen.len() as int)) by {
-                assert(more =~= result.take(more.len() as int));
-                assert forall|i: int| 0 <= i < chosen.len() implies chosen[i] == result[i] by {
-                    assert(result.take(more.len() as int)[i] == more[i]);
-                }
-            }
+        if counts(held, v, together(v.game.cards, more), None) {
+            lemma_funded(held, v, queue.drop_first(), more);
         } else {
-            lemma_walk_extends(cards, lands, pool, queue.drop_first(), chosen);
+            lemma_funded(held, v, queue.drop_first(), chosen);
         }
-    } else {
-        assert(chosen =~= chosen.take(chosen.len() as int));
     }
 }
 
-// ---- One mana made. ----
-
-// Spec: MANA-1.3
-// Why: a mana in the pool takes at most that mana off what is left of a cost.
-proof fn lemma_rest_made(cost: ManaCost, pool: Five<nat>, more: Five<nat>, k: int)
-    requires
-        0 <= k < 5,
-        forall|i: int| 0 <= i < 5 ==> #[trigger] more.at(i) == pool.at(i) + if i == k {
-            1nat
-        } else {
-            0
-        },
+// Spec: MANA-1.3, HOLD-1.1
+// Why: an initial empty plan has no costs to meet until a creature is added.
+pub proof fn lemma_plan_funded(held: ManaCost, v: Sight)
     ensures
-        ({
-            let before = rest(cost, pool);
-            let after = rest(cost, more);
-            if before.pips.at(k) > 0 {
-                after == less(before, Some(k))
-            } else if before.generic > 0 {
-                after == less(before, None)
-            } else {
-                after == before
-            }
-        }),
-        mana_total(more) == mana_total(pool) + 1,
+        plan(held, v).len() > 0 ==> counts(held, v, together(v.game.cards, plan(held, v)), None),
 {
-    assert(more.at(0) == pool.at(0) + if 0 == k { 1nat } else { 0 });
-    assert(more.at(1) == pool.at(1) + if 1 == k { 1nat } else { 0 });
-    assert(more.at(2) == pool.at(2) + if 2 == k { 1nat } else { 0 });
-    assert(more.at(3) == pool.at(3) + if 3 == k { 1nat } else { 0 });
-    assert(more.at(4) == pool.at(4) + if 4 == k { 1nat } else { 0 });
-    let before = rest(cost, pool);
-    let after = rest(cost, more);
-    if before.pips.at(k) > 0 {
-        assert(after.pips =~= less(before, Some(k)).pips);
-    } else {
-        assert(after.pips =~= before.pips);
-    }
-}
-
-/// What holds when `after_pool` is `pool` with one mana of colour `k` made by a
-/// land of card `c`, towards the plan `p`.
-spec fn made(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    after_pool: Five<nat>,
-    c: int,
-    k: int,
-    wanted: Option<int>,
-    p: Seq<nat>,
-) -> bool {
-    let first = rest(cards[p[0] as int].cost, pool);
-    &&& lands.len() == cards.len()
-    &&& 0 <= c < cards.len()
-    &&& lands[c] > 0
-    &&& 0 <= k < 5
-    &&& makes(cards[c]).at(k)
-    &&& forall|i: int|
-        0 <= i < 5 ==> #[trigger] after_pool.at(i) == pool.at(i) + if i == k {
-            1nat
-        } else {
-            0
-        }
-    &&& match wanted {
-        Some(j) => j == k && first.pips.at(k) > 0,
-        None => first.generic > 0 && forall|j: int| 0 <= j < 5 ==> #[trigger] first.pips.at(j) == 0,
-    }
-    &&& payable(cards, one_fewer(lands, c), less(needed(cards, pool, p), wanted))
-}
-
-// Spec: MANA-1.3, no payment leaves a later one unpayable.
-// Why: after one mana is made, a list can be paid for exactly if it could be.
-#[verifier::spinoff_prover]
-proof fn lemma_same_test(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    after_pool: Five<nat>,
-    c: int,
-    k: int,
-    wanted: Option<int>,
-    p: Seq<nat>,
-    q: Seq<nat>,
-)
-    requires
-        p.len() > 0,
-        q.len() > 0,
-        made(cards, lands, pool, after_pool, c, k, wanted, p),
-        payable(cards, lands, needed(cards, pool, q)) ==> q.is_prefix_of(p),
-        q[0] != p[0] ==> q.len() == 1 && !payable(cards, lands, needed(cards, pool, q)),
-    ensures
-        payable(cards, one_fewer(lands, c), needed(cards, after_pool, q)) == payable(
-            cards,
-            lands,
-            needed(cards, pool, q),
-        ),
-{
-    let fewer = one_fewer(lands, c);
-    let now = needed(cards, pool, q);
-    let then = needed(cards, after_pool, q);
-    let accepted = payable(cards, lands, now);
-    if q[0] == p[0] {
-        lemma_same_first(cards, lands, pool, after_pool, c, k, wanted, p, q);
-    } else {
-        // Nothing is chosen yet and the plan starts elsewhere: refused both times.
-        lemma_rest_made(cards[q[0] as int].cost, pool, after_pool, k);
-        let x = rest(cards[q[0] as int].cost, pool);
-        assert(q.drop_first() =~= Seq::empty());
-        assert(now.pips =~= x.pips);
-        assert(now == x);
-        assert(then.pips =~= rest(cards[q[0] as int].cost, after_pool).pips);
-        assert(then == rest(cards[q[0] as int].cost, after_pool));
-        if payable(cards, fewer, then) {
-            if x.pips.at(k) > 0 {
-                lemma_add_land(cards, lands, c, Some(k), now);
-            } else if x.generic > 0 {
-                lemma_add_land(cards, lands, c, None, now);
-            } else {
-                assert(then == now);
-                lemma_more_lands(cards, lands, c, now);
-            }
-        }
-    }
-}
-
-// Spec: MANA-1.3, no payment leaves a later one unpayable.
-// Why: a list that starts where the plan does asks for one mana less.
-#[verifier::spinoff_prover]
-proof fn lemma_same_first(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    after_pool: Five<nat>,
-    c: int,
-    k: int,
-    wanted: Option<int>,
-    p: Seq<nat>,
-    q: Seq<nat>,
-)
-    requires
-        p.len() > 0,
-        q.len() > 0,
-        q[0] == p[0],
-        made(cards, lands, pool, after_pool, c, k, wanted, p),
-        payable(cards, lands, needed(cards, pool, q)) ==> q.is_prefix_of(p),
-    ensures
-        payable(cards, one_fewer(lands, c), needed(cards, after_pool, q)) == payable(
-            cards,
-            lands,
-            needed(cards, pool, q),
-        ),
-{
-    let fewer = one_fewer(lands, c);
-    let now = needed(cards, pool, q);
-    let then = needed(cards, after_pool, q);
-    let first = rest(cards[p[0] as int].cost, pool);
-    lemma_rest_made(cards[p[0] as int].cost, pool, after_pool, k);
-    if let Some(j) = wanted {
-        assert(then.pips =~= less(now, wanted).pips);
-        assert(now.pips.at(j) >= first.pips.at(j));
-    } else {
-        assert(first.pips.at(k) == 0);
-        assert(then.pips =~= less(now, wanted).pips);
-        assert(now.generic >= first.generic);
-    }
-    assert(then == less(now, wanted));
-    if payable(cards, lands, now) {
-        lemma_needed_prefix(cards, pool, q, p);
-        let whole = needed(cards, pool, p);
-        assert forall|i: int| 0 <= i < 5 implies #[trigger] then.pips.at(i) <= less(
-            whole,
-            wanted,
-        ).pips.at(i) by {
-            assert(now.pips.at(i) <= whole.pips.at(i));
-        }
-        lemma_payable_less(cards, fewer, less(whole, wanted), then);
-    }
-    if payable(cards, fewer, then) {
-        lemma_add_land(cards, lands, c, wanted, now);
-    }
-}
-
-// Spec: MANA-1.3, no payment leaves a later one unpayable.
-// Why: after one mana is made, the same lists of creatures can be paid for.
-proof fn lemma_walk_same(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    after_pool: Five<nat>,
-    c: int,
-    k: int,
-    wanted: Option<int>,
-    p: Seq<nat>,
-    queue: Seq<nat>,
-    chosen: Seq<nat>,
-)
-    requires
-        p.len() > 0,
-        made(cards, lands, pool, after_pool, c, k, wanted, p),
-        walk(cards, lands, pool, queue, chosen) == p,
-        chosen.len() == 0 || payable(cards, lands, needed(cards, pool, chosen)),
-        chosen.len() > 0 ==> chosen[0] == p[0],
-    ensures
-        walk(cards, one_fewer(lands, c), after_pool, queue, chosen) == p,
-    decreases queue.len(),
-{
-    if queue.len() > 0 {
-        let q = chosen.push(queue[0]);
-        let accepted = payable(cards, lands, needed(cards, pool, q));
-        if accepted {
-            lemma_walk_extends(cards, lands, pool, queue.drop_first(), q);
-            assert(q.is_prefix_of(p));
-            assert(q[0] == p.take(q.len() as int)[0]);
-        }
-        lemma_same_test(cards, lands, pool, after_pool, c, k, wanted, p, q);
-        let next = if accepted {
-            q
-        } else {
-            chosen
-        };
-        lemma_walk_same(
-            cards,
-            lands,
-            pool,
-            after_pool,
-            c,
-            k,
-            wanted,
-            p,
-            queue.drop_first(),
-            next,
-        );
-    }
-}
-
-// Spec: MANA-1.3
-// Why: a land more refuses nothing.
-proof fn lemma_more_lands(cards: Seq<Face>, lands: Seq<nat>, c: int, cost: ManaCost)
-    requires
-        0 <= c < lands.len(),
-        lands[c] > 0,
-        payable(cards, one_fewer(lands, c), cost),
-    ensures
-        payable(cards, lands, cost),
-{
-    let fewer = one_fewer(lands, c);
-    let tap = choose|tap: Seq<nat>| within(tap, fewer) && #[trigger] lands_pay(cards, tap, cost);
-    assert forall|d: int| 0 <= d < tap.len() implies #[trigger] tap[d] <= lands[d] by {
-        assert(tap[d] <= fewer[d]);
-    }
-    assert(within(tap, lands));
-}
-
-// Spec: MANA-1.3
-// Why: some land of a payment can be taken for the mana wanted, the rest still
-// paying for the rest.
-proof fn lemma_take_land(cards: Seq<Face>, lands: Seq<nat>, cost: ManaCost, k: Option<int>) -> (c:
-    int)
-    requires
-        payable(cards, lands, cost),
-        match k {
-            Some(k) => 0 <= k < 5 && cost.pips.at(k) > 0,
-            None => cost.generic > 0,
-        },
-    ensures
-        0 <= c < cards.len(),
-        lands.len() == cards.len(),
-        lands[c] > 0,
-        k matches Some(k) ==> makes(cards[c]).at(k),
-        payable(cards, one_fewer(lands, c), less(cost, k)),
-{
-    let tap = choose|tap: Seq<nat>| within(tap, lands) && #[trigger] lands_pay(cards, tap, cost);
-    let letters = choose|letters: Five<Seq<nat>>| assigns(cards, tap, cost, letters);
-    let n = cards.len() as int;
-    assert(letters.at(0).len() == n && letters.at(1).len() == n && letters.at(2).len() == n);
-    assert(letters.at(3).len() == n && letters.at(4).len() == n);
-    assert(letters.w == letters.at(0) && letters.u == letters.at(1) && letters.b == letters.at(2));
-    assert(letters.r == letters.at(3) && letters.g == letters.at(4));
-    let add = |x: Seq<nat>, y: Seq<nat>| Seq::new(n as nat, |i: int| x[i] + y[i]);
-    let c = match k {
-        Some(j) => {
-            assert(total(letters.at(j)) == cost.pips.at(j));
-            lemma_total_positive(letters.at(j))
-        },
-        None => {
-            let wu = add(letters.w, letters.u);
-            let wub = add(wu, letters.b);
-            let wubr = add(wub, letters.r);
-            let all = add(wubr, letters.g);
-            lemma_total_add(letters.w, letters.u, wu);
-            lemma_total_add(wu, letters.b, wub);
-            lemma_total_add(wub, letters.r, wubr);
-            lemma_total_add(wubr, letters.g, all);
-            assert(total(letters.at(0)) == cost.pips.at(0));
-            assert(total(letters.at(1)) == cost.pips.at(1));
-            assert(total(letters.at(2)) == cost.pips.at(2));
-            assert(total(letters.at(3)) == cost.pips.at(3));
-            assert(total(letters.at(4)) == cost.pips.at(4));
-            // Some land of the payment pays no letter.
-            let free = Seq::new(
-                n as nat,
-                |i: int| if tap[i] > all[i] { (tap[i] - all[i]) as nat } else { 0nat },
-            );
-            assert forall|i: int| 0 <= i < n implies #[trigger] tap[i] == all[i] + free[i] by {
-                assert(letters.w[i] + letters.u[i] + letters.b[i] + letters.r[i] + letters.g[i]
-                    <= tap[i]);
-            }
-            lemma_total_add(all, free, tap);
-            lemma_total_positive(free)
-        },
-    };
-    assert(letters.w[c] + letters.u[c] + letters.b[c] + letters.r[c] + letters.g[c] <= tap[c]);
-    let fewer = one_fewer(lands, c);
-    let less_tap = tap.update(c, (tap[c] - 1) as nat);
-    let after = less(cost, k);
-    let taken = five(
-        |i: int|
-            if k == Some(i) {
-                letters.at(i).update(c, (letters.at(i)[c] - 1) as nat)
-            } else {
-                letters.at(i)
-            },
-    );
-    lemma_total_update(tap, c, (tap[c] - 1) as nat);
-    assert forall|i: int| #![trigger taken.at(i)] 0 <= i < 5 implies {
-        &&& taken.at(i).len() == cards.len()
-        &&& total(taken.at(i)) == after.pips.at(i)
-        &&& forall|d: int|
-            0 <= d < cards.len() && #[trigger] taken.at(i)[d] > 0 ==> makes(cards[d]).at(i)
-    } by {
-        assert(letters.at(i).len() == n);
-        assert(total(letters.at(i)) == cost.pips.at(i));
-        if k == Some(i) {
-            lemma_total_update(letters.at(i), c, (letters.at(i)[c] - 1) as nat);
-        }
-        assert forall|d: int| 0 <= d < cards.len() && #[trigger] taken.at(i)[d] > 0 implies makes(
-            cards[d],
-        ).at(i) by {
-            assert(letters.at(i)[d] > 0);
-        }
-    }
-    assert forall|d: int| 0 <= d < cards.len() implies taken.w[d] + taken.u[d] + taken.b[d]
-        + taken.r[d] + taken.g[d] <= #[trigger] less_tap[d] by {
-        assert(letters.w[d] + letters.u[d] + letters.b[d] + letters.r[d] + letters.g[d] <= tap[d]);
-        assert(taken.w == taken.at(0) && taken.u == taken.at(1) && taken.b == taken.at(2));
-        assert(taken.r == taken.at(3) && taken.g == taken.at(4));
-    }
-    assert(assigns(cards, less_tap, after, taken));
-    assert(lands_pay(cards, less_tap, after));
-    assert forall|d: int| 0 <= d < less_tap.len() implies #[trigger] less_tap[d] <= fewer[d] by {
-        assert(tap[d] <= lands[d]);
-    }
-    assert(within(less_tap, fewer));
-    assert(makes(cards[c]).at(match k {
-        Some(j) => j,
-        None => 0,
-    }) || k is None) by {
-        if let Some(j) = k {
-            assert(letters.at(j)[c] > 0);
-        }
-    }
-    c
-}
-
-// Spec: MANA-1.3
-// Why: a land that serves is found.
-proof fn lemma_serves_found(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    k: Option<int>,
-    after: ManaCost,
-    c: int,
-    from: int,
-)
-    requires
-        0 <= from <= c < cards.len(),
-        serves(cards, lands, k, after, c),
-    ensures
-        first_land(cards, lands, k, after, from) is Some,
-    decreases c - from,
-{
-    if !serves(cards, lands, k, after, from) {
-        lemma_serves_found(cards, lands, k, after, c, from + 1);
-    }
+    lemma_funded(held, v, candidates(v.game.cards, mine(v).hand), Seq::empty());
 }
 
 // ---- One creature cast. ----
@@ -534,11 +108,60 @@ proof fn lemma_listing_joined<C>(a: Seq<(C, nat)>, b: Seq<(C, nat)>)
 }
 
 // Spec: MANA-1.3
+// Why: the hand lists copies in consecutive runs. Removing one copy of
+// a land or a creature shortens its run by one, starting at the first copy.
+proof fn lemma_shorten(before: Seq<(nat, nat)>, after: Seq<(nat, nat)>, i: int)
+    requires
+        0 <= i < before.len(),
+        before[i].1 > 0,
+        forall|j: int| 0 <= j < i ==> (#[trigger] before[j]).0 != before[i].0,
+        after == before.update(i, (before[i].0, (before[i].1 - 1) as nat)),
+    ensures
+        ({
+            let list = listing(before);
+            let card = before[i].0;
+            &&& list.contains(card)
+            &&& list.index_of_first(card) is Some
+            &&& listing(after) == list.remove(list.index_of_first(card)->0)
+        }),
+{
+    let card = before[i].0;
+    let copies = before[i].1;
+    let front = before.take(i);
+    let back = before.skip(i + 1);
+    let one = seq![(card, copies)];
+    let fewer = seq![(card, (copies - 1) as nat)];
+    assert(before =~= front + one + back);
+    assert(after =~= front + fewer + back);
+    lemma_listing_joined(front, one);
+    lemma_listing_joined(front + one, back);
+    lemma_listing_joined(front, fewer);
+    lemma_listing_joined(front + fewer, back);
+    reveal_with_fuel(listing, 2);
+    assert(one.drop_last() =~= Seq::empty());
+    assert(fewer.drop_last() =~= Seq::empty());
+    assert(listing(one) =~= Seq::new(copies, |x: int| card));
+    assert(listing(fewer) =~= Seq::new((copies - 1) as nat, |x: int| card));
+    let ahead = listing(front);
+    let list = listing(before);
+    assert(list[ahead.len() as int] == card);
+    assert(list.contains(card));
+    list.index_of_first_ensures(card);
+    assert forall|j: int| 0 <= j < ahead.len() implies #[trigger] ahead[j] != card by {
+        lemma_listing_from(front, j);
+        let k = choose|k: int| 0 <= k < front.len() && (#[trigger] front[k]).0 == ahead[j] && front[k].1 > 0;
+        assert(front[k] == before[k]);
+    }
+    assert(list.index_of_first(card) == Some(ahead.len() as int));
+    assert(list.remove(ahead.len() as int) =~= ahead + listing(fewer) + listing(back));
+}
+
+// Spec: MANA-1.3
 // Why: casting a creature takes its first copy out of the candidates.
 proof fn lemma_candidates_less(cards: Seq<Face>, hand: Seq<HandCard<nat>>, card: nat)
     requires
         card < cards.len(),
-        !cards[card as int].land,
+        cards[card as int].kind is Creature,
         copies_in(hand, card) > 0,
         candidates(cards, hand).contains(card),
     ensures
@@ -567,523 +190,1383 @@ proof fn lemma_candidates_less(cards: Seq<Face>, hand: Seq<HandCard<nat>>, card:
         0 <= r < old_runs.len() && (#[trigger] old_runs[r]).0 == listing(old_runs)[i]
             && old_runs[r].1 > 0;
     assert(order[r] == card);
-    let front = old_runs.take(r);
-    let back = old_runs.skip(r + 1);
+    assert forall|j: int| 0 <= j < r implies (#[trigger] old_runs[j]).0 != old_runs[r].0 by {
+        assert(order[j] != order[r]);
+    }
     let count = copies_in(hand, card);
-    assert(old_runs =~= front + seq![(card, count)] + back);
-    assert forall|j: int| 0 <= j < new_runs.len() implies #[trigger] new_runs[j] == (front + seq![
-        (card, (count - 1) as nat),
-    ] + back)[j] by {
-        if j != r {
-            assert(order[j] != card);
-            assert(HandCard::Known(order[j]) != HandCard::Known(card));
+    assert(new_runs =~= old_runs.update(r, (card, (count - 1) as nat))) by {
+        assert forall|j: int| 0 <= j < new_runs.len() implies #[trigger] new_runs[j]
+            == old_runs.update(r, (card, (count - 1) as nat))[j] by {
+            if j != r {
+                assert(order[j] != card);
+                assert(HandCard::Known(order[j]) != HandCard::Known(card));
+            }
         }
     }
-    assert(new_runs =~= front + seq![(card, (count - 1) as nat)] + back);
-    lemma_listing_joined(front, seq![(card, count)]);
-    lemma_listing_joined(front + seq![(card, count)], back);
-    lemma_listing_joined(front, seq![(card, (count - 1) as nat)]);
-    lemma_listing_joined(front + seq![(card, (count - 1) as nat)], back);
-    reveal_with_fuel(listing, 2);
-    let one = seq![(card, count)];
-    let fewer = seq![(card, (count - 1) as nat)];
-    assert(one.drop_last() =~= Seq::empty());
-    assert(fewer.drop_last() =~= Seq::empty());
-    assert(listing(one) =~= Seq::new(count, |x: int| card));
-    assert(listing(fewer) =~= Seq::new((count - 1) as nat, |x: int| card));
-    let ahead = listing(front);
-    // Nothing ahead of the run is the card, so the first copy starts it.
-    assert forall|j: int| 0 <= j < ahead.len() implies #[trigger] ahead[j] != card by {
-        lemma_listing_from(front, j);
-        let s = choose|s: int|
-            0 <= s < front.len() && (#[trigger] front[s]).0 == listing(front)[j] && front[s].1 > 0;
-        assert(front[s].0 == order[s]);
-        assert(order[s] != order[r]);
-    }
-    assert(queue =~= ahead + listing(one) + listing(back));
-    assert(queue[ahead.len() as int] == card);
-    assert(i == ahead.len()) by {
-        if i < ahead.len() {
-            assert(queue[i] == ahead[i]);
-        }
-    }
-    assert(queue.remove(i) =~= ahead + listing(fewer) + listing(back));
+    lemma_shorten(old_runs, new_runs, r);
 }
 
 // Spec: MANA-1.3
-// Why: once the first creature's cost is what the pool holds, the lands pay for
-// the others alone.
-proof fn lemma_walk_shift(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    first: nat,
-    queue: Seq<nat>,
-    chosen: Seq<nat>,
-)
+// Why: casting a creature kills nothing, so nothing leaves.
+pub proof fn lemma_nothing_dies(cards: Seq<Face>, p: Player)
     requires
-        rest(cards[first as int].cost, pool) == ManaCost::zero(),
+        all_alive(cards, p.battlefield),
     ensures
-        walk(cards, lands, pool, queue, seq![first] + chosen) == seq![first] + walk(
-            cards,
-            lands,
-            no_mana(),
-            queue,
-            chosen,
-        ),
+        bury(cards, p) == p,
+{
+    let lives = |x: Permanent<nat>| !dies(cards, x);
+    let died = |x: Permanent<nat>| dies(cards, x);
+    lemma_filter_kept(p.battlefield, lives, died);
+    assert(p.graveyard + Seq::<nat>::empty() =~= p.graveyard);
+    assert(p.battlefield.filter(died).map_values(|x: Permanent<nat>| x.card) =~= Seq::empty());
+}
+
+// Spec: MANA-1.3
+// Why: a filter that keeps everything changes nothing, and its opposite keeps
+// nothing.
+proof fn lemma_filter_kept<A>(v: Seq<A>, yes: spec_fn(A) -> bool, no: spec_fn(A) -> bool)
+    requires
+        forall|i: int| 0 <= i < v.len() ==> yes(#[trigger] v[i]) && !no(v[i]),
+    ensures
+        v.filter(yes) == v,
+        v.filter(no) == Seq::<A>::empty(),
+    decreases v.len(),
+{
+    reveal(Seq::filter);
+    if v.len() > 0 {
+        lemma_filter_kept(v.drop_last(), yes, no);
+        assert(v.drop_last().push(v.last()) =~= v);
+    }
+}
+
+// Spec: MANA-1.3
+// Why: a move to a state where no creature is due to die is what it says.
+pub proof fn lemma_settled_alive(s: State, m: Move, t: State)
+    requires
+        effect_of_move(s, m) == Step::Next(t),
+        t.a.life > 0 && t.b.life > 0,
+        all_alive(t.cards, t.a.battlefield),
+        all_alive(t.cards, t.b.battlefield),
+    ensures
+        apply(s, m) == Step::Next(t),
+{
+    lemma_nothing_dies(t.cards, t.a);
+    lemma_nothing_dies(t.cards, t.b);
+}
+
+// Spec: MANA-1.3
+// Why: committing to the whole plan funds each prefix. Rejected cards
+// cannot become payable by using up a source or a land play.
+proof fn lemma_follow(held: ManaCost, before: Sight, after: Sight, queue: Seq<nat>, chosen: Seq<nat>)
+    requires
+        before.game.cards == after.game.cards,
+        counts(held, after, together(after.game.cards, walk(held, before, queue, chosen)), None),
+        forall|cost: ManaCost| #[trigger] counts(held, after, cost, None) ==> counts(held, before, cost, None),
+    ensures
+        walk(held, after, queue, chosen) == walk(held, before, queue, chosen),
     decreases queue.len(),
 {
     if queue.len() > 0 {
-        let q = chosen.push(queue[0]);
-        let whole = (seq![first] + chosen).push(queue[0]);
-        assert(whole =~= seq![first] + q);
-        assert(whole.drop_first() =~= q);
-        assert(needed(cards, pool, whole).pips =~= together(cards, q).pips);
-        lemma_needed_empty(cards, q);
-        assert(needed(cards, pool, whole) == needed(cards, no_mana(), q));
-        if payable(cards, lands, needed(cards, no_mana(), q)) {
-            lemma_walk_shift(cards, lands, pool, first, queue.drop_first(), q);
+        let more = chosen.push(queue[0]);
+        if counts(held, before, together(before.game.cards, more), None) {
+            lemma_prefix(held, before, queue.drop_first(), more);
+            let plan = walk(held, before, queue, chosen);
+            lemma_counts_less(held, after, together(after.game.cards, more), together(after.game.cards, plan));
+            lemma_follow(held, before, after, queue.drop_first(), more);
         } else {
-            lemma_walk_shift(cards, lands, pool, first, queue.drop_first(), chosen);
+            lemma_follow(held, before, after, queue.drop_first(), chosen);
         }
     }
 }
 
 // Spec: MANA-1.3
-// Why: with an empty pool, the lands pay for the whole list.
-proof fn lemma_needed_empty(cards: Seq<Face>, list: Seq<nat>)
+// Why: the walk only appends cards, so what is already chosen remains
+// a prefix of the result.
+proof fn lemma_prefix(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat>)
     ensures
-        needed(cards, no_mana(), list) == together(cards, list),
-{
-    if list.len() > 0 {
-        let cost = cards[list[0] as int].cost;
-        assert(rest(cost, no_mana()).pips =~= cost.pips);
-        assert(rest(cost, no_mana()) == cost);
-    }
-}
-
-// Spec: MANA-1.3, no payment leaves a later one unpayable.
-// Why: after the first creature is cast, the plan is the rest of it.
-proof fn lemma_walk_after_cast(
-    cards: Seq<Face>,
-    lands: Seq<nat>,
-    pool: Five<nat>,
-    queue: Seq<nat>,
-    p: Seq<nat>,
-    i: int,
-)
-    requires
-        p.len() > 0,
-        walk(cards, lands, pool, queue, Seq::empty()) == p,
-        rest(cards[p[0] as int].cost, pool) == ManaCost::zero(),
-        0 <= i < queue.len(),
-        queue[i] == p[0],
-        forall|j: int| 0 <= j < i ==> #[trigger] queue[j] != p[0],
-    ensures
-        walk(cards, lands, no_mana(), queue.remove(i), Seq::empty()) == p.drop_first(),
+        ({
+            let plan = walk(held, v, queue, chosen);
+            &&& plan.take(chosen.len() as int) == chosen
+            &&& chosen.len() <= plan.len()
+            &&& cheaper(together(v.game.cards, chosen), together(v.game.cards, plan))
+        }),
     decreases queue.len(),
 {
-    let x = queue[0];
-    let q = Seq::<nat>::empty().push(x);
-    assert(q.drop_first() =~= Seq::empty());
-    let tail = queue.drop_first();
-    lemma_walk_extends(cards, lands, pool, queue, Seq::empty());
-    let alone = seq![p[0]];
-    assert(alone =~= p.take(1));
-    lemma_needed_prefix(cards, pool, alone, p);
-    lemma_payable_less(cards, lands, needed(cards, pool, p), needed(cards, pool, alone));
-    if payable(cards, lands, needed(cards, pool, q)) {
-        lemma_walk_extends(cards, lands, pool, tail, q);
-        assert(x == p.take(1)[0]);
-        assert(i == 0) by {
-            if i > 0 {
-                assert(queue[0] != p[0]);
+    if queue.len() > 0 {
+        let more = chosen.push(queue[0]);
+        if counts(held, v, together(v.game.cards, more), None) {
+            lemma_prefix(held, v, queue.drop_first(), more);
+            let plan = walk(held, v, queue, chosen);
+            assert(plan.take(chosen.len() as int) =~= chosen);
+            lemma_together_joined(v.game.cards, chosen, seq![queue[0]]);
+            assert(more =~= chosen + seq![queue[0]]);
+            assert(cheaper(together(v.game.cards, chosen), together(v.game.cards, more)));
+            assert forall|i: int| 0 <= i < 5 implies together(v.game.cards, chosen).pips.at(i)
+                <= #[trigger] together(v.game.cards, plan).pips.at(i) by {
+                assert(together(v.game.cards, chosen).pips.at(i) <= together(v.game.cards, more).pips.at(i));
             }
-        }
-        assert(queue.remove(0) =~= tail);
-        assert(q =~= seq![p[0]] + Seq::empty());
-        lemma_walk_shift(cards, lands, pool, p[0], tail, Seq::empty());
-        assert(p.drop_first() =~= walk(cards, lands, no_mana(), tail, Seq::empty()));
-    } else {
-        assert(x != p[0]) by {
-            if x == p[0] {
-                assert(q =~= alone);
-            }
-        }
-        assert forall|j: int| 0 <= j < i - 1 implies #[trigger] tail[j] != p[0] by {
-            assert(queue[j + 1] != p[0]);
-        }
-        lemma_walk_after_cast(cards, lands, pool, tail, p, i - 1);
-        let after = queue.remove(i);
-        assert(after[0] == x);
-        assert(after.drop_first() =~= tail.remove(i - 1));
-        lemma_needed_empty(cards, q);
-        assert(together(cards, q).pips =~= cards[x as int].cost.pips);
-        assert(together(cards, q) == cards[x as int].cost);
-        let left = rest(cards[x as int].cost, pool);
-        assert(needed(cards, pool, q).pips =~= left.pips);
-        if payable(cards, lands, needed(cards, no_mana(), q)) {
-            lemma_payable_less(
-                cards,
-                lands,
-                needed(cards, no_mana(), q),
-                needed(cards, pool, q),
-            );
+        } else {
+            lemma_prefix(held, v, queue.drop_first(), chosen);
         }
     }
 }
 
 // Spec: MANA-1.3
-// Why: a land is worth picking only if one is held.
-proof fn lemma_best_land_none(v: Sight, w: Sight, upto: nat)
+// Why: the same lands and abilities suffice for a smaller cost.
+proof fn lemma_counts_less(held: ManaCost, v: Sight, a: ManaCost, b: ManaCost)
     requires
-        w.cards == v.cards,
-        forall|c: nat|
-            c < v.cards.len() && v.cards[c as int].land ==> #[trigger] copies_in(w.my_hand, c)
-                == copies_in(v.my_hand, c),
-        best_land(v, upto) is None,
+        cheaper(a, b),
+        counts(held, v, b, None),
     ensures
-        best_land(w, upto) is None,
-    decreases upto,
+        counts(held, v, a, None),
 {
-    if upto > 0 {
-        lemma_best_land_none(v, w, (upto - 1) as nat);
+    let from = sources(v, None);
+    let n = fewest(v, from, due(held, v, b))->0;
+    let rows = takings(playable_lands(v), n as nat);
+    let j = lemma_fewest_row(v, from, due(held, v, b));
+    assert(cheaper(a.add(held), b.add(held)));
+    lemma_rest_less(a.add(held), b.add(held), mine(v).pool);
+    assert(pays(v.game.cards, from, rows[j], due(held, v, b)));
+    lemma_cheaper(from + land_yields(v.game.cards, rows[j]), due(held, v, a), due(held, v, b));
+    assert(pays(v.game.cards, from, rows[j], due(held, v, a)));
+    lemma_possible(held, v, a, rows[j]);
+}
+
+// Spec: MANA-1.3
+// Why: the first candidate is tested at its own cost.
+proof fn lemma_single_cost(cards: Seq<Face>, card: nat)
+    ensures
+        together(cards, Seq::<nat>::empty().push(card)) == cards[card as int].cost,
+{
+    let one = seq![card];
+    assert(Seq::<nat>::empty().push(card) =~= one);
+    assert(one.drop_first() =~= Seq::empty());
+    assert(together(cards, one.drop_first()) == ManaCost::zero());
+    assert(together(cards, one).pips =~= cards[card as int].cost.pips);
+}
+
+// Spec: MANA-1.3
+// Why: a plan with a first creature picks it at its first occurrence,
+// since the earlier copies would have passed the same affordability test.
+proof fn lemma_first_card(held: ManaCost, v: Sight, queue: Seq<nat>)
+    requires
+        walk(held, v, queue, Seq::empty()).len() > 0,
+    ensures
+        ({
+            let plan = walk(held, v, queue, Seq::empty());
+            let card = plan[0];
+            let i = queue.index_of_first(card)->0;
+            &&& queue.contains(card) && queue.index_of_first(card) is Some
+            &&& 0 <= i < queue.len() && queue[i] == card
+            &&& forall|j: int| 0 <= j < i ==> !#[trigger] counts(held, v, v.game.cards[queue[j] as int].cost, None)
+            &&& plan == walk(held, v, queue.skip(i + 1), seq![card])
+        }),
+    decreases queue.len(),
+{
+    let plan = walk(held, v, queue, Seq::empty());
+    assert(queue.len() > 0);
+    let more = seq![queue[0]];
+    assert(Seq::<nat>::empty().push(queue[0]) =~= more);
+    lemma_single_cost(v.game.cards, queue[0]);
+    if counts(held, v, together(v.game.cards, more), None) {
+        lemma_prefix(held, v, queue.drop_first(), more);
+        assert(plan[0] == queue[0]);
+        assert(queue.contains(plan[0]));
+        queue.index_of_first_ensures(plan[0]);
+        assert(queue.index_of_first(plan[0]) == Some(0int));
+        assert(queue.skip(1) =~= queue.drop_first());
+    } else {
+        let tail = queue.drop_first();
+        lemma_first_card(held, v, tail);
+        let i = tail.index_of_first(plan[0])->0;
+        assert(queue[0] != plan[0]) by {
+            lemma_prefix(held, v, tail.skip(i + 1), seq![plan[0]]);
+            lemma_funded(held, v, tail, Seq::empty());
+            lemma_counts_less(held, v, v.game.cards[plan[0] as int].cost, together(v.game.cards, plan));
+        }
+        assert(queue.contains(plan[0]));
+        queue.index_of_first_ensures(plan[0]);
+        tail.index_of_first_ensures(plan[0]);
+        let pos = queue.index_of_first(plan[0])->0;
+        assert(pos == i + 1) by {
+            if pos < i + 1 {
+                assert(pos > 0 && tail[pos - 1] == plan[0]);
+            } else if pos > i + 1 {
+                assert(queue[i + 1] == plan[0]);
+            }
+        }
+        assert(queue.skip(i + 2) =~= tail.skip(i + 1));
+        assert forall|j: int| 0 <= j < i + 1 implies !#[trigger] counts(held, v, v.game.cards[queue[j] as int].cost, None) by {
+            if j > 0 {
+                assert(queue[j] == tail[j - 1]);
+            }
+        }
+    }
+}
+
+
+// Spec: MANA-1.3
+// Why: a legal combination witnesses the existence of a payoff, without
+// requiring the strategy to take that particular combination.
+proof fn lemma_possible(held: ManaCost, v: Sight, cost: ManaCost, lands: Seq<nat>)
+    requires
+        lands.len() <= plays_left(mine(v)),
+        takings(playable_lands(v), lands.len()).contains(lands),
+        pays(v.game.cards, sources(v, None), lands, due(held, v, cost)),
+    ensures
+        counts(held, v, cost, None),
+{
+    let list = playable_lands(v);
+    let from = sources(v, None);
+    let n = lands.len();
+    let rows = takings(list, n);
+    let j = choose|j: int| 0 <= j < rows.len() && rows[j] == lands;
+    let limit = smaller(plays_left(mine(v)), list.len()) + 1;
+    lemma_taken(list, n);
+    assert(pays(v.game.cards, from, rows[j], due(held, v, cost)));
+    assert(exists|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], due(held, v, cost)));
+    let enough = |k: int| funded_by(v.game.cards, from, takings(list, k as nat), due(held, v, cost));
+    assert(funded_by(v.game.cards, from, rows, due(held, v, cost)));
+    assert(takings(list, (n as int) as nat) == rows);
+    assert(enough(n as int));
+    lemma_first_some(limit, enough, n as int);
+}
+
+// Spec: MANA-1.3
+// Why: an empty land choice is always possible when the current
+// battlefield already pays the cost.
+proof fn lemma_now(held: ManaCost, v: Sight, cost: ManaCost)
+    requires
+        payable(sources(v, None), due(held, v, cost)),
+    ensures
+        counts(held, v, cost, None),
+{
+    assert(sources(v, None) + land_yields(v.game.cards, Seq::empty()) =~= sources(v, None));
+    let rows = takings(playable_lands(v), 0);
+    assert(rows[0] == Seq::<nat>::empty());
+    assert(rows.contains(Seq::empty()));
+    lemma_possible(held, v, cost, Seq::empty());
+}
+
+// Spec: MANA-1.3
+// Why: a nonempty choice either skips the first land or starts with it.
+proof fn lemma_takings_next(list: Seq<nat>, n: nat, row: Seq<nat>)
+    requires
+        list.len() > 0,
+        n > 0,
+    ensures
+        takings(list, n).contains(row) == (takings(list.drop_first(), n).contains(row)
+            || (row.len() > 0 && row[0] == list[0]
+                && takings(list.drop_first(), (n - 1) as nat).contains(row.drop_first()))),
+{
+    let tail = list.drop_first();
+    let rest = takings(tail, (n - 1) as nat);
+    let add = |x: Seq<nat>| seq![list[0]] + x;
+    let with = rest.map_values(add);
+    let skip = takings(tail, n);
+    let rows = takings(list, n);
+    assert(rows == with + skip);
+    if rows.contains(row) {
+        let i = choose|i: int| 0 <= i < rows.len() && rows[i] == row;
+        if i < with.len() {
+            assert(row == add(rest[i]));
+            assert(row.drop_first() =~= rest[i]);
+            assert(rest.contains(row.drop_first()));
+        } else {
+            assert(skip[i - with.len()] == row);
+            assert(skip.contains(row));
+        }
+    }
+    if skip.contains(row) {
+        let i = choose|i: int| 0 <= i < skip.len() && skip[i] == row;
+        assert(rows[with.len() + i] == row);
+        assert(rows.contains(row));
+    }
+    if row.len() > 0 && row[0] == list[0] && rest.contains(row.drop_first()) {
+        let i = choose|i: int| 0 <= i < rest.len() && rest[i] == row.drop_first();
+        assert(add(rest[i]) =~= row);
+        assert(rows[i] == row);
+        assert(rows.contains(row));
     }
 }
 
 // Spec: MANA-1.3
-// Why: casting a creature makes no land wanted.
-proof fn lemma_still_no_land(s: State, t: State, card: nat)
+// Why: omitting a land is an option in the original list too.
+proof fn lemma_takings_less(list: Seq<nat>, i: int, n: nat, row: Seq<nat>)
     requires
-        card < s.cards.len(),
-        !s.cards[card as int].land,
-        copies_in(s.me.hand, card) > 0,
-        candidates(s.cards, s.me.hand).contains(card),
-        t == (State {
-            me: Player {
-                hand: without(s.me.hand, card),
-                battlefield: s.me.battlefield.push(arriving(card)),
-                pool: t.me.pool,
-                ..s.me
-            },
-            ..s
-        }),
-        land_play(view(s)) is None,
+        0 <= i < list.len(),
+        takings(list.remove(i), n).contains(row),
     ensures
-        land_play(view(t)) is None,
-        untapped_lands(s.cards, t.me.battlefield) == untapped_lands(s.cards, s.me.battlefield),
+        takings(list, n).contains(row),
+    decreases list.len(),
+{
+    if n > 0 {
+        let rest = list.remove(i);
+        assert(rest.len() > 0);
+        let tail = list.drop_first();
+        lemma_takings_next(list, n, row);
+        if i == 0 {
+            assert(rest =~= tail);
+        } else {
+            assert(rest.drop_first() =~= tail.remove(i - 1));
+            lemma_takings_next(rest, n, row);
+            if takings(rest.drop_first(), n).contains(row) {
+                lemma_takings_less(tail, i - 1, n, row);
+            } else {
+                assert(rest[0] == list[0]);
+                lemma_takings_less(tail, i - 1, (n - 1) as nat, row.drop_first());
+            }
+        }
+    }
+}
+
+// Spec: MANA-1.3
+// Why: a combination led by a card can be paid with the rest of the
+// list after removing its first copy.
+proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
+    requires
+        n > 0,
+        takings(list, n).contains(row),
+    ensures
+        ({
+            let pos = list.index_of_first(row[0])->0;
+            &&& row.len() == n && list.contains(row[0])
+            &&& list.index_of_first(row[0]) is Some
+            &&& takings(list.remove(pos), (n - 1) as nat).contains(row.drop_first())
+        }),
+    decreases list.len(),
+{
+    lemma_taken(list, n);
+    let at = choose|i: int| 0 <= i < takings(list, n).len() && takings(list, n)[i] == row;
+    assert(row.len() == n);
+    assert(list.len() > 0);
+    let tail = list.drop_first();
+    lemma_takings_next(list, n, row);
+    if !takings(tail, n).contains(row) {
+        assert(row[0] == list[0]);
+        assert(list.contains(row[0]));
+        list.index_of_first_ensures(row[0]);
+        assert(list.index_of_first(row[0]) == Some(0int));
+        assert(list.remove(0) =~= tail);
+        lemma_taken(tail, (n - 1) as nat);
+    } else {
+        lemma_take_first(tail, n, row);
+        let i = tail.index_of_first(row[0])->0;
+        tail.index_of_first_ensures(row[0]);
+        assert(list.contains(row[0]));
+        list.index_of_first_ensures(row[0]);
+        if list[0] == row[0] {
+            assert(list.index_of_first(row[0]) == Some(0int));
+            assert(list.remove(0) =~= tail);
+            lemma_takings_less(tail, i, (n - 1) as nat, row.drop_first());
+            assert(takings(tail, (n - 1) as nat).contains(row.drop_first()));
+        } else {
+            let pos = list.index_of_first(row[0])->0;
+            assert(pos == i + 1) by {
+                if pos < i + 1 {
+                    assert(pos > 0 && tail[pos - 1] == row[0]);
+                } else if pos > i + 1 {
+                    assert(list[i + 1] == row[0]);
+                }
+            }
+            let remaining = list.remove(i + 1);
+            assert(remaining.drop_first() =~= tail.remove(i));
+            if n == 1 {
+                assert(row.drop_first() =~= Seq::empty());
+                assert(takings(remaining, 0)[0] == row.drop_first());
+            } else {
+                lemma_takings_next(remaining, (n - 1) as nat, row.drop_first());
+            }
+        }
+    }
+}
+
+
+// Spec: MANA-1.3
+// Why: playing a land consumes exactly one copy of it and leaves the
+// creature list intact. Casting a creature does not use a land play.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_hand(v: Sight, w: Sight, card: nat)
+    requires
+        v.game.cards == w.game.cards,
+        own_main(v.game, v.me) && own_main(w.game, w.me),
+        v.game.priority is Some && w.game.priority is Some,
+        card < v.game.cards.len(),
+        copies_in(mine(v).hand, card) > 0,
+        mine(w).hand == without(mine(v).hand, card),
+    ensures
+        if is_land(v.game.cards, card) && yields(v.game.cards[card as int]).len() > 0 {
+            let list = playable_lands(v);
+            &&& list.contains(card)
+            &&& list.index_of_first(card) is Some
+            &&& playable_lands(w) == list.remove(list.index_of_first(card)->0)
+            &&& candidates(v.game.cards, mine(v).hand) == candidates(w.game.cards, mine(w).hand)
+        } else {
+            playable_lands(w) == playable_lands(v)
+        },
 {
     broadcast use vstd::multiset::group_multiset_axioms;
-
-    let v = view(s);
-    let w = view(t);
-    assert forall|c: int| 0 <= c < s.cards.len() implies #[trigger] untapped_lands(
-        s.cards,
-        t.me.battlefield,
-    )[c] == untapped_lands(s.cards, s.me.battlefield)[c] by {
-        lemma_filter_added(s.me.battlefield, arriving(card), untapped_card(c));
-    }
-    assert(untapped_lands(s.cards, t.me.battlefield) =~= untapped_lands(
-        s.cards,
-        s.me.battlefield,
-    ));
-    if casting_begun(v) {
-        let i = choose|i: int|
-            0 <= i < v.my_battlefield.len() && (#[trigger] v.my_battlefield[i]).tapped
-                && v.cards[v.my_battlefield[i].card as int].land;
-        assert(w.my_battlefield[i] == v.my_battlefield[i]);
-    } else if v.my_lands_played < v.my_land_allowance {
-        if land_wanted(v) {
-            lemma_without(s.me.hand, card);
-            assert forall|c: nat|
-                c < v.cards.len() && v.cards[c as int].land implies #[trigger] copies_in(
-                w.my_hand,
-                c,
-            ) == copies_in(v.my_hand, c) by {
-                assert(HandCard::Known(c) != HandCard::Known(card));
+    let cards = v.game.cards;
+    let hand = mine(v).hand;
+    let after = mine(w).hand;
+    lemma_without(hand, card);
+    let lands = |h: Seq<HandCard<nat>>| Seq::new(cards.len(), |c: int| (c as nat,
+        if cards[c].kind is Land && yields(cards[c]).len() > 0 { copies_in(h, c as nat) } else { 0 }));
+    let before = lands(hand);
+    let updated = lands(after);
+    if is_land(cards, card) && yields(cards[card as int]).len() > 0 {
+        let i = card as int;
+        let copies = copies_in(hand, card);
+        assert(updated =~= before.update(i, (card, (copies - 1) as nat))) by {
+            assert forall|j: int| 0 <= j < updated.len() implies #[trigger] updated[j]
+                == before.update(i, (card, (copies - 1) as nat))[j] by {
+                if j != i {
+                    assert(HandCard::Known(j as nat) != HandCard::Known(card));
+                }
             }
-            lemma_best_land_none(v, w, v.cards.len());
+        }
+        lemma_shorten(before, updated, i);
+        let order = ranked(cards);
+        lemma_ranked(cards);
+        assert(runs(cards, hand, order) =~= runs(cards, after, order)) by {
+            assert forall|j: int| 0 <= j < order.len() implies #[trigger] runs(cards, hand, order)[j] == runs(cards, after, order)[j] by {
+                if order[j] != card {
+                    assert(HandCard::Known(order[j]) != HandCard::Known(card));
+                }
+            }
+        }
+    } else {
+        assert(before =~= updated) by {
+            assert forall|j: int| 0 <= j < before.len() implies #[trigger] before[j] == updated[j] by {
+                if j != card {
+                    assert(HandCard::Known(j as nat) != HandCard::Known(card));
+                }
+            }
+        }
+    }
+}
+
+// Spec: MANA-1.3
+// Why: a paid creature is removed from the queue. Costs still payable
+// afterwards could have been paid together with it before the cast.
+proof fn lemma_shift(held: ManaCost, v: Sight, w: Sight, queue: Seq<nat>, first: nat, chosen: Seq<nat>)
+    requires
+        v.game.cards == w.game.cards,
+        counts(held, w, together(w.game.cards, walk(held, v, queue, seq![first] + chosen).drop_first()), None),
+        forall|c: ManaCost| #[trigger] counts(held, w, c, None) ==> counts(held, v, v.game.cards[first as int].cost.add(c), None),
+    ensures
+        walk(held, v, queue, seq![first] + chosen) == seq![first] + walk(held, w, queue, chosen),
+    decreases queue.len(),
+{
+    let prev = seq![first] + chosen;
+    if queue.len() > 0 {
+        let more = chosen.push(queue[0]);
+        let all = prev.push(queue[0]);
+        assert(all =~= seq![first] + more);
+        assert(all.drop_first() =~= more);
+        let card = v.game.cards[first as int];
+        assert(together(v.game.cards, all) == card.cost.add(together(w.game.cards, more)));
+        if counts(held, v, together(v.game.cards, all), None) {
+            let plan = walk(held, v, queue.drop_first(), all);
+            lemma_prefix(held, v, queue.drop_first(), all);
+            assert(plan.drop_first().take(more.len() as int) =~= more);
+            let tail = plan.drop_first().skip(more.len() as int);
+            assert(plan.drop_first() =~= more + tail);
+            lemma_together_joined(v.game.cards, more, tail);
+            lemma_counts_less(held, w, together(w.game.cards, more), together(w.game.cards, plan.drop_first()));
+            lemma_shift(held, v, w, queue.drop_first(), first, more);
         } else {
-            lemma_candidates_less(s.cards, s.me.hand, card);
-            let queue = candidates(s.cards, s.me.hand);
-            let i = queue.index_of_first(card)->0;
-            queue.index_of_first_ensures(card);
-            let fewer = queue.remove(i);
-            let lands = untapped_lands(s.cards, s.me.battlefield);
-            lemma_together_joined(s.cards, queue.take(i), queue.skip(i));
-            lemma_together_joined(s.cards, queue.take(i), queue.skip(i + 1));
-            assert(queue =~= queue.take(i) + queue.skip(i));
-            assert(fewer =~= queue.take(i) + queue.skip(i + 1));
-            assert(queue.skip(i).drop_first() =~= queue.skip(i + 1));
-            let held = together(s.cards, queue);
-            let left = together(s.cards, fewer);
-            assert forall|k: int| 0 <= k < 5 implies #[trigger] left.pips.at(k) <= held.pips.at(
-                k,
-            ) by {}
-            lemma_payable_less(s.cards, lands, held, left);
-            assert(!land_wanted(w));
-        }
-    }
-}
-
-// ---- All that is chosen. ----
-
-/// Between two creatures: the second main phase, nothing to play first, and no
-/// mana in the pool but what goes to the first creature of the plan.
-spec fn lined_up(s: State) -> bool {
-    let p = plan(view(s));
-    &&& every_ability_taps(s.cards)
-    &&& s.turn >= 1
-    &&& s.phase is SecondMain
-    &&& land_play(view(s)) is None
-    &&& p.len() > 0 ==> {
-        let cost = s.cards[p[0] as int].cost;
-        mana_total(s.me.pool) + rest(cost, s.me.pool).total() == cost.total()
-    }
-}
-
-// Spec: MANA-1.3, no payment leaves a later one unpayable.
-// Why: after the mana the strategy makes, the plan is the same.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
-proof fn lemma_make_mana(s: State)
-    requires
-        lined_up(s),
-        plan(view(s)).len() > 0,
-        rest(s.cards[plan(view(s))[0] as int].cost, s.me.pool).total() > 0,
-        legal(s, casting(view(s), plan(view(s)))),
-    ensures
-        ({
-            let p = plan(view(s));
-            let m = casting(view(s), p);
-            &&& !(m is Cast) && !(m is Pass)
-            &&& apply(s, m) matches Step::Next(t) && lined_up(t) && plan(view(t)) == p
-        }),
-{
-    let v = view(s);
-    let p = plan(v);
-    let lands = untapped_lands(v.cards, v.my_battlefield);
-    let queue = candidates(v.cards, v.my_hand);
-    let card = p[0];
-    let cost = v.cards[card as int].cost;
-    let left = rest(cost, v.my_pool);
-    let m = casting(v, p);
-    lemma_planned(v);
-    lemma_walk_extends(v.cards, lands, v.my_pool, queue, Seq::empty());
-    let k = wanted_colour(left, 0);
-    reveal_with_fuel(wanted_colour, 6);
-    let whole = needed(v.cards, v.my_pool, p);
-    let after = less(whole, k);
-    assert(whole.generic >= left.generic);
-    assert forall|i: int| 0 <= i < 5 implies #[trigger] whole.pips.at(i) >= left.pips.at(i) by {}
-    assert(match k {
-        Some(j) => 0 <= j < 5 && left.pips.at(j) > 0,
-        None => left.generic > 0 && forall|j: int|
-            0 <= j < 5 ==> #[trigger] left.pips.at(j) == 0,
-    }) by {
-        if k is None {
-            assert(left.pips.at(0) == 0 && left.pips.at(1) == 0 && left.pips.at(2) == 0);
-            assert(left.pips.at(3) == 0 && left.pips.at(4) == 0);
-        }
-    }
-    if let Some(j) = k {
-        assert(whole.pips.at(j) >= left.pips.at(j));
-    }
-    let serving = lemma_take_land(v.cards, lands, whole, k);
-    lemma_serves_found(v.cards, lands, k, after, serving, 0);
-    lemma_first_land(v.cards, lands, k, after, 0);
-    let c = first_land(v.cards, lands, k, after, 0)->0;
-    assert(v.cards[c].land && meets(makes(v.cards[c]), any_colour()));
-    let colour = match k {
-        Some(j) => j,
-        None => first_made(makes(v.cards[c]), 0),
-    };
-    if k is None {
-        let mk = makes(v.cards[c]);
-        assert(exists|j: int| 0 <= j < 5 && #[trigger] mk.at(j)) by {
-            assert(mk.at(0) || mk.at(1) || mk.at(2) || mk.at(3) || mk.at(4));
-        }
-        lemma_first_made(mk, 0);
-    }
-    let found = v.my_battlefield.filter(untapped_card(c));
-    assert(lands[c] == found.len());
-    assert(exists|i: int|
-        0 <= i < v.my_battlefield.len() && !(#[trigger] v.my_battlefield[i]).tapped
-            && v.my_battlefield[i].card == c) by {
-        broadcast use group_filter_ensures;
-
-        let x = found[0];
-        assert(untapped_card(c)(x));
-        v.my_battlefield.lemma_filter_contains_rev(untapped_card(c), x);
-        let i = choose|i: int| 0 <= i < v.my_battlefield.len() && v.my_battlefield[i] == x;
-        assert(!v.my_battlefield[i].tapped && v.my_battlefield[i].card == c);
-    }
-    lemma_first_untapped(v.my_battlefield, c, 0);
-    let place = first_untapped(v.my_battlefield, c, 0);
-    assert(m == Move::Activate(place as nat, colour as nat, no_mana()));
-    lemma_move_counts(s, m);
-    lemma_tapping_cost();
-    assert(ability(s, place, colour) == Some(tapping()));
-    let t = apply(s, m)->Next_0;
-    assert forall|i: int| 0 <= i < 5 implies #[trigger] t.me.pool.at(i) == s.me.pool.at(i) + if i
-        == colour {
-        1nat
-    } else {
-        0
-    } by {
-        assert(no_mana().at(i) == 0);
-    }
-    let tapped = Permanent { tapped: true, ..s.me.battlefield[place] };
-    assert(t.me.battlefield =~= s.me.battlefield.update(place, tapped));
-    assert(t.me.hand == s.me.hand);
-    assert(made(v.cards, lands, v.my_pool, t.me.pool, c, colour, k, p));
-    lemma_walk_same(
-        v.cards,
-        lands,
-        v.my_pool,
-        t.me.pool,
-        c,
-        colour,
-        k,
-        p,
-        queue,
-        Seq::empty(),
-    );
-    assert forall|d: int| 0 <= d < s.cards.len() implies #[trigger] untapped_lands(
-        s.cards,
-        t.me.battlefield,
-    )[d] == one_fewer(lands, c)[d] by {
-        lemma_filter_update(s.me.battlefield, place, tapped, untapped_card(d));
-    }
-    assert(untapped_lands(s.cards, t.me.battlefield) =~= one_fewer(lands, c));
-    assert(plan(view(t)) == p);
-    assert(view(t).my_battlefield[place] == tapped);
-    assert(casting_begun(view(t)));
-    lemma_rest_made(cost, v.my_pool, t.me.pool, colour);
-    assert(rest(cost, t.me.pool).total() + 1 == left.total()) by {
-        if k is None {
-            assert(left.pips.at(colour) == 0);
+            lemma_shift(held, v, w, queue.drop_first(), first, chosen);
         }
     }
 }
 
 // Spec: MANA-1.3
-// Why: each move towards the plan keeps it, or casts its first creature.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
-proof fn lemma_cast_all(s: State)
+// Why: cards ahead of the first chosen one are still unaffordable when
+// it has been cast.
+proof fn lemma_rejected(held: ManaCost, v: Sight, queue: Seq<nat>, n: int)
     requires
-        lined_up(s),
+        0 <= n <= queue.len(),
+        forall|i: int| 0 <= i < n ==> !#[trigger] counts(held, v, v.game.cards[queue[i] as int].cost, None),
     ensures
-        cast_by(s) == plan(view(s)),
-    decreases count(s),
+        walk(held, v, queue, Seq::empty()) == walk(held, v, queue.skip(n), Seq::empty()),
+    decreases n,
 {
-    let v = view(s);
-    let p = plan(v);
-    if p.len() == 0 {
-        assert(choice(v) is Pass);
-        assert(p =~= Seq::empty());
-        return;
-    }
-    let lands = untapped_lands(v.cards, v.my_battlefield);
-    let queue = candidates(v.cards, v.my_hand);
-    let card = p[0];
-    let cost = v.cards[card as int].cost;
-    let left = rest(cost, v.my_pool);
-    let m = casting(v, p);
-    assert(choice(v) == m);
-    lemma_planned(v);
-    lemma_legal_casting(s);
-    lemma_walk_extends(v.cards, lands, v.my_pool, queue, Seq::empty());
-    if left.total() == 0 {
-        lemma_move_counts(s, m);
-        lemma_cast_first(s);
-        let t = apply(s, m)->Next_0;
-        lemma_cast_all(t);
-        assert(seq![card] + p.drop_first() =~= p);
+    if n > 0 {
+        lemma_single_cost(v.game.cards, queue[0]);
+        lemma_rejected(held, v, queue.drop_first(), n - 1);
+        assert(queue.drop_first().skip(n - 1) =~= queue.skip(n));
     } else {
-        lemma_move_counts(s, m);
-        lemma_make_mana(s);
-        let t = apply(s, m)->Next_0;
-        lemma_cast_all(t);
-        assert(Seq::<nat>::empty() + p =~= p);
+        assert(queue.skip(n) =~= queue);
     }
 }
 
+
 // Spec: MANA-1.3
-// Why: casting the first creature of the plan leaves the rest of it.
-proof fn lemma_cast_first(s: State)
+// Why: whenever later payments are possible after casting, the
+// original pool could cover that payment and the creature together.
+proof fn lemma_before_cast(held: ManaCost, v: Sight, w: Sight, card: nat, spend: Five<nat>, cost: ManaCost)
     requires
-        lined_up(s),
-        plan(view(s)).len() > 0,
-        rest(s.cards[plan(view(s))[0] as int].cost, s.me.pool).total() == 0,
-        legal(s, casting(view(s), plan(view(s)))),
+        v.game.cards == w.game.cards,
+        playable_lands(v) == playable_lands(w),
+        plays_left(mine(v)) == plays_left(mine(w)),
+        sources(v, None) == sources(w, None),
+        pays_mana(mine(v).pool, spend, v.game.cards[card as int].cost),
+        mine(w).pool == five(|i: int| (mine(v).pool.at(i) - spend.at(i)) as nat),
+        counts(held, w, cost, None),
     ensures
-        ({
-            let p = plan(view(s));
-            let m = casting(view(s), p);
-            &&& m matches Move::Cast(card, _) && card == p[0]
-            &&& apply(s, m) matches Step::Next(t) && lined_up(t) && plan(view(t)) == p.drop_first()
-        }),
+        counts(held, v, v.game.cards[card as int].cost.add(cost), None),
 {
-    let v = view(s);
-    let p = plan(v);
-    let lands = untapped_lands(v.cards, v.my_battlefield);
-    let queue = candidates(v.cards, v.my_hand);
+    let from = sources(w, None);
+    let n = fewest(w, from, due(held, w, cost))->0;
+    let rows = takings(playable_lands(w), n as nat);
+    let j = lemma_fewest_row(w, from, due(held, w, cost));
+    let creature = v.game.cards[card as int].cost;
+    lemma_spent(mine(v).pool, creature, cost.add(held), spend);
+    assert(creature.add(cost.add(held)) == creature.add(cost).add(held));
+    lemma_cheaper(from + land_yields(w.game.cards, rows[j]), due(held, v, creature.add(cost)), due(held, w, cost));
+    lemma_possible(held, v, creature.add(cost), rows[j]);
+}
+
+// Spec: MANA-1.3
+// Why: casting the first creature removes its first copy and leaves
+// the rest of the plan in the same order.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_cast_continues(held: ManaCost, v: Sight, w: Sight, spend: Five<nat>)
+    requires
+        v.game.cards == w.game.cards,
+        own_main(v.game, v.me) && own_main(w.game, w.me),
+        v.game.priority is Some && w.game.priority is Some,
+        plan(held, v).len() > 0,
+        sources(v, None) == sources(w, None),
+        plays_left(mine(v)) == plays_left(mine(w)),
+        mine(w).hand == without(mine(v).hand, plan(held, v)[0]),
+        mine(w).pool == five(|i: int| (mine(v).pool.at(i) - spend.at(i)) as nat),
+        pays_mana(mine(v).pool, spend, v.game.cards[plan(held, v)[0] as int].cost),
+        payable(sources(w, None), due(held, w, together(w.game.cards, plan(held, v).drop_first()))),
+    ensures
+        plan(held, w) == plan(held, v).drop_first(),
+{
+    let cards = v.game.cards;
+    let p = plan(held, v);
     let card = p[0];
-    let cost = v.cards[card as int].cost;
-    let left = rest(cost, v.my_pool);
-    let m = casting(v, p);
-    lemma_planned(v);
-    lemma_spending(v.my_pool, cost);
-    let spend = spending(v.my_pool, cost);
-    assert(spend.at(0) <= v.my_pool.at(0) && spend.at(1) <= v.my_pool.at(1));
-    assert(spend.at(2) <= v.my_pool.at(2) && spend.at(3) <= v.my_pool.at(3));
-    assert(spend.at(4) <= v.my_pool.at(4));
-    lemma_casting_cost(s.cards[card as int]);
-    let t = apply(s, m)->Next_0;
-    assert(t.me.pool =~= no_mana());
-    assert(t.me.hand == without(s.me.hand, card));
-    assert(t.me.battlefield =~= s.me.battlefield.push(arriving(card)));
-    lemma_walk_from(v.cards, lands, v.my_pool, queue, Seq::empty(), 0);
-    assert(queue.contains(card));
-    lemma_still_no_land(s, t, card);
-    lemma_candidates_less(v.cards, v.my_hand, card);
+    let queue = candidates(cards, mine(v).hand);
+    let remaining = candidates(cards, mine(w).hand);
+    lemma_planned(held, v);
+    lemma_hand(v, w, card);
+    lemma_first_card(held, v, queue);
+    lemma_candidates_less(cards, mine(v).hand, card);
     let i = queue.index_of_first(card)->0;
-    queue.index_of_first_ensures(card);
-    assert(left.pips =~= ManaCost::zero().pips) by {
-        assert(left.pips.at(0) == 0 && left.pips.at(1) == 0 && left.pips.at(2) == 0);
-        assert(left.pips.at(3) == 0 && left.pips.at(4) == 0);
+    assert(remaining == queue.remove(i));
+    assert(remaining.skip(i) =~= queue.skip(i + 1));
+    assert forall|cost: ManaCost| #[trigger] counts(held, w, cost, None) implies counts(held, v, cards[card as int].cost.add(cost), None) by {
+        lemma_before_cast(held, v, w, card, spend, cost);
     }
-    assert(left == ManaCost::zero());
-    lemma_walk_after_cast(v.cards, lands, v.my_pool, queue, p, i);
-    assert(plan(view(t)) == p.drop_first());
-    if p.len() > 1 {
-        let next = s.cards[p[1] as int].cost;
-        assert(rest(next, no_mana()).pips =~= next.pips);
+    assert forall|j: int| 0 <= j < i implies !#[trigger] counts(held, w, cards[remaining[j] as int].cost, None) by {
+        assert(remaining[j] == queue[j]);
+        if counts(held, w, cards[remaining[j] as int].cost, None) {
+            let a = cards[queue[j] as int].cost;
+            lemma_counts_less(held, v, a, cards[card as int].cost.add(a));
+        }
+    }
+    lemma_rejected(held, w, remaining, i);
+    lemma_now(held, w, together(cards, p.drop_first()));
+    lemma_shift(held, v, w, queue.skip(i + 1), card, Seq::empty());
+    assert(p.drop_first() =~= plan(held, w));
+}
+
+// Spec: MANA-1.3
+// Why: a land and a new creature add just their own offer, empty for
+// a creature that has not been controlled since the turn began.
+proof fn lemma_arrival(v: Sight, w: Sight, card: nat, number: nat)
+    requires
+        v.game.cards == w.game.cards,
+        card < v.game.cards.len(),
+        mine(w).battlefield == mine(v).battlefield.push(arriving(number, card)),
+    ensures
+        sources(w, None) == sources(v, None).push(
+            if is_creature(v.game.cards, arriving(number, card)) {
+                Seq::empty()
+            } else {
+                yields(v.game.cards[card as int])
+            }
+        ),
+{
+    let field = mine(v).battlefield;
+    let after = mine(w).battlefield;
+    let from = sources(v, None);
+    let to = sources(w, None);
+    assert(to =~= from.push(if is_creature(v.game.cards, arriving(number, card)) {
+        Seq::empty()
+    } else {
+        yields(v.game.cards[card as int])
+    })) by {
+        assert forall|i: int| 0 <= i < after.len() implies #[trigger] to[i] == if i < field.len() {
+            from[i]
+        } else if is_creature(v.game.cards, arriving(number, card)) {
+            Seq::empty()
+        } else {
+            yields(v.game.cards[card as int])
+        } by {
+            lemma_gives_tap(v.game.cards, after, i);
+            if i < field.len() {
+                lemma_gives_tap(v.game.cards, field, i);
+            }
+        }
+    }
+}
+
+
+// Spec: MANA-1.3
+// Why: the two passes resolve a creature spell. A creature that dies
+// immediately contributes no mana, just like a newly arrived survivor.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
+    requires
+        playable(s),
+        s.priority == Some(s.active),
+        s.phase is SecondMain,
+        s.stack.len() == 0,
+        legal(s, Move::Cast(card, spend, None)),
+        s.cards[card as int].kind is Creature,
+    ensures
+        ({
+            let m = Move::Cast(card, spend, None);
+            let t = resolved(s, m)->Next_0;
+            let side = s.active;
+            &&& resolved(s, m) is Next
+            &&& playable(t) && lower(count(t), count(s))
+            &&& t.cards == s.cards && t.active == side && t.priority == Some(side)
+            &&& t.phase is SecondMain && t.stack.len() == 0
+            &&& t.player(side).hand == without(s.player(side).hand, card)
+            &&& t.player(side).pool == five(|i: int| (s.player(side).pool.at(i) - spend.at(i)) as nat)
+            &&& plays_left(t.player(side)) == plays_left(s.player(side))
+            &&& (sources(view(t), None) == sources(view(s), None)
+                || sources(view(t), None) == sources(view(s), None).push(Seq::empty()))
+        }),
+{
+    let m = Move::Cast(card, spend, None);
+    let side = s.active;
+    let me = s.player(side);
+    let t = effect_of_move(s, m)->Next_0;
+    lemma_settled_alive(s, m, t);
+    lemma_keeps_playable(s, m);
+    lemma_move_counts(s, m);
+    let u = effect_of_move(t, Move::Pass)->Next_0;
+    lemma_settled_alive(t, Move::Pass, u);
+    lemma_keeps_playable(t, Move::Pass);
+    lemma_move_counts(t, Move::Pass);
+    let raw = effect_of_move(u, Move::Pass)->Next_0;
+    assert(u.stack.last() == StackItem::<nat> { controller: side, card, ability: None, target: None });
+    assert(raw.stack =~= Seq::empty());
+    assert(raw.priority == Some(side));
+    let arrived = raw.player(side);
+    let x = arriving(u.next, card);
+    assert(arrived.battlefield == me.battlefield.push(x));
+    lemma_keeps_playable(u, Move::Pass);
+    lemma_move_counts(u, Move::Pass);
+    let end = apply(u, Move::Pass)->Next_0;
+    lemma_nothing_dies(s.cards, raw.player(side.spec_other()));
+    let lives = |y: Permanent<nat>| !dies(s.cards, y);
+    let died = |y: Permanent<nat>| dies(s.cards, y);
+    lemma_filter_kept(me.battlefield, lives, died);
+    reveal(Seq::filter);
+    assert(me.battlefield.push(x).drop_last() =~= me.battlefield);
+    if dies(s.cards, x) {
+        assert(end.player(side).battlefield == me.battlefield);
+    } else {
+        assert(end.player(side).battlefield == me.battlefield.push(x));
+        lemma_arrival(view(s), view(end), card, u.next);
     }
 }
 
 // Spec: MANA-1.3
-// Why: from an empty pool, the plan is all cast.
-pub proof fn lemma_casts_plan(s: State)
+// Why: a newly arrived creature has no usable tap ability. It can be
+// omitted from any payment, just like one that died on entry.
+proof fn lemma_empty_last(held: ManaCost, before: Sight, after: Sight, cost: ManaCost)
     requires
-        every_ability_taps(s.cards),
-        s.turn >= 1,
-        s.phase is SecondMain,
-        s.me.pool == no_mana(),
-        !(choice(view(s)) is PlayLand),
+        before.game.cards == after.game.cards,
+        mine(before).pool == mine(after).pool,
+        playable_lands(before) == playable_lands(after),
+        plays_left(mine(before)) == plays_left(mine(after)),
+        sources(after, None) == sources(before, None).push(Seq::empty()),
     ensures
-        cast_by(s) == plan(view(s)),
+        counts(held, before, cost, None) == counts(held, after, cost, None),
+{
+    let from = sources(before, None);
+    let more = sources(after, None);
+    let cards = before.game.cards;
+    let list = playable_lands(before);
+    let max = smaller(plays_left(mine(before)), list.len()) + 1;
+    let demand = due(held, before, cost);
+    let old = |n: int| funded_by(cards, from, takings(list, n as nat), demand);
+    let new = |n: int| funded_by(cards, more, takings(list, n as nat), demand);
+    assert forall|n: int| 0 <= n < max implies #[trigger] old(n) == new(n) by {
+        let rows = takings(list, n as nat);
+        assert forall|i: int| 0 <= i < rows.len() implies #[trigger] pays(cards, more, rows[i], demand)
+            == pays(cards, from, rows[i], demand) by {
+            let offers = more + land_yields(cards, rows[i]);
+            lemma_skip(offers, demand, from.len() as int);
+            assert(offers.remove(from.len() as int) =~= from + land_yields(cards, rows[i]));
+        }
+    }
+    let old_keys = Seq::new(max, |n: int| if old(n) { Some(Seq::<int>::empty()) } else { None });
+    let new_keys = Seq::new(max, |n: int| if new(n) { Some(Seq::<int>::empty()) } else { None });
+    assert(old_keys =~= new_keys) by {
+        assert forall|n: int| 0 <= n < max implies #[trigger] old_keys[n] == new_keys[n] by {
+            assert(old(n) == new(n));
+        }
+    }
+    assert(first(max, old) == first(max, new));
+}
+
+// Spec: MANA-1.3
+// Why: the mana left after casting is enough for the rest, with every
+// rejected creature still unaffordable.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
+    requires
+        playable(s),
+        s.priority == Some(s.active),
+        s.phase is SecondMain,
+        s.stack.len() == 0,
+        plan(held, view(s)).len() > 0,
+        legal(s, Move::Cast(plan(held, view(s))[0], spend, None)),
+        payable(sources(view(s), None), rest(together(s.cards, plan(held, view(s)).drop_first()).add(held),
+            five(|i: int| (s.player(s.active).pool.at(i) - spend.at(i)) as nat))),
+    ensures
+        ({
+            let p = plan(held, view(s));
+            let m = Move::Cast(p[0], spend, None);
+            let t = resolved(s, m)->Next_0;
+            &&& resolved(s, m) is Next
+            &&& playable(t) && lower(count(t), count(s))
+            &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& plan(held, view(t)) == p.drop_first()
+        }),
 {
     let v = view(s);
-    let p = plan(v);
-    lemma_best_land(v, v.cards.len());
-    if p.len() > 0 {
-        let cost = s.cards[p[0] as int].cost;
-        assert(rest(cost, no_mana()).pips =~= cost.pips);
+    let p = plan(held, v);
+    let m = Move::Cast(p[0], spend, None);
+    lemma_planned(held, v);
+    lemma_resolved(s, p[0], spend);
+    let t = resolved(s, m)->Next_0;
+    let w = view(t);
+    lemma_view(s);
+    lemma_view(t);
+    let from = sources(v, None);
+    let more = sources(w, None);
+    let later = together(s.cards, p.drop_first());
+    if more != from {
+        lemma_skip(more, due(held, w, later), from.len() as int);
+        assert(more.remove(from.len() as int) =~= from);
     }
-    lemma_cast_all(s);
+    lemma_hand(v, w, p[0]);
+    let new = mine(w);
+    // Treat the empty offer as absent for the affordability comparison.
+    let old = mine(v);
+    let same = Sight { me: w.me, game: w.game.with(w.me, Player { battlefield: old.battlefield, ..new }) };
+    assert(mine(same).battlefield == old.battlefield);
+    assert(sources(same, None) == from);
+    assert(playable_lands(same) == playable_lands(w));
+    assert(plays_left(mine(same)) == plays_left(new));
+    assert(mine(same).pool == new.pool);
+    lemma_cast_continues(held, v, same, spend);
+    assert forall|cost: ManaCost| #[trigger] counts(held, w, cost, None) == counts(held, same, cost, None) by {
+        if more != from {
+            lemma_empty_last(held, same, w, cost);
+        }
+    }
+    if p.drop_first().len() > 0 {
+        lemma_plan_funded(held, same);
+        lemma_follow(held, same, w, candidates(w.game.cards, new.hand), Seq::empty());
+    } else {
+        lemma_walk_empty(held, same, w, candidates(w.game.cards, new.hand));
+    }
+}
+
+// Spec: MANA-1.3
+// Why: with the same affordability tests, the same empty choice is made.
+proof fn lemma_walk_empty(held: ManaCost, v: Sight, w: Sight, queue: Seq<nat>)
+    requires
+        v.game.cards == w.game.cards,
+        walk(held, v, queue, Seq::empty()).len() == 0,
+        forall|c: ManaCost| #[trigger] counts(held, w, c, None) ==> counts(held, v, c, None),
+    ensures
+        walk(held, w, queue, Seq::empty()).len() == 0,
+    decreases queue.len(),
+{
+    if queue.len() > 0 {
+        let more = seq![queue[0]];
+        if counts(held, v, together(v.game.cards, more), None) {
+            lemma_prefix(held, v, queue.drop_first(), more);
+        }
+        lemma_walk_empty(held, v, w, queue.drop_first());
+    }
+}
+
+
+// Spec: MANA-1.3
+// Why: the ability supplying a pool increase was one of the source's
+// original offers.
+proof fn lemma_in_offer(card: Face, a: int)
+    requires
+        0 <= a < card.abilities.len(),
+        taps_mana(card.abilities[a]),
+    ensures
+        yields(card).contains(card.abilities[a].effect->AddMana_0),
+{
+    let keep = |ability: Ability| taps_mana(ability);
+    let all = card.abilities;
+    let offer = all.filter(keep);
+    assert(all.contains(all[a]));
+    all.lemma_filter_contains(keep, a);
+    let i = choose|i: int| 0 <= i < offer.len() && offer[i] == all[a];
+    assert(yields(card)[i] == all[a].effect->AddMana_0);
+}
+
+// Spec: MANA-1.3
+// Why: an ability that adds the wanted mana is present in the
+// strategy's ordered list of options.
+proof fn lemma_available(v: Sight, cost: ManaCost, other: ManaCost, k: Option<int>, i: int, j: int)
+    requires
+        0 <= i < sources(v, None).len(),
+        0 <= j < sources(v, None)[i].len(),
+        fits_payment(sources(v, None), mine(v).pool, cost, other, k, i, sources(v, None)[i][j]),
+    ensures
+        mana_ability(v, sources(v, None), cost, other, k, i) is Some,
+{
+    let from = sources(v, None);
+    let card = v.game.cards[mine(v).battlefield[i].card as int];
+    let offers = card.abilities.filter(|a: Ability| taps_mana(a));
+    assert(from[i] == yields(card));
+    assert(offers.len() == from[i].len());
+    let a = offers[j];
+    let keep = |ability: Ability| taps_mana(ability);
+    card.abilities.lemma_filter_pred(keep, j);
+    card.abilities.lemma_filter_contains_rev(keep, a);
+    let n = choose|n: int| 0 <= n < card.abilities.len() && card.abilities[n] == a;
+    lemma_first_some(card.abilities.len(), |x: int| from[i].len() > 0 && taps_mana(card.abilities[x])
+        && fits_payment(from, mine(v).pool, cost, other, k, i, card.abilities[x].effect->AddMana_0), n);
+}
+
+// Spec: MANA-1.3
+// Why: after a tap, keeping any remaining lands in the payment still
+// lets the original source produce the mana for it.
+proof fn lemma_before_tap(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, i: int, j: int)
+    requires
+        v.game.cards == w.game.cards,
+        playable_lands(v) == playable_lands(w),
+        plays_left(mine(v)) == plays_left(mine(w)),
+        0 <= i < sources(v, None).len(),
+        0 <= j < sources(v, None)[i].len(),
+        sources(w, None) == sources(v, None).update(i, Seq::empty()),
+        mine(w).pool == plus_mana(mine(v).pool, sources(v, None)[i][j]),
+        counts(held, w, cost, None),
+    ensures
+        counts(held, v, cost, None),
+{
+    let from = sources(w, None);
+    let n = fewest(w, from, due(held, w, cost))->0;
+    let rows = takings(playable_lands(w), n as nat);
+    let x = lemma_fewest_row(w, from, due(held, w, cost));
+    let extra = land_yields(v.game.cards, rows[x]);
+    let all = sources(v, None) + extra;
+    assert(all.update(i, Seq::empty()) =~= from + extra);
+    lemma_recover(all, cost.add(held), mine(v).pool, i, j);
+    lemma_possible(held, v, cost, rows[x]);
+}
+
+// Spec: MANA-1.3
+// Why: the chosen ability leaves enough for the plan, and using it
+// cannot bring an earlier rejected creature within reach.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
+    requires
+        playable(s),
+        s.priority == Some(s.active),
+        s.phase is SecondMain,
+        s.stack.len() == 0,
+        plan(held, view(s)).len() > 0,
+        ({
+            let v = view(s);
+            let field = mine(v).battlefield;
+            let p = plan(held, v);
+            let cost = s.cards[p[0] as int].cost;
+            let other = together(s.cards, p.drop_first()).add(held);
+            let from = sources(v, None);
+            let short = rest(cost, set_aside(from, mine(v).pool, cost, other));
+            &&& 0 <= i < field.len()
+            &&& mana_ability(v, from, cost, other, wanted_colour(short, 0), i) == Some(a)
+            &&& legal(s, Move::Activate(field[i].number, a as nat, no_mana(), None))
+        }),
+    ensures
+        ({
+            let m = Move::Activate(s.player(s.active).battlefield[i].number, a as nat, no_mana(), None);
+            let t = apply(s, m)->Next_0;
+            &&& apply(s, m) is Next
+            &&& playable(t) && lower(count(t), count(s))
+            &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& plan(held, view(t)) == plan(held, view(s))
+        }),
+{
+    hide(count);
+    hide(set_aside);
+    hide(rest);
+    hide(legal);
+    lemma_view(s);
+    let v = view(s);
+    let field = mine(v).battlefield;
+    let p = plan(held, v);
+    let cost = s.cards[p[0] as int].cost;
+    let other = together(s.cards, p.drop_first()).add(held);
+    let from = sources(v, None);
+    let short = rest(cost, set_aside(from, mine(v).pool, cost, other));
+    let k = wanted_colour(short, 0);
+    let card = s.cards[field[i].card as int];
+    let abilities = card.abilities;
+    lemma_first(abilities.len(), |j: int| from[i].len() > 0 && taps_mana(abilities[j])
+        && fits_payment(from, mine(v).pool, cost, other, k, i, abilities[j].effect->AddMana_0));
+    assert(abilities[a].cost == seq![Part::Tap]);
+    assert(abilities[a].cost.drop_last() =~= Seq::empty());
+    reveal_with_fuel(sacrifices_in, 2);
+    let mana = abilities[a].effect->AddMana_0;
+    lemma_in_offer(card, a);
+    assert(from[i] == yields(card));
+    let j = choose|j: int| 0 <= j < from[i].len() && from[i][j] == mana;
+    let m = Move::Activate(field[i].number, a as nat, no_mana(), None);
+    lemma_found(s, s.active, i);
+    lemma_paid_sources(s, m, Some(i));
+    lemma_keeps_playable(s, m);
+    lemma_move_counts(s, m);
+    let t = apply(s, m)->Next_0;
+    let w = view(t);
+    lemma_view(t);
+    let remaining = from.update(i, Seq::empty());
+    let filled = plus_mana(mine(v).pool, mana);
+    assert(sources(w, None) == sources(v, Some(i))) by {
+        assert(t.actor() == s.actor());
+        assert(t.cards == s.cards);
+        assert(mine(w).battlefield == t.player(s.actor()).battlefield);
+        assert(sources(w, None) =~= sources(Sight { me: s.actor(), game: t }, None));
+    }
+    assert(sources(v, Some(i)) =~= remaining) by {
+        assert forall|x: int| 0 <= x < field.len() implies #[trigger] sources(v, Some(i))[x] == remaining[x] by {}
+    }
+    assert(mine(w).pool == filled);
+    let reserved = set_aside(remaining, filled, cost, other);
+    let surplus = five(|x: int| (filled.at(x) - reserved.at(x)) as nat);
+    lemma_aside(remaining, filled, cost, other);
+    lemma_join_payment(remaining, cost, other, reserved, surplus);
+    assert(plus_mana(reserved, surplus) =~= filled);
+    assert(together(s.cards, p).add(held) == cost.add(other));
+    lemma_now(held, w, together(s.cards, p));
+    assert forall|c: ManaCost| #[trigger] counts(held, w, c, None) implies counts(held, v, c, None) by {
+        lemma_before_tap(held, v, w, c, i, j);
+    }
+    lemma_follow(held, v, w, candidates(s.cards, mine(v).hand), Seq::empty());
+}
+
+
+// Spec: MANA-1.3
+// Why: adding the land just played to any later land combination
+// makes a combination available before the play.
+proof fn lemma_add_land(list: Seq<nat>, i: int, n: nat, row: Seq<nat>) -> (at: int)
+    requires
+        0 <= i < list.len(),
+        takings(list.remove(i), n).contains(row),
+    ensures
+        0 <= at <= row.len(),
+        takings(list, n + 1).contains(row.insert(at, list[i])),
+    decreases list.len(),
+{
+    let tail = list.drop_first();
+    let rest = list.remove(i);
+    if i == 0 {
+        assert(rest =~= tail);
+        let added = row.insert(0, list[i]);
+        assert(added.drop_first() =~= row);
+        lemma_takings_next(list, n + 1, added);
+        0
+    } else {
+        assert(rest.drop_first() =~= tail.remove(i - 1));
+        if n == 0 || takings(rest.drop_first(), n).contains(row) {
+            if n == 0 {
+                assert(takings(rest.drop_first(), 0) == takings(rest, 0));
+            }
+            let at = lemma_add_land(tail, i - 1, n, row);
+            assert(tail[i - 1] == list[i]);
+            lemma_takings_next(list, n + 1, row.insert(at, list[i]));
+            at
+        } else {
+            lemma_takings_next(rest, n, row);
+            let part = row.drop_first();
+            let at = lemma_add_land(tail, i - 1, (n - 1) as nat, part);
+            let added = row.insert(at + 1, list[i]);
+            assert(added.drop_first() =~= part.insert(at, tail[i - 1]));
+            assert(added[0] == list[0]);
+            lemma_takings_next(list, n + 1, added);
+            at + 1
+        }
+    }
+}
+
+// Spec: MANA-1.3
+// Why: payment does not depend on whether the new source comes before
+// or after the other lands in the list.
+proof fn lemma_slide(from: Seq<Seq<Five<nat>>>, i: int, cost: ManaCost)
+    requires
+        0 <= i < from.len(),
+        payable(from, cost),
+    ensures
+        payable(from.remove(i).push(from[i]), cost),
+    decreases from.len(),
+{
+    let tail = from.drop_first();
+    let moved = from.remove(i).push(from[i]);
+    if i == 0 {
+        assert(from.remove(i) =~= tail);
+        if payable(tail, cost) {
+            lemma_add_source(tail, from[0], cost);
+        } else {
+            let j = choose|j: int| 0 <= j < from[0].len() && payable(tail, rest(cost, #[trigger] from[0][j]));
+            let empty = moved.update(tail.len() as int, Seq::empty());
+            lemma_add_source(tail, Seq::empty(), rest(cost, from[0][j]));
+            assert(empty =~= tail.push(Seq::empty()));
+            lemma_use(moved, cost, tail.len() as int, j);
+        }
+    } else {
+        assert(moved.drop_first() =~= tail.remove(i - 1).push(tail[i - 1]));
+        if payable(tail, cost) {
+            lemma_slide(tail, i - 1, cost);
+        } else {
+            let j = choose|j: int| 0 <= j < from[0].len() && payable(tail, rest(cost, #[trigger] from[0][j]));
+            lemma_slide(tail, i - 1, rest(cost, from[0][j]));
+            assert(moved[0] == from[0]);
+        }
+    }
+}
+
+// Spec: MANA-1.3
+// Why: a paid combination stays paid when a land in it is played.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_before_land(held: ManaCost, v: Sight, w: Sight, cost: ManaCost, land: nat)
+    requires
+        v.game.cards == w.game.cards,
+        playable_lands(v).contains(land),
+        playable_lands(w) == playable_lands(v).remove(playable_lands(v).index_of_first(land)->0),
+        plays_left(mine(v)) == plays_left(mine(w)) + 1,
+        mine(w).pool == mine(v).pool,
+        sources(w, None) == sources(v, None).push(yields(v.game.cards[land as int])),
+        counts(held, w, cost, None),
+    ensures
+        counts(held, v, cost, None),
+{
+    hide(sources);
+    hide(playable_lands);
+    hide(payable);
+    let from = sources(w, None);
+    let n = fewest(w, from, due(held, w, cost))->0;
+    let rows = takings(playable_lands(w), n as nat);
+    let j = lemma_fewest_row(w, from, due(held, w, cost));
+    let old = playable_lands(v);
+    old.index_of_first_ensures(land);
+    let at = lemma_add_land(old, old.index_of_first(land)->0, n as nat, rows[j]);
+    let with = rows[j].insert(at, land);
+    let offers = sources(v, None) + land_yields(v.game.cards, with);
+    let index = sources(v, None).len() + at;
+    let paid = from + land_yields(w.game.cards, rows[j]);
+    assert(offers[index] == yields(v.game.cards[land as int]));
+    assert(paid.remove(from.len() - 1) =~= sources(v, None) + land_yields(w.game.cards, rows[j]));
+    assert(offers.remove(index) =~= sources(v, None) + land_yields(w.game.cards, rows[j])) by {
+        assert(with.remove(at) =~= rows[j]);
+        assert(land_yields(v.game.cards, with).remove(at) =~= land_yields(v.game.cards, rows[j]));
+    }
+    lemma_permute_source(paid, offers, from.len() - 1, index, due(held, w, cost));
+    lemma_possible(held, v, cost, with);
+}
+
+// Spec: MANA-1.3
+// Why: the same choice of abilities is valid after rearranging only the
+// position of one source.
+proof fn lemma_permute_source(paid: Seq<Seq<Five<nat>>>, offers: Seq<Seq<Five<nat>>>, i: int, j: int, cost: ManaCost)
+    requires
+        0 <= i < paid.len(),
+        0 <= j < offers.len(),
+        paid[i] == offers[j],
+        paid.remove(i) == offers.remove(j),
+        payable(paid, cost),
+    ensures
+        payable(offers, cost),
+{
+    lemma_slide(paid, i, cost);
+    let last = paid.remove(i).push(paid[i]);
+    assert(last == offers.remove(j).push(offers[j]));
+    if payable(offers.remove(j).push(Seq::empty()), cost) {
+        let shorter = offers.remove(j);
+        let unused = shorter.push(Seq::empty());
+        lemma_skip(unused, cost, shorter.len() as int);
+        assert(unused.remove(shorter.len() as int) =~= shorter);
+        let empty = offers.update(j, Seq::empty());
+        lemma_skip(empty, cost, j);
+        assert(empty.remove(j) =~= offers.remove(j));
+        assert(payable(offers.remove(j), cost));
+        assert(payable(empty, cost));
+        lemma_restore(offers, cost, j);
+    } else {
+        let a = lemma_last_used(offers.remove(j), offers[j], cost);
+        let empty = offers.update(j, Seq::empty());
+        lemma_skip(empty, rest(cost, offers[j][a]), j);
+        assert(empty.remove(j) =~= offers.remove(j));
+        lemma_use(offers, cost, j, a);
+    }
+}
+
+// Spec: MANA-1.3
+// Why: a payment requiring the last source includes one of its offers.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_last_used(from: Seq<Seq<Five<nat>>>, last: Seq<Five<nat>>, cost: ManaCost) -> (a: int)
+    requires
+        payable(from.push(last), cost),
+        !payable(from.push(Seq::empty()), cost),
+    ensures
+        0 <= a < last.len(),
+        payable(from, rest(cost, last[a])),
+    decreases from.len(),
+{
+    if from.len() == 0 {
+        let full = from.push(last);
+        assert(full.drop_first() =~= from);
+        assert(full[0] == last);
+        assert(!payable(from, cost)) by {
+            lemma_skip(from.push(Seq::empty()), cost, 0);
+            assert(from.push(Seq::empty()).remove(0) =~= from);
+        }
+        let j = choose|j: int| 0 <= j < last.len() && payable(from, rest(cost, #[trigger] last[j]));
+        j
+    } else {
+        let tail = from.drop_first();
+        let full = from.push(last);
+        let empty = from.push(Seq::empty());
+        assert(full[0] == from[0]);
+        assert(empty[0] == from[0]);
+        assert(full.drop_first() =~= tail.push(last));
+        assert(empty.drop_first() =~= tail.push(Seq::empty()));
+        if payable(tail.push(last), cost) {
+            let j = lemma_last_used(tail, last, cost);
+            j
+        } else {
+            let k = choose|k: int| 0 <= k < from[0].len() && payable(tail.push(last), rest(cost, #[trigger] from[0][k]));
+            let first = from[0][k];
+            assert(!payable(tail.push(Seq::empty()), rest(cost, first)));
+            let j = lemma_last_used(tail, last, rest(cost, first));
+            lemma_rest_plus(cost, first, last[j]);
+            lemma_rest_plus(cost, last[j], first);
+            assert(plus_mana(first, last[j]) =~= plus_mana(last[j], first));
+            assert(payable(tail, rest(rest(cost, last[j]), first)));
+            j
+        }
+    }
+}
+
+
+// Spec: MANA-1.3
+// Why: the land played belongs to the chosen combination, so the
+// remaining combination still pays for the plan.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
+    requires
+        playable(s),
+        s.priority == Some(s.active),
+        s.phase is SecondMain,
+        s.stack.len() == 0,
+        plan(held, view(s)).len() > 0,
+        legal(s, Move::PlayLand(land)),
+        ({
+            let v = view(s);
+            let p = plan(held, v);
+            land_first(held, v, sources(v, None), together(s.cards, p), p) == Some(Move::PlayLand(land))
+        }),
+    ensures
+        ({
+            let m = Move::PlayLand(land);
+            let t = apply(s, m)->Next_0;
+            &&& apply(s, m) is Next
+            &&& playable(t) && lower(count(t), count(s))
+            &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& plan(held, view(t)) == plan(held, view(s))
+        }),
+{
+    lemma_view(s);
+    let v = view(s);
+    let p = plan(held, v);
+    let cost = together(s.cards, p);
+    let from = sources(v, None);
+    let lands = lands_needed(held, v, from, cost, p)->0;
+    lemma_plan_funded(held, v);
+    lemma_land_first(s, held, from, cost, p);
+    let list = playable_lands(v);
+    lemma_take_first(list, lands.len(), lands);
+    let m = Move::PlayLand(land);
+    let raw = effect_of_move(s, m)->Next_0;
+    let field = mine(v).battlefield;
+    let x = arriving(s.next, land);
+    assert(raw.player(s.active).battlefield == field.push(x));
+    assert(all_alive(s.cards, field.push(x))) by {
+        assert forall|i: int| 0 <= i < field.push(x).len() implies !dies(s.cards, #[trigger] field.push(x)[i]) by {
+            if i < field.len() {
+                assert(!dies(s.cards, field[i]));
+            }
+        }
+    }
+    lemma_settled_alive(s, m, raw);
+    lemma_keeps_playable(s, m);
+    lemma_move_counts(s, m);
+    let w = view(raw);
+    lemma_view(raw);
+    lemma_arrival(v, w, land, s.next);
+    let offers = from + land_yields(s.cards, lands);
+    let other = sources(w, None) + land_yields(s.cards, lands.drop_first());
+    assert(offers =~= other);
+    lemma_land_in_hand(v, land);
+    lemma_hand(v, w, land);
+    lemma_possible(held, w, cost, lands.drop_first());
+    assert forall|c: ManaCost| #[trigger] counts(held, w, c, None) implies counts(held, v, c, None) by {
+        lemma_before_land(held, v, w, c, land);
+    }
+    lemma_follow(held, v, w, candidates(s.cards, mine(v).hand), Seq::empty());
+}
+
+// Spec: MANA-1.3
+// Why: only lands with a usable mana ability are listed for payment.
+proof fn lemma_land_in_hand(v: Sight, land: nat)
+    requires
+        playable_lands(v).contains(land),
+    ensures
+        yields(v.game.cards[land as int]).len() > 0,
+{
+    let cards = v.game.cards;
+    let runs = Seq::new(cards.len(), |i: int| (i as nat,
+        if cards[i].kind is Land && yields(cards[i]).len() > 0 {
+            copies_in(mine(v).hand, i as nat)
+        } else { 0 }));
+    let list = playable_lands(v);
+    let j = choose|j: int| 0 <= j < list.len() && list[j] == land;
+    lemma_listing_from(runs, j);
+    let k = choose|k: int| 0 <= k < runs.len() && (#[trigger] runs[k]).0 == land && runs[k].1 > 0;
+    assert(k as nat == land);
+}
+
+// Spec: MANA-1.3
+// Why: at each step a needed land or source is used, or the first
+// creature is cast. The game count falls in all three cases.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_step(held: ManaCost, s: State)
+    requires
+        playable(s),
+        s.priority == Some(s.active),
+        s.phase is SecondMain,
+        s.stack.len() == 0,
+        plan(held, view(s)).len() > 0,
+    ensures
+        ({
+            let p = plan(held, view(s));
+            let m = creatures(held, view(s))->0;
+            let t = resolved(s, m)->Next_0;
+            &&& creatures(held, view(s)) is Some && resolved(s, m) is Next
+            &&& playable(t) && lower(count(t), count(s))
+            &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& p == if m is Cast { seq![m->Cast_0] + plan(held, view(t)) } else { plan(held, view(t)) }
+        }),
+{
+    hide(apply);
+    hide(count);
+    hide(plan);
+    hide(legal);
+    hide(set_aside);
+    hide(rest);
+    lemma_view(s);
+    let v = view(s);
+    let p = plan(held, v);
+    let m = creatures(held, v)->0;
+    let from = sources(v, None);
+    let cost = s.cards[p[0] as int].cost;
+    let later = together(s.cards, p.drop_first());
+    let other = later.add(held);
+    let pool = mine(v).pool;
+    let aside = set_aside(from, pool, cost, other);
+    let short = rest(cost, aside);
+    assert(together(s.cards, p) == cost.add(later));
+    assert(together(s.cards, p).add(held) == cost.add(other));
+    lemma_plan_funded(held, v);
+    lemma_legal_choice_for_creatures(s, held);
+    lemma_land_first(s, held, from, together(s.cards, p), p);
+    if let Some(play) = land_first(held, v, from, together(s.cards, p), p) {
+        assert(play is PlayLand);
+        lemma_land_step(held, s, play->PlayLand_0);
+    } else {
+        lemma_payment(from, pool, cost, other);
+        if short.total() == 0 {
+            let left = five(|j: int| (pool.at(j) - aside.at(j)) as nat);
+            lemma_part(from, short, rest(other, left));
+            lemma_cast_step(held, s, aside);
+            assert(seq![p[0]] + p.drop_first() =~= p);
+        } else {
+            let k = wanted_colour(short, 0);
+            let (i, j) = choose|i: int, j: int| 0 <= i < from.len() && 0 <= j < from[i].len()
+                && fits_payment(from, pool, cost, other, k, i, #[trigger] from[i][j]);
+            lemma_available(v, cost, other, k, i, j);
+            let keys = mana_keys(v, from, cost, other, k);
+            lemma_least_some(keys, i);
+            lemma_least(keys);
+            let chosen = least(keys)->0;
+            lemma_tap_step(held, s, chosen, mana_ability(v, from, cost, other, k, chosen)->0);
+        }
+    }
+}
+
+// Spec: MANA-1.3
+// Why: the creature step reduces the count until the plan is empty.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+pub proof fn lemma_casts_plan(held: ManaCost, s: State)
+    requires
+        playable(s),
+        s.priority == Some(s.active),
+        s.phase is SecondMain,
+        s.stack.len() == 0,
+    ensures
+        cast_by(held, s) == plan(held, view(s)),
+    decreases count(s).0, count(s).1,
+{
+    hide(resolved);
+    hide(count);
+    hide(plan);
+    hide(view);
+    let p = plan(held, view(s));
+    if p.len() > 0 {
+        lemma_step(held, s);
+        let m = creatures(held, view(s))->0;
+        let t = resolved(s, m)->Next_0;
+        lemma_casts_plan(held, t);
+        assert(resolved(s, m) == Step::Next(t));
+        assert(lower(count(t), count(s)));
+        assert(cast_by(held, s) == (if m is Cast { seq![m->Cast_0] } else { Seq::empty() }) + cast_by(held, t));
+        if m is Cast {
+            assert(seq![p[0]] + p.drop_first() =~= p);
+        }
+    } else {
+        assert(p =~= Seq::empty());
+    }
 }
 
 } // verus!

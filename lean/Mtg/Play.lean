@@ -34,9 +34,9 @@ def deckOption (catalog : List Card) (parsed : Parsed) (name : String) : Except 
   | some deck => .ok deck
   | none => .error s!"Invalid type of argument `{text}` for flag `--{name} : Deck`."
 
-/-- The line `mtg play` prints for the card file `file`, or what is wrong with its options. -/
-def playedLine (path file : String) (parsed : Parsed) : Except String String := do
-  let some catalog := Catalog.parse? file | .error s!"The card file `{path}` is refused."
+/-- The line `mtg play` prints for the card file read as `file`, or what is wrong with its options. -/
+def playedLine (path : String) (file : Option Data) (parsed : Parsed) : Except String String := do
+  let some catalog := file.bind Catalog.ofData? | .error s!"The card file `{path}` is refused."
   let deckA ← deckOption catalog parsed "deck-a"
   let deckB ← deckOption catalog parsed "deck-b"
   let seed ← required parsed "seed" UInt64

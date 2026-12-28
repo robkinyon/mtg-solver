@@ -1,0 +1,952 @@
+//! Why the strategy's choice is always a legal move (PLAY-1).
+
+#[cfg(verus_only)]
+use crate::cards::*;
+#[cfg(verus_only)]
+use crate::choices::{lemma_ranked, ranked};
+#[cfg(verus_only)]
+use crate::deck::listing;
+#[cfg(verus_only)]
+use crate::greedy::{lemma_first, lemma_instant, lemma_least};
+#[cfg(verus_only)]
+use crate::holding::{keeps, lemma_paid_instant};
+#[cfg(verus_only)]
+use crate::invariants::*;
+#[cfg(verus_only)]
+use crate::mana::*;
+#[cfg(verus_only)]
+use crate::rules::*;
+#[cfg(verus_only)]
+use crate::strategy::*;
+#[cfg(verus_only)]
+use turn_game::Side;
+use vstd::prelude::*;
+#[cfg(verus_only)]
+use vstd::seq_lib::*;
+
+verus! {
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: what the strategy reads of the state is as it is.
+pub proof fn lemma_view(s: State)
+    ensures
+        view(s).me == s.actor(),
+        view(s).game.cards == s.cards,
+        view(s).game.stack == s.stack,
+        view(s).game.phase == s.phase,
+        view(s).game.active == s.active,
+        view(s).game.priority == s.priority,
+        mine(view(s)).battlefield == s.player(s.actor()).battlefield,
+        mine(view(s)).hand == s.player(s.actor()).hand,
+        mine(view(s)).pool == s.player(s.actor()).pool,
+        mine(view(s)).lands_played == s.player(s.actor()).lands_played,
+        mine(view(s)).land_allowance == s.player(s.actor()).land_allowance,
+        theirs(view(s)).battlefield == s.player(s.actor().spec_other()).battlefield,
+        view(s).game.player(s.active).battlefield == s.player(s.active).battlefield,
+        view(s).game.player(s.active.spec_other()).battlefield == s.player(
+            s.active.spec_other(),
+        ).battlefield,
+        own_main(view(s).game, view(s).me) == own_main(s, s.actor()),
+        forall|a: nat| #[trigger] to_give(view(s).game, a) == to_give(s, a),
+{
+    let v = view(s);
+    assert(v.game.player(Side::A).battlefield == s.a.battlefield);
+    assert(v.game.player(Side::B).battlefield == s.b.battlefield);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a permanent is found again by its number.
+pub proof fn lemma_found(s: State, side: Side, i: int)
+    requires
+        numbered(s),
+        0 <= i < s.player(side).battlefield.len(),
+    ensures
+        find(s.player(side).battlefield, s.player(side).battlefield[i].number) == i,
+        on_field(s.player(side).battlefield, s.player(side).battlefield[i].number),
+{
+    lemma_parts(s);
+    let field = s.player(side).battlefield;
+    let number = field[i].number;
+    lemma_find(field, number);
+    let at = find(field, number);
+    assert(numbers(field).no_duplicates());
+    if at != i {
+        assert(at < i);
+        assert(numbers(field)[at] != numbers(field)[i]);
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: mana that leaves nothing of a cost to make pays it.
+pub proof fn lemma_spending(pool: Five<nat>, cost: ManaCost)
+    requires
+        rest(cost, pool).total() == 0,
+    ensures
+        pays_mana(pool, spending(pool, cost), cost),
+{
+    let left = rest(cost, pool);
+    assert forall|k: int| 0 <= k < 5 implies #[trigger] cost.pips.at(k) <= pool.at(k) by {
+        assert(left.pips.at(k) == 0);
+    }
+    assert(cost.pips.at(0) <= pool.at(0) && cost.pips.at(1) <= pool.at(1));
+    assert(cost.pips.at(2) <= pool.at(2) && cost.pips.at(3) <= pool.at(3));
+    assert(cost.pips.at(4) <= pool.at(4));
+    let spend = spending(pool, cost);
+    assert forall|k: int| 0 <= k < 5 implies cost.pips.at(k) <= #[trigger] spend.at(k)
+        <= pool.at(k) by {}
+}
+
+/// The move a use of mana ends in.
+pub open spec fn made(deed: Use, spend: Five<nat>) -> Move {
+    match deed {
+        Use::Cast(card, target) => Move::Cast(card, spend, target),
+        Use::Activate(number, ability, target) => Move::Activate(number, ability, spend, target),
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: each land among the combinations comes from the original list.
+pub proof fn lemma_taken(list: Seq<nat>, n: nat)
+    ensures
+        takings(list, n).len() > 0 ==> n <= list.len(),
+        forall|j: int| 0 <= j < takings(list, n).len() ==> {
+            let row = #[trigger] takings(list, n)[j];
+            row.len() == n && forall|i: int| 0 <= i < row.len() ==> list.contains(#[trigger] row[i])
+        },
+    decreases list.len(),
+{
+    let all = takings(list, n);
+    if n > 0 && list.len() > 0 {
+        let tail = list.drop_first();
+        let shorter = takings(tail, (n - 1) as nat);
+        lemma_taken(tail, (n - 1) as nat);
+        lemma_taken(tail, n);
+        assert forall|j: int| 0 <= j < all.len() implies {
+            let row = #[trigger] all[j];
+            row.len() == n && forall|i: int| 0 <= i < row.len() ==> list.contains(#[trigger] row[i])
+        } by {
+            let row = all[j];
+            if j < shorter.len() {
+                assert(row == seq![list[0]] + shorter[j]);
+            } else {
+                assert(row == takings(tail, n)[j - shorter.len()]);
+            }
+            assert forall|i: int| 0 <= i < row.len() implies list.contains(#[trigger] row[i]) by {
+                if j < shorter.len() && i == 0 {
+                    assert(row[i] == list[0]);
+                } else {
+                    assert(tail.contains(row[i]));
+                    let k = choose|k: int| 0 <= k < tail.len() && tail[k] == row[i];
+                    assert(list[k + 1] == row[i]);
+                }
+            }
+        }
+    }
+}
+
+// Spec: PLAY-1, MANA-1.3
+// Why: the minimum identifies a payable row within the remaining land allowance.
+pub proof fn lemma_fewest_row(v: Sight, from: Seq<Seq<Five<nat>>>, demand: ManaCost) -> (j: int)
+    requires
+        fewest(v, from, demand) is Some,
+    ensures
+        ({
+            let n = fewest(v, from, demand)->0;
+            let rows = takings(playable_lands(v), n as nat);
+            &&& 0 <= n <= plays_left(mine(v))
+            &&& 0 <= j < rows.len()
+            &&& rows[j].len() == n
+            &&& pays(v.game.cards, from, rows[j], demand)
+        }),
+{
+    let list = playable_lands(v);
+    let n = fewest(v, from, demand)->0;
+    let enough = |k: int| funded_by(v.game.cards, from, takings(list, k as nat), demand);
+    lemma_first(smaller(plays_left(mine(v)), list.len()) + 1, enough);
+    let rows = takings(list, n as nat);
+    let j = choose|i: int| 0 <= i < rows.len() && pays(v.game.cards, from, #[trigger] rows[i], demand);
+    lemma_taken(list, n as nat);
+    j
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: the selected combination uses only lands held and fits the allowance.
+pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>>, cost: ManaCost, used: Seq<nat>)
+    requires
+        s.priority is Some,
+    ensures
+        land_first(held, view(s), from, cost, used) matches Some(m) ==> legal(s, m),
+        fewest(view(s), from, due(held, view(s), cost)) is Some ==> {
+            let lands = lands_needed(held, view(s), from, cost, used)->0;
+            &&& lands.len() <= plays_left(mine(view(s)))
+            &&& takings(playable_lands(view(s)), lands.len()).contains(lands)
+            &&& pays(s.cards, from, lands, due(held, view(s), cost))
+            &&& land_first(held, view(s), from, cost, used) is None ==> payable(
+                from, due(held, view(s), cost))
+        },
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let list = playable_lands(v);
+    let due = due(held, v, cost);
+    if let Some(n) = fewest(v, from, due) {
+        let all = takings(list, n as nat);
+        let j = lemma_fewest_row(v, from, due);
+        let keys = Seq::new(all.len(), |j: int| if pays(cards, from, all[j], due) {
+            Some(seq![-(others(held, v, from, used, all[j]) as int)])
+        } else {
+            None
+        });
+        lemma_least_some(keys, j);
+        lemma_least(keys);
+        let chosen = all[least(keys)->0];
+        lemma_taken(list, n as nat);
+        assert(all.contains(chosen));
+        if chosen.len() == 0 {
+            assert(from + land_yields(cards, chosen) =~= from);
+        } else {
+            let c = chosen[0];
+            assert(list.contains(c));
+            assert(own_main(v.game, v.me));
+            let runs = Seq::new(cards.len(), |i: int| (i as nat,
+                if cards[i].kind is Land && yields(cards[i]).len() > 0 {
+                    copies_in(mine(v).hand, i as nat)
+                } else { 0 }));
+            let holds = |x: nat| is_land(cards, x) && copies_in(mine(v).hand, x) > 0;
+            lemma_listed(runs, holds);
+            let i = choose|i: int| 0 <= i < list.len() && list[i] == c;
+            assert(holds(list[i]));
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a source found for mana can be tapped, and a completed payment covers
+// the full cost without spending anything outside the pool.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+pub proof fn lemma_toward(
+    s: State,
+    held: ManaCost,
+    cost: ManaCost,
+    later: ManaCost,
+    used: Seq<nat>,
+    source: Option<int>,
+    deed: Use,
+)
+    requires
+        playable(s),
+        s.priority is Some,
+        forall|spend: Five<nat>|
+            pays_mana(s.player(s.actor()).pool, spend, cost) ==> legal(
+                s,
+                #[trigger] made(deed, spend),
+            ),
+    ensures
+        legal(s, toward(held, view(s), cost, later, used, source, deed)),
+{
+    lemma_view(s);
+    let v = view(s);
+    let me = mine(v);
+    let field = me.battlefield;
+    let from = sources(v, source);
+    let other = later.add(held);
+    let aside = set_aside(from, me.pool, cost, other);
+    let short = rest(cost, aside);
+    lemma_land_first(s, held, from, cost.add(later), used);
+    if land_first(held, v, from, cost.add(later), used) is None {
+        if short.total() == 0 {
+            lemma_aside(from, me.pool, cost, other);
+            assert(legal(s, made(deed, aside)));
+        } else {
+            let k = wanted_colour(short, 0);
+            let keys = mana_keys(v, from, cost, other, k);
+            lemma_least(keys);
+            if let Some(i) = least(keys) {
+                let abilities = s.cards[field[i].card as int].abilities;
+                let a = mana_ability(v, from, cost, other, k, i)->0;
+                lemma_first(abilities.len(), |j: int| from[i].len() > 0 && taps_mana(abilities[j])
+                    && fits_payment(from, me.pool, cost, other, k, i, abilities[j].effect->AddMana_0));
+                assert(from[i].len() > 0);
+                assert(gives(s.cards, field, i, seq![Part::Tap]));
+                lemma_found(s, s.actor(), i);
+                let parts = abilities[a].cost;
+                assert(parts == seq![Part::Tap]);
+                assert(parts.drop_last() =~= Seq::empty());
+                reveal_with_fuel(mana_in, 2);
+                assert(pays_mana(me.pool, no_mana(), mana_in(parts)));
+            }
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: if something holds, a first does.
+pub proof fn lemma_first_some(n: nat, holds: spec_fn(int) -> bool, j: int)
+    requires
+        0 <= j < n,
+        holds(j),
+    ensures
+        first(n, holds) is Some,
+{
+    let keys = Seq::new(
+        n,
+        |i: int|
+            if holds(i) {
+                Some(Seq::<int>::empty())
+            } else {
+                None
+            },
+    );
+    lemma_least_some(keys, j);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a key that is there is no later than the least.
+pub proof fn lemma_least_some(keys: Seq<Option<Seq<int>>>, j: int)
+    requires
+        0 <= j < keys.len(),
+        keys[j] is Some,
+    ensures
+        least(keys) is Some,
+    decreases keys.len(),
+{
+    if j < keys.len() - 1 {
+        lemma_least_some(keys.drop_last(), j);
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: what the walk chooses it takes from its queue.
+proof fn lemma_walk(
+    held: ManaCost,
+    v: Sight,
+    queue: Seq<nat>,
+    chosen: Seq<nat>,
+    holds: spec_fn(nat) -> bool,
+)
+    requires
+        forall|i: int| 0 <= i < queue.len() ==> holds(#[trigger] queue[i]),
+        forall|i: int| 0 <= i < chosen.len() ==> holds(#[trigger] chosen[i]),
+    ensures
+        forall|i: int|
+            0 <= i < walk(held, v, queue, chosen).len() ==> holds(
+                #[trigger] walk(held, v, queue, chosen)[i],
+            ),
+    decreases queue.len(),
+{
+    let out = walk(held, v, queue, chosen);
+    if queue.len() == 0 {
+        assert(out == chosen);
+        assert forall|i: int| 0 <= i < out.len() implies holds(#[trigger] out[i]) by {
+            assert(holds(chosen[i]));
+        }
+    } else {
+        let rest = queue.drop_first();
+        assert forall|i: int| 0 <= i < rest.len() implies holds(#[trigger] rest[i]) by {
+            assert(rest[i] == queue[i + 1]);
+        }
+        assert(holds(queue[0]));
+        let more = chosen.push(queue[0]);
+        if counts(held, v, together(v.game.cards, more), None) {
+            lemma_walk(held, v, rest, more, holds);
+            assert(out == walk(held, v, rest, more));
+        } else {
+            lemma_walk(held, v, rest, chosen, holds);
+            assert(out == walk(held, v, rest, chosen));
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a card is listed only as often as its run says.
+proof fn lemma_listed(runs: Seq<(nat, nat)>, holds: spec_fn(nat) -> bool)
+    requires
+        forall|i: int| 0 <= i < runs.len() && (#[trigger] runs[i]).1 > 0 ==> holds(runs[i].0),
+    ensures
+        forall|i: int| 0 <= i < listing(runs).len() ==> holds(#[trigger] listing(runs)[i]),
+    decreases runs.len(),
+{
+    if runs.len() > 0 {
+        let front = runs.drop_last();
+        assert forall|i: int| 0 <= i < front.len() && (#[trigger] front[i]).1 > 0 implies holds(
+            front[i].0,
+        ) by {
+            assert(front[i] == runs[i]);
+        }
+        lemma_listed(front, holds);
+        assert(runs.last() == runs[runs.len() - 1]);
+        let (card, count) = runs.last();
+        let tail = Seq::new(count, |i: int| card);
+        assert(listing(runs) == listing(front) + tail);
+        assert forall|i: int| 0 <= i < listing(runs).len() implies holds(
+            #[trigger] listing(runs)[i],
+        ) by {
+            if i < listing(front).len() {
+                assert(listing(runs)[i] == listing(front)[i]);
+            } else {
+                assert(listing(runs)[i] == card);
+                assert(runs[runs.len() - 1].1 > 0);
+            }
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: the creatures chosen are creatures held.
+pub proof fn lemma_planned(held: ManaCost, v: Sight)
+    ensures
+        plan(held, v).len() > 0 ==> {
+            let c = plan(held, v)[0];
+            &&& c < v.game.cards.len() && v.game.cards[c as int].kind is Creature
+            &&& copies_in(mine(v).hand, c) > 0
+        },
+{
+    let cards = v.game.cards;
+    let holds = |c: nat|
+        c < cards.len() && cards[c as int].kind is Creature && copies_in(mine(v).hand, c) > 0;
+    lemma_ranked(cards);
+    let order = Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards));
+    assert(order == ranked(cards));
+    let runs = order.map_values(
+        |c: nat|
+            (
+                c,
+                if cards[c as int].kind is Creature {
+                    copies_in(mine(v).hand, c)
+                } else {
+                    0
+                },
+            ),
+    );
+    assert forall|i: int| 0 <= i < runs.len() && (#[trigger] runs[i]).1 > 0 implies holds(
+        runs[i].0,
+    ) by {
+        assert(order[i] < cards.len());
+    }
+    lemma_listed(runs, holds);
+    assert(candidates(cards, mine(v).hand) == listing(runs));
+    lemma_walk(
+        held,
+        v,
+        candidates(cards, mine(v).hand),
+        Seq::empty(),
+        holds,
+    );
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: an instant held may be cast at any time its target stands.
+pub proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
+    requires
+        playable(s),
+        s.priority is Some,
+        0 <= c < s.cards.len(),
+        s.cards[c].kind is Instant,
+        s.cards[c].effect is Some,
+        copies_in(s.player(s.actor()).hand, c as nat) > 0,
+        target_fits(s, s.cards[c].effect->0, target),
+    ensures
+        legal(s, casting(held, view(s), c, target)),
+{
+    lemma_view(s);
+    lemma_toward(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None, Use::Cast(c as nat, target));
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: an ability found usable can give its cost, and be paid for.
+pub proof fn lemma_using(
+    s: State,
+    held: ManaCost,
+    i: int,
+    a: int,
+    suits: spec_fn(Ability) -> bool,
+    target: Target<nat>,
+)
+    requires
+        playable(s),
+        s.priority is Some,
+        0 <= i < s.player(s.actor()).battlefield.len(),
+        s.player(s.actor()).battlefield[i].card < s.cards.len(),
+        usable(held, view(s), i, suits) == Some(a),
+        ({
+            let e = s.cards[s.player(s.actor()).battlefield[i].card as int].abilities[a].effect;
+            !(e is AddMana) && legal_target(s, e, target)
+        }),
+    ensures
+        legal(s, using(held, view(s), i, a, target)),
+{
+    lemma_view(s);
+    let v = view(s);
+    let field = s.player(s.actor()).battlefield;
+    let p = field[i];
+    let abilities = s.cards[p.card as int].abilities;
+    lemma_first(
+        abilities.len(),
+        |a: int|
+            suits(abilities[a]) && gives(v.game.cards, field, i, abilities[a].cost) && counts(
+                held,
+                v,
+                mana_in(abilities[a].cost),
+                Some(i),
+            ),
+    );
+    lemma_found(s, s.actor(), i);
+    let cost = mana_in(abilities[a].cost);
+    let deed = Use::Activate(p.number, a as nat, Some(target));
+    assert forall|spend: Five<nat>| pays_mana(s.player(s.actor()).pool, spend, cost) implies legal(
+        s,
+        #[trigger] made(deed, spend),
+    ) by {}
+    lemma_toward(s, held, cost, ManaCost::zero(), Seq::empty(), Some(i), deed);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: the creature an effect hits is a legal target of it.
+pub proof fn lemma_victim(s: State, effect: Effect)
+    requires
+        playable(s),
+        victim(view(s), effect) is Some,
+    ensures
+        ({
+            let field = theirs(view(s)).battlefield;
+            let t = creature_at(field, victim(view(s), effect)->0);
+            !(effect is AddMana) && legal_target(s, effect, t)
+        }),
+{
+    lemma_view(s);
+    let v = view(s);
+    let field = theirs(v).battlefield;
+    let cards = v.game.cards;
+    let holds = |p: Permanent<nat>| hits(cards, effect, p);
+    lemma_picked(field, holds, strongest_first(cards));
+    let i = victim(v, effect)->0;
+    lemma_found(s, s.actor().spec_other(), i);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: what is picked holds.
+pub proof fn lemma_picked(
+    field: Seq<Permanent<nat>>,
+    holds: spec_fn(Permanent<nat>) -> bool,
+    key: spec_fn(Permanent<nat>) -> Seq<int>,
+)
+    ensures
+        pick(field, holds, key) matches Some(i) ==> 0 <= i < field.len() && holds(field[i]),
+{
+    lemma_least(
+        Seq::new(
+            field.len(),
+            |i: int|
+                if holds(field[i]) {
+                    Some(key(field[i]))
+                } else {
+                    None
+                },
+        ),
+    );
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: each way of finishing is a damage to the opponent that can be paid.
+proof fn lemma_finish(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        finish(held, view(s)) matches Some(m) ==> legal(s, m),
+{
+    lemma_view(s);
+    let v = view(s);
+    let life = theirs(v).life;
+    let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
+    let face = Target::<nat>::Player(v.me.spec_other());
+    lemma_instant(held, v, kills);
+    match instant(held, v, kills) {
+        Some(c) => {
+            lemma_casting(s, held, c, Some(face));
+        },
+        None => {
+            let suits = |a: Ability| kills(a.effect);
+            let field = mine(v).battlefield;
+            lemma_least(
+                Seq::new(
+                    field.len(),
+                    |i: int|
+                        if field[i].card < v.game.cards.len() && usable(held, v, i, suits) is Some {
+                            Some(by_card()(field[i]))
+                        } else {
+                            None
+                        },
+                ),
+            );
+            if let Some(i) = source(held, v, suits) {
+                let a = usable(held, v, i, suits)->0;
+                lemma_usable(held, v, i, suits);
+                lemma_using(s, held, i, a, suits, face);
+            }
+        },
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: an ability found is one of the card's, and serves.
+pub proof fn lemma_usable(held: ManaCost, v: Sight, i: int, suits: spec_fn(Ability) -> bool)
+    ensures
+        usable(held, v, i, suits) matches Some(a) ==> {
+            let abilities = v.game.cards[mine(v).battlefield[i].card as int].abilities;
+            0 <= a < abilities.len() && suits(abilities[a])
+        },
+{
+    let cards = v.game.cards;
+    let field = mine(v).battlefield;
+    let abilities = cards[field[i].card as int].abilities;
+    lemma_first(
+        abilities.len(),
+        |a: int|
+            suits(abilities[a]) && gives(cards, field, i, abilities[a].cost) && counts(
+                held,
+                v,
+                mana_in(abilities[a].cost),
+                Some(i),
+            ),
+    );
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: each way of removing a creature targets one that can be hit.
+proof fn lemma_remove(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        remove(held, view(s)) matches Some(m) ==> legal(s, m),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let wished = |e: Effect| victim(v, e) is Some;
+    lemma_instant(held, v, wished);
+    match instant(held, v, wished) {
+        Some(c) => {
+            let effect = cards[c].effect->0;
+            lemma_victim(s, effect);
+            lemma_casting(
+                s,
+                held,
+                c,
+                Some(creature_at(theirs(v).battlefield, victim(v, effect)->0)),
+            );
+        },
+        None => {
+            let suits = |a: Ability|
+                a.cost.contains(Part::Sacrifice) && a.effect is Damage && victim(v, a.effect)
+                    is Some;
+            let field = mine(v).battlefield;
+            let keys = Seq::new(
+                field.len(),
+                |i: int|
+                    if is_creature(cards, field[i]) && usable(held, v, i, suits) is Some {
+                        Some(by_card()(field[i]))
+                    } else {
+                        None
+                    },
+            );
+            lemma_least(keys);
+            if let Some(i) = least(keys) {
+                let a = usable(held, v, i, suits)->0;
+                let effect = cards[field[i].card as int].abilities[a].effect;
+                lemma_usable(held, v, i, suits);
+                lemma_victim(s, effect);
+                lemma_using(
+                    s,
+                    held,
+                    i,
+                    a,
+                    suits,
+                    creature_at(theirs(v).battlefield, victim(v, effect)->0),
+                );
+            }
+        },
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: the land found is a land held.
+proof fn lemma_best_land(v: Sight, upto: nat)
+    ensures
+        best_land(v, upto) matches Some(c) ==> is_land(v.game.cards, c) && copies_in(
+            mine(v).hand,
+            c,
+        ) > 0,
+    decreases upto,
+{
+    if upto > 0 {
+        lemma_best_land(v, (upto - 1) as nat);
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: the plan's first creature is held and its payment is legal.
+pub proof fn lemma_legal_choice_for_creatures(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        creatures(held, view(s)) matches Some(m) ==> legal(s, m),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = s.cards;
+    assert(creatures(held, v) matches Some(m) ==> legal(s, m)) by {
+        lemma_planned(held, v);
+        if creatures(held, v) is Some {
+            let chosen = plan(held, v);
+            let card = chosen[0];
+            let cost = cards[card as int].cost;
+            let deed = Use::Cast(card, None);
+            assert forall|spend: Five<nat>|
+                pays_mana(s.player(s.actor()).pool, spend, cost) implies legal(
+                s,
+                #[trigger] made(deed, spend),
+            ) by {}
+            lemma_toward(s, held, cost, together(cards, chosen.drop_first()), chosen, None, deed);
+        }
+    }
+}
+
+// Spec: PLAY-1, HOLD-1.1
+// Why: the three instant-only steps all use the same payment and target checks.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub proof fn lemma_instant_choices(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        ritual(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
+        pump(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
+        burn(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let field = mine(v).battlefield;
+    assert(ritual(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
+        if ritual(held, v) is Some {
+            let wants = |c: int| cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0
+                && (cards[c].effect matches Some(Effect::AddMana(mana))
+                    && enables(held, v, cards[c].cost, mana))
+                && counts(held, v, cards[c].cost, None);
+            lemma_first(cards.len(), wants);
+            lemma_paid_instant(s, held, first(cards.len(), wants)->0, None);
+        }
+    }
+    assert(pump(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
+        let pumps = |e: Effect| e is Pump;
+        let holds = |p: Permanent<nat>|
+            is_creature(cards, p) && if v.game.active == v.me {
+                p.combat is Attacking
+            } else {
+                p.combat is Blocking
+            };
+        lemma_picked(field, holds, by_card());
+        lemma_instant(held, v, pumps);
+        if let Some(m) = pump(held, v) {
+            let i = pick(field, holds, by_card())->0;
+            let c = instant(held, v, pumps)->0;
+            lemma_found(s, s.actor(), i);
+            lemma_paid_instant(s, held, c, Some(creature_at(field, i)));
+        }
+    }
+    assert(burn(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
+        let damages = |e: Effect| e is Damage;
+        lemma_instant(held, v, damages);
+        if burn(held, v) is Some {
+            let c = instant(held, v, damages)->0;
+            let effect = cards[c].effect->0;
+            if victim(v, effect) is Some {
+                lemma_victim(s, effect);
+                lemma_paid_instant(
+                    s,
+                    held,
+                    c,
+                    Some(creature_at(theirs(v).battlefield, victim(v, effect)->0)),
+                );
+            } else {
+                lemma_paid_instant(s, held, c, Some(Target::Player(v.me.spec_other())));
+            }
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: each thing done with priority is checked as the rules ask.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_priority(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+    ensures
+        legal(s, with_priority(held, view(s))),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    assert(legal(s, Move::Pass));
+    lemma_finish(s, held);
+    assert(ready_pump(held, v) matches Some(m) ==> legal(s, m)) by {
+        if let Some(c) = instant(held, v, |e: Effect| e is Pump) {
+            lemma_land_first(s, held, sources(v, None), cards[c].cost, seq![c as nat]);
+        }
+    }
+    lemma_remove(s, held);
+    assert(land(v) matches Some(m) ==> legal(s, m)) by {
+        lemma_best_land(v, cards.len());
+    }
+    lemma_legal_choice_for_creatures(s, held);
+    lemma_instant_choices(s, held);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: declarations, division and discards are chosen among what the rules
+// allow, and one is there whenever one is owed.
+proof fn lemma_declared(s: State, held: ManaCost)
+    requires
+        playable(s),
+        s.priority is None,
+    ensures
+        legal(s, choice(held, view(s))),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let field = mine(v).battlefield;
+    let side = s.actor();
+    match s.phase {
+        Phase::DeclareAttackers => {
+            let may = |i: int| may_attack(cards, field[i]);
+            lemma_first(field.len(), may);
+            if let Some(i) = first(field.len(), may) {
+                lemma_found(s, side, i);
+            }
+        },
+        Phase::DeclareBlockers => {
+            let attackers = v.game.player(v.game.active).battlefield;
+            let open = |p: Permanent<nat>|
+                is_creature(cards, p) && p.combat == (Combat::<nat>::Attacking { blocked: false });
+            let free = |p: Permanent<nat>| may_block(cards, p);
+            lemma_picked(attackers, open, by_card());
+            lemma_picked(field, free, by_card());
+            if let (Some(a), Some(b)) = (
+                pick(attackers, open, by_card()),
+                pick(field, free, by_card()),
+            ) {
+                lemma_found(s, side, b);
+                lemma_found(s, s.active, a);
+            }
+        },
+        Phase::CombatDamage => {
+            let other = theirs(v).battlefield;
+            let waits = |i: int|
+                other[i].combat matches Combat::Blocking { attacker, .. } && to_give(
+                    v.game,
+                    attacker,
+                ) > 0;
+            lemma_first(other.len(), waits);
+            let j = lemma_waiting(s);
+            assert(waits(j));
+            lemma_first_some(other.len(), waits, j);
+            let i = first(other.len(), waits)->0;
+            lemma_found(s, side.spec_other(), i);
+        },
+        Phase::Cleanup => {
+            let hand = mine(v).hand;
+            let keys = Seq::new(
+                hand.len(),
+                |i: int|
+                    match hand[i] {
+                        HandCard::Known(c) => Some(seq![-(c as int)]),
+                        HandCard::Unknown => None,
+                    },
+            );
+            assert(cards_known(s.cards.len(), s.player(side)));
+            assert(hand[0] matches HandCard::Known(_));
+            lemma_least_some(keys, 0);
+            lemma_least(keys);
+            let i = least(keys)->0;
+            let card = hand[i]->0;
+            assert(hand.contains(HandCard::Known(card)));
+            broadcast use group_to_multiset_ensures;
+
+            assert(hand.to_multiset().count(HandCard::Known(card)) > 0);
+        },
+        _ => {},
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: damage left to divide has a blocker to take it.
+proof fn lemma_waiting(s: State) -> (j: int)
+    requires
+        playable(s),
+        s.priority is None,
+        s.phase is CombatDamage,
+    ensures
+        ({
+            let other = s.player(s.active.spec_other()).battlefield;
+            &&& 0 <= j < other.len()
+            &&& other[j].combat matches Combat::Blocking { attacker, .. } && to_give(s, attacker) > 0
+        }),
+{
+    let field = s.player(s.active).battlefield;
+    let other = s.player(s.active.spec_other()).battlefield;
+    let each = Seq::new(field.len(), |i: int| to_give(s, field[i].number));
+    assert(left_to_give(s) == total(each));
+    let i = lemma_some_of_total(each);
+    let number = field[i].number;
+    let by = blockers(other, number);
+    assert(to_give(s, number) > 0);
+    assert(by.len() >= 2);
+    let holds = |p: Permanent<nat>| blocks(p, number);
+    other.lemma_filter_pred(holds, 0);
+    other.lemma_filter_contains_rev(holds, by[0]);
+    let j = choose|j: int| 0 <= j < other.len() && other[j] == by[0];
+    j
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a total above nothing has a part above nothing.
+proof fn lemma_some_of_total(v: Seq<nat>) -> (i: int)
+    requires
+        total(v) > 0,
+    ensures
+        0 <= i < v.len() && v[i] > 0,
+    decreases v.len(),
+{
+    if v.last() > 0 {
+        v.len() - 1
+    } else {
+        lemma_some_of_total(v.drop_last())
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: whatever state shows this sight, the move picked is legal in it.
+pub proof fn lemma_legal_choice(held: ManaCost, s: State)
+    requires
+        playable(s),
+    ensures
+        legal(s, choice(held, view(s))),
+{
+    lemma_view(s);
+    if s.priority is Some {
+        lemma_priority(s, held);
+    } else {
+        lemma_declared(s, held);
+    }
+}
+
+} // verus!

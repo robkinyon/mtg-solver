@@ -155,7 +155,7 @@ int main(int argc, char* const* argv) {
     option(*shuffle, "--stream", "Stream of the seed, from 0 to 2^64 - 1");
 
     CLI::App* play = subcommand("play", "Prints the winner, A or B, of each of a run of games.");
-    option(*play, "--cards", "A card file, tab-separated");
+    option(*play, "--cards", "A card file, TOML");
     option(*play, "--deck-a", "Deck A, as name=count entries, as in Bears=20,Forest=20");
     option(*play, "--deck-b", "Deck B, likewise");
     option(*play, "--seed", "Seed, from 0 to 2^64 - 1");
@@ -182,6 +182,9 @@ int main(int argc, char* const* argv) {
     } catch (const CLI::Success& request) {
         // CLI11 answers --help and --version before it rejects unknown arguments.
         try {
+            if (app.get_help_ptr()->count() != 0 && app.get_option("--version")->count() != 0) {
+                throw CLI::ExtrasError{{"--help", "--version"}};
+            }
             if (app.remaining_size(true) > 0) {
                 throw CLI::ExtrasError{app.remaining(true)};
             }

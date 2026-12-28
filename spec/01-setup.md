@@ -7,6 +7,8 @@ that does nothing yet but identify itself.
 
 - `mtg --version` prints `mtg 0.1.0` and exits 0.
 - `mtg --help` prints the usage and exits 0.
+- `--help` and `--version` are mutually exclusive. Either order of the pair is
+  an error, with the same exit status and streams as an unknown option.
 - Every option is named; there are no positional arguments. Later milestones add
   subcommands, which are not arguments in this sense.
 - One bad argument fails the whole command line, even beside `--help` or

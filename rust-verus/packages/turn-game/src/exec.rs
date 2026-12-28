@@ -24,7 +24,7 @@ pub fn play_out<G: Game, A: Strategy<G>, B: Strategy<G>>(state: G::State, a: &A,
             G::wf(at),
             G::inv(G::model(at)),
             winner::<G, A, B>(G::model(at), *a, *b) == winner::<G, A, B>(G::model(state), *a, *b),
-        decreases G::count(G::model(at)),
+        decreases G::count(G::model(at)).0, G::count(G::model(at)).1,
     {
         proof {
             proofs::lemma_move_lowers::<G, A, B>(G::model(at), *a, *b);

@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-sources=$(find . -path ./target -prune -o -path '*/src/*.rs' -print | sed 's|^\./||' | sort)
+sources=$(find . -path ./target -prune -o -path '*/src/*.rs' ! -name tests.rs -print | sed 's|^\./||' | sort)
 mark='#[cfg_attr(verus_only, verifier::external)]'
 
 # Modules marked external as a whole.
@@ -29,6 +29,7 @@ for file in $sources; do
             marked = 0
         }
         inside || /^[[:space:]]*(\/\/.*)?$/ || /^(pub )?(use|mod) [^{}]*(\{[^{}]*\})?;$/ { next }
+        /^#\[cfg\(test\)\]$/ { next }
         /^#!?\[(allow\([a-z_]+\)|cfg\(verus_only\)|cfg_attr\(not\(verus_only\), allow\(dead_code\)\))\]$/ || $0 == mark { next }
         { print file ":" NR ": code outside verus!: " $0 > "/dev/stderr"; failed = 1 }
         END { exit failed }' "$file"
