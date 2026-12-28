@@ -645,11 +645,15 @@ combat_2_1 state =
     numbers = map number . battlefields
 
 -- | COMBAT-3.1: In every state where a player has priority, every creature has
--- toughness above its marked damage.
+-- positive toughness and survives its damage.
 combat_3_1 :: State -> Bool
 combat_3_1 state =
   window state == Declaring
-    || and [endurance own > damage own | own <- battlefields state, isCreature (permanentCard own)]
+    || and
+      [ endurance own > 0 && (endurance own > damage own || Set.member Indestructible (keywords (permanentCard own)))
+      | own <- battlefields state
+      , isCreature (permanentCard own)
+      ]
 
 -- | SPELL-1.1: Resolving an object on the stack leaves the turn number and the
 -- phase as they were.

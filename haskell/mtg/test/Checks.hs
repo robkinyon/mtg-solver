@@ -329,9 +329,9 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
       cover 15 (removes state) "a creature can be removed" (combat_2_1 state)
 
-  -- Spec: "In every state where a player has priority, every creature has toughness above its marked damage."
-  -- Why: COMBAT-3; a creature with lethal damage leaves before any player moves again.
-  prop "COMBAT-3.1: no creature with lethal damage is there at priority" $
+  -- Spec: "In every state where a player has priority, every creature has positive toughness, and every creature without indestructible has toughness above its marked damage."
+  -- Why: COMBAT-3; only indestructible creatures can survive lethal damage.
+  prop "COMBAT-3.1: only indestructible creatures can retain lethal damage at priority" $
     checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
       cover 15 (removes state) "a creature can die" $
         conjoin [property (combat_3_1 next) | move <- moves state, Right next <- [apply creatureGame move state]]

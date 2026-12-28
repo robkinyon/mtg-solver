@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['defender','flying','hexproof','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Hexproof, Reach, Vigilance]]
+    parse "['defender','flying','hexproof','indestructible','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Defender, Flying, Hexproof, Reach, Vigilance]
+  let traits = [Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -645,6 +645,18 @@ strategy = do
     let state = board [oneRed] [onField 0 mountain] []
     intent (ManaCost 0 [Red]) [] (view creatureGame state) `shouldBe` Pass
     intent (ManaCost 0 []) [] (view creatureGame state) `shouldBe` tap 0 Red
+
+  it "KEY-1.8 retains lethal damage, ignores destruction and still dies at zero toughness" $ do
+    let protected tough = (creature "guard" 1 tough) {keywords = Set.singleton Indestructible}
+        murder = instantCard "murder" [] (Destroy False)
+        zap = instantCard "zap" [] (Damage 2)
+        start = board [murder, zap] [] [onField 0 (protected 1), onField 1 (protected 0)]
+        cast spell = Cast spell [] (Just (AtPermanent 0))
+    choose' start `shouldNotBe` cast murder
+    hurtGuard <- after [cast zap, Pass, Pass] start
+    map damage (battlefield (inactive hurtGuard)) `shouldBe` [2]
+    saved <- after [cast murder, Pass, Pass] hurtGuard
+    battlefield (inactive saved) `shouldBe` battlefield (inactive hurtGuard)
 
   it "KEY-1.9 allows only the controller to target a hexproof creature" $ do
     let guard = (creature "guard" 1 1) {keywords = Set.singleton Hexproof}

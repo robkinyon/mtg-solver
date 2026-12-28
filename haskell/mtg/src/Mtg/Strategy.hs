@@ -118,6 +118,7 @@ intent held own seen = case seenWindow seen of
     victims effect =
       [ there
       | there <- strongest (theirBattlefield seen)
+      , destructible there
       , mayAffect True effect (permanentCard there)
       , case effect of
           Destroy _ -> True

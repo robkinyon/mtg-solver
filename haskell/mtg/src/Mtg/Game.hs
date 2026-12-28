@@ -26,6 +26,7 @@ module Mtg.Game
   , mayBlock
   , canReach
   , mayPay
+  , destructible
   , mayAffect
   , payments
   , creatureGame
@@ -362,6 +363,10 @@ drawStep state =
 
 -- * State-based actions
 
+-- | Destruction and lethal damage leave an indestructible permanent in place.
+destructible :: Permanent -> Bool
+destructible = Set.notMember Indestructible . keywords . permanentCard
+
 -- | A player is about to receive priority: state-based actions first (704).
 grant :: Window -> State -> Either Side State
 grant next state = case (life (active state) == 0, life (inactive state) == 0) of
@@ -369,7 +374,8 @@ grant next state = case (life (active state) == 0, life (inactive state) == 0) o
   (_, True) -> Left (activeSide state)
   _ -> Right (onBoth dying state {window = next})
   where
-    dying = bury (\own -> isCreature (permanentCard own) && damage own >= endurance own)
+    dying = bury (\own -> isCreature (permanentCard own)
+      && (endurance own == 0 || (destructible own && damage own >= endurance own)))
 
 -- | That player receives priority.
 priority :: Side -> State -> Either Side State
@@ -480,7 +486,7 @@ affect controller effect aim state = case aim of
       AtPermanent wanted -> onBoth (onNumber wanted (hurt points)) state
     Pump more tougher ->
       onBoth (onPermanents (aimedAt at (\own -> own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}))) state
-    _ -> onBoth (bury ((== at) . AtPermanent . number)) state
+    _ -> onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) state
   _ -> state
   where
     aimedAt at change own = if AtPermanent (number own) == at then change own else own
