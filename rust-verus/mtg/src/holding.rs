@@ -6,9 +6,7 @@ use crate::casting::*;
 #[cfg(verus_only)]
 use crate::cards::*;
 #[cfg(verus_only)]
-use crate::greedy::{lemma_first, lemma_instant, lemma_least};
-#[cfg(verus_only)]
-use crate::deck::*;
+use crate::greedy::{lemma_first, lemma_gives_tap, lemma_instant, lemma_least};
 #[cfg(verus_only)]
 use crate::invariants::*;
 #[cfg(verus_only)]
@@ -22,311 +20,224 @@ use crate::statements::can_hold;
 #[cfg(verus_only)]
 use crate::strategy::*;
 #[cfg(verus_only)]
-use turn_game::{Side, Step};
+use turn_game::Step;
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::seq_lib::*;
 
 verus! {
 
-/// `held` is still payable after the move, if it casts or activates.
+/// The acting player's remaining sources, even if priority has changed.
 pub open spec fn keeps(s: State, held: ManaCost, m: Move) -> bool {
-    m is Cast || m is Activate ==> (apply(s, m) matches Step::Next(t) ==> can_hold(
-        t,
-        s.actor(),
-        held,
+    m is Cast || m is Activate ==> (apply(s, m) matches Step::Next(t) ==> payable(
+        sources(Sight { me: s.actor(), game: t }, None),
+        rest(held, t.player(s.actor()).pool),
     ))
 }
 
-// Spec: HOLD-1.1
-// Why: more lands pay for whatever fewer do.
-proof fn lemma_lands_grow(colours: Seq<Five<bool>>, fewer: Seq<nat>, more: Seq<nat>, cost: ManaCost)
-    requires
-        fewer.len() == more.len(),
-        forall|c: int| 0 <= c < fewer.len() ==> #[trigger] fewer[c] <= more[c],
-        payable(colours, fewer, cost),
-    ensures
-        payable(colours, more, cost),
-{
-    let tap = choose|tap: Seq<nat>| within(tap, fewer) && #[trigger] lands_pay(colours, tap, cost);
-    assert forall|d: int| 0 <= d < tap.len() implies #[trigger] tap[d] <= more[d] by {
-        assert(tap[d] <= fewer[d]);
-    }
-    assert(within(tap, more));
-}
-
-// Spec: HOLD-1.1
-// Why: a permanent that leaves takes no more untapped lands with it than one
-// that is tapped.
-proof fn lemma_gone(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int, card: int)
-    requires
-        0 <= i < field.len(),
-    ensures
-        field.update(i, Permanent { tapped: true, ..field[i] }).filter(untapped_card(card)).len()
-            <= field.remove(i).filter(untapped_card(card)).len(),
-{
-    let holds = untapped_card(card);
-    let tapped = Permanent { tapped: true, ..field[i] };
-    let marked = field.update(i, tapped);
-    let front = field.take(i);
-    let back = field.skip(i + 1);
-    assert(marked =~= front + seq![tapped] + back);
-    assert(field.remove(i) =~= front + back);
-    Seq::filter_distributes_over_add(front + seq![tapped], back, holds);
-    Seq::filter_distributes_over_add(front, seq![tapped], holds);
-    Seq::filter_distributes_over_add(front, back, holds);
-    assert(seq![tapped].filter(holds).len() == 0) by {
-        reveal_with_fuel(Seq::filter, 2);
-    }
-}
-
-// Spec: HOLD-1.1
-// Why: once the mana is there, casting or using it taps no land.
+// Spec: HOLD-1.1, MANA-1.3
+// Why: casting, tapping and sacrificing affect only the permanent used,
+// if any. Its mana abilities are unavailable after a tap or sacrifice.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
-proof fn lemma_spent_holds(
-    s: State,
-    held: ManaCost,
-    cost: ManaCost,
-    later: ManaCost,
-    source: Option<int>,
-    deed: Use,
-)
+#[verifier::rlimit(40)]
+pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
     requires
         playable(s),
+        legal(s, m),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
-        payable(
-            colours_of(s.cards),
-            lands_for(view(s), source),
-            rest(cost, s.player(s.actor()).pool).add(later).add(held),
-        ),
-        match deed {
-            Use::Cast(..) => source is None,
-            Use::Activate(number, ability, _) => source matches Some(i) && {
-                let field = s.player(s.actor()).battlefield;
-                &&& 0 <= i < field.len() && field[i].number == number
-                &&& field[i].card < s.cards.len()
-                &&& ability < s.cards[field[i].card as int].abilities.len()
-                &&& !(s.cards[field[i].card as int].abilities[ability as int].effect is AddMana)
-                &&& gives(
-                    s.cards,
-                    field,
-                    i,
-                    s.cards[field[i].card as int].abilities[ability as int].cost,
-                )
-            },
+        m is Cast || m is Activate,
+        match m {
+            Move::Cast(_, _, _) => source is None,
+            Move::Activate(number, _, _, _) => source == Some(find(s.player(s.actor()).battlefield, number)),
+            _ => false,
         },
-        rest(cost, s.player(s.actor()).pool).total() == 0,
     ensures
-        keeps(s, held, toward(held, view(s), cost, later, source, deed)),
-{
-    lemma_view(s);
-    let v = view(s);
-    let side = s.actor();
-    let me = s.player(side);
-    let cards = s.cards;
-    let colours = colours_of(cards);
-    let field = me.battlefield;
-    let lands = lands_for(v, source);
-    let left = rest(cost, me.pool);
-    let whole = left.add(later).add(held);
-    assert forall|x: int| 0 <= x < 5 implies #[trigger] whole.pips.at(x) >= held.pips.at(x) by {}
-    let m = toward(held, v, cost, later, source, deed);
-    assert(standing(s));
-    lemma_payable_less(colours, lands, whole, held);
-    match deed {
-        Use::Cast(card, target) => {
-            let t = effect_of_move(s, m)->Next_0;
-            assert(t.player(side).battlefield == field);
-            assert(t.a.battlefield == s.a.battlefield && t.b.battlefield == s.b.battlefield);
-            lemma_settled_alive(s, m, t);
-            assert(lands == untapped_lands(cards, field));
-        },
-        Use::Activate(number, ability, target) => {
-            let i = source->0;
-            lemma_found(s, side, i);
-            let used = cards[field[i].card as int].abilities[ability as int];
-            let t = effect_of_move(s, m)->Next_0;
-            let now = t.player(side).battlefield;
-            assert(taps_in(used.cost) > 0 || sacrifices_in(used.cost) > 0);
-            assert(t.player(side.spec_other()) == s.player(side.spec_other()));
-            assert(now == if sacrifices_in(used.cost) > 0 {
-                field.remove(i)
+        ({
+            let side = s.actor();
+            let from = sources(view(s), source);
+            let t = apply(s, m)->Next_0;
+            let after = sources(Sight { me: side, game: t }, None);
+            &&& apply(s, m) is Next
+            &&& if m is Activate && sacrifices_in(s.cards[s.player(side).battlefield[source->0].card as int].abilities[m->Activate_1 as int].cost) > 0 {
+                after == from.remove(source->0)
             } else {
-                field.update(i, Permanent { tapped: true, ..field[i] })
-            });
-            assert(all_alive(cards, field));
-            assert forall|x: int| 0 <= x < now.len() implies !dies(cards, #[trigger] now[x]) by {
-                if sacrifices_in(used.cost) > 0 {
-                    assert(now[x] == field[if x < i {
-                        x
-                    } else {
-                        x + 1
-                    }]);
-                } else {
-                    assert(!dies(cards, field[x]));
-                }
+                after == from
             }
-            lemma_settled_alive(s, m, t);
-            assert forall|c: int| 0 <= c < lands.len() implies #[trigger] lands[c]
-                <= untapped_lands(cards, now)[c] by {
-                if sacrifices_in(used.cost) > 0 {
-                    lemma_gone(cards, field, i, c);
-                }
-            }
-            lemma_lands_grow(colours, lands, untapped_lands(cards, now), held);
-        },
-    }
-}
-
-// Spec: HOLD-1.1
-// Why: a land tapped for mana is one the rest can do without.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
-proof fn lemma_made_holds(
-    s: State,
-    held: ManaCost,
-    cost: ManaCost,
-    later: ManaCost,
-    source: Option<int>,
-    deed: Use,
-)
-    requires
-        playable(s),
-        s.priority is Some,
-        can_hold(s, s.actor(), held),
-        payable(
-            colours_of(s.cards),
-            lands_for(view(s), source),
-            rest(cost, s.player(s.actor()).pool).add(later).add(held),
-        ),
-        match deed {
-            Use::Cast(..) => source is None,
-            Use::Activate(number, ability, _) => source matches Some(i) && {
-                let field = s.player(s.actor()).battlefield;
-                &&& 0 <= i < field.len() && field[i].number == number
-                &&& field[i].card < s.cards.len()
-                &&& ability < s.cards[field[i].card as int].abilities.len()
-                &&& !(s.cards[field[i].card as int].abilities[ability as int].effect is AddMana)
-                &&& gives(
-                    s.cards,
-                    field,
-                    i,
-                    s.cards[field[i].card as int].abilities[ability as int].cost,
-                )
-            },
-        },
-        rest(cost, s.player(s.actor()).pool).total() > 0,
-    ensures
-        keeps(s, held, toward(held, view(s), cost, later, source, deed)),
+        }),
 {
     lemma_view(s);
-    let v = view(s);
     let side = s.actor();
     let me = s.player(side);
-    let cards = s.cards;
-    let colours = colours_of(cards);
     let field = me.battlefield;
-    let lands = lands_for(v, source);
-    let left = rest(cost, me.pool);
-    let whole = left.add(later).add(held);
-    assert forall|x: int| 0 <= x < 5 implies #[trigger] whole.pips.at(x) >= held.pips.at(x) by {}
-    let m = toward(held, v, cost, later, source, deed);
-    assert(standing(s));
-    let k = wanted_colour(left, 0);
-    reveal_with_fuel(wanted_colour, 6);
-    assert(match k {
-        Some(j) => 0 <= j < 5 && left.pips.at(j) > 0,
-        None => left.generic > 0 && left.pips.at(0) == 0 && left.pips.at(1) == 0
-            && left.pips.at(2) == 0 && left.pips.at(3) == 0 && left.pips.at(4) == 0,
-    });
-    let after = less(whole, k);
-    let holds = |c: int| serves(colours, lands, k, after, c);
-    lemma_first(cards.len(), holds);
-    if first(cards.len(), holds) is Some {
-        let (c, j, ability) = lemma_served(s, held, cost, later, source, deed);
-        let used = cards[c].abilities[ability];
-        assert(used.cost == seq![Part::Tap]);
-        assert(used.cost.drop_last() =~= Seq::<Part>::empty());
-        reveal_with_fuel(taps_in, 3);
-        reveal_with_fuel(sacrifices_in, 3);
-        let t = effect_of_move(s, m)->Next_0;
-        let tapped = Permanent { tapped: true, ..field[j] };
-        let now = t.player(side).battlefield;
-        assert(now =~= field.update(j, tapped));
-        assert(t.player(side.spec_other()) == s.player(side.spec_other()));
-        assert forall|x: int| 0 <= x < now.len() implies !dies(cards, #[trigger] now[x]) by {
-            assert(!dies(cards, field[x]));
-        }
-        lemma_settled_alive(s, m, t);
-        let fewer = one_fewer(lands, c);
-        let have = untapped_lands(cards, now);
-        assert forall|d: int| 0 <= d < fewer.len() implies #[trigger] fewer[d] <= have[d] by {
-            lemma_filter_update(field, j, tapped, untapped_card(d));
-            if let Some(x) = source {
-                if 0 <= x < field.len() {
-                    lemma_filter_update(
-                        field,
-                        x,
-                        Permanent { tapped: true, ..field[x] },
-                        untapped_card(d),
-                    );
+    let t = effect_of_move(s, m)->Next_0;
+    let after = t.player(side).battlefield;
+    let from = sources(view(s), source);
+    let ready = sources(Sight { me: side, game: t }, None);
+    assert(t.cards == s.cards);
+    assert(t.player(side.spec_other()).battlefield == s.player(side.spec_other()).battlefield);
+    if let Move::Activate(number, ability, _, _) = m {
+        let i = find(field, number);
+        let parts = s.cards[field[i].card as int].abilities[ability as int].cost;
+        assert(0 <= i < field.len());
+        assert(taps_in(parts) > 0 || sacrifices_in(parts) > 0);
+        if sacrifices_in(parts) > 0 {
+            assert(after == field.remove(i));
+            assert forall|j: int| 0 <= j < after.len() implies !dies(s.cards, #[trigger] after[j]) by {
+                assert(after[j] == field[if j < i { j } else { j + 1 }]);
+            }
+            assert(ready =~= from.remove(i)) by {
+                assert forall|j: int| 0 <= j < after.len() implies #[trigger] ready[j] == from[if j < i { j } else { j + 1 }] by {
+                    let k = if j < i { j } else { j + 1 };
+                    assert(after[j] == field[k]);
+                    lemma_gives_tap(s.cards, after, j);
+                    lemma_gives_tap(s.cards, field, k);
+                }
+            }
+        } else {
+            let tapped = Permanent { tapped: true, ..field[i] };
+            assert(after == field.update(i, tapped));
+            assert forall|j: int| 0 <= j < after.len() implies !dies(s.cards, #[trigger] after[j]) by {
+                assert(after[j].card == field[j].card);
+                assert(after[j].damage == field[j].damage);
+                assert(after[j].bonus_toughness == field[j].bonus_toughness);
+            }
+            assert(ready =~= from) by {
+                assert forall|j: int| 0 <= j < after.len() implies #[trigger] ready[j] == from[j] by {
+                    if j == i {
+                        lemma_gives_tap(s.cards, after, j);
+                        assert(ready[j].len() == 0);
+                    } else {
+                        assert(after[j] == field[j]);
+                        lemma_gives_tap(s.cards, after, j);
+                        lemma_gives_tap(s.cards, field, j);
+                    }
                 }
             }
         }
-        assert(after.generic >= held.generic);
-        assert forall|x: int| 0 <= x < 5 implies #[trigger] after.pips.at(x) >= held.pips.at(x)
-        by {}
-        lemma_payable_less(colours, fewer, after, held);
-        lemma_lands_grow(colours, fewer, have, held);
+    } else {
+        assert(after == field);
+        assert(ready =~= from);
     }
+    lemma_settled_alive(s, m, t);
 }
 
 // Spec: HOLD-1.1
-// Why: the move towards a cost that can be paid with `held` left over leaves
-// `held` payable.
+// Why: a move towards a funded use either taps for a fitting ability or
+// spends exactly what was set aside for that use.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 proof fn lemma_toward_holds(
     s: State,
     held: ManaCost,
     cost: ManaCost,
     later: ManaCost,
+    used: Seq<nat>,
     source: Option<int>,
     deed: Use,
 )
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
-        payable(
-            colours_of(s.cards),
-            lands_for(view(s), source),
-            rest(cost, s.player(s.actor()).pool).add(later).add(held),
-        ),
+        counts(held, view(s), cost.add(later), source),
+        source matches Some(i) ==> 0 <= i < s.player(s.actor()).battlefield.len(),
         match deed {
-            Use::Cast(..) => source is None,
-            Use::Activate(number, ability, _) => source matches Some(i) && {
-                let field = s.player(s.actor()).battlefield;
-                &&& 0 <= i < field.len() && field[i].number == number
-                &&& field[i].card < s.cards.len()
-                &&& ability < s.cards[field[i].card as int].abilities.len()
-                &&& !(s.cards[field[i].card as int].abilities[ability as int].effect is AddMana)
-                &&& gives(
-                    s.cards,
-                    field,
-                    i,
-                    s.cards[field[i].card as int].abilities[ability as int].cost,
-                )
-            },
+            Use::Cast(_, _) => source is None,
+            Use::Activate(number, _, _) => source == Some(find(s.player(s.actor()).battlefield, number)),
         },
+        legal(s, toward(held, view(s), cost, later, used, source, deed)),
     ensures
-        keeps(s, held, toward(held, view(s), cost, later, source, deed)),
+        keeps(s, held, toward(held, view(s), cost, later, used, source, deed)),
 {
-    if rest(cost, s.player(s.actor()).pool).total() == 0 {
-        lemma_spent_holds(s, held, cost, later, source, deed);
-    } else {
-        lemma_made_holds(s, held, cost, later, source, deed);
+    lemma_view(s);
+    let v = view(s);
+    let side = s.actor();
+    let field = mine(v).battlefield;
+    let pool = mine(v).pool;
+    let from = sources(v, source);
+    let other = later.add(held);
+    let aside = set_aside(from, pool, cost, other);
+    let short = rest(cost, aside);
+    let m = toward(held, v, cost, later, used, source, deed);
+    let t = apply(s, m)->Next_0;
+    let after = sources(Sight { me: side, game: t }, None);
+    if m is Cast || m is Activate {
+        lemma_land_first(s, held, from, cost.add(later), used);
+        assert(cost.add(later).add(held) == cost.add(other));
+        if short.total() == 0 {
+            lemma_reserve(from, pool, cost, other);
+            let left = five(|i: int| (pool.at(i) - aside.at(i)) as nat);
+            lemma_part(from, short, rest(other, left));
+            lemma_rest_less(held, other, left);
+            lemma_cheaper(from, rest(held, left), rest(other, left));
+            lemma_paid_sources(s, m, source);
+            if let Move::Activate(number, a, _, _) = m {
+                let i = source->0;
+                let ability = s.cards[field[i].card as int].abilities[a as int];
+                if sacrifices_in(ability.cost) > 0 {
+                    assert(from[i].len() == 0);
+                    lemma_skip(from, rest(held, left), i);
+                }
+                if let Effect::AddMana(mana) = ability.effect {
+                    lemma_more(after, held, left, mana);
+                }
+            }
+        } else {
+            let k = wanted_colour(short, 0);
+            let keys = mana_keys(v, from, cost, other, k);
+            lemma_least(keys);
+            let i = least(keys)->0;
+            let abilities = s.cards[field[i].card as int].abilities;
+            let a = mana_ability(v, from, cost, other, k, i)->0;
+            lemma_first(abilities.len(), |j: int| from[i].len() > 0 && taps_mana(abilities[j])
+                && fits_payment(from, pool, cost, other, k, i, abilities[j].effect->AddMana_0));
+            let mana = abilities[a].effect->AddMana_0;
+            let filled = plus_mana(pool, mana);
+            let remaining = from.update(i, Seq::empty());
+            let reserved = set_aside(remaining, filled, cost, other);
+            let surplus = five(|j: int| (filled.at(j) - reserved.at(j)) as nat);
+            lemma_part(remaining, rest(cost, reserved), rest(other, surplus));
+            lemma_rest_less(held, other, surplus);
+            lemma_cheaper(remaining, rest(held, surplus), rest(other, surplus));
+            lemma_aside(remaining, filled, cost, other);
+            lemma_more(remaining, held, surplus, reserved);
+            assert(plus_mana(surplus, reserved) =~= filled);
+            lemma_found(s, side, i);
+            assert(abilities[a].cost == seq![Part::Tap]);
+            assert(abilities[a].cost.drop_last() =~= Seq::empty());
+            reveal_with_fuel(sacrifices_in, 2);
+            lemma_paid_sources(s, m, Some(i));
+            assert(after == sources(v, Some(i)));
+            if source is Some {
+                let j = source->0;
+                assert(remaining == after.update(j, Seq::empty()));
+                lemma_restore(after, rest(held, filled), j);
+            } else {
+                assert(after == remaining);
+            }
+        }
     }
+}
+
+// Spec: PLAY-1, HOLD-1.1
+// Why: an instant with a legal target is cast only after reserving the held mana.
+pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
+    requires
+        playable(s),
+        s.priority is Some,
+        0 <= c < s.cards.len(),
+        s.cards[c].kind is Instant,
+        s.cards[c].effect is Some,
+        copies_in(s.player(s.actor()).hand, c as nat) > 0,
+        target_fits(s, s.cards[c].effect->0, target),
+        counts(held, view(s), s.cards[c].cost, None),
+    ensures
+        legal(s, casting(held, view(s), c, target)),
+        keeps(s, held, casting(held, view(s), c, target)),
+{
+    lemma_view(s);
+    lemma_casting(s, held, c, target);
+    lemma_toward_holds(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None,
+        Use::Cast(c as nat, target));
 }
 
 // Spec: HOLD-1.1
@@ -340,8 +251,9 @@ proof fn lemma_casting_holds(
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
+        can_hold(s, held),
         instant(held, view(s), suits) is Some,
+        target_fits(s, s.cards[instant(held, view(s), suits)->0].effect->0, target),
     ensures
         keeps(s, held, casting(held, view(s), instant(held, view(s), suits)->0, target)),
 {
@@ -349,10 +261,7 @@ proof fn lemma_casting_holds(
     let v = view(s);
     let c = instant(held, v, suits)->0;
     lemma_instant(held, v, suits);
-    let cost = s.cards[c].cost;
-    let left = rest(cost, s.player(s.actor()).pool);
-    assert(left.add(ManaCost::zero()).add(held) == left.add(held));
-    lemma_toward_holds(s, held, cost, ManaCost::zero(), None, Use::Cast(c as nat, target));
+    lemma_paid_instant(s, held, c, target);
 }
 
 // Spec: HOLD-1.1
@@ -368,11 +277,14 @@ proof fn lemma_using_holds(
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
+        can_hold(s, held),
         0 <= i < s.player(s.actor()).battlefield.len(),
         s.player(s.actor()).battlefield[i].card < s.cards.len(),
         usable(held, view(s), i, suits) is Some,
-        forall|a: Ability| #[trigger] suits(a) ==> !(a.effect is AddMana),
+        ({
+            let e = s.cards[s.player(s.actor()).battlefield[i].card as int].abilities[usable(held, view(s), i, suits)->0].effect;
+            !(e is AddMana) && legal_target(s, e, target)
+        }),
     ensures
         keeps(s, held, using(held, view(s), i, usable(held, view(s), i, suits)->0, target)),
 {
@@ -384,7 +296,7 @@ proof fn lemma_using_holds(
     lemma_first(
         abilities.len(),
         |a: int|
-            suits(abilities[a]) && gives(s.cards, field, i, abilities[a].cost) && can_pay(
+            suits(abilities[a]) && gives(s.cards, field, i, abilities[a].cost) && counts(
                 held,
                 v,
                 mana_in(abilities[a].cost),
@@ -393,13 +305,13 @@ proof fn lemma_using_holds(
     );
     lemma_found(s, s.actor(), i);
     let cost = mana_in(abilities[a].cost);
-    let left = rest(cost, s.player(s.actor()).pool);
-    assert(left.add(ManaCost::zero()).add(held) == left.add(held));
+    lemma_using(s, held, i, a, suits, target);
     lemma_toward_holds(
         s,
         held,
         cost,
         ManaCost::zero(),
+        Seq::empty(),
         Some(i),
         Use::Activate(field[i].number, a as nat, Some(target)),
     );
@@ -411,7 +323,7 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
+        can_hold(s, held),
     ensures
         finish(held, view(s)) matches Some(m) ==> keeps(s, held, m),
 {
@@ -420,6 +332,7 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
     let life = theirs(v).life;
     let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
+    lemma_instant(held, v, kills);
     if instant(held, v, kills) is Some {
         lemma_casting_holds(s, held, kills, Some(face));
     } else {
@@ -437,6 +350,7 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
             ),
         );
         if let Some(i) = source(held, v, suits) {
+            lemma_usable(held, v, i, suits);
             lemma_using_holds(s, held, i, suits, face);
         }
     }
@@ -448,7 +362,7 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
+        can_hold(s, held),
     ensures
         remove(held, view(s)) matches Some(m) ==> keeps(s, held, m),
 {
@@ -456,8 +370,10 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     let v = view(s);
     let cards = v.game.cards;
     let wished = |e: Effect| victim(v, e) is Some;
+    lemma_instant(held, v, wished);
     if instant(held, v, wished) is Some {
         let c = instant(held, v, wished)->0;
+        lemma_victim(s, cards[c].effect->0);
         lemma_casting_holds(
             s,
             held,
@@ -481,6 +397,8 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
         if let Some(i) = least(keys) {
             let a = usable(held, v, i, suits)->0;
             let effect = cards[field[i].card as int].abilities[a].effect;
+            lemma_usable(held, v, i, suits);
+            lemma_victim(s, effect);
             lemma_using_holds(
                 s,
                 held,
@@ -499,7 +417,7 @@ proof fn lemma_creatures_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
+        can_hold(s, held),
     ensures
         creatures(held, view(s)) matches Some(m) ==> keeps(s, held, m),
 {
@@ -507,23 +425,15 @@ proof fn lemma_creatures_holds(s: State, held: ManaCost)
     let v = view(s);
     if creatures(held, v) is Some {
         let cards = s.cards;
-        let me = s.player(s.active);
         let p = plan(held, v);
-        lemma_plan_reads(held, s);
-        lemma_walk_extends(
-            cards,
-            untapped_lands(cards, me.battlefield),
-            me.pool,
-            held,
-            candidates(cards, me.hand),
-            Seq::empty(),
-        );
-        assert(lands_for(v, None) == untapped_lands(cards, me.battlefield));
+        lemma_plan_funded(held, v);
+        lemma_legal_choice_for_creatures(s, held);
         lemma_toward_holds(
             s,
             held,
             cards[p[0] as int].cost,
             together(cards, p.drop_first()),
+            p,
             None,
             Use::Cast(p[0], None),
         );
@@ -532,44 +442,21 @@ proof fn lemma_creatures_holds(s: State, held: ManaCost)
 
 // Spec: HOLD-1.1
 // Why: each thing done with priority leaves the cost held back payable.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 pub proof fn lemma_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
-        can_hold(s, s.actor(), held),
+        can_hold(s, held),
     ensures
         keeps(s, held, choice(held, view(s))),
 {
     lemma_view(s);
-    let v = view(s);
-    let cards = v.game.cards;
     lemma_finish_holds(s, held);
     lemma_remove_holds(s, held);
     lemma_creatures_holds(s, held);
-    if pump(held, v) is Some {
-        let pumps = |e: Effect| e is Pump;
-        let field = mine(v).battlefield;
-        let fighting = pick(
-            field,
-            |p: Permanent<nat>|
-                is_creature(cards, p) && if v.game.active == v.me {
-                    p.combat is Attacking
-                } else {
-                    p.combat is Blocking
-                },
-            by_card(),
-        );
-        lemma_casting_holds(s, held, pumps, Some(creature_at(field, fighting->0)));
-    }
-    if burn(held, v) is Some {
-        let damages = |e: Effect| e is Damage;
-        let c = instant(held, v, damages)->0;
-        let target = match victim(v, cards[c].effect->0) {
-            Some(i) => creature_at(theirs(v).battlefield, i),
-            None => Target::Player(v.me.spec_other()),
-        };
-        lemma_casting_holds(s, held, damages, Some(target));
-    }
+    lemma_instant_choices(s, held);
 }
 
 } // verus!

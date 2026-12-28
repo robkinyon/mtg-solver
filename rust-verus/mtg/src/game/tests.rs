@@ -259,6 +259,53 @@ fn a_land_that_must_be_sacrificed_counts_for_nothing_untapped() {
     assert!(matches!(m, Action::PlayLand(card) if card == held[1]));
 }
 
+// Spec: the strategy plays the fewest lands needed, the first in card order first.
+// Why: with two plays available a two-land payment is possible, even though
+// neither land pays for the creature on its own.
+#[test]
+fn two_land_plays_can_fund_a_creature() {
+    let catalog = catalog();
+    let bear = named(&catalog, "Grizzly Bears");
+    let forest = named(&catalog, "Forest");
+    let mountain = named(&catalog, "Mountain");
+    let mut first = seat(&[bear, mountain, forest], Vec::new());
+    first.land_allowance = 2;
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    let play = chosen(&state);
+    assert!(matches!(play, Action::PlayLand(card) if card == forest.min(mountain)));
+    let next = after(state, play);
+    assert!(matches!(chosen(&next), Action::PlayLand(card) if card == forest.max(mountain)));
+}
+
+// Spec: a pump in first main calls for a land only when one is needed.
+// Why: an existing source suffices, so the player waits for combat.
+#[test]
+fn a_pump_already_funded_needs_no_land() {
+    let catalog = catalog();
+    let growth = named(&catalog, "Giant Growth");
+    let field = vec![creature(&catalog, 0, "Grizzly Bears"), creature(&catalog, 1, "Forest")];
+    let mut state = table(Phase::FirstMain, catalog, seat(&[growth], field), seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::Pass));
+}
+
+// Spec: a mana spell makes a creature payable in the second main.
+// Why: mana made on the opponent's turn would expire before the creature can be cast.
+#[test]
+fn mana_for_a_creature_waits_for_its_controllers_turn() {
+    let catalog = catalog();
+    let ritual = named(&catalog, "Dark Ritual");
+    let shade = named(&catalog, "Test Shade");
+    let first = seat(&[ritual, shade], vec![creature(&catalog, 0, "Swamp")]);
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    state.active = Side::B;
+    assert!(matches!(chosen(&state), Action::Pass));
+    state.active = Side::A;
+    assert!(matches!(chosen(&state), Action::Activate(0, 0, _, None)));
+}
+
 /// The decks of the vector file, a deck of a column each.
 fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
     deck.split(',')
@@ -267,6 +314,28 @@ fn entries(deck: &str) -> Vec<(Vec<char>, usize)> {
             (name.chars().collect(), count.parse().unwrap())
         })
         .collect()
+}
+
+// Spec: the first main clears a blocker, with no move between making and using mana.
+// Why: tapping the only attacker for the spell must not cancel the cast.
+#[test]
+fn a_creature_can_pay_for_clearing_a_blocker() {
+    let text = vector("cards.toml").replace(
+        "name = \"Mountain\"\ntype = \"Land\"",
+        "name = \"Mountain\"\ntype = \"Creature\"\npower = 1\ntoughness = 1",
+    );
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let bolt = named(&catalog, "Lightning Bolt");
+    let source = creature(&catalog, 0, "Mountain");
+    let blocker = creature(&catalog, 1, "Grizzly Bears");
+    let first = seat(&[bolt], vec![source]);
+    let second = seat(&[], vec![blocker]);
+    let mut state = table(Phase::FirstMain, catalog, first, second);
+    state.priority = Some(Side::A);
+    let tap = chosen(&state);
+    assert!(matches!(tap, Action::Activate(0, 0, _, None)));
+    let paid = after(state, tap);
+    assert!(matches!(chosen(&paid), Action::Cast(card, _, Some(Target::Creature(1))) if card == bolt));
 }
 
 /// GAME-3: whole games through the rules and the strategy, as the program plays

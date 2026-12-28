@@ -904,7 +904,7 @@ pub proof fn mana_1_3()
     ensures MANA_1_3(),
 {
     assert forall|held: ManaCost, s: State|
-        playable(s) && single_mana(s.cards) && s.priority == Some(s.active) && s.phase is SecondMain
+        playable(s) && s.priority == Some(s.active) && s.phase is SecondMain
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() implies #[trigger] cast_by(
         held,
         s,
@@ -1183,13 +1183,13 @@ pub proof fn hold_1_1()
     ensures HOLD_1_1(),
 {
     assert forall|held: ManaCost, s: State|
-        playable(s) && s.priority is Some && #[trigger] can_hold(s, s.actor(), held) && (choice(
+        playable(s) && s.priority is Some && #[trigger] can_hold(s, held) && (choice(
             held,
             view(s),
         ) is Cast || choice(held, view(s)) is Activate) implies (apply(
         s,
         choice(held, view(s)),
-    ) matches Step::Next(t) ==> can_hold(t, s.actor(), held)) by {
+    ) matches Step::Next(t) ==> payable(sources(Sight { me: s.actor(), game: t }, None), rest(held, t.player(s.actor()).pool))) by {
         lemma_holds(s, held);
     }
 }
@@ -1499,7 +1499,7 @@ pub proof fn spell_4_1()
 {
     assert forall|s: State, m: Move|
         playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
-            && !has_legal_target(s, s.stack.last()) implies {
+            && !has_legal_target(s, s.stack.last()) && !(effect_of_item(s.cards, s.stack.last()) is AddMana) implies {
         let item = s.stack.last();
         let owner = s.player(item.controller);
         let popped = State {
@@ -2039,20 +2039,19 @@ proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, targe
 }
 
 // Spec: MANA-4.1
-// Why: a cast spends mana and nothing else but an activation changes a pool
-// upwards.
+// Why: outside activations and mana spell resolution, pools can only shrink or stay unchanged.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
-proof fn lemma_pool_only_grows_by_abilities()
+proof fn lemma_pool_does_not_grow()
     ensures
         forall|s: State, m: Move, side: Side, k: int|
             #![trigger apply(s, m), s.player(side).pool.at(k)]
-            playable(s) && legal(s, m) && !(m is Activate) && 0 <= k < 5 ==> (apply(s, m)
+            playable(s) && legal(s, m) && !(m is Activate) && !resolves_mana(s, m) && 0 <= k < 5 ==> (apply(s, m)
                 matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(k)),
 {
     assert forall|s: State, m: Move, side: Side, k: int|
         #![trigger apply(s, m), s.player(side).pool.at(k)]
-        playable(s) && legal(s, m) && !(m is Activate) && 0 <= k < 5 implies (apply(s, m)
+        playable(s) && legal(s, m) && !(m is Activate) && !resolves_mana(s, m) && 0 <= k < 5 implies (apply(s, m)
         matches Step::Next(t) ==> t.player(side).pool.at(k) <= s.player(side).pool.at(k)) by {
         if let Move::Cast(card, spend, target) = m {
             assert(spend.at(k) <= s.player(s.actor()).pool.at(k));
@@ -2065,7 +2064,7 @@ proof fn lemma_pool_only_grows_by_abilities()
 }
 
 // Spec: MANA-4.1
-// Why: only an activation adds mana.
+// Why: mana abilities pay out immediately, while mana spells pay out on resolution.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
 pub proof fn mana_4_1()
@@ -2094,7 +2093,23 @@ pub proof fn mana_4_1()
     } by {
         lemma_used(s, number, ability, spend, target);
     }
-    lemma_pool_only_grows_by_abilities();
+    lemma_pool_does_not_grow();
+    assert forall|s: State, side: Side, k: int|
+        #![trigger apply(s, Move::Pass), s.player(side).pool.at(k)]
+        playable(s) && legal(s, Move::Pass) && resolves_mana(s, Move::Pass) && 0 <= k < 5 implies
+        (apply(s, Move::Pass) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase != s.phase {
+            0
+        } else if side == s.stack.last().controller {
+            s.player(side).pool.at(k) + effect_of_item(s.cards, s.stack.last())->AddMana_0.at(k)
+        } else {
+            s.player(side).pool.at(k)
+        }) by {
+        let item = s.stack.last();
+        let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+        let effect = effect_of_item(s.cards, item);
+        let t = spent(add_mana(popped, item.controller, effect->AddMana_0), item);
+        assert(effect_of_move(s, Move::Pass) == Step::Next(t));
+    }
 }
 
 } // verus!
