@@ -857,21 +857,22 @@ impl Table {
             needed == needs_point(state_of(*self), permanent(q)),
     {
         if let Combat::Blocking { attacker, assigned } = q.combat {
-            if self.to_give(attacker) > 0 {
-                let ghost s = state_of(*self);
-                let k = seat_of(self.active);
-                let field = &self.seats[k].battlefield;
-                assert(s.player(self.active).battlefield == field_of(field@));
-                let i = find_on(field.as_slice(), attacker);
-                let p = field[i];
-                assert(fine(s.cards, p));
-                assert(s.player(self.active).battlefield[i as int] == permanent(p));
-                assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
-                assert(s.cards[q.card as int] == self.catalog.cards@[q.card as int]@);
-                let kw = self.catalog.cards[p.card].keywords;
-                let toughness = self.catalog.cards[q.card].toughness + q.bonus_toughness;
-                return !kw.trample || (q.damage + assigned < toughness && !(kw.deathtouch && assigned > 0));
+            if self.to_give(attacker) == 0 {
+                return false;
             }
+            let ghost s = state_of(*self);
+            let k = seat_of(self.active);
+            let field = &self.seats[k].battlefield;
+            assert(s.player(self.active).battlefield == field_of(field@));
+            let i = find_on(field.as_slice(), attacker);
+            let p = field[i];
+            assert(fine(s.cards, p));
+            assert(s.player(self.active).battlefield[i as int] == permanent(p));
+            assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            assert(s.cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+            let kw = self.catalog.cards[p.card].keywords;
+            let toughness = self.catalog.cards[q.card].toughness + q.bonus_toughness;
+            return !kw.trample || (q.damage + assigned < toughness && !(kw.deathtouch && assigned > 0));
         }
         false
     }

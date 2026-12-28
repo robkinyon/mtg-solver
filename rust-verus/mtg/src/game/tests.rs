@@ -196,6 +196,7 @@ fn trample_excess() {
     }
     assert!(matches!(chosen(&state), Action::Done));
     state = after(state, Action::Done);
+    assert!(!state.needs_point(blockers[0]));
     assert_eq!(state.seats[0].life, 24);
     assert_eq!(state.seats[1].life, 18);
     assert!(state.seats[1].battlefield.is_empty());
