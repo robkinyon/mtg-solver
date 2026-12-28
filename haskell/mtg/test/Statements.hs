@@ -493,12 +493,12 @@ turn_4_1 state =
 
 -- | TURN-5.1: With cards from a card file, every move but a pass or done takes a
 -- card from a hand, taps or sacrifices a permanent, gives a point of damage or
--- makes a creature block.
+-- makes a creature attack or block.
 turn_5_1 :: Catalog -> State -> Bool
 turn_5_1 catalog state =
   any ((`notElem` catalogCards catalog) . permanentCard) (battlefields state)
     || and
-      [ takesCard next || tapsOrSacrifices next || givesPoint move next || blocks next
+      [ takesCard next || usesPermanent next || givesPoint move next
       | (move, next) <- afterMoves state
       , move /= Pass
       , move /= Done
@@ -508,11 +508,14 @@ turn_5_1 catalog state =
     takesCard next =
       length (hand (mine next)) + 1 == length (hand (mine state))
         && null (hand (mine next) \\ hand (mine state))
-    tapsOrSacrifices next =
+    usesPermanent next =
       or
         [ case find' (number before) (mine next) of
             Nothing -> True
-            Just after -> not (tapped before) && tapped after
+            Just after ->
+              (not (tapped before) && tapped after)
+                || (not (isBlocking before) && isBlocking after)
+                || (not (isAttacking before) && isAttacking after && Set.member Vigilance (keywords (permanentCard before)))
         | before <- battlefield (mine state)
         ]
     -- The point is on the blocker, unless the damage it completed killed it.
@@ -523,7 +526,6 @@ turn_5_1 catalog state =
             (Just _, Nothing) -> True
             _ -> False
     givesPoint _ _ = False
-    blocks next = or [isBlocking after && not (isBlocking before) | before <- battlefield (mine state), Just after <- [find' (number before) (mine next)]]
 
 -- | TURN-6.1: A legal play is of a card the mover holds.
 turn_6_1 :: State -> Bool

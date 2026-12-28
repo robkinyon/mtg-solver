@@ -519,6 +519,7 @@ TEST_CASE("KEY_1_3") {
     const Rules rules{catalog};
     const auto state = declaring_attack();
     REQUIRE(statements::TURN_7_3(rules, state));
+    CHECK(statements::TURN_5_1(rules, state, mtg::Attack{0}));
     CHECK(statements::KEY_1_3(rules, state));
     const auto after = statements::following(rules, state, mtg::Attack{0});
     CHECK(statements::TURN_7_3(rules, after));

@@ -1003,8 +1003,7 @@ inline bool TURN_4_1(const Rules& rules, const State& state) {
 
 // With cards from a card file, every move but a pass or done takes a card from a
 // hand, taps or sacrifices a permanent, gives a point of damage or makes a
-// creature block. A move that ends a step does more besides, so what it used up
-// is looked for only while the turn and step stay.
+// creature attack or block. Check progress within the same turn and step.
 inline bool TURN_5_1(const Rules& rules, const State& state, const Move& move) {
     if (passes(move) || std::holds_alternative<Done>(move) || !is_legal(rules, state, move)) {
         return true;
@@ -1034,6 +1033,8 @@ inline bool TURN_5_1(const Rules& rules, const State& state, const Move& move) {
     const bool used = std::ranges::any_of(before.battlefield, [&](const Permanent& permanent) {
         const Permanent* left = on_battlefield(now, permanent.number);
         return left == nullptr || (!permanent.tapped && left->tapped) ||
+               (!permanent.attacking && left->attacking &&
+                rules.catalog().at(permanent.card).vigilance) ||
                (!permanent.blocking && left->blocking);
     });
     return took || used;
