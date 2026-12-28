@@ -377,13 +377,13 @@ rules = do
   it "divides double strike damage afresh among surviving blockers" $ do
     let asp = (creature "asp" 1 3) {keywords = Set.singleton DoubleStrike}
         bear n = onField n (creature "bear" 1 4)
-        start = attacking [onField 0 asp] [bear 1, bear 2]
+        start = attacking [onField 0 asp] [bear 1, bear 2, bear 3]
     early <- after [Attack 0, Done, Pass, Pass, Block 1 0, Block 2 0, Done, Pass, Pass] start
     choose' early `shouldBe` Assign 1
     late <- after [Assign 1, Pass, Pass] early
     moves late `shouldBe` [Assign 1, Assign 2]
     dealt <- after [Assign 2] late
-    map damage (battlefield (inactive dealt)) `shouldBe` [1, 1]
+    map damage (battlefield (inactive dealt)) `shouldBe` [1, 1, 0]
     map damage (battlefield (active dealt)) `shouldBe` [2]
 
   -- Spec: "A trampling attacker deals the player damage only when every blocker left has been given lethal damage."

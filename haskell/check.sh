@@ -97,6 +97,7 @@ coverage() {
   printf 'Coverage of %s\n%s\n' "$package" "$report"
   if grep -q 'expressions used (0/0)' <<<"$report" ||
     grep '%' <<<"$report" | grep -qv '^ *100% '; then
+    hpc show "$tix" --hpcdir="$build/hpc" --include="$package:" | awk '$2 == 0' >&2
     echo "check.sh: coverage of $package is below 100%" >&2
     exit 1
   fi
