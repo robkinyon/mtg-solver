@@ -7,6 +7,7 @@ module Mtg.Card
     Colour (..)
   , everyColour
   , Kind (..)
+  , Keyword (..)
   , ManaCost (..)
   , totalCost
   , combined
@@ -32,7 +33,7 @@ module Mtg.Card
   , cards
   ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (unless, when, (>=>))
 import Data.Char (isDigit)
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (sort)
@@ -106,6 +107,9 @@ data Ability = Ability Cost Effect
 data Kind = Land | Creature | Instant Effect
   deriving (Eq, Ord)
 
+data Keyword = Flying | Reach | Defender | Vigilance
+  deriving (Eq, Ord)
+
 data Card = Card
   { cardName :: Text
   , kind :: Kind
@@ -116,6 +120,7 @@ data Card = Card
   , power :: Natural
   , toughness :: Natural
   , colours :: Set Colour
+  , keywords :: Set Keyword
   }
   deriving (Eq)
 
@@ -198,17 +203,28 @@ readCard entry = do
     "Land" -> do
       onlyKeys ("ability" : common) entry
       unless (cost == ManaCost 0 []) $ Left "a land with a mana cost"
-      (\had -> card Land had 0 0 colouring) <$> written
+      (\had -> card Land had 0 0 colouring Set.empty) <$> written
     "Creature" -> do
-      onlyKeys ("ability" : "power" : "toughness" : common) entry
+      onlyKeys ("keywords" : "ability" : "power" : "toughness" : common) entry
       strength <- required "power" (number 0 20) entry
       endurance <- required "toughness" (number 0 20) entry
-      (\had -> card Creature had strength endurance colouring) <$> written
+      traits <- maybe (Right []) (list >=> traverse readKeyword) (Map.lookup "keywords" entry)
+      let unique = Set.fromList traits
+      unless (Set.size unique == length traits) $ Left "repeated keyword"
+      (\had -> card Creature had strength endurance colouring unique) <$> written
     "Instant" -> do
       onlyKeys ("effect" : common) entry
       effect <- required "effect" oneEffect entry
-      pure (card (Instant effect) [] 0 0 colouring)
+      pure (card (Instant effect) [] 0 0 colouring Set.empty)
     _ -> Left "not a type"
+
+readKeyword :: Reader Keyword
+readKeyword value = string value >>= \case
+  "flying" -> Right Flying
+  "reach" -> Right Reach
+  "defender" -> Right Defender
+  "vigilance" -> Right Vigilance
+  _ -> Left "unknown keyword"
 
 readAbility :: Reader Ability
 readAbility value = do

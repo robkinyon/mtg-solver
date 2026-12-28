@@ -91,7 +91,7 @@ intent held own seen = case seenWindow seen of
     preparingAttack = any prepares mine
     prepares there =
       mayAttack there
-        || (not (null (myPool seen)) && ready there && isCreature (permanentCard there)
+        || (not (null (myPool seen)) && mayAttack there {tapped = False}
             && not (null (tapMana (permanentCard there))))
 
     -- 3. The same to clear a blocker before attacking.
@@ -190,12 +190,9 @@ declaration seen = fromMaybe Done $ case seenPhase seen of
   DeclareAttackers ->
     Attack . number <$> listToMaybe (inCardOrder (filter mayAttack (myBattlefield seen)))
   DeclareBlockers ->
-    listToMaybe
-      [ Block (number blocker) (number attacker)
-      | blocker <- take 1 (inCardOrder (filter mayBlock (myBattlefield seen)))
-      , attacker <-
-          take 1 (inCardOrder [there | there <- theirBattlefield seen, combat there == Attacking False])
-      ]
+    let blockers = inCardOrder (filter mayBlock (myBattlefield seen))
+        attackers = inCardOrder [there | there <- theirBattlefield seen, combat there == Attacking False]
+     in listToMaybe [Block (number blocker) (number attacker) | attacker <- attackers, blocker <- blockers, canReach blocker attacker]
   CombatDamage ->
     listToMaybe
       [ Assign (number blocker)

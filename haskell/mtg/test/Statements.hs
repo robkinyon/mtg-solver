@@ -607,7 +607,8 @@ turn_7_3 state =
       [ Attack (number own) `elem` moves state
       | phase state == DeclareAttackers, window state == Declaring
       , own <- battlefield (active state)
-      , isCreature (permanentCard own), ready own, not (tapped own)
+      , isCreature (permanentCard own), ready own, not (tapped own), combat own == Out
+      , Set.notMember Defender (keywords (permanentCard own))
       ]
     && and
       [ move == Attack (number after)

@@ -24,6 +24,7 @@ module Mtg.Game
   , draw
   , mayAttack
   , mayBlock
+  , canReach
   , mayPay
   , mayAffect
   , payments
@@ -81,8 +82,16 @@ isAttacking own = case combat own of
   _ -> False
 
 mayAttack, mayBlock :: Permanent -> Bool
-mayAttack own = isCreature (permanentCard own) && ready own && mayBlock own
+mayAttack own = ready own && mayBlock own && Set.notMember Defender (keywords (permanentCard own))
 mayBlock own = isCreature (permanentCard own) && not (tapped own) && combat own == Out
+
+-- | Whether the blocker's abilities let it block this attacker.
+canReach :: Permanent -> Permanent -> Bool
+canReach blocker attacker =
+  Set.notMember Flying (keywords (permanentCard attacker))
+    || Set.member Flying traits || Set.member Reach traits
+  where
+    traits = keywords (permanentCard blocker)
 
 -- | Whether the parts of a cost that fall on the permanent can all be paid: it
 -- is tapped at most once, a creature only if its controller has had it since
@@ -544,6 +553,7 @@ declarations state = case phase state of
     , mayBlock own
     , attacker <- battlefield (active state)
     , isAttacking attacker
+    , canReach own attacker
     ]
       <> [Done]
   CombatDamage -> map (Assign . number) (assignable state)
@@ -615,7 +625,8 @@ make move state = case move of
     (Priority _ True, top : rest) -> priority (activeSide state) (resolve top state {stack = rest})
     _ -> grant (Priority (other mine) True) state
   Attack attacker ->
-    Right (onPlayer mine (onNumber attacker (\own -> own {tapped = True, combat = Attacking False})) state {attacked = True})
+    let declare own = own {tapped = Set.notMember Vigilance (keywords (permanentCard own)), combat = Attacking False}
+     in Right (onPlayer mine (onNumber attacker declare) state {attacked = True})
   Block blocker attacker ->
     Right $
       onBoth
@@ -667,9 +678,9 @@ measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
         + sum [case what of Spell _ -> 5; Activated _ _ -> 1 | Object _ what _ <- stack state]
         + sum (map worth (concatMap battlefield players))
         + points
-    -- An untapped permanent counts more, and a blocker has used a block.
+    -- Vigilant attackers use a declaration without tapping.
     worth own =
-      (if tapped own then 2 else 4) - (case combat own of Blocking _ _ -> 1; _ -> 0)
+      (if tapped own then 2 else 4) - (case combat own of Out -> 0; _ -> 1)
     -- The points of combat damage still to be divided.
     points =
       if window state == Declaring && phase state == CombatDamage

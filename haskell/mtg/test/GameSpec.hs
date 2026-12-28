@@ -121,6 +121,13 @@ cardFile = do
           ]
         ]
 
+  it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
+    let parse names = fmap (map keywords . catalogCards) $
+          read' ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
+    parse "['defender','flying','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Reach, Vigilance]]
+    parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
+    parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
+
   it "refuses a file that is not TOML, or has a key no file has" $ do
     let problem = fromLeft "accepted" . read'
     problem "name\tx" `shouldBe` "the file is not TOML"
@@ -634,6 +641,24 @@ strategy = do
     intent (ManaCost 0 [Red]) [] (view creatureGame state) `shouldBe` Pass
     intent (ManaCost 0 []) [] (view creatureGame state) `shouldBe` tap 0 Red
 
+  it "keeps defenders home and declares a vigilant attacker only once" $ do
+    let guardWith trait = (creature "guard" 1 1) {keywords = Set.singleton trait}
+        state = (board [] [onField 0 (guardWith Defender), onField 1 (guardWith Vigilance)] [])
+          {phase = DeclareAttackers, window = Declaring}
+    moves state `shouldBe` [Attack 1, Done]
+    fmap (\next -> (map tapped (battlefield (active next)), moves next)) (apply creatureGame (Attack 1) state)
+      `shouldBe` Right ([False, False], [Done])
+
+  it "pairs flyers only with creatures that have flying or reach" $ do
+    let flyer = (creature "flyer" 4 4) {keywords = Set.singleton Flying}
+        bear = creature "bear" 2 2
+        state blocker = (board [] [attacker (onField 0 flyer), attacker (onField 1 bear)] [onField 2 blocker])
+          {phase = DeclareBlockers, window = Declaring}
+    moves (state bear) `shouldBe` [Block 2 1, Done]
+    choose' (state bear) `shouldBe` Block 2 1
+    choose' (state flyer) `shouldBe` Block 2 0
+    choose' (state (bear {keywords = Set.singleton Reach})) `shouldBe` Block 2 0
+
   it "attacks with everything, blocks in card order one each and discards the last card" $ do
     let big = creature "big" 3 3
         small = creature "small" 1 1
@@ -684,17 +709,17 @@ tap :: Natural -> Colour -> Move
 tap source colour = Activate source (manaAbility colour) [] Nothing
 
 landCard :: String -> [Colour] -> Card
-landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty
+landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty Set.empty
 
 creature' :: String -> ManaCost -> Natural -> Card
-creature' name cost strong = Card (Text.pack name) Creature cost [] strong 1 Set.empty
+creature' name cost strong = Card (Text.pack name) Creature cost [] strong 1 Set.empty Set.empty
 
 -- | A free creature of that power and toughness.
 creature :: String -> Natural -> Natural -> Card
-creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty
+creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty Set.empty
 
 instantCard :: String -> [Colour] -> Effect -> Card
-instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty
+instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty
 
 onField :: Natural -> Card -> Permanent
 onField n card = Permanent n card False True 0 (0, 0) Out

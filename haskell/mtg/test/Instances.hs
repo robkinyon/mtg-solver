@@ -20,6 +20,8 @@ deriving instance Show Effect
 
 deriving instance Show Ability
 
+deriving instance Show Keyword
+
 deriving instance Show Card
 
 deriving instance Show Side
