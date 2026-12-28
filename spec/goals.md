@@ -165,7 +165,7 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. In milestone 5 all such creatures attack, become tapped, and deal exactly their total power. Lethal damage wins for the mover. | proved | none |
 | COMBAT-1.1 | 6 | A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker. | proved | none |
 | COMBAT-2.1 | 6 | A move that takes a creature from the battlefield adds no permanent. | proved | none |
-| COMBAT-3.1 | 6 | In every state where a player has priority, every creature has toughness above its marked damage. | proved | none |
+| COMBAT-3.1 | 6 | In every state where a player has priority, every creature has positive toughness, and every creature without indestructible has toughness above its marked damage. | proved | none |
 | SPELL-1.1 | 6 | Resolving an object on the stack leaves the turn number and the phase as they were. | proved | none |
 | SPELL-2.1 | 6 | A legal cast or activation with a target names a player or a permanent on the battlefield. | proved | none |
 | SPELL-3.1 | 6 | The object that resolves is the last one put on the stack. | proved | none |
