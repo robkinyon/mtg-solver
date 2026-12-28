@@ -300,7 +300,8 @@ class Choice {
             const auto* damage = std::get_if<Damage>(&effect);
             const bool dies = damage == nullptr || damage->amount + permanent.damage >=
                                                        toughness_of(catalog_, permanent);
-            if (may_target(catalog_.at(permanent.card), effect, true) && dies &&
+            const CardInfo& card = catalog_.at(permanent.card);
+            if (!card.indestructible && may_target(card, effect, true) && dies &&
                 (best == nullptr || rank(permanent) < rank(*best))) {
                 best = &permanent;
             }

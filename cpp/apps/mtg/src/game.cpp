@@ -251,8 +251,10 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
         }
     }
     bury(state, [&catalog](const Permanent& permanent) {
-        return is_creature(catalog.at(permanent.card)) &&
-               permanent.damage >= toughness_of(catalog, permanent);
+        const CardInfo& card = catalog.at(permanent.card);
+        const auto toughness = toughness_of(catalog, permanent);
+        return is_creature(card) &&
+               (toughness == 0 || (!card.indestructible && permanent.damage >= toughness));
     });
     state.awaits = Awaits::priority;
     state.priority = player;
@@ -376,7 +378,7 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
 void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
 
 // Does what a spell or ability does to a target that is legal.
-void affect(State& state, const Effect& effect, const Target& target) {
+void affect(const Catalog& catalog, State& state, const Effect& effect, const Target& target) {
     if (const auto* player = std::get_if<Player>(&target)) {
         std::size_t& life = side_of(state, *player).life;
         life -= std::min(life, std::get<Damage>(effect).amount);
@@ -388,7 +390,7 @@ void affect(State& state, const Effect& effect, const Target& target) {
     } else if (const auto* pump = std::get_if<Pump>(&effect)) {
         find(state, number)->power_bonus += pump->power;
         find(state, number)->toughness_bonus += pump->toughness;
-    } else {
+    } else if (!catalog.at(find(state, number)->card).indestructible) {
         bury(state, [number](const Permanent& permanent) { return permanent.number == number; });
     }
 }
@@ -419,7 +421,7 @@ void resolve(const Catalog& catalog, State& state) {
     } else if (effect && object.target &&
                std::ranges::contains(targets(catalog, state, object.controller, effect),
                                      object.target)) {
-        affect(state, *effect, *object.target);
+        affect(catalog, state, *effect, *object.target);
     }
     if (!object.ability) {
         own.graveyard.push_back(object.card);

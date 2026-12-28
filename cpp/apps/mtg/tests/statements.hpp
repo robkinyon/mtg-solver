@@ -1265,15 +1265,15 @@ inline bool COMBAT_2_1(const Rules& rules, const State& state, const Move& move)
     return !removed || std::ranges::includes(before, now);
 }
 
-// In every state where a player has priority, every creature has toughness above
-// its marked damage.
+// A creature at priority must have positive toughness and survive its damage.
 inline bool COMBAT_3_1(const Catalog& catalog, const State& state) {
     return state.awaits != Awaits::priority ||
            std::ranges::all_of(permanents(state), [&](const auto& both) {
                const Permanent& permanent = both.second;
+               const auto& card = catalog.at(permanent.card);
+               const auto toughness = card.toughness + permanent.toughness_bonus;
                return !creature(catalog, permanent) ||
-                      catalog.at(permanent.card).toughness + permanent.toughness_bonus >
-                          permanent.damage;
+                      (toughness > 0 && (card.indestructible || toughness > permanent.damage));
            });
 }
 

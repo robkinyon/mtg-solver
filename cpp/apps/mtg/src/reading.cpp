@@ -267,6 +267,9 @@ bool& keyword(CardInfo& card, std::string_view name) {
     if (name == "hexproof") {
         return card.hexproof;
     }
+    if (name == "indestructible") {
+        return card.indestructible;
+    }
     throw std::invalid_argument{"unknown keyword"};
 }
 

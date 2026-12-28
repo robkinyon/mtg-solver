@@ -140,6 +140,7 @@ struct CardInfo {
     bool defender = false;
     bool vigilance = false;
     bool hexproof = false;
+    bool indestructible = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };

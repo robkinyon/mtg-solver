@@ -526,6 +526,31 @@ TEST_CASE("KEY_1_3") {
     CHECK(Rules::count(after) < Rules::count(state));
 }
 
+// Spec: KEY-1.8 "Damage never takes an indestructible creature from the battlefield."
+// Why: lethal damage is marked, and a destroy spell still legally targets the survivor.
+TEST_CASE("KEY_1_8") {
+    const auto catalog =
+        mtg::read_catalog(guard("['indestructible']") +
+                          "[[card]]\nname='Remove'\ntype='Instant'\nmana_cost='0'\n"
+                          "effect=[{destroy=true,target='creature'}]\n"
+                          "[[card]]\nname='Zap'\ntype='Instant'\nmana_cost='0'\n"
+                          "effect=[{damage=1,target='any'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{1}, Card{2}};
+    state.sides.back().battlefield = {{.number = 0, .card = 0}};
+    state.next_number = 1;
+    for (Card card : {Card{2}, Card{1}}) {
+        state =
+            statements::following(rules, state, mtg::Cast{.card = card, .target = std::size_t{0}});
+        state = statements::following(rules, state, mtg::Pass{});
+        state = statements::following(rules, state, mtg::Pass{});
+        REQUIRE(state.sides.back().battlefield.size() == 1);
+        CHECK(state.sides.back().battlefield.front().damage == 1);
+        CHECK(statements::COMBAT_3_1(catalog, state));
+    }
+}
+
 // Spec: KEY-1.9 "No target of a player's spell or ability is a hexproof creature of the
 // opponent's." Why: the same card on either side must have different target legality.
 TEST_CASE("KEY_1_9") {
@@ -567,10 +592,9 @@ TEST_CASE("COMBAT_2_1") {
     }));
 }
 
-// Spec: COMBAT-3.1 "In every state where a player has priority, every creature has toughness above
-// its marked damage."
-// Why: COMBAT-3 says a creature with no toughness left over its damage leaves before any player
-// moves again.
+// Spec: COMBAT-3.1 "In every state where a player has priority, every creature has positive
+// toughness, and every creature without indestructible has toughness above its marked damage."
+// Why: only indestructible creatures may survive lethal damage.
 TEST_CASE("COMBAT_3_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
