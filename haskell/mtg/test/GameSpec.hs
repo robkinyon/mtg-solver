@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['defender','flying','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Reach, Vigilance]]
+    parse "['defender','flying','hexproof','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Hexproof, Reach, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Defender, Flying, Reach, Vigilance]
+  let traits = [Defender, Flying, Hexproof, Reach, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -645,6 +645,16 @@ strategy = do
     let state = board [oneRed] [onField 0 mountain] []
     intent (ManaCost 0 [Red]) [] (view creatureGame state) `shouldBe` Pass
     intent (ManaCost 0 []) [] (view creatureGame state) `shouldBe` tap 0 Red
+
+  it "KEY-1.9 allows only the controller to target a hexproof creature" $ do
+    let guard = (creature "guard" 1 1) {keywords = Set.singleton Hexproof}
+        murder = instantCard "murder" [] (Destroy False)
+        start = board [murder] [onField 0 guard] [onField 1 guard]
+        cast = Cast murder [] (Just (AtPermanent 0))
+    moves start `shouldBe` [cast, Pass]
+    choose' start `shouldBe` Pass
+    gone <- after [cast, Pass, Pass] start
+    graveyard (active gone) `shouldContain` [guard]
 
   it "keeps defenders home and declares a vigilant attacker only once" $ do
     let guardWith trait = (creature "guard" 1 1) {keywords = Set.singleton trait}

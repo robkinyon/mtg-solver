@@ -451,28 +451,30 @@ less a b = if a > b then a - b else 0
 -- * Spells and abilities
 
 -- | Whether the effect may be aimed at that permanent's card.
-mayAffect :: Effect -> Card -> Bool
-mayAffect effect card = case effect of
-  Destroy True -> isCreature card && Set.notMember Black (colours card)
-  _ -> isCreature card
+mayAffect :: Bool -> Effect -> Card -> Bool
+mayAffect opposing effect card
+  | opposing && Set.member Hexproof (keywords card) = False
+  | otherwise = case effect of
+      Destroy True -> isCreature card && Set.notMember Black (colours card)
+      _ -> isCreature card
 
 -- | What an effect that goes on the stack may be aimed at.
-targets :: Effect -> State -> [Target]
-targets effect state = case effect of
+targets :: Side -> Effect -> State -> [Target]
+targets controller effect state = case effect of
   Damage _ -> AtPlayer A : AtPlayer B : creatures
   _ -> creatures
   where
     creatures =
       [ AtPermanent (number own)
-      | player <- [active state, inactive state]
-      , own <- battlefield player
-      , mayAffect effect (permanentCard own)
+      | side <- [activeSide state, other (activeSide state)]
+      , own <- battlefield (playerOf side state)
+      , mayAffect (side /= controller) effect (permanentCard own)
       ]
 
 -- | Does the effect to its target, or nothing if that is no longer legal.
-affect :: Effect -> Maybe Target -> State -> State
-affect effect aim state = case aim of
-  Just at | at `elem` targets effect state -> case effect of
+affect :: Side -> Effect -> Maybe Target -> State -> State
+affect controller effect aim state = case aim of
+  Just at | at `elem` targets controller effect state -> case effect of
     Damage points -> case at of
       AtPlayer side -> onPlayer side (\player -> player {life = less (life player) points}) state
       AtPermanent wanted -> onBoth (onNumber wanted (hurt points)) state
@@ -488,9 +490,9 @@ resolve :: Object -> State -> State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
     Instant (AddMana made) -> onPlayer side (discarded card . gain made) state
-    Instant effect -> onPlayer side (discarded card) (affect effect aim state)
+    Instant effect -> onPlayer side (discarded card) (affect side effect aim state)
     _ -> arrive side card state
-  Activated _ effect -> affect effect aim state
+  Activated _ effect -> affect side effect aim state
 
 -- | Adds mana to the player's pool.
 gain :: [Colour] -> Player -> Player
@@ -595,7 +597,7 @@ plays side state = lands <> activations <> casts
     -- What an effect may be aimed at; adding mana takes no target.
     aims = \case
       AddMana _ -> [Nothing]
-      effect -> map Just (targets effect state)
+      effect -> map Just (targets side effect state)
 
 -- | Makes a legal move.
 make :: Move -> State -> Either Side State

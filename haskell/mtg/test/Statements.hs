@@ -713,7 +713,7 @@ spell_4_1 :: State -> Bool
 spell_4_1 state = case (window state, stack state) of
   (Priority _ True, top : rest)
     | Just aim <- target top
-    , not (legalAim (effectOf (thing top)) aim) ->
+    , not (legalAim (caster top) (effectOf (thing top)) aim) ->
         let expected = state {stack = rest, window = Priority (activeSide state) False}
             spent player = player {graveyard = [card | Spell card <- [thing top]] <> graveyard player}
          in apply creatureGame Pass state
@@ -730,15 +730,16 @@ spell_4_1 state = case (window state, stack state) of
       Spell _ -> Nothing
     -- A player for damage; a creature still there, and not black if it must not
     -- be. A creature spell has no target to be illegal.
-    legalAim Nothing _ = True
-    legalAim (Just effect) (AtPlayer _) = case effect of
+    legalAim _ Nothing _ = True
+    legalAim _ (Just effect) (AtPlayer _) = case effect of
       Damage _ -> True
       _ -> False
-    legalAim (Just effect) (AtPermanent wanted) =
+    legalAim controller (Just effect) (AtPermanent wanted) =
       any
         ( \own ->
             number own == wanted
               && isCreature (permanentCard own)
+              && (Set.notMember Hexproof (keywords (permanentCard own)) || own `elem` battlefield (playerOf controller state))
               && (effect /= Destroy True || Set.notMember Black (colours (permanentCard own)))
         )
         (battlefields state)
