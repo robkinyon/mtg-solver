@@ -267,6 +267,11 @@ pub open spec fn may_block(cards: Seq<Face>, p: Permanent<nat>) -> bool {
     is_creature(cards, p) && !p.tapped && p.combat is Idle
 }
 
+/// A blocker with flying or reach can intercept a flying creature.
+pub open spec fn intercepts(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    p.card < cards.len() && (cards[p.card as int].keywords.flying || cards[p.card as int].keywords.reach)
+}
+
 pub open spec fn blocks(p: Permanent<nat>, attacker: nat) -> bool {
     p.combat matches Combat::Blocking { attacker: a, .. } && a == attacker
 }
@@ -482,6 +487,8 @@ pub open spec fn legal(s: State, m: Move) -> bool {
             &&& may_block(s.cards, me.battlefield[find(me.battlefield, blocker)])
             &&& on_field(theirs, attacker)
             &&& theirs[find(theirs, attacker)].combat is Attacking
+            &&& s.cards[theirs[find(theirs, attacker)].card as int].keywords.flying ==>
+                intercepts(s.cards, me.battlefield[find(me.battlefield, blocker)])
         },
         Move::Assign(blocker) => {
             let theirs = s.player(side.spec_other()).battlefield;

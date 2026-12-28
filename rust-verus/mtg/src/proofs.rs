@@ -955,6 +955,13 @@ pub proof fn turn_7_3()
 {
 }
 
+// Spec: KEY-1.1
+// Why: legal blocks check the abilities of the specific blocker and attacker.
+pub proof fn key_1_1()
+    ensures KEY_1_1(),
+{
+}
+
 // Spec: KEY-1.2
 // Why: the attacker's own card determines whether it has defender.
 pub proof fn key_1_2()

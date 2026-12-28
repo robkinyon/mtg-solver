@@ -914,6 +914,18 @@ pub open spec fn TURN_7_3() -> bool {
         }
 }
 
+/// KEY-1.1: a flying attacker requires a blocker with flying or reach.
+pub open spec fn KEY_1_1() -> bool {
+    forall|s: State, blocker: nat, attacker: nat|
+        #[trigger] legal(s, Move::Block(blocker, attacker)) ==> {
+            let field = s.player(s.actor()).battlefield;
+            let theirs = s.player(s.active).battlefield;
+            let traits = s.cards[field[find(field, blocker)].card as int].keywords;
+            s.cards[theirs[find(theirs, attacker)].card as int].keywords.flying ==>
+                traits.flying || traits.reach
+        }
+}
+
 /// KEY-1.2: defenders cannot be declared as attackers.
 pub open spec fn KEY_1_2() -> bool {
     forall|s: State, number: nat|

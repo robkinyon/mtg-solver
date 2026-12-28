@@ -93,9 +93,7 @@ fn declaring() -> (Table, usize) {
     (table(Phase::DeclareAttackers, catalog, first, second), bolt)
 }
 
-/// KEY-1.2 and KEY-1.3: the defender stays home and vigilance is not a second attack.
-#[test]
-fn only_the_vigilant_attacker_declares() {
+fn combat_catalog() -> Rc<Catalog> {
     let text = r#"
 [[card]]
 name = "Wall"
@@ -111,9 +109,39 @@ mana_cost = "0"
 power = 1
 toughness = 1
 keywords = ["vigilance", "flying"]
+[[card]]
+name = "Soldier"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
-    let catalog = Rc::new(Catalog::new(cards));
+    Rc::new(Catalog::new(cards))
+}
+
+/// KEY-1.1: a ground blocker skips the flyer. Reach and flying both allow the block.
+#[test]
+fn flyers_require_a_suitable_blocker() {
+    let catalog = combat_catalog();
+    for (name, target) in [("Soldier", 1), ("Wall", 0), ("Guard", 0)] {
+        let attackers = ["Guard", "Soldier"].into_iter().enumerate().map(|(number, name)| {
+            let mut attacker = creature(&catalog, number, name);
+            attacker.combat = Combat::Attacking { blocked: false };
+            attacker.tapped = number == 1;
+            attacker
+        }).collect();
+        let defending = seat(&[], vec![creature(&catalog, 2, name)]);
+        let mut state = table(Phase::DeclareBlockers, catalog.clone(), seat(&[], attackers), defending);
+        state.attacked = true;
+        assert!(matches!(chosen(&state), Action::Block(2, n) if n == target));
+    }
+}
+
+/// KEY-1.2 and KEY-1.3: the defender stays home and vigilance is not a second attack.
+#[test]
+fn only_the_vigilant_attacker_declares() {
+    let catalog = combat_catalog();
     let first = seat(&[], vec![creature(&catalog, 0, "Wall"), creature(&catalog, 1, "Guard")]);
     let start = table(Phase::DeclareAttackers, catalog, first, seat(&[], vec![]));
     assert!(matches!(chosen(&start), Action::Attack(1)));

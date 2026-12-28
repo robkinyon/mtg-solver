@@ -835,17 +835,16 @@ proof fn lemma_declared(s: State, held: ManaCost)
         },
         Phase::DeclareBlockers => {
             let attackers = v.game.player(v.game.active).battlefield;
-            let open = |p: Permanent<nat>|
-                is_creature(cards, p) && p.combat == (Combat::<nat>::Attacking { blocked: false });
-            let free = |p: Permanent<nat>| may_block(cards, p);
+            let air = pick(field, available_blocker(cards, true), by_card());
+            let open = open_attacker(cards, air is Some);
             lemma_picked(attackers, open, by_card());
-            lemma_picked(field, free, by_card());
-            if let (Some(a), Some(b)) = (
-                pick(attackers, open, by_card()),
-                pick(field, free, by_card()),
-            ) {
-                lemma_found(s, side, b);
-                lemma_found(s, s.active, a);
+            if let Some(a) = pick(attackers, open, by_card()) {
+                let free = available_blocker(cards, cards[attackers[a].card as int].keywords.flying);
+                lemma_picked(field, free, by_card());
+                if let Some(b) = pick(field, free, by_card()) {
+                    lemma_found(s, side, b);
+                    lemma_found(s, s.active, a);
+                }
             }
         },
         Phase::CombatDamage => {

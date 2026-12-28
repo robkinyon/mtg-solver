@@ -1021,22 +1021,33 @@ pub open spec fn attack(v: Sight) -> Move {
     }
 }
 
-/// Attackers in card order are blocked by blockers in card order, one each.
+/// Available blockers for a flying or ground attacker.
+pub open spec fn available_blocker(cards: Seq<Face>, flying: bool) -> spec_fn(Permanent<nat>) -> bool {
+    |p: Permanent<nat>| may_block(cards, p) && (!flying || intercepts(cards, p))
+}
+
+/// Skip a flyer when the defending player has no way to block it.
+pub open spec fn open_attacker(cards: Seq<Face>, air: bool) -> spec_fn(Permanent<nat>) -> bool {
+    |p: Permanent<nat>| is_creature(cards, p)
+        && p.combat == (Combat::<nat>::Attacking { blocked: false })
+        && (air || !cards[p.card as int].keywords.flying)
+}
+
+/// Attackers in card order are paired with legal blockers in card order, one each.
 pub open spec fn block(v: Sight) -> Move {
     let cards = v.game.cards;
     let attackers = v.game.player(v.game.active).battlefield;
     let field = mine(v).battlefield;
-    match (
-        pick(
-            attackers,
-            |p: Permanent<nat>|
-                is_creature(cards, p) && p.combat == (Combat::<nat>::Attacking { blocked: false }),
-            by_card(),
-        ),
-        pick(field, |p: Permanent<nat>| may_block(cards, p), by_card()),
-    ) {
-        (Some(a), Some(b)) => Move::Block(field[b].number, attackers[a].number),
-        _ => Move::Done,
+    let air = pick(field, available_blocker(cards, true), by_card());
+    match pick(attackers, open_attacker(cards, air is Some), by_card()) {
+        Some(a) => {
+            let flying = cards[attackers[a].card as int].keywords.flying;
+            match pick(field, available_blocker(cards, flying), by_card()) {
+                Some(b) => Move::Block(field[b].number, attackers[a].number),
+                None => Move::Done,
+            }
+        },
+        None => Move::Done,
     }
 }
 

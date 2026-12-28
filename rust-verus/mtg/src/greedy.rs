@@ -4809,17 +4809,42 @@ fn block_of(seen: &Seen) -> (m: Action)
     let ghost theirs_now = v.game.player(v.game.active).battlefield;
     let ghost ours = mine(v).battlefield;
     assert(theirs_now == field_of(attackers@));
-    let ghost open = |p: Permanent<nat>|
-        is_creature(faces, p) && p.combat == (Combat::<nat>::Attacking { blocked: false });
-    let ghost free = |p: Permanent<nat>| may_block(faces, p);
+    let mut sky: Vec<bool> = Vec::new();
+    let mut able: Vec<bool> = Vec::new();
+    while able.len() < field.len()
+        invariant
+            ready(*seen),
+            ours == field_of(field@),
+            faces == faces_of(seen.game.catalog.cards@),
+            sky@.len() == able@.len(),
+            forall|i: int| 0 <= i < sky@.len() ==> #[trigger] sky@[i] == available_blocker(faces, true)(ours[i]),
+            able@.len() <= field@.len(),
+            forall|i: int| 0 <= i < able@.len() ==> #[trigger] able@[i] == available_blocker(faces, false)(ours[i]),
+        decreases field@.len() - able@.len(),
+    {
+        let p = field[able.len()];
+        assert(ours[able@.len() as int] == permanent(p));
+        let creature = p.card < seen.game.catalog.cards.len() && matches!(
+            seen.game.catalog.cards[p.card].kind,
+            Kind::Creature
+        );
+        assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+        let free = creature && !p.tapped && matches!(p.combat, Combat::Idle);
+        able.push(free);
+        sky.push(free && {
+            let keywords = seen.game.catalog.cards[p.card].keywords;
+            keywords.flying || keywords.reach
+        });
+    }
+    let air = pick_by_card(field, sky.as_slice(), Ghost(available_blocker(faces, true)));
+    let ghost open = open_attacker(faces, air is Some);
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < attackers.len()
         invariant
             ready(*seen),
             theirs_now == field_of(attackers@),
             faces == faces_of(seen.game.catalog.cards@),
-            open == (|p: Permanent<nat>|
-                is_creature(faces, p) && p.combat == (Combat::<nat>::Attacking { blocked: false })),
+            open == open_attacker(faces, air is Some),
             marks@.len() <= attackers@.len(),
             forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == open(theirs_now[i]),
         decreases attackers@.len() - marks@.len(),
@@ -4831,39 +4856,24 @@ fn block_of(seen: &Seen) -> (m: Action)
             Kind::Creature
         );
         assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-        marks.push(creature && matches!(p.combat, Combat::Attacking { blocked: false }));
+        marks.push(creature && matches!(p.combat, Combat::Attacking { blocked: false })
+            && (air.is_some() || !seen.game.catalog.cards[p.card].keywords.flying));
     }
-    let mut able: Vec<bool> = Vec::new();
-    while able.len() < field.len()
-        invariant
-            ready(*seen),
-            ours == field_of(field@),
-            faces == faces_of(seen.game.catalog.cards@),
-            free == (|p: Permanent<nat>| may_block(faces, p)),
-            able@.len() <= field@.len(),
-            forall|i: int| 0 <= i < able@.len() ==> #[trigger] able@[i] == free(ours[i]),
-        decreases field@.len() - able@.len(),
-    {
-        let p = field[able.len()];
-        assert(ours[able@.len() as int] == permanent(p));
-        let creature = p.card < seen.game.catalog.cards.len() && matches!(
-            seen.game.catalog.cards[p.card].kind,
-            Kind::Creature
-        );
-        assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-        able.push(creature && !p.tapped && matches!(p.combat, Combat::Idle));
-    }
-    match (
-        pick_by_card(attackers, marks.as_slice(), Ghost(open)),
-        pick_by_card(field, able.as_slice(), Ghost(free)),
-    ) {
-        (Some(a), Some(b)) => {
-            assert(theirs_now[a as int] == permanent(attackers@[a as int]));
+    if let Some(a) = pick_by_card(attackers, marks.as_slice(), Ghost(open)) {
+        let p = attackers[a];
+        assert(theirs_now[a as int] == permanent(p));
+        assert(faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+        let selected = if seen.game.catalog.cards[p.card].keywords.flying {
+            air
+        } else {
+            pick_by_card(field, able.as_slice(), Ghost(available_blocker(faces, false)))
+        };
+        if let Some(b) = selected {
             assert(ours[b as int] == permanent(field@[b as int]));
-            Action::Block(field[b].number, attackers[a].number)
-        },
-        _ => Action::Done,
+            return Action::Block(field[b].number, p.number);
+        }
     }
+    Action::Done
 }
 
 fn assign_of(seen: &Seen) -> (m: Action)
