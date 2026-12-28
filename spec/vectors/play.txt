@@ -1,9 +1,16 @@
 # deck-a|deck-b|seed|games|winners
-Jackal=20,Mountain=20|Bears=18,Forest=22|0|20|AAAAAAAAAAAAAAAAAAAA
-Jackal=8,Goblin Raider=8,Ogre=8,Mountain=16|Bears=12,Tusker=12,Forest=16|1|40|ABAAAAAAAAABAAAAAAABABAAAAAAABAAAAAAABAB
-Titan=8,Ogre=4,Bears=8,Taiga=8,Mountain=6,Forest=6|Goblin Raider=16,Mountain=14,Taiga=4|42|40|ABBABABBABABABBBABBBABABBBABABAABBBBBBAB
-Tusker=10,Ogre=10,Mountain=10,Forest=10|Kite=30,Jackal=4,Mountain=6|7|40|BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBABBBBBB
-Kite=12|Kite=12|3|12|ABABABABABAB
-Ogre=20,Pillar=10|Jackal=3,Mountain=9|18446744073709551615|20|AABBBAABAAABAAABAAAB
+Test Jackal=20,Mountain=20|Grizzly Bears=18,Forest=22|0|20|ABBABABAAAABAAAAAAAA
+Test Jackal=8,Test Goblin Raider=8,Test Ogre=8,Mountain=16|Grizzly Bears=12,Kalonian Tusker=12,Forest=16|1|40|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+Test Titan=8,Test Ogre=4,Grizzly Bears=8,Taiga=8,Mountain=6,Forest=6|Test Goblin Raider=16,Mountain=14,Taiga=4|42|40|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+Kalonian Tusker=10,Test Ogre=10,Mountain=10,Forest=10|Test Kite=30,Test Jackal=4,Mountain=6|7|40|BBBBABAABBBBABBBBBBAABBBBBBBABABBABBABAB
+Test Kite=12|Test Kite=12|3|12|ABABABABABAB
+Test Ogre=20,Test Pillar=10|Test Jackal=3,Mountain=9|18446744073709551615|20|AABBBAABAAABAAABAAAB
 Mountain=9|Forest=9|5|8|ABABABAB
-Ogre=8,Goblin Raider=8,Mountain=12,Ash Barrens=12|Bears=16,Forest=20,Ash Barrens=4|12|40|BBAAABAABAAAAAABBBAAAAABABABBAABAABBABBB
+Test Ogre=8,Test Goblin Raider=8,Mountain=12,Test Ash Barrens=12|Grizzly Bears=16,Forest=20,Test Ash Barrens=4|12|40|BBBABBAAABAAAAABBAAAAAABAAAABAAAAABBABBA
+Test Jackal=10,Grizzly Bears=8,Lightning Bolt=8,Giant Growth=4,Mountain=14,Forest=8|Kalonian Tusker=10,Mogg Fanatic=8,Giant Growth=8,Forest=14,Mountain=10|3|40|BBBABAABABBBBAABBBAABBBAABBBBBBABABABBAA
+Prodigal Sorcerer=14,Lightning Bolt=6,Island=12,Mountain=8|Grizzly Bears=8,Test Jackal=6,Giant Growth=4,Forest=14,Mountain=8|11|40|BBBBBBBBABBBBBBBBBBABBBBBBBBBBBBBBBABBBB
+Test Shade=10,Test Terror=8,Lightning Bolt=6,Swamp=14,Mountain=10|Test Shade=8,Grizzly Bears=10,Test Terror=8,Swamp=12,Forest=12|9|40|ABABBBAABABAAABBABAAAAABAAAABBAABAABABAA
+Mogg Fanatic=12,Test Sharpshooter=8,Giant Growth=8,Taiga=16,Mountain=6|Prodigal Sorcerer=8,Test Ogre=8,Test Terror=8,Island=10,Swamp=6,Mountain=8|8|40|BABBBBBBBBBBABBABBBBBBBBBBABBBABBBBBBBAB
+Dark Ritual=10,Test Shade=10,Test Ogre=6,Swamp=12,Mountain=12,Lightning Bolt=6|Llanowar Elves=10,Grizzly Bears=10,Giant Growth=8,Test Grove=8,Forest=16|13|40|BAAAAAAABBAAAAAAAAABAABAABABAAAABBAABBAA
+Llanowar Elves=16,Test Terror=12,Swamp=16,Forest=16|Grizzly Bears=16,Kalonian Tusker=8,Giant Growth=6,Forest=20|4|40|BBBBBBBBBBBBBBBBABBBBBBBBBBBBBBBBBABBBBB
+Test Jackal=12,Giant Growth=14,Mountain=14,Forest=14|Grizzly Bears=10,Test Ogre=8,Forest=10,Taiga=10|6|40|BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBABABBBBB

@@ -1,7 +1,7 @@
 # mtg, in C++
 
 Estimates Magic: The Gathering matchups by playing sampled games. For now the
-cards are lands and creatures, read from a file, and nobody blocks. The
+cards are lands, creatures and instants, read from a TOML file. The
 specification is in `spec/`.
 
 ## Setup
@@ -25,8 +25,9 @@ specification is in `spec/`.
     ctest --test-dir build/release   # test
     build/release/apps/mtg/mtg --help
     build/release/apps/mtg/mtg shuffle --cards 3,2,2 --seed 42 --stream 7
-    build/release/apps/mtg/mtg play --cards spec/vectors/cards.tsv \
-        --deck-a "Jackal=20,Mountain=20" --deck-b "Bears=18,Forest=22" --seed 42 --games 40
+    build/release/apps/mtg/mtg play --cards spec/vectors/cards.toml \
+        --deck-a "Test Jackal=20,Mountain=20" --deck-b "Grizzly Bears=18,Forest=22" \
+        --seed 42 --games 40
 
 `check.sh` checks formatting, builds with warnings as errors and tests in three
 configurations (release, coverage, address and undefined-behavior sanitizers),

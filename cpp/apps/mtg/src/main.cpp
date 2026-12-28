@@ -155,7 +155,7 @@ int main(int argc, char* const* argv) {
     option(*shuffle, "--stream", "Stream of the seed, from 0 to 2^64 - 1");
 
     CLI::App* play = subcommand("play", "Prints the winner, A or B, of each of a run of games.");
-    option(*play, "--cards", "A card file, tab-separated");
+    option(*play, "--cards", "A card file, TOML");
     option(*play, "--deck-a", "Deck A, as name=count entries, as in Bears=20,Forest=20");
     option(*play, "--deck-b", "Deck B, likewise");
     option(*play, "--seed", "Seed, from 0 to 2^64 - 1");

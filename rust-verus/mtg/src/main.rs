@@ -2,18 +2,25 @@
 
 mod cards;
 mod casting;
+mod bounds;
 mod catalog;
 mod choices;
 #[cfg_attr(verus_only, verifier::external)]
 mod cli;
+mod counting;
 mod deck;
 mod deck_list;
 mod game;
 mod greedy;
+mod holding;
+mod invariants;
+mod legality;
 mod load;
 mod mana;
-mod moves;
+mod owned;
+mod parse;
 mod proofs;
+mod reorder;
 mod rules;
 mod statements;
 mod strategy;

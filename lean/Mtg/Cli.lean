@@ -1,6 +1,7 @@
 import Cli
 import Mtg.Play
 import Mtg.Shuffle
+import Mtg.Toml
 
 namespace Mtg
 
@@ -32,7 +33,7 @@ def runPlay (parsed : Parsed) : IO UInt32 := do
   | .error problem => reject parsed.help problem
   | .ok path =>
     match ← (IO.FS.readFile path).toBaseIO with
-    | .ok file => runLine (playedLine path file) parsed
+    | .ok file => runLine (playedLine path (← Data.ofText file)) parsed
     | .error _ => reject parsed.help s!"Cannot read the card file `{path}`."
 
 def shuffleCommand : Cmd := `[Cli|
@@ -51,7 +52,7 @@ def playCommand : Cmd := `[Cli|
   "Plays sampled games and prints the winner of each, A or B."
 
   FLAGS:
-    cards : String; "(required) The card file, tab-separated."
+    cards : String; "(required) The card file, TOML."
     "deck-a" : String; "(required) Deck A as comma-separated name=count entries, at most \
       10000 cards in all."
     "deck-b" : String; "(required) Deck B, written as deck A is."

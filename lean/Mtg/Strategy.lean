@@ -2,67 +2,318 @@ import Mtg.Turn
 
 /-! The one strategy: which of the legal moves is made. Reviewed by a person.
 
-A spell that can materially affect combat is cast in the first main phase, any other in the
-second. No card yet can, so it passes in every phase but the second main. There: play a land if
-one is wanted, the best one held; choose the creatures to cast; for each, tap lands for its mana
-one at a time and cast it; pass.
-
-A strategy is asked again before each move and remembers nothing, so "the land first" is read
-from the view: a land is only considered while nothing of the phase's creatures has begun, which
-is while the pool is empty and none of them has arrived this turn. The creatures are chosen
-afresh before each move, the mana in the pool counting; MANA-1.3 shows that the same ones come
-out. -/
+It is asked again before each move and remembers nothing, so what it is in the middle of is read
+from the view. With priority it makes the first of these it can: finish the opponent, answer what
+they are doing, clear a blocker, ready a pump, pump, cast a mana spell, cast a creature, burn,
+play a land, pass. A spell or ability counts when it can be paid with the sources and the lands
+that could be played first; the lands it needs are played just before it. Mana is made when it is
+to be used, one ability at a time. -/
 
 namespace Mtg
 
 open TurnGame
 
+/-! ## Mana -/
+
+/-- What one use of the ability adds, when its one cost is tapping. -/
+def Ability.tapped? (ability : Ability) : Option (List Color) :=
+  match ability.cost, ability.effect with
+  | [.tap], .addMana colors => some colors
+  | _, _ => none
+
+/-- What each such ability of the card adds, in the order of the abilities. -/
+def Card.yields (card : Card) : List (List Color) := card.abilities.filterMap Ability.tapped?
+
+/-- What of a cost the mana leaves wanting: the letters it lacks, and the generic mana the rest
+of it does not cover. -/
+def still (cost : ManaCost) (mana : List Color) : ManaCost :=
+  let colored := mana.foldl List.erase cost.colored
+  ⟨cost.generic - (mana.length - (cost.colored.length - colored.length)), colored⟩
+
+/-- Whether the pool, with one ability of each of some of these sources, pays the cost. Each entry
+of `offers` is what one source's abilities add. Only what is still wanted is carried from source
+to source. -/
+def payable (cost : ManaCost) (pool : List Color) (offers : List (List (List Color))) : Bool :=
+  (offers.foldl (fun wanted offer =>
+      (wanted.flatMap fun need => need :: offer.map (still need)).eraseDups)
+    [still cost pool]).any (·.total = 0)
+
+/-! ## Creatures on the battlefield, and cards held -/
+
+/-- In card order; among permanents of one card, the one that entered first, as they stand. -/
+def inCardOrder (permanents : List Permanent) : List Permanent :=
+  permanents.mergeSort fun first second => first.card.le second.card
+
+/-- The sources: the untapped permanents with a mana ability whose one cost is tapping, which may
+be used now; in card order, then the one that entered first. -/
+def sources (battlefield : List Permanent) : List Permanent :=
+  inCardOrder (battlefield.filter fun permanent => permanent.canTap && !permanent.card.yields.isEmpty)
+
+/-- What each of them can add. -/
+def offers (permanents : List Permanent) : List (List (List Color)) := permanents.map (·.card.yields)
+
+/-- The strongest: highest power, then card order, then lowest number. -/
+def strongest (permanents : List Permanent) : Option Permanent :=
+  ((inCardOrder permanents).mergeSort fun first second =>
+    decide (second.power ≤ first.power)).head?
+
+/-- Whether so much damage kills it. -/
+def killable (damage : Nat) (permanent : Permanent) : Bool :=
+  decide (permanent.toughness - permanent.damage ≤ damage)
+
+def creaturesAmong (battlefield : List Permanent) : List Permanent :=
+  battlefield.filter (·.card.isCreature)
+
+/-- The instants held, in card order. -/
+def instants (view : View) : List Card :=
+  (view.hand.filter (·.kind matches .instant)).mergeSort Card.le
+
+/-- The player's permanents, in card order, each with each of its abilities. -/
+def abilitiesOf (permanents : List Permanent) : List (Permanent × Ability) :=
+  (inCardOrder permanents).flatMap fun permanent =>
+    permanent.card.abilities.map (permanent, ·)
+
+def creatureCards (view : View) : List Card := view.hand.filter Card.isCreature
+
+/-- The creatures and instants held: every card but a land. -/
+def spellCards (view : View) : List Card := view.hand.filter (!·.isLand)
+
+/-! ## Playable lands -/
+
+/-- The lands held that could be played now, in card order: in the player's own main phase with
+the stack empty, those with a mana ability whose one cost is tapping. -/
+def playable (view : View) : List Card :=
+  if view.active = view.side ∧ view.phase.isMain ∧ view.stack.isEmpty then
+    (view.hand.filter fun card => card.isLand && !card.yields.isEmpty).mergeSort Card.le
+  else []
+
+/-- The choices of `n` of these, in order: those with the first before those without. -/
+def picks : Nat → List Card → List (List Card)
+  | 0, _ => [[]]
+  | _ + 1, [] => []
+  | n + 1, card :: rest => (picks n rest).map (card :: ·) ++ picks (n + 1) rest
+
+/-- The sets of playable lands there are land plays for: the fewest first, and among as many, the
+earliest in card order first. -/
+def landSets (view : View) : List (List Card) :=
+  let lands := playable view
+  (List.range (min (view.allowance - view.landsPlayed) lands.length + 1)).flatMap (picks · lands)
+
+/-- Whether the cost is payable once these lands are played, from these sources. -/
+def payableWith (view : View) (from_ : List Permanent) (lands : List Card) (cost : ManaCost) :
+    Bool :=
+  payable cost view.pool (offers from_ ++ lands.map Card.yields)
+
+/-- Whether it counts: payable from the sources with the lands that can be played. -/
+def counts (view : View) (from_ : List Permanent) (cost : ManaCost) : Bool :=
+  (landSets view).any (payableWith view from_ · cost)
+
+/-- The lands to play first: as few as will pay; among equal numbers, those with which the most
+of the `others` are payable, each alone; then the earliest in card order. `none` when it does not
+count. -/
+def landsFor (view : View) (from_ : List Permanent) (others : List Card) (cost : ManaCost) :
+    Option (List Card) :=
+  let paying := (landSets view).filter (payableWith view from_ · cost)
+  paying.head?.bind fun fewest =>
+    let most (lands : List Card) : Nat :=
+      others.countP fun other => payableWith view from_ lands other.cost
+    ((paying.filter (·.length = fewest.length)).mergeSort fun first second =>
+      decide (most second ≤ most first)).head?
+
+/-! ## Spells and abilities -/
+
+/-- A spell to cast or an ability to activate, and where to aim it. -/
+inductive Use where
+  | spell (card : Card) (target : Option Target)
+  | ability (number : Nat) (ability : Ability) (target : Target)
+
+def Use.cost : Use → ManaCost
+  | .spell card _ => card.cost
+  | .ability _ used _ => used.cost.mana
+
+/-- The sources that can make mana for it: all but the permanent whose own ability it is. -/
+def Use.sources (view : View) : Use → List Permanent
+  | .spell .. => Mtg.sources view.battlefield
+  | .ability number _ _ => (Mtg.sources view.battlefield).filter (·.number ≠ number)
+
+/-- The other spells held. -/
+def Use.others (view : View) : Use → List Card
+  | .spell card _ => (spellCards view).erase card
+  | .ability .. => spellCards view
+
+/-- Whether what its cost asks besides mana can be paid. -/
+def Use.ready (view : View) : Use → Bool
+  | .spell .. => true
+  | .ability number used _ =>
+    match lookup view.battlefield number with
+    | none => false
+    | some permanent =>
+      !(pay (used.cost.filter fun component => !(component matches .mana _))
+        (some permanent) []).isEmpty
+
+/-- The lands to play before it, leaving `hold` payable; `none` when it does not count. -/
+def Use.lands (hold : ManaCost) (view : View) (use : Use) : Option (List Card) :=
+  if use.ready view then
+    landsFor view (use.sources view) (use.others view) (use.cost.add hold)
+  else none
+
+/-- What the strategy wants to do next: a particular move, or a use, spending this mana. -/
+inductive Aim where
+  | make (move : Move)
+  | perform (use : Use) (spent : List Color)
+
+def Aim.is : Aim → Move → Bool
+  | .make wanted, move => decide (move = wanted)
+  | .perform (.spell card target) spent, .cast other paid at_ =>
+    decide (other = card ∧ at_ = target ∧ Color.sorted paid = Color.sorted spent)
+  | .perform (.ability number ability target) spent, .activate other used paid at_ =>
+    decide (other = number ∧ used = ability ∧ at_ = some target ∧
+      Color.sorted paid = Color.sorted spent)
+  | .perform .., _ => false
+
+/-! ## Paying -/
+
+/-- Make mana: the first ability that adds a fitting mana and leaves all of `need` payable,
+sources in order and then abilities in order. -/
+@[noinline]
+def makeMana (fits : List Color → Bool) (need : ManaCost) (pool : List Color)
+    (from_ : List Permanent) : Option (Nat × Ability) :=
+  from_.findSome? fun source =>
+    (source.card.abilities.find? fun ability =>
+      match ability.tapped? with
+      | some added => fits added && payable need (pool ++ added) (offers (from_.erase source))
+      | none => false).map (source.number, ·)
+
+/-- The next thing to do to pay a use. Mana of the pool is set aside for the cost's letters in
+order, then for its generic mana, for which the first colour that leaves the rest payable is
+taken; when none fits, mana is made. `others` is what else must stay payable. -/
+def setAside (others : ManaCost) (from_ : List Permanent) (use : Use) :
+    List Color → Nat → List Color → List Color → Aim
+  | letter :: letters, generic, pool, spent =>
+    if letter ∈ pool then
+      setAside others from_ use letters generic (pool.erase letter) (letter :: spent)
+    else
+      match makeMana (decide <| letter ∈ ·)
+          ⟨generic + others.generic, letter :: letters ++ others.colored⟩ pool from_ with
+      | some (number, ability) => .make (.activate number ability [] none)
+      | none => .perform use spent
+  | [], generic + 1, pool, spent =>
+    match Color.all.find? fun color => decide (color ∈ pool) &&
+        payable ⟨generic + others.generic, others.colored⟩ (pool.erase color) (offers from_) with
+    | some color => setAside others from_ use [] generic (pool.erase color) (color :: spent)
+    | none =>
+      match makeMana (!·.isEmpty) ⟨generic + 1 + others.generic, others.colored⟩ pool from_ with
+      | some (number, ability) => .make (.activate number ability [] none)
+      | none => .perform use spent
+  | [], 0, _, spent => .perform use spent
+termination_by letters generic => (letters.length, generic)
+
+/-- Play the first of the lands, or with none to play make mana for the use, or use it. -/
+def toward (others : ManaCost) (view : View) (use : Use) : List Card → Aim
+  | land :: _ => .make (.land land)
+  | [] => setAside others (use.sources view) use (Color.sorted use.cost.colored) use.cost.generic
+      view.pool []
+
+/-- The first of these that counts, with the lands it needs. -/
+@[noinline]
+def attempt (hold : ManaCost) (view : View) (uses : List Use) : Option Aim :=
+  uses.findSome? fun use => (use.lands hold view).map (toward hold view use)
+
+/-! ## The steps with priority -/
+
+/-- 1. Damage that takes the opponent's life to 0: instants first, then abilities. -/
+def finishes (view : View) : List Use :=
+  let opponent := Target.player view.side.other
+  let kills (effect : Option Effect) : Bool :=
+    match effect with
+    | some (.damage amount) => decide (view.theirLife ≤ amount)
+    | _ => false
+  ((instants view).filter (kills ·.effect)).map (.spell · (some opponent))
+    ++ ((abilitiesOf view.battlefield).filter fun entry => kills (some entry.2.effect)).map
+      fun (permanent, ability) => .ability permanent.number ability opponent
+
+/-- The strongest creature of the opponent that the effect destroys or can kill. -/
+def victim (view : View) (effect : Effect) : Option Permanent :=
+  strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
+    match effect with
+    | .destroy _ => effect.reaches creature
+    | .damage amount => killable amount creature
+    | _ => false)
+
+/-- 2. An instant held that destroys or can kill a creature of theirs, or else a creature with a
+sacrifice ability whose damage can kill one. -/
+def answers (view : View) : List Use :=
+  (instants view).filterMap (fun card =>
+      card.effect.bind fun effect =>
+        (victim view effect).map fun creature =>
+          .spell card (some (.permanent creature.number)))
+    ++ (abilitiesOf (creaturesAmong view.battlefield)).filterMap fun (permanent, ability) =>
+      if .sacrifice ∈ ability.cost ∧ ability.effect matches .damage _ then
+        (victim view ability.effect).map fun creature =>
+          .ability permanent.number ability (.permanent creature.number)
+      else none
+
+/-- Whether to answer: something is on the stack, or creatures of the opponent are attacking. -/
+def threatened (view : View) : Bool :=
+  !view.stack.isEmpty ||
+    (decide (view.active ≠ view.side) &&
+      (creaturesAmong view.theirBattlefield).any (·.number ∈ view.attackers))
+
+/-- 3. Whether to clear a blocker: in the player's own first main, with something to attack with
+and an untapped creature in the way. -/
+def clearing (view : View) : Bool :=
+  decide (view.active = view.side) && view.phase matches .firstMain && view.stack.isEmpty &&
+    view.battlefield.any Permanent.attacks &&
+    (creaturesAmong view.theirBattlefield).any (!·.tapped)
+
+/-- What comes before playing a land. -/
+def urgent (view : View) : List Use :=
+  finishes view ++ if threatened view || clearing view then answers view else []
+
+/-- The pump spells held. -/
+def pumpCards (view : View) : List Card :=
+  (instants view).filter fun card => card.effect matches some (.pump ..)
+
+/-- 4. The lands to play to ready a pump, in the player's own first main with something to attack
+with: those of the first pump spell that counts. -/
+def readying (hold : ManaCost) (view : View) : Option (List Card) :=
+  if view.active = view.side ∧ view.phase matches .firstMain ∧
+      view.battlefield.any Permanent.attacks then
+    (pumpCards view).findSome? fun card => (Use.spell card none).lands hold view
+  else none
+
+/-- 5. The pump spells for the first attacker, or on the opponent's turn the first blocker. -/
+def pumps (view : View) : List Use :=
+  if view.phase matches .blockers ∧ view.stack.isEmpty then
+    let fighting := (creaturesAmong view.battlefield).filter fun creature =>
+      if view.active = view.side then decide (creature.number ∈ view.attackers)
+      else view.blocks.any (·.1 = creature.number)
+    match (inCardOrder fighting).head? with
+    | none => []
+    | some creature =>
+      (pumpCards view).map (.spell · (some (.permanent creature.number)))
+  else []
+
+/-! ## Mana spells and creatures -/
+
+/-- The mana the card's effect adds. -/
+def Card.spellMana (card : Card) : List Color := card.effect.elim [] Effect.adds
+
+/-- 6. In a second main with the stack empty, the instants that add mana, count, and after which
+some creature held that does not count now would. -/
+def manaSpells (hold : ManaCost) (view : View) : List Use :=
+  if view.phase matches .secondMain ∧ view.stack.isEmpty then
+    let from_ := sources view.battlefield
+    ((instants view).filter fun spell => !spell.spellMana.isEmpty &&
+      (creatureCards view).any fun creature =>
+        !counts view from_ (creature.cost.add hold) &&
+          counts view from_ (spell.cost.add ((still creature.cost spell.spellMana).add hold))).map
+      (.spell · none)
+  else []
+
 /-- The costs of these cards added together. -/
 def combined (cards : List Card) : ManaCost :=
   ⟨(cards.map (·.cost.generic)).sum, cards.flatMap (·.cost.colored)⟩
-
-/-- The untapped lands that make mana, each with its place, in card order; among lands of one
-card, the earlier on the battlefield first. -/
-def untappedLands (view : View) : List (Nat × Card) :=
-  (view.battlefield.zipIdx.filterMap fun (permanent, place) =>
-    if permanent.card.isLand && !permanent.card.makes.isEmpty && !permanent.tapped then
-      some (place, permanent.card)
-    else none).mergeSort fun first second => first.2.le second.2
-
-/-- What these lands can give, as sources of mana. -/
-def sources (lands : List (Nat × Card)) : List (List Color) := lands.map (·.2.makes)
-
-/-- Whether this is the phase to cast the card in: the second main, for a creature. -/
-def castNow (view : View) (card : Card) : Bool :=
-  !card.isLand && view.phase matches .secondMain
-
-/-- The creature cards held that are to be cast in this phase. -/
-def looked (view : View) : List Card := view.hand.filter (castNow view)
-
-/-- Whether a land is wanted, in the second main phase: some creature of `own`, the player's
-deck, could not be paid for, or the creatures held could not all be paid for at once. -/
-def wanted (own : List Card) (view : View) : Bool :=
-  let lands := sources (untappedLands view)
-  (view.phase matches .secondMain) && (own.any (fun card => !payable card.cost lands)
-    || !payable (combined (looked view)) lands)
-
-/-- `a × (d + 1) + m` for the creature cards `held`, with `land` counted as if on the battlefield
-beside the sources `untapped`. -/
-def landScore (held : List Card) (untapped : List (List Color)) (land : Card) : Nat :=
-  let lands := land.makes :: untapped
-  let alone := held.countP fun card => payable card.cost lands
-  let letters := held.flatMap (·.cost.colored)
-  let matched := (Color.all.map fun color =>
-    min (lands.countP (color ∈ ·)) (letters.count color)).sum
-  alone * (letters.length + 1) + matched
-
-/-- Whether `first` is a land play no worse than `second`: by score, then card order. -/
-def betterLand (held : List Card) (untapped : List (List Color)) (first second : Move) : Bool :=
-  match first, second with
-  | .land a, .land b =>
-    let score := landScore held untapped
-    decide (score b < score a) || (decide (score a = score b) && a.le b)
-  | _, _ => true
 
 /-- The order creatures are chosen and cast in: highest power, then lowest total cost, then card
 order. -/
@@ -72,102 +323,172 @@ def castsFirst (first second : Card) : Bool :=
       (decide (first.cost.total < second.cost.total) ||
         (decide (first.cost.total = second.cost.total) && first.le second)))
 
-/-- Each card in turn whose cost, combined with those already chosen, can be paid. -/
-def pick (mana : List (List Color)) (chosen : List Card) : List Card → List Card
+/-- Each card in turn whose cost, combined with those already chosen, `can` be paid. -/
+def pick (can : ManaCost → Bool) (chosen : List Card) : List Card → List Card
   | [] => []
   | card :: rest =>
-    if payable (combined (chosen ++ [card])) mana then
-      card :: pick mana (chosen ++ [card]) rest
-    else pick mana chosen rest
+    if can (combined (chosen ++ [card])) then card :: pick can (chosen ++ [card]) rest
+    else pick can chosen rest
 
-/-- The creatures to cast, in order: paid for by the mana in the pool and the untapped lands. The
-lands are not put in order when there is no creature to choose, as in every phase but one. -/
-def chosen (view : View) : List Card :=
-  match (looked view).mergeSort castsFirst with
-  | [] => []
-  | cards => pick (view.pool.map ([·]) ++ sources (untappedLands view)) [] cards
+/-- 7. The creatures to cast, in order, in the player's own second main with the stack empty. The
+sources are not put in order when there is no creature to choose. -/
+def chosen (hold : ManaCost) (view : View) : List Card :=
+  if view.phase matches .secondMain ∧ view.active = view.side ∧ view.stack.isEmpty then
+    match (creatureCards view).mergeSort castsFirst with
+    | [] => []
+    | cards => pick (fun cost => counts view (sources view.battlefield) (cost.add hold)) [] cards
+  else []
 
-/-- What of a cost is still to be made, when the pool holds what has been made for it: its
-letters not yet in the pool, and the generic mana the rest of the pool does not cover. -/
-def still (cost : ManaCost) (pool : List Color) : ManaCost :=
-  let colored := pool.foldl List.erase cost.colored
-  ⟨cost.generic - (pool.length - (cost.colored.length - colored.length)), colored⟩
+/-- Play the lands the chosen creatures need together, or make mana for the first, or cast it. -/
+def creatureAim (hold : ManaCost) (view : View) (card : Card) (rest : List Card) : Aim :=
+  let lands := landsFor view (sources view.battlefield) ((card :: rest).foldl List.erase
+    (spellCards view)) ((combined (card :: rest)).add hold)
+  toward ((combined rest).add hold) view (.spell card none) (lands.getD [])
 
-/-- The next land to tap for `need`, and for which colour: for its first letter, or else for a
-generic mana, the first untapped land in card order that makes it and leaves all still to be paid
-payable, `others` being the cost of the other creatures chosen. A generic mana is made in the
-first colour the land makes. `none` when nothing is needed. -/
-def tapFor (others need : ManaCost) (lands : List (Nat × Card)) : Option (Nat × Color) :=
-  match need.colored with
-  | color :: colored =>
-    (lands.find? fun land => decide (color ∈ land.2.makes) &&
-      payable ⟨need.generic + others.generic, colored ++ others.colored⟩
-        (sources (lands.erase land))).map fun land => (land.1, color)
-  | [] =>
-    if need.generic = 0 then none
-    else
-      (lands.find? fun land =>
-        payable ⟨need.generic - 1 + others.generic, others.colored⟩
-          (sources (lands.erase land))).bind fun land => land.2.makes.head?.map ((land.1, ·))
+/-- 8. In a second main, the damage spells, each at the strongest creature it can kill, or else at
+the opponent. -/
+def burns (view : View) : List Use :=
+  if view.phase matches .secondMain ∧ view.stack.isEmpty then
+    (instants view).filterMap fun card =>
+      match card.effect with
+      | some (.damage amount) =>
+        some (.spell card (some (match victim view (.damage amount) with
+          | some creature => .permanent creature.number
+          | none => .player view.side.other)))
+      | _ => none
+  else []
 
-/-- What the creatures ask for next. -/
-inductive Aim where
-  | pass
-  | tap (place : Nat) (color : Color)
-  | cast (card : Card)
+/-! ## The land drop -/
 
-/-- Tapping the land `tapFor` names for the first chosen, casting it once its mana is made, or
-passing when none is chosen. -/
-def aim (view : View) : Aim :=
-  match chosen view with
-  | [] => .pass
-  | card :: rest =>
-    match tapFor (combined rest) (still card.cost view.pool) (untappedLands view) with
-    | some (place, color) => .tap place color
-    | none => .cast card
+/-- Whether a land is wanted: some spell of `own`, the player's deck, or the spells held all
+together, could not be paid from the sources. -/
+def wanted (own : List Card) (view : View) : Bool :=
+  let from_ := offers (sources view.battlefield)
+  own.any (fun card => !payable card.cost [] from_)
+    || !payable (combined (spellCards view)) [] from_
 
-/-- Whether the move does what is asked for. -/
-def Aim.is : Aim → Move → Bool
-  | .pass, move => move = .pass
-  | .tap place color, move => move = .activate place ⟨[.tap], color⟩ []
-  | .cast card, .cast other _ => decide (other = card)
-  | .cast _, _ => false
+/-- `a × (d + 1) + m` for the spells `held`, with `land` counted as if on the battlefield beside
+the sources `untapped`. -/
+def landScore (held : List Card) (untapped : List (List (List Color))) (land : Card) : Nat :=
+  let from_ := land.yields :: untapped
+  let alone := held.countP fun card => payable card.cost [] from_
+  let letters := held.flatMap (·.cost.colored)
+  let matched := (Color.all.map fun color =>
+    min (from_.countP (·.any (color ∈ ·))) (letters.count color)).sum
+  alone * (letters.length + 1) + matched
 
-/-- Whether the move plays a land that has a mana ability; no other land is played. -/
+/-- Whether `first` is a land play no worse than `second`: by score, then card order. -/
+def betterLand (held : List Card) (untapped : List (List (List Color))) (first second : Move) :
+    Bool :=
+  match first, second with
+  | .land a, .land b =>
+    let score := landScore held untapped
+    decide (score b < score a) || (decide (score a = score b) && a.le b)
+  | _, _ => true
+
+/-- Whether the move plays a land with a mana ability whose one cost is tapping; no other land is
+played. -/
 def Move.playsSource : Move → Bool
-  | .land card => !card.makes.isEmpty
+  | .land card => !card.yields.isEmpty
   | _ => false
 
-/-- Whether the creatures of this phase have begun: mana has been made, or one has arrived
-this turn. -/
-def begun (view : View) : Bool :=
-  !view.pool.isEmpty ||
-    view.battlefield.any fun permanent => !permanent.since && castNow view permanent.card
-
-/-- The land play to make, if one is to be made. -/
+/-- 9. The land play to make, if one is to be made, in the player's own second main with the stack
+empty. A legal land play says a land play is left. -/
 def landMove (own : List Card) (view : View) (moves : List Move) : Option Move :=
-  if !begun view && wanted own view then
+  if view.phase matches .secondMain ∧ view.active = view.side ∧ view.stack.isEmpty ∧
+      wanted own view then
     ((moves.filter Move.playsSource).mergeSort
-      (betterLand (looked view) (sources (untappedLands view)))).head?
+      (betterLand (spellCards view) (offers (sources view.battlefield)))).head?
   else none
 
-/-- The strategy of a player whose own deck holds the creature cards `own`. The fallback is for
-moves that are not this game's.
+/-! ## Choosing -/
 
-What the creatures ask for is worked out once, before the moves are looked through.
+/-- Whether the player's own spell or ability is the next to resolve. -/
+def waiting (view : View) : Bool :=
+  match view.stack with
+  | .spell controller .. :: _ | .ability controller .. :: _ => decide (controller = view.side)
+  | [] => false
+
+/-- What to do with priority. -/
+def priorityAim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : Aim :=
+  if waiting view then .make .pass
+  else
+    match attempt hold view (urgent view) with
+    | some aim => aim
+    | none =>
+      match readying hold view with
+      | some (land :: _) => .make (.land land)
+      | _ =>
+        match attempt hold view (pumps view ++ manaSpells hold view) with
+        | some aim => aim
+        | none =>
+          match chosen hold view with
+          | card :: rest => creatureAim hold view card rest
+          | [] =>
+            match attempt hold view (burns view) with
+            | some aim => aim
+            | none => .make ((landMove own view moves).getD .pass)
+
+/-- Every creature that may attack does. -/
+def attackAim (view : View) : Aim :=
+  match view.battlefield.find? Permanent.attacks with
+  | some creature => .make (.attack creature.number)
+  | none => .make .done
+
+/-- Attackers in card order are paired with blockers in card order, one each. -/
+def blockAim (view : View) : Aim :=
+  let attackers := inCardOrder ((creaturesAmong view.theirBattlefield).filter fun creature =>
+    decide (creature.number ∈ view.attackers) && !view.blocks.any (·.2 = creature.number))
+  let blockers := inCardOrder ((creaturesAmong view.battlefield).filter fun creature =>
+    !creature.tapped && !view.blocks.any (·.1 = creature.number))
+  match blockers, attackers with
+  | blocker :: _, attacker :: _ => .make (.block blocker.number attacker.number)
+  | _, _ => .make .done
+
+/-- The last card in card order. -/
+def discardAim (view : View) : Aim :=
+  match (view.hand.mergeSort Card.le).getLast? with
+  | some card => .make (.discard card)
+  | none => .make .done
+
+/-- What to do next. Its own blocks are one to an attacker, so it has no damage to divide: asked
+to, it takes the first way. -/
+def aim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : Aim :=
+  match view.stage with
+  | .priority _ => priorityAim own hold view moves
+  | .attacking => attackAim view
+  | .blocking => blockAim view
+  | .discarding => discardAim view
+  | .dividing => .make .done
+
+/-- Whether `hold`, if it can be paid before the move, can be paid after it. -/
+def keeps (hold : ManaCost) (view : View) (move : Move) : Bool :=
+  !payable hold view.pool (offers (sources view.battlefield)) ||
+    match move with
+    | .cast _ spent _ =>
+      payable hold (spent.foldl List.erase view.pool) (offers (sources view.battlefield))
+    | .activate number ability spent _ =>
+      match useAbility view.battlefield view.pool number ability spent with
+      | some used => payable hold used.pool (offers (sources used.battlefield))
+      | none => true
+    | _ => true
+
+/-- The strategy of a player whose own deck holds the spells `own`, who holds the cost
+`hold` back. It makes the first legal move that does what it wants and keeps the held cost
+payable, and passes if there is none. The last fallback is for moves that are not this game's.
+
+What is wanted is worked out once, before the moves are looked through.
 
 Not inlined, so that the coverage check sees it run. -/
-@[noinline] def strategy (own : List Card) : Strategy View Move :=
+@[noinline] def strategy (own : List Card) (hold : ManaCost) : Strategy View Move :=
   fun view moves nonEmpty =>
-    match found : (landMove own view moves).or (moves.find? (aim view).is) with
+    let wanted := aim own hold view moves
+    match found : (moves.find? fun move => wanted.is move && keeps hold view move).or
+        (moves.find? (· = .pass)) with
     | some move => ⟨move, by
-        rcases Option.or_eq_some_iff.mp found with land | ⟨_, cast⟩
-        · unfold landMove at land
-          split at land
-          · exact (List.mem_filter.mp
-              (List.mem_mergeSort.mp (List.mem_of_head? land))).1
-          · cases land
-        · exact List.mem_of_find?_eq_some cast⟩
+        rcases Option.or_eq_some_iff.mp found with found | ⟨_, found⟩
+        · exact List.mem_of_find?_eq_some found
+        · exact List.mem_of_find?_eq_some found⟩
     | none => ⟨moves.head nonEmpty, List.head_mem nonEmpty⟩
 
 end Mtg

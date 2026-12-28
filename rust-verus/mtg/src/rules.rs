@@ -22,29 +22,49 @@ use turn_game::Side;
 
 verus! {
 
-pub const STARTING_LIFE: u8 = 20;
+pub const STARTING_LIFE: usize = 20;
 
-pub const OPENING_HAND: u8 = 7;
+pub const OPENING_HAND: usize = 7;
 
-pub const LAND_ALLOWANCE: u8 = 1;
+pub const LAND_ALLOWANCE: usize = 1;
+
+/// A player discards down to this many in cleanup.
+pub const HAND_LIMIT: usize = 7;
 
 // ---- Things in the game. ----
+// The program holds numbers as `usize`, and these rules speak of them as `nat`.
 
-// The program holds cards as `usize`, and these rules speak of them as `nat`.
+/// What a creature is doing in combat.
+#[derive(Clone, Copy)]
+pub enum Combat<N> {
+    Idle,
+    /// Once blocked it stays blocked, though its blockers leave.
+    Attacking { blocked: bool },
+    /// Blocking the permanent of this number, which has given it so many points
+    /// of damage to take.
+    Blocking { attacker: N, assigned: N },
+}
 
 /// One thing on a battlefield.
 #[derive(Clone, Copy)]
-pub struct Permanent<C> {
-    pub card: C,
+pub struct Permanent<N> {
+    /// Never used before in the game.
+    pub number: N,
+    pub card: N,
     pub tapped: bool,
     /// Whether its controller has had it since their turn began.
     pub since_turn_began: bool,
+    pub damage: N,
+    /// Until end of turn, added to power and toughness.
+    pub bonus_power: N,
+    pub bonus_toughness: N,
+    pub combat: Combat<N>,
 }
 
 /// A card in a hand, as someone knows it.
 #[derive(Clone, Copy)]
-pub enum HandCard<C> {
-    Known(C),
+pub enum HandCard<N> {
+    Known(N),
     Unknown,
 }
 
@@ -54,9 +74,31 @@ pub enum Phase {
     Upkeep,
     Draw,
     FirstMain,
-    Combat,
+    BeginCombat,
+    DeclareAttackers,
+    DeclareBlockers,
+    CombatDamage,
+    EndCombat,
     SecondMain,
     End,
+    Cleanup,
+}
+
+#[derive(Clone, Copy)]
+pub enum Target<N> {
+    Player(Side),
+    /// The permanent of this number.
+    Creature(N),
+}
+
+/// Something on the stack: a spell, or an ability of a card.
+#[derive(Clone, Copy)]
+pub struct StackItem<N> {
+    pub controller: Side,
+    pub card: N,
+    /// Which of the card's abilities; a spell has none.
+    pub ability: Option<N>,
+    pub target: Option<Target<N>>,
 }
 
 pub struct Player {
@@ -68,6 +110,8 @@ pub struct Player {
     pub library: Seq<nat>,
     /// In the order they arrived.
     pub battlefield: Seq<Permanent<nat>>,
+    /// In the order the cards arrived.
+    pub graveyard: Seq<nat>,
     /// Unspent mana, by colour.
     pub pool: Five<nat>,
     /// How many lands this player may play in a turn, and has this turn.
@@ -78,22 +122,70 @@ pub struct Player {
 /// A game between two moves.
 pub struct State {
     pub cards: Seq<Face>,
-    pub mover: Side,
     pub turn: nat,
     pub phase: Phase,
-    pub me: Player,
-    pub them: Player,
+    /// Whose turn it is.
+    pub active: Side,
+    /// Who has priority. Nobody does while attackers or blockers are declared,
+    /// damage is divided or cards are discarded.
+    pub priority: Option<Side>,
+    /// Whether the last move was a pass, by the other player.
+    pub passed: bool,
+    /// Whether a creature was declared as an attacker in this combat: declare
+    /// blockers and combat damage happen even if it has since left (508.8).
+    pub attacked: bool,
+    /// The last is the top.
+    pub stack: Seq<StackItem<nat>>,
+    /// The number the next permanent gets.
+    pub next: nat,
+    pub a: Player,
+    pub b: Player,
+}
+
+impl State {
+    pub open spec fn player(self, side: Side) -> Player {
+        match side {
+            Side::A => self.a,
+            Side::B => self.b,
+        }
+    }
+
+    pub open spec fn with(self, side: Side, p: Player) -> State {
+        match side {
+            Side::A => State { a: p, ..self },
+            Side::B => State { b: p, ..self },
+        }
+    }
+
+    /// Who makes the next move.
+    pub open spec fn actor(self) -> Side {
+        match self.priority {
+            Some(side) => side,
+            None => if self.phase is DeclareBlockers {
+                self.active.spec_other()
+            } else {
+                self.active
+            },
+        }
+    }
 }
 
 pub enum AnyMove<N, M> {
     PlayLand(N),
-    /// Use the ability, of the permanent in this place, that adds mana of this
-    /// colour, spending this mana from the pool on its cost.
-    Activate(N, N, M),
-    /// Cast a creature card, spending this mana from the pool.
-    Cast(N, M),
-    /// Go on to the next phase; in the end phase, end the turn.
+    /// Cast this card, spending this mana from the pool.
+    Cast(N, M, Option<Target<N>>),
+    /// Use this ability of the permanent of this number.
+    Activate(N, N, M, Option<Target<N>>),
+    /// Declare the permanent of this number an attacker.
+    Attack(N),
+    /// Make the first creature block the second.
+    Block(N, N),
+    /// Give one point of its attacker's damage to this blocker.
+    Assign(N),
+    Discard(N),
     Pass,
+    /// End a declaration of attackers or blockers.
+    Done,
 }
 
 pub type Move = AnyMove<nat, Five<nat>>;
@@ -104,6 +196,90 @@ pub open spec fn no_mana() -> Five<nat> {
 
 pub open spec fn mana_total(m: Five<nat>) -> nat {
     m.w + m.u + m.b + m.r + m.g
+}
+
+/// How many there are in all.
+pub open spec fn total(v: Seq<nat>) -> nat
+    decreases v.len(),
+{
+    if v.len() == 0 {
+        0
+    } else {
+        total(v.drop_last()) + v.last()
+    }
+}
+
+/// `a - b`, but no less than nothing.
+pub open spec fn less_by(a: nat, b: nat) -> nat {
+    if a > b {
+        (a - b) as nat
+    } else {
+        0
+    }
+}
+
+// ---- Permanents. ----
+
+/// Where the first permanent of this number is; the length if there is none.
+pub open spec fn find(field: Seq<Permanent<nat>>, number: nat) -> int
+    decreases field.len(),
+{
+    if field.len() == 0 || field[0].number == number {
+        0
+    } else {
+        1 + find(field.drop_first(), number)
+    }
+}
+
+pub open spec fn on_field(field: Seq<Permanent<nat>>, number: nat) -> bool {
+    find(field, number) < field.len()
+}
+
+pub open spec fn is_land(cards: Seq<Face>, card: nat) -> bool {
+    card < cards.len() && cards[card as int].kind is Land
+}
+
+pub open spec fn is_creature(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    p.card < cards.len() && cards[p.card as int].kind is Creature
+}
+
+pub open spec fn power(cards: Seq<Face>, p: Permanent<nat>) -> nat {
+    cards[p.card as int].power + p.bonus_power
+}
+
+pub open spec fn toughness(cards: Seq<Face>, p: Permanent<nat>) -> nat {
+    cards[p.card as int].toughness + p.bonus_toughness
+}
+
+/// A creature with damage at least its toughness, which includes toughness 0.
+pub open spec fn dies(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    is_creature(cards, p) && p.damage >= toughness(cards, p)
+}
+
+/// Whether `p` may be declared an attacker.
+pub open spec fn may_attack(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    is_creature(cards, p) && !p.tapped && p.since_turn_began && p.combat is Idle
+}
+
+/// Whether `p` may be declared a blocker.
+pub open spec fn may_block(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    is_creature(cards, p) && !p.tapped && p.combat is Idle
+}
+
+pub open spec fn blocks(p: Permanent<nat>, attacker: nat) -> bool {
+    p.combat matches Combat::Blocking { attacker: a, .. } && a == attacker
+}
+
+/// The creatures among `field` blocking the permanent of this number.
+pub open spec fn blockers(field: Seq<Permanent<nat>>, attacker: nat) -> Seq<Permanent<nat>> {
+    field.filter(|p: Permanent<nat>| blocks(p, attacker))
+}
+
+pub open spec fn assigned(p: Permanent<nat>) -> nat {
+    match p.combat {
+        Combat::Blocking { assigned, .. } => assigned,
+        _ => 0,
+    }
 }
 
 // ---- Costs. ----
@@ -126,7 +302,7 @@ pub open spec fn mana_in(cost: Seq<Part>) -> ManaCost
     } else {
         match cost.last() {
             Part::Mana(mana) => mana_in(cost.drop_last()).add(mana),
-            Part::Tap => mana_in(cost.drop_last()),
+            _ => mana_in(cost.drop_last()),
         }
     }
 }
@@ -138,93 +314,203 @@ pub open spec fn taps_in(cost: Seq<Part>) -> nat
     if cost.len() == 0 {
         0
     } else {
-        taps_in(cost.drop_last()) + match cost.last() {
-            Part::Tap => 1nat,
-            Part::Mana(_) => 0nat,
+        taps_in(cost.drop_last()) + if cost.last() is Tap {
+            1nat
+        } else {
+            0nat
         }
     }
 }
 
-pub open spec fn untapped_at(s: State, place: int) -> bool {
-    0 <= place < s.me.battlefield.len() && !s.me.battlefield[place].tapped
-}
-
-/// The state after paying every part of a cost of the permanent in `place`,
-/// `spend` being the mana spent, or nothing if it cannot be paid so. A permanent
-/// can be tapped only once.
-pub open spec fn pay(s: State, cost: Seq<Part>, place: int, spend: Five<nat>) -> Option<State> {
-    let taps = taps_in(cost);
-    if pays_mana(s.me.pool, spend, mana_in(cost)) && (taps == 0 || (taps == 1 && untapped_at(
-        s,
-        place,
-    ))) {
-        let pool = five(|k: int| (s.me.pool.at(k) - spend.at(k)) as nat);
-        let battlefield = if taps == 0 {
-            s.me.battlefield
-        } else {
-            s.me.battlefield.update(
-                place,
-                Permanent { tapped: true, ..s.me.battlefield[place] },
-            )
-        };
-        Some(State { me: Player { pool, battlefield, ..s.me }, ..s })
+/// How many times a cost asks for its permanent to be sacrificed.
+pub open spec fn sacrifices_in(cost: Seq<Part>) -> nat
+    decreases cost.len(),
+{
+    if cost.len() == 0 {
+        0
     } else {
-        None
+        sacrifices_in(cost.drop_last()) + if cost.last() is Sacrifice {
+            1nat
+        } else {
+            0nat
+        }
     }
 }
 
-// ---- Moves. ----
-// A land is played. Every other card is cast: it is a spell until it resolves,
-// when it becomes a permanent. Nothing can respond yet, so the move that casts a
-// spell also resolves it.
-
-/// A card that has been cast and has not yet resolved.
-pub struct Spell<C> {
-    pub card: C,
+/// Whether the permanent at `i` can give what a cost asks of it: it is tapped
+/// and sacrificed at most once, and tapped only if untapped and, for a creature,
+/// had since the turn began (302.6).
+pub open spec fn gives(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int, cost: Seq<Part>) -> bool {
+    &&& taps_in(cost) <= 1 && sacrifices_in(cost) <= 1
+    &&& (taps_in(cost) == 1 || sacrifices_in(cost) == 1) ==> 0 <= i < field.len()
+    &&& taps_in(cost) == 1 ==> !field[i].tapped && (is_creature(cards, field[i])
+        ==> field[i].since_turn_began)
 }
 
+/// `p` less the mana spent.
+pub open spec fn spend_mana(p: Player, spend: Five<nat>) -> Player {
+    Player { pool: five(|k: int| (p.pool.at(k) - spend.at(k)) as nat), ..p }
+}
+
+/// `p` after paying every part of a cost of its permanent at `i`.
+pub open spec fn pay(p: Player, cost: Seq<Part>, i: int, spend: Five<nat>) -> Player {
+    let p = spend_mana(p, spend);
+    if sacrifices_in(cost) > 0 {
+        Player {
+            battlefield: p.battlefield.remove(i),
+            graveyard: p.graveyard.push(p.battlefield[i].card),
+            ..p
+        }
+    } else if taps_in(cost) > 0 {
+        Player {
+            battlefield: p.battlefield.update(i, Permanent { tapped: true, ..p.battlefield[i] }),
+            ..p
+        }
+    } else {
+        p
+    }
+}
+
+// ---- Targets. ----
+
+/// Whether a creature may be the target of an effect.
+pub open spec fn can_target(cards: Seq<Face>, effect: Effect, p: Permanent<nat>) -> bool {
+    &&& is_creature(cards, p)
+    &&& !(effect is AddMana)
+    &&& effect == Effect::Destroy(true) ==> !cards[p.card as int].colors.b
+}
+
+pub open spec fn legal_target(s: State, effect: Effect, target: Target<nat>) -> bool {
+    match target {
+        Target::Player(_) => effect is Damage,
+        Target::Creature(n) => (on_field(s.a.battlefield, n) && can_target(
+            s.cards,
+            effect,
+            s.a.battlefield[find(s.a.battlefield, n)],
+        )) || (on_field(s.b.battlefield, n) && can_target(
+            s.cards,
+            effect,
+            s.b.battlefield[find(s.b.battlefield, n)],
+        )),
+    }
+}
+
+/// A mana effect takes no target; every other takes one, legal for it.
+pub open spec fn target_fits(s: State, effect: Effect, target: Option<Target<nat>>) -> bool {
+    match target {
+        None => effect is AddMana,
+        Some(target) => !(effect is AddMana) && legal_target(s, effect, target),
+    }
+}
+
+// ---- Which moves are legal. ----
 
 /// How many cards of `hand` are known to be `card`.
 pub open spec fn copies_in(hand: Seq<HandCard<nat>>, card: nat) -> nat {
     hand.to_multiset().count(HandCard::Known(card))
 }
 
-/// Whether `card` is in hand and is a land, or is not.
-pub open spec fn holds(s: State, card: nat, land: bool) -> bool {
-    card < s.cards.len() && s.cards[card as int].land == land && copies_in(s.me.hand, card) > 0
-}
-
-/// The cost of the ability, of the permanent in `place`, that adds mana of
-/// colour `k`, if it has one.
-pub open spec fn ability(s: State, place: int, k: int) -> Option<Seq<Part>> {
-    if 0 <= place < s.me.battlefield.len() && 0 <= k < 5 && s.me.battlefield[place].card
-        < s.cards.len() {
-        s.cards[s.me.battlefield[place].card as int].mana.at(k)
-    } else {
-        None
-    }
-}
-
 pub open spec fn main_phase(phase: Phase) -> bool {
     phase is FirstMain || phase is SecondMain
 }
 
-/// The legal moves. None is made in the untap phase; lands are played and
-/// creatures cast only in a main phase.
-pub open spec fn legal(s: State, m: Move) -> bool {
-    !(s.phase is Untap) && match m {
-        Move::PlayLand(card) => main_phase(s.phase) && holds(s, card, true) && s.me.lands_played
-            < s.me.land_allowance,
-        Move::Activate(place, colour, spend) => ability(s, place as int, colour as int) is Some
-            && pay(s, ability(s, place as int, colour as int)->0, place as int, spend) is Some,
-        Move::Cast(card, spend) => main_phase(s.phase) && holds(s, card, false) && pay(
-            s,
-            casting_cost(s.cards[card as int]),
-            0,
-            spend,
-        ) is Some,
-        Move::Pass => true,
+/// A main phase of `side`'s own turn with the stack empty, `side` having
+/// priority.
+pub open spec fn own_main(s: State, side: Side) -> bool {
+    main_phase(s.phase) && side == s.active && s.stack.len() == 0
+}
+
+/// The damage of the attacker of this number not yet divided among its
+/// blockers; only an attacker with several blockers has damage to divide.
+pub open spec fn to_give(s: State, attacker: nat) -> nat {
+    let field = s.player(s.active).battlefield;
+    let i = find(field, attacker);
+    let by = blockers(s.player(s.active.spec_other()).battlefield, attacker);
+    if i < field.len() && field[i].combat is Attacking && by.len() >= 2 {
+        less_by(power(s.cards, field[i]), total(by.map_values(|p: Permanent<nat>| assigned(p))))
+    } else {
+        0
     }
+}
+
+pub open spec fn legal(s: State, m: Move) -> bool {
+    let side = s.actor();
+    let me = s.player(side);
+    match m {
+        Move::PlayLand(card) => {
+            &&& s.priority is Some
+            &&& own_main(s, side)
+            &&& is_land(s.cards, card) && copies_in(me.hand, card) > 0
+            &&& me.lands_played < me.land_allowance
+        },
+        Move::Cast(card, spend, target) => {
+            &&& s.priority is Some
+            &&& card < s.cards.len() && copies_in(me.hand, card) > 0
+            &&& pays_mana(me.pool, spend, s.cards[card as int].cost)
+            &&& match s.cards[card as int].kind {
+                Kind::Land => false,
+                Kind::Creature => own_main(s, side) && target is None,
+                Kind::Instant => s.cards[card as int].effect is Some && target_fits(
+                    s,
+                    s.cards[card as int].effect->0,
+                    target,
+                ),
+            }
+        },
+        Move::Activate(number, ability, spend, target) => {
+            let i = find(me.battlefield, number);
+            &&& s.priority is Some
+            &&& i < me.battlefield.len() && me.battlefield[i].card < s.cards.len()
+            &&& ability < s.cards[me.battlefield[i].card as int].abilities.len()
+            &&& {
+                let used = s.cards[me.battlefield[i].card as int].abilities[ability as int];
+                &&& pays_mana(me.pool, spend, mana_in(used.cost))
+                &&& gives(s.cards, me.battlefield, i, used.cost)
+                &&& target_fits(s, used.effect, target)
+            }
+        },
+        Move::Attack(number) => {
+            &&& s.priority is None && s.phase is DeclareAttackers
+            &&& on_field(me.battlefield, number)
+            &&& may_attack(s.cards, me.battlefield[find(me.battlefield, number)])
+        },
+        Move::Block(blocker, attacker) => {
+            let theirs = s.player(s.active).battlefield;
+            &&& s.priority is None && s.phase is DeclareBlockers
+            &&& on_field(me.battlefield, blocker)
+            &&& may_block(s.cards, me.battlefield[find(me.battlefield, blocker)])
+            &&& on_field(theirs, attacker)
+            &&& theirs[find(theirs, attacker)].combat is Attacking
+        },
+        Move::Assign(blocker) => {
+            let theirs = s.player(side.spec_other()).battlefield;
+            &&& s.priority is None && s.phase is CombatDamage
+            &&& on_field(theirs, blocker)
+            &&& theirs[find(theirs, blocker)].combat matches Combat::Blocking { attacker, .. }
+                && to_give(s, attacker) > 0
+        },
+        Move::Discard(card) => {
+            &&& s.priority is None && s.phase is Cleanup
+            &&& me.hand.len() > HAND_LIMIT && copies_in(me.hand, card) > 0
+        },
+        Move::Pass => s.priority is Some,
+        Move::Done => s.priority is None && (s.phase is DeclareAttackers
+            || s.phase is DeclareBlockers),
+    }
+}
+
+// ---- Changes. ----
+
+/// One more point of its attacker's damage is given to a blocker.
+pub open spec fn assign_one() -> spec_fn(Permanent<nat>) -> Permanent<nat> {
+    |q: Permanent<nat>|
+        match q.combat {
+            Combat::Blocking { attacker, assigned } => Permanent {
+                combat: Combat::Blocking { attacker, assigned: assigned + 1 },
+                ..q
+            },
+            _ => q,
+        }
 }
 
 /// Where the first `card` of `hand` is, from `from` on.
@@ -244,58 +530,217 @@ pub open spec fn without(hand: Seq<HandCard<nat>>, card: nat) -> Seq<HandCard<na
 }
 
 /// A card comes onto the battlefield, untapped.
-pub open spec fn arriving(card: nat) -> Permanent<nat> {
-    Permanent { card, tapped: false, since_turn_began: false }
+pub open spec fn arriving(number: nat, card: nat) -> Permanent<nat> {
+    Permanent {
+        number,
+        card,
+        tapped: false,
+        since_turn_began: false,
+        damage: 0,
+        bonus_power: 0,
+        bonus_toughness: 0,
+        combat: Combat::Idle,
+    }
 }
 
-/// Moves the front card of the mover's library to their hand.
-pub open spec fn draw(s: State) -> State {
-    State {
-        me: Player {
-            hand: s.me.hand.push(HandCard::Known(s.me.library[0])),
-            library: s.me.library.drop_first(),
-            ..s.me
+/// `card` enters `side`'s battlefield.
+pub open spec fn arrive(s: State, side: Side, card: nat) -> State {
+    let p = s.player(side);
+    State { next: s.next + 1, ..s }.with(
+        side,
+        Player { battlefield: p.battlefield.push(arriving(s.next, card)), ..p },
+    )
+}
+
+/// Moves the front card of a player's library to their hand.
+pub open spec fn draw(p: Player) -> Player {
+    Player {
+        hand: p.hand.push(HandCard::Known(p.library[0])),
+        library: p.library.drop_first(),
+        ..p
+    }
+}
+
+/// `side` receives priority.
+pub open spec fn give(s: State, side: Side) -> State {
+    State { priority: Some(side), passed: false, ..s }
+}
+
+/// The creatures that die go to their owner's graveyard.
+pub open spec fn bury(cards: Seq<Face>, p: Player) -> Player {
+    Player {
+        battlefield: p.battlefield.filter(|x: Permanent<nat>| !dies(cards, x)),
+        graveyard: p.graveyard + p.battlefield.filter(|x: Permanent<nat>| dies(cards, x)).map_values(
+            |x: Permanent<nat>| x.card,
+        ),
+        ..p
+    }
+}
+
+/// State-based actions: a player with no life loses; creatures that die leave.
+pub open spec fn settle(s: State) -> Step<State> {
+    if s.a.life == 0 {
+        Step::Won(Side::B)
+    } else if s.b.life == 0 {
+        Step::Won(Side::A)
+    } else {
+        Step::Next(State { a: bury(s.cards, s.a), b: bury(s.cards, s.b), ..s })
+    }
+}
+
+// ---- Resolving. ----
+
+/// The permanent of this number, wherever it is, becomes `change` of it.
+pub open spec fn on_creature(
+    s: State,
+    number: nat,
+    change: spec_fn(Permanent<nat>) -> Permanent<nat>,
+) -> State {
+    if on_field(s.a.battlefield, number) {
+        let i = find(s.a.battlefield, number);
+        State {
+            a: Player { battlefield: s.a.battlefield.update(i, change(s.a.battlefield[i])), ..s.a },
+            ..s
+        }
+    } else {
+        let i = find(s.b.battlefield, number);
+        State {
+            b: Player { battlefield: s.b.battlefield.update(i, change(s.b.battlefield[i])), ..s.b },
+            ..s
+        }
+    }
+}
+
+/// A permanent goes to its owner's graveyard.
+pub open spec fn destroyed(p: Player, number: nat) -> Player {
+    let i = find(p.battlefield, number);
+    Player {
+        battlefield: p.battlefield.remove(i),
+        graveyard: p.graveyard.push(p.battlefield[i].card),
+        ..p
+    }
+}
+
+/// What an effect does to its target.
+pub open spec fn affect(s: State, effect: Effect, target: Target<nat>) -> State {
+    match (effect, target) {
+        (Effect::Damage(n), Target::Player(side)) => {
+            let p = s.player(side);
+            s.with(side, Player { life: less_by(p.life, n), ..p })
         },
-        ..s
+        (Effect::Damage(n), Target::Creature(c)) => on_creature(
+            s,
+            c,
+            |x: Permanent<nat>| Permanent { damage: x.damage + n, ..x },
+        ),
+        (Effect::Pump(p, t), Target::Creature(c)) => on_creature(
+            s,
+            c,
+            |x: Permanent<nat>| Permanent {
+                bonus_power: x.bonus_power + p,
+                bonus_toughness: x.bonus_toughness + t,
+                ..x
+            },
+        ),
+        (Effect::Destroy(_), Target::Creature(c)) => if on_field(s.a.battlefield, c) {
+            State { a: destroyed(s.a, c), ..s }
+        } else {
+            State { b: destroyed(s.b, c), ..s }
+        },
+        _ => s,
     }
 }
 
-/// The phase changes, and both mana pools empty.
-pub open spec fn enter(s: State, phase: Phase) -> State {
-    State {
-        phase,
-        me: Player { pool: no_mana(), ..s.me },
-        them: Player { pool: no_mana(), ..s.them },
-        ..s
+/// What an object on the stack does: a spell's or an ability's effect.
+pub open spec fn effect_of_item(cards: Seq<Face>, item: StackItem<nat>) -> Effect {
+    match item.ability {
+        Some(a) => cards[item.card as int].abilities[a as int].effect,
+        None => cards[item.card as int].effect->0,
     }
 }
 
-/// The mover's permanents untap, and are theirs since the turn began. No land
-/// has been played.
-pub open spec fn untap(s: State) -> State {
-    let battlefield = s.me.battlefield.map_values(
-        |p: Permanent<nat>| Permanent { tapped: false, since_turn_began: true, ..p },
-    );
-    State { me: Player { battlefield, lands_played: 0, ..s.me }, ..s }
+pub open spec fn creature_spell(cards: Seq<Face>, item: StackItem<nat>) -> bool {
+    item.ability is None && cards[item.card as int].kind is Creature
 }
 
-/// Whether `p` attacks: an untapped creature that its controller has had since
-/// the turn began.
-pub open spec fn attacks(cards: Seq<Face>, p: Permanent<nat>) -> bool {
-    &&& p.card < cards.len()
-    &&& !cards[p.card as int].land
-    &&& !p.tapped
-    &&& p.since_turn_began
+/// Whether an object on the stack still has a legal target.
+pub open spec fn has_legal_target(s: State, item: StackItem<nat>) -> bool {
+    item.target matches Some(target) && legal_target(s, effect_of_item(s.cards, item), target)
 }
 
-/// The total power of what attacks.
-pub open spec fn strength(cards: Seq<Face>, battlefield: Seq<Permanent<nat>>) -> nat {
+/// A spell that has resolved goes to its owner's graveyard; an ability ceases to
+/// exist.
+pub open spec fn spent(s: State, item: StackItem<nat>) -> State {
+    if item.ability is None {
+        let p = s.player(item.controller);
+        s.with(item.controller, Player { graveyard: p.graveyard.push(item.card), ..p })
+    } else {
+        s
+    }
+}
+
+/// `mana` goes into the player's pool.
+pub open spec fn add_mana(s: State, side: Side, mana: Five<nat>) -> State {
+    let p = s.player(side);
+    s.with(side, Player { pool: five(|k: int| p.pool.at(k) + mana.at(k)), ..p })
+}
+
+/// The object put on the stack last resolves, and the player whose turn it is
+/// receives priority.
+pub open spec fn resolve(s: State) -> State {
+    let item = s.stack.last();
+    let s = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+    if creature_spell(s.cards, item) {
+        arrive(s, item.controller, item.card)
+    } else {
+        let after = match effect_of_item(s.cards, item) {
+            // A mana spell: the mana goes into its caster's pool.
+            Effect::AddMana(mana) => add_mana(s, item.controller, mana),
+            effect => if has_legal_target(s, item) {
+                affect(s, effect, item.target->0)
+            } else {
+                s
+            },
+        };
+        spent(after, item)
+    }
+}
+
+// ---- Combat damage. ----
+
+/// The damage the attacker `a` deals to the blocker `q`: all of it to a lone
+/// blocker, else what was divided to it.
+pub open spec fn dealt_to(
+    cards: Seq<Face>,
+    attackers: Seq<Permanent<nat>>,
+    blocking: Seq<Permanent<nat>>,
+    q: Permanent<nat>,
+) -> nat {
+    match q.combat {
+        Combat::Blocking { attacker, assigned } => {
+            let i = find(attackers, attacker);
+            if i < attackers.len() && attackers[i].combat is Attacking {
+                if blockers(blocking, attacker).len() == 1 {
+                    power(cards, attackers[i])
+                } else {
+                    assigned
+                }
+            } else {
+                0
+            }
+        },
+        _ => 0,
+    }
+}
+
+/// The damage the defending player takes: the power of the unblocked attackers.
+pub open spec fn unblocked_power(cards: Seq<Face>, attackers: Seq<Permanent<nat>>) -> nat {
     total(
         Seq::new(
-            battlefield.len(),
+            attackers.len(),
             |i: int|
-                if attacks(cards, battlefield[i]) {
-                    cards[battlefield[i].card as int].power
+                if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
+                    power(cards, attackers[i])
                 } else {
                     0
                 },
@@ -303,215 +748,447 @@ pub open spec fn strength(cards: Seq<Face>, battlefield: Seq<Permanent<nat>>) ->
     )
 }
 
-/// The opponent loses the attackers' power, and the attackers become tapped.
-pub open spec fn combat(s: State) -> State {
-    let attack = strength(s.cards, s.me.battlefield);
-    let life = if s.them.life > attack {
-        (s.them.life - attack) as nat
+/// The power of the creatures blocking `p`, if it is attacking.
+pub open spec fn blocking_power(
+    cards: Seq<Face>,
+    blocking: Seq<Permanent<nat>>,
+    p: Permanent<nat>,
+) -> nat {
+    if p.combat is Attacking {
+        total(blockers(blocking, p.number).map_values(|q: Permanent<nat>| power(cards, q)))
     } else {
         0
-    };
-    let battlefield = s.me.battlefield.map_values(
-        |p: Permanent<nat>|
-            if attacks(s.cards, p) {
-                Permanent { tapped: true, ..p }
-            } else {
-                p
-            },
-    );
-    State { me: Player { battlefield, ..s.me }, them: Player { life, ..s.them }, ..s }
+    }
 }
 
-/// The other player's turn begins: they untap, and have their upkeep.
-pub open spec fn next_turn(s: State) -> State {
-    let theirs = State {
-        mover: s.mover.spec_other(),
+/// Every attacking and blocking creature deals its damage at once.
+pub open spec fn combat_damage(s: State) -> State {
+    let mine = s.player(s.active);
+    let theirs = s.player(s.active.spec_other());
+    let attackers = mine.battlefield;
+    let blocking = theirs.battlefield;
+    let hurt = attackers.map_values(
+        |p: Permanent<nat>|
+            Permanent { damage: p.damage + blocking_power(s.cards, blocking, p), ..p },
+    );
+    let struck = blocking.map_values(
+        |q: Permanent<nat>|
+            Permanent { damage: q.damage + dealt_to(s.cards, attackers, blocking, q), ..q },
+    );
+    let life = less_by(theirs.life, unblocked_power(s.cards, attackers));
+    s.with(s.active, Player { battlefield: hurt, ..mine }).with(
+        s.active.spec_other(),
+        Player { life, battlefield: struck, ..theirs },
+    )
+}
+
+/// The damage still to be divided, over all attackers.
+pub open spec fn left_to_give(s: State) -> nat {
+    let field = s.player(s.active).battlefield;
+    total(Seq::new(field.len(), |i: int| to_give(s, field[i].number)))
+}
+
+/// Combat damage is dealt once all of it is divided.
+pub open spec fn damage_step(s: State) -> State {
+    if left_to_give(s) > 0 {
+        State { priority: None, passed: false, ..s }
+    } else {
+        give(combat_damage(s), s.active)
+    }
+}
+
+// ---- Turns. ----
+
+/// Both mana pools empty.
+pub open spec fn drained(s: State) -> State {
+    State { a: Player { pool: no_mana(), ..s.a }, b: Player { pool: no_mana(), ..s.b }, ..s }
+}
+
+/// The step or phase ends and another begins.
+pub open spec fn enter(s: State, phase: Phase) -> State {
+    State { phase, ..drained(s) }
+}
+
+/// Every permanent becomes `change` of it.
+pub open spec fn all_permanents(
+    p: Player,
+    change: spec_fn(Permanent<nat>) -> Permanent<nat>,
+) -> Player {
+    Player { battlefield: p.battlefield.map_values(change), ..p }
+}
+
+/// No creature is attacking or blocking.
+pub open spec fn leave_combat(p: Permanent<nat>) -> Permanent<nat> {
+    Permanent { combat: Combat::Idle, ..p }
+}
+
+/// Damage is removed and bonuses end.
+pub open spec fn mend(p: Permanent<nat>) -> Permanent<nat> {
+    Permanent { damage: 0, bonus_power: 0, bonus_toughness: 0, ..p }
+}
+
+pub open spec fn untapped(p: Permanent<nat>) -> Permanent<nat> {
+    Permanent { tapped: false, since_turn_began: true, ..p }
+}
+
+/// The end of cleanup and, at once, the other player's untap: their upkeep
+/// begins.
+pub open spec fn end_turn(s: State) -> State {
+    let s = enter(s, Phase::Upkeep);
+    let s = State {
+        a: all_permanents(s.a, |p: Permanent<nat>| mend(p)),
+        b: all_permanents(s.b, |p: Permanent<nat>| mend(p)),
         turn: s.turn + 1,
-        me: s.them,
-        them: s.me,
+        active: s.active.spec_other(),
         ..s
     };
-    enter(untap(enter(theirs, Phase::Untap)), Phase::Upkeep)
+    let p = all_permanents(s.player(s.active), |p: Permanent<nat>| untapped(p));
+    give(s.with(s.active, Player { lands_played: 0, ..p }), s.active)
 }
 
-/// Passing: on to the next phase, with what that phase does first.
-pub open spec fn pass(s: State) -> Step<State> {
-    match s.phase {
-        Phase::Untap => Step::Next(enter(s, Phase::Upkeep)),
-        Phase::Upkeep => {
-            let s = enter(s, Phase::Draw);
-            // The game's first turn has no draw.
-            if s.turn == 1 {
-                Step::Next(s)
-            } else if s.me.library.len() == 0 {
-                Step::Won(s.mover.spec_other())
-            } else {
-                Step::Next(draw(s))
-            }
-        },
-        Phase::Draw => Step::Next(enter(s, Phase::FirstMain)),
-        Phase::FirstMain => {
-            let s = combat(enter(s, Phase::Combat));
-            if s.them.life == 0 {
-                Step::Won(s.mover)
-            } else {
-                Step::Next(s)
-            }
-        },
-        Phase::Combat => Step::Next(enter(s, Phase::SecondMain)),
-        Phase::SecondMain => Step::Next(enter(s, Phase::End)),
-        Phase::End => Step::Next(next_turn(s)),
+/// Cleanup goes on until the hand is small enough.
+pub open spec fn cleanup(s: State) -> State {
+    if s.player(s.active).hand.len() > HAND_LIMIT {
+        State { priority: None, passed: false, ..s }
+    } else {
+        end_turn(s)
     }
 }
 
-/// Casting `card`: its cost is paid, and it leaves the hand to be a spell.
-pub open spec fn cast(s: State, card: nat, spend: Five<nat>) -> (State, Spell<nat>) {
-    let t = pay(s, casting_cost(s.cards[card as int]), 0, spend)->0;
-    (State { me: Player { hand: without(t.me.hand, card), ..t.me }, ..t }, Spell { card })
+pub open spec fn attacking(field: Seq<Permanent<nat>>) -> bool {
+    exists|i: int| 0 <= i < field.len() && (#[trigger] field[i]).combat is Attacking
 }
 
-/// A resolving spell becomes a creature.
-pub open spec fn resolve(s: State, spell: Spell<nat>) -> State {
-    let battlefield = s.me.battlefield.push(arriving(spell.card));
-    State { me: Player { battlefield, ..s.me }, ..s }
+/// Both players have passed with the stack empty: the step or phase ends.
+pub open spec fn advance(s: State) -> Step<State> {
+    let next = |phase: Phase| give(enter(s, phase), s.active);
+    let declare = |phase: Phase| State { priority: None, passed: false, ..enter(s, phase) };
+    match s.phase {
+        Phase::Upkeep => {
+            let t = next(Phase::Draw);
+            let p = t.player(t.active);
+            // The game's first turn has no draw.
+            if t.turn == 1 {
+                Step::Next(t)
+            } else if p.library.len() == 0 {
+                Step::Won(t.active.spec_other())
+            } else {
+                Step::Next(t.with(t.active, draw(p)))
+            }
+        },
+        Phase::Draw => Step::Next(next(Phase::FirstMain)),
+        Phase::FirstMain => Step::Next(next(Phase::BeginCombat)),
+        Phase::BeginCombat => Step::Next(
+            State { attacked: false, ..declare(Phase::DeclareAttackers) },
+        ),
+        Phase::DeclareAttackers => if s.attacked {
+            Step::Next(declare(Phase::DeclareBlockers))
+        } else {
+            Step::Next(next(Phase::EndCombat))
+        },
+        Phase::DeclareBlockers => Step::Next(damage_step(enter(s, Phase::CombatDamage))),
+        Phase::CombatDamage => Step::Next(next(Phase::EndCombat)),
+        Phase::EndCombat => {
+            let t = next(Phase::SecondMain);
+            Step::Next(
+                State {
+                    a: all_permanents(t.a, |p: Permanent<nat>| leave_combat(p)),
+                    b: all_permanents(t.b, |p: Permanent<nat>| leave_combat(p)),
+                    ..t
+                },
+            )
+        },
+        Phase::SecondMain => Step::Next(next(Phase::End)),
+        Phase::End => Step::Next(cleanup(enter(s, Phase::Cleanup))),
+        // Nobody has priority in these, so nobody passes.
+        Phase::Untap | Phase::Cleanup => Step::Next(s),
+    }
 }
 
-pub open spec fn apply(s: State, m: Move) -> Step<State> {
+/// What a move does, before state-based actions.
+pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
+    let side = s.actor();
+    let me = s.player(side);
+    // A player who casts, activates or plays a land keeps priority.
+    let kept = State { passed: false, ..s };
     match m {
         Move::PlayLand(card) => Step::Next(
-            State {
-                me: Player {
-                    hand: without(s.me.hand, card),
-                    battlefield: s.me.battlefield.push(arriving(card)),
-                    lands_played: s.me.lands_played + 1,
-                    ..s.me
-                },
-                ..s
-            },
-        ),
-        Move::Activate(place, colour, spend) => {
-            let cost = ability(s, place as int, colour as int)->0;
-            let t = pay(s, cost, place as int, spend)->0;
-            let pool = five(
-                |k: int|
-                    t.me.pool.at(k) + if k == colour {
-                        1nat
-                    } else {
-                        0
+            arrive(
+                kept.with(
+                    side,
+                    Player {
+                        hand: without(me.hand, card),
+                        lands_played: me.lands_played + 1,
+                        ..me
                     },
-            );
-            Step::Next(State { me: Player { pool, ..t.me }, ..t })
+                ),
+                side,
+                card,
+            ),
+        ),
+        Move::Cast(card, spend, target) => {
+            let p = Player { hand: without(me.hand, card), ..spend_mana(me, spend) };
+            let item = StackItem { controller: side, card, ability: None, target };
+            Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
         },
-        Move::Cast(card, spend) => {
-            let (t, spell) = cast(s, card, spend);
-            Step::Next(resolve(t, spell))
+        Move::Activate(number, ability, spend, target) => {
+            let i = find(me.battlefield, number);
+            let card = me.battlefield[i].card;
+            let used = s.cards[card as int].abilities[ability as int];
+            let p = pay(me, used.cost, i, spend);
+            match used.effect {
+                // A mana ability does not use the stack.
+                Effect::AddMana(mana) => Step::Next(add_mana(kept.with(side, p), side, mana)),
+                _ => {
+                    let item = StackItem { controller: side, card, ability: Some(ability), target };
+                    Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
+                },
+            }
         },
-        Move::Pass => pass(s),
+        Move::Attack(number) => {
+            let i = find(me.battlefield, number);
+            let p = Permanent {
+                tapped: true,
+                combat: Combat::Attacking { blocked: false },
+                ..me.battlefield[i]
+            };
+            Step::Next(
+                State { attacked: true, ..s }.with(
+                    side,
+                    Player { battlefield: me.battlefield.update(i, p), ..me },
+                ),
+            )
+        },
+        Move::Block(blocker, attacker) => {
+            let i = find(me.battlefield, blocker);
+            let q = Permanent {
+                combat: Combat::Blocking { attacker, assigned: 0 },
+                ..me.battlefield[i]
+            };
+            let t = s.with(side, Player { battlefield: me.battlefield.update(i, q), ..me });
+            Step::Next(
+                on_creature(
+                    t,
+                    attacker,
+                    |p: Permanent<nat>|
+                        Permanent { combat: Combat::Attacking { blocked: true }, ..p },
+                ),
+            )
+        },
+        Move::Assign(blocker) => {
+            let t = on_creature(s, blocker, assign_one());
+            Step::Next(damage_step(t))
+        },
+        Move::Discard(card) => {
+            let p = Player {
+                hand: without(me.hand, card),
+                graveyard: me.graveyard.push(card),
+                ..me
+            };
+            Step::Next(cleanup(s.with(side, p)))
+        },
+        Move::Pass => if !s.passed {
+            Step::Next(State { priority: Some(side.spec_other()), passed: true, ..s })
+        } else if s.stack.len() > 0 {
+            Step::Next(resolve(s))
+        } else {
+            advance(s)
+        },
+        Move::Done => Step::Next(give(s, s.active)),
     }
+}
+
+/// What a move leads to. Each time a player would receive priority, state-based
+/// actions happen first.
+pub open spec fn apply(s: State, m: Move) -> Step<State> {
+    match effect_of_move(s, m) {
+        Step::Next(t) => if t.priority is Some {
+            settle(t)
+        } else {
+            Step::Next(t)
+        },
+        Step::Won(side) => Step::Won(side),
+    }
+}
+
+// ---- The states play can come to. ----
+
+/// Every ability taps or sacrifices, so abilities run out. A card file gives no
+/// other kind.
+pub open spec fn abilities_run_out(cards: Seq<Face>) -> bool {
+    forall|c: int, a: int|
+        0 <= c < cards.len() && 0 <= a < cards[c].abilities.len() ==> {
+            let cost = (#[trigger] cards[c].abilities[a]).cost;
+            taps_in(cost) > 0 || sacrifices_in(cost) > 0
+        }
+}
+
+/// Every card of a player is a card of the file, and they know their own hand.
+pub open spec fn cards_known(n: nat, p: Player) -> bool {
+    &&& forall|i: int|
+        0 <= i < p.hand.len() ==> (#[trigger] p.hand[i] matches HandCard::Known(c) && c < n)
+    &&& forall|i: int| 0 <= i < p.library.len() ==> #[trigger] p.library[i] < n
+    &&& forall|i: int| 0 <= i < p.battlefield.len() ==> (#[trigger] p.battlefield[i]).card < n
+}
+
+pub open spec fn numbers(field: Seq<Permanent<nat>>) -> Seq<nat> {
+    field.map_values(|p: Permanent<nat>| p.number)
+}
+
+/// No two permanents share a number, and none has one not yet given.
+pub open spec fn numbered(s: State) -> bool {
+    let all = numbers(s.a.battlefield) + numbers(s.b.battlefield);
+    all.no_duplicates() && forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] < s.next
+}
+
+/// No creature is due to die.
+pub open spec fn all_alive(cards: Seq<Face>, field: Seq<Permanent<nat>>) -> bool {
+    forall|i: int| 0 <= i < field.len() ==> !dies(cards, #[trigger] field[i])
+}
+
+/// Who may move: in every state a player has priority, or a declaration,
+/// division or discard is under way.
+pub open spec fn standing(s: State) -> bool {
+    // A player with no life has lost before anything more is done.
+    &&& s.a.life > 0 && s.b.life > 0
+    &&& match s.priority {
+        Some(_) => {
+            &&& !(s.phase is Cleanup)
+            &&& all_alive(s.cards, s.a.battlefield) && all_alive(s.cards, s.b.battlefield)
+        },
+        None => {
+            &&& !s.passed && s.stack.len() == 0
+            &&& s.phase is DeclareAttackers || s.phase is DeclareBlockers || (s.phase is CombatDamage
+                && left_to_give(s) > 0) || (s.phase is Cleanup && s.player(s.active).hand.len()
+                > HAND_LIMIT)
+        },
+    }
+}
+
+/// What holds of every state that play with a card file's cards can come to.
+pub open spec fn playable(s: State) -> bool {
+    &&& abilities_run_out(s.cards)
+    &&& !(s.phase is Untap) && s.turn >= 1
+    &&& cards_known(s.cards.len(), s.a) && cards_known(s.cards.len(), s.b)
+    &&& forall|i: int| 0 <= i < s.stack.len() ==> (#[trigger] s.stack[i]).card < s.cards.len()
+    &&& numbered(s)
+    &&& standing(s)
 }
 
 // ---- What lowers with every move. ----
 
-/// How many cards a player has, wherever they are.
-pub open spec fn owned(p: Player) -> nat {
-    p.library.len() + p.hand.len() + p.battlefield.len()
-}
-
-pub open spec fn untapped_things(p: Player) -> nat {
-    p.battlefield.filter(|x: Permanent<nat>| !x.tapped).len()
-}
-
-/// Every ability is paid for, among other things, by tapping: so abilities run
-/// out. A card file gives no other kind.
-pub open spec fn every_ability_taps(cards: Seq<Face>) -> bool {
-    forall|c: int, k: int|
-        0 <= c < cards.len() && 0 <= k < 5 ==> (#[trigger] cards[c].mana.at(k) matches Some(cost)
-            ==> taps_in(cost) > 0)
-}
-
 /// How far a turn has to go.
 pub open spec fn phases_left(phase: Phase) -> nat {
     match phase {
-        Phase::Untap => 6,
-        Phase::Upkeep => 5,
-        Phase::Draw => 4,
-        Phase::FirstMain => 3,
-        Phase::Combat => 2,
-        Phase::SecondMain => 1,
-        Phase::End => 0,
+        Phase::Untap => 11,
+        Phase::Upkeep => 10,
+        Phase::Draw => 9,
+        Phase::FirstMain => 8,
+        Phase::BeginCombat => 7,
+        Phase::DeclareAttackers => 6,
+        Phase::DeclareBlockers => 5,
+        Phase::CombatDamage => 4,
+        Phase::EndCombat => 3,
+        Phase::SecondMain => 2,
+        Phase::End => 1,
+        Phase::Cleanup => 0,
     }
 }
 
-/// Lowered by every legal move. In turn: the cards still to be drawn once this
-/// turn has had its draw, the phases left, and what moves within a phase use up.
-/// No card ever leaves the game, so each outweighs all that follow it.
-pub open spec fn count(s: State) -> nat {
-    let bound = 4 * (owned(s.me) + owned(s.them)) + 1;
+/// What a permanent may still give up: itself, being untapped, being free to
+/// block.
+pub open spec fn weight(p: Permanent<nat>) -> nat {
+    2 + (if p.tapped {
+        0nat
+    } else {
+        2
+    }) + (if p.combat is Blocking {
+        0nat
+    } else {
+        1
+    })
+}
+
+/// A spell outweighs the permanent it may become; an ability does not.
+pub open spec fn stack_weight(item: StackItem<nat>) -> nat {
+    if item.ability is None {
+        6
+    } else {
+        1
+    }
+}
+
+/// What moves within a step use up.
+pub open spec fn resources(s: State) -> nat {
+    7 * (s.a.hand.len() + s.b.hand.len()) + total(s.stack.map_values(|x: StackItem<nat>| stack_weight(x)))
+        + total(s.a.battlefield.map_values(|p: Permanent<nat>| weight(p))) + total(
+        s.b.battlefield.map_values(|p: Permanent<nat>| weight(p)),
+    ) + if s.phase is CombatDamage && s.priority is None {
+        left_to_give(s)
+    } else {
+        0
+    }
+}
+
+/// Lowered by every legal move, the first part before the second. First: the
+/// cards still to be drawn once this turn has had its draw, the steps left, and
+/// whether a declaration, division or discard is under way. Then what moves
+/// within a step use up, and whether the next pass moves nothing on.
+pub open spec fn count(s: State) -> (nat, nat) {
     let coming: nat = if s.phase is Upkeep && s.turn > 1 {
         1
     } else {
         0
     };
-    let draws = (s.me.library.len() + s.them.library.len() + 1 - coming) as nat;
-    (draws * 7 + phases_left(s.phase)) * bound + 2 * (s.me.hand.len() + s.them.hand.len())
-        + untapped_things(s.me) + untapped_things(s.them)
-}
-
-/// What holds of every state that play with a card file's cards can come to.
-pub open spec fn playable(s: State) -> bool {
-    every_ability_taps(s.cards) && !(s.phase is Untap) && s.turn >= 1
-}
-
-// ---- Paying with lands, as the strategy plans it. ----
-
-/// How many there are in all.
-pub open spec fn total(v: Seq<nat>) -> nat
-    decreases v.len(),
-{
-    if v.len() == 0 {
+    let draws = (s.a.library.len() + s.b.library.len() + 1 - coming) as nat;
+    let waiting: nat = if s.priority is None {
+        1
+    } else {
+        0
+    };
+    let fresh: nat = if s.passed {
         0
     } else {
-        total(v.drop_last()) + v.last()
+        1
+    };
+    (((draws * 12 + phases_left(s.phase)) * 2 + waiting) as nat, 2 * resources(s) + fresh)
+}
+
+// ---- Paying from sources, as the strategy plans it. ----
+
+pub open spec fn smaller(a: nat, b: nat) -> nat {
+    if a < b {
+        a
+    } else {
+        b
     }
 }
 
-/// The set of lands `tap`, so many of each card, can pay `cost`: it has as many
-/// lands as the total, and `letters` gives each colour letter its own land that
-/// makes that colour.
-pub open spec fn assigns(
-    cards: Seq<Face>,
-    tap: Seq<nat>,
-    cost: ManaCost,
-    letters: Five<Seq<nat>>,
-) -> bool {
-    &&& forall|k: int|
-        #![trigger letters.at(k)]
-        0 <= k < 5 ==> {
-            &&& letters.at(k).len() == cards.len()
-            &&& total(letters.at(k)) == cost.pips.at(k)
-            &&& forall|c: int|
-                0 <= c < cards.len() && #[trigger] letters.at(k)[c] > 0 ==> makes(cards[c]).at(k)
-        }
-    &&& forall|c: int|
-        0 <= c < cards.len() ==> letters.w[c] + letters.u[c] + letters.b[c] + letters.r[c]
-            + letters.g[c] <= #[trigger] tap[c]
+/// What is left of `cost` once the mana in `pool` is counted against it.
+pub open spec fn rest(cost: ManaCost, pool: Five<nat>) -> ManaCost {
+    let used = five(|k: int| smaller(cost.pips.at(k), pool.at(k)));
+    let spare = (mana_total(pool) - mana_total(used)) as nat;
+    ManaCost {
+        generic: (cost.generic - smaller(cost.generic, spare)) as nat,
+        pips: five(|k: int| (cost.pips.at(k) - used.at(k)) as nat),
+    }
 }
 
-pub open spec fn lands_pay(cards: Seq<Face>, tap: Seq<nat>, cost: ManaCost) -> bool {
-    &&& tap.len() == cards.len()
-    &&& total(tap) == cost.total()
-    &&& exists|letters: Five<Seq<nat>>| assigns(cards, tap, cost, letters)
-}
-
-/// Whether `tap` is a set of the lands `lands`.
-pub open spec fn within(tap: Seq<nat>, lands: Seq<nat>) -> bool {
-    &&& tap.len() == lands.len()
-    &&& forall|c: int| 0 <= c < tap.len() ==> #[trigger] tap[c] <= lands[c]
-}
-
-/// Whether some set of `lands` can pay `cost`.
-pub open spec fn payable(cards: Seq<Face>, lands: Seq<nat>, cost: ManaCost) -> bool {
-    exists|tap: Seq<nat>| within(tap, lands) && #[trigger] lands_pay(cards, tap, cost)
+/// Whether `cost` is paid by one ability of each of some sources; `sources`
+/// lists what each ability of each source would add.
+pub open spec fn payable(sources: Seq<Seq<Five<nat>>>, cost: ManaCost) -> bool
+    decreases sources.len(),
+{
+    if sources.len() == 0 {
+        cost.total() == 0
+    } else {
+        ||| payable(sources.drop_first(), cost)
+        ||| exists|a: int|
+            0 <= a < sources[0].len() && payable(
+                sources.drop_first(),
+                rest(cost, #[trigger] sources[0][a]),
+            )
+    }
 }
 
 // ---- The deal. ----
@@ -530,23 +1207,34 @@ pub open spec fn deal(deck: Seq<nat>, order: Seq<nat>) -> Player {
         hand: order.take(held as int).map_values(|card: nat| HandCard::Known(card)),
         library: order.skip(held as int),
         battlefield: Seq::empty(),
+        graveyard: Seq::empty(),
         pool: no_mana(),
         land_allowance: LAND_ALLOWANCE as nat,
         lands_played: 0,
     }
 }
 
-/// Game `g` as it starts, in the first turn's upkeep: A is shuffled with stream `2g` and B with `2g + 1`; A opens the even
-/// games.
+/// Game `g` as it starts, in the first turn's upkeep: A is shuffled with stream
+/// `2g` and B with `2g + 1`; A opens the even games.
 pub open spec fn opening(cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat) -> State {
-    let a = deal(a, shuffled(card_order(a), seed, (2 * g) as u64));
-    let b = deal(b, shuffled(card_order(b), seed, (2 * g + 1) as u64));
-    let (mover, me, them) = if g % 2 == 0 {
-        (Side::A, a, b)
+    let first = if g % 2 == 0 {
+        Side::A
     } else {
-        (Side::B, b, a)
+        Side::B
     };
-    State { cards, mover, turn: 1, phase: Phase::Upkeep, me, them }
+    State {
+        cards,
+        turn: 1,
+        phase: Phase::Upkeep,
+        active: first,
+        priority: Some(first),
+        passed: false,
+        attacked: false,
+        stack: Seq::empty(),
+        next: 0,
+        a: deal(a, shuffled(card_order(a), seed, (2 * g) as u64)),
+        b: deal(b, shuffled(card_order(b), seed, (2 * g + 1) as u64)),
+    }
 }
 
 } // verus!

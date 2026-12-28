@@ -13,7 +13,7 @@ for tool in clang-format clang-tidy cmake gcovr ninja; do
 done
 
 # The latest finished milestone. A test must name each guarantee up to it.
-milestone=5
+milestone=6
 guarantees=spec/guarantees.md
 [ -f "$guarantees" ] || guarantees=../spec/guarantees.md
 # Its table rows read "| ID | milestone | guarantee |".
