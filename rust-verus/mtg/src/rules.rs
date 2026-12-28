@@ -850,6 +850,28 @@ pub open spec fn struck_blocker(
     Permanent { damage: q.damage + amount, touched, combat, ..q }
 }
 
+/// A blocked attacker has no recipient if all its blockers have left.
+pub open spec fn linked_power(s: State, side: Side, p: Permanent<nat>) -> nat {
+    let other = s.player(side.spec_other()).battlefield;
+    let deals = match p.combat {
+        Combat::Idle => false,
+        Combat::Attacking { blocked } => !blocked || blockers(other, p.number).len() > 0,
+        Combat::Blocking { attacker, .. } => {
+            let j = find(other, attacker);
+            j < other.len() && other[j].combat is Attacking
+        },
+    };
+    if deals && s.cards[p.card as int].keywords.lifelink {
+        combat_power(s.cards, p, s.phase)
+    } else {
+        0
+    }
+}
+
+pub open spec fn gain(s: State, side: Side) -> nat {
+    total(s.player(side).battlefield.map_values(|p: Permanent<nat>| linked_power(s, side, p)))
+}
+
 /// Every attacking and blocking creature deals its damage at once.
 pub open spec fn combat_damage(s: State) -> State {
     let mine = s.player(s.active);
@@ -864,8 +886,9 @@ pub open spec fn combat_damage(s: State) -> State {
         |q: Permanent<nat>|
             struck_blocker(s.phase, s.cards, attackers, blocking, q),
     );
-    let life = less_by(theirs.life, unblocked_power(s.phase, s.cards, attackers));
-    s.with(s.active, Player { battlefield: hurt, ..mine }).with(
+    let life = less_by(theirs.life + gain(s, s.active.spec_other()),
+        unblocked_power(s.phase, s.cards, attackers));
+    s.with(s.active, Player { life: mine.life + gain(s, s.active), battlefield: hurt, ..mine }).with(
         s.active.spec_other(),
         Player { life, battlefield: struck, ..theirs },
     )
@@ -875,6 +898,11 @@ pub open spec fn combat_damage(s: State) -> State {
 pub open spec fn left_to_give(s: State) -> nat {
     let field = s.player(s.active).battlefield;
     total(Seq::new(field.len(), |i: int| to_give(s, field[i].number)))
+}
+
+/// Priority resumes only after assignment and simultaneous damage.
+pub open spec fn enter_damage(s: State) -> State {
+    State { priority: None, ..enter(s, next_damage(s)) }
 }
 
 /// Combat damage is dealt once all of it is divided.
@@ -975,7 +1003,7 @@ pub open spec fn advance(s: State) -> Step<State> {
         } else {
             Step::Next(next(Phase::EndCombat))
         },
-        Phase::DeclareBlockers | Phase::EarlyDamage => Step::Next(damage_step(enter(s, next_damage(s)))),
+        Phase::DeclareBlockers | Phase::EarlyDamage => Step::Next(damage_step(enter_damage(s))),
         Phase::CombatDamage => Step::Next(next(Phase::EndCombat)),
         Phase::EndCombat => {
             let t = next(Phase::SecondMain);

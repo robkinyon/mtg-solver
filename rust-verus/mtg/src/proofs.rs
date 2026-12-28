@@ -920,13 +920,6 @@ pub proof fn mana_3_1()
 {
 }
 
-// Spec: TURN-2.1
-// Why: damage lowers a life total and nothing raises one.
-pub proof fn turn_2_1()
-    ensures TURN_2_1(),
-{
-}
-
 // Spec: TURN-4.1
 // Why: the allowance is part of what makes a land play legal.
 pub proof fn turn_4_1()
@@ -1256,7 +1249,7 @@ proof fn lemma_step(s: State, m: Move)
             if s.passed && s.stack.len() == 0 {
                 match s.phase {
                     Phase::DeclareBlockers | Phase::EarlyDamage => {
-                        let u = enter(s, next_damage(s));
+                        let u = enter_damage(s);
                         assert(damage_step(u).phase == u.phase);
                     },
                     _ => {},
@@ -1426,6 +1419,13 @@ pub proof fn key_1_5()
     }
 }
 
+// Spec: KEY-1.7
+// Why: apply both armies' gains before checking either player's life.
+pub proof fn key_1_7()
+    ensures KEY_1_7(),
+{
+}
+
 // Spec: KEY-1.8
 // Why: the state-based filter keeps the original creature regardless of its damage.
 pub proof fn key_1_8()
@@ -1507,7 +1507,7 @@ proof fn lemma_stacked(s: State, m: Move)
                 assert(resolve(s).stack == s.stack.drop_last() && !resolve(s).passed);
             } else if s.passed {
                 if (s.phase is DeclareBlockers || s.phase is EarlyDamage) {
-                    let u = enter(s, next_damage(s));
+                    let u = enter_damage(s);
                     assert(damage_step(u).stack == u.stack && !damage_step(u).passed);
                 }
             }
@@ -2121,7 +2121,7 @@ proof fn lemma_pool_does_not_grow()
             assert(spend.at(k) <= s.player(s.actor()).pool.at(k));
         }
         if m is Pass && s.passed && s.stack.len() == 0 && (s.phase is DeclareBlockers || s.phase is EarlyDamage) {
-            let u = enter(s, next_damage(s));
+            let u = enter_damage(s);
             assert(damage_step(u).player(side).pool == u.player(side).pool);
         }
     }

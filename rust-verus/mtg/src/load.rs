@@ -1014,6 +1014,8 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
                 Some(Keywords { first_strike: true, ..k })
             } else if is_word(name.as_slice(), "double_strike") && !k.double_strike {
                 Some(Keywords { double_strike: true, ..k })
+            } else if is_word(name.as_slice(), "lifelink") && !k.lifelink {
+                Some(Keywords { lifelink: true, ..k })
             } else {
                 None
             },

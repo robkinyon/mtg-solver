@@ -130,6 +130,13 @@ mana_cost = "0"
 power = 1
 toughness = 1
 keywords = ["double_strike"]
+[[card]]
+name = "Cat"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["lifelink"]
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
@@ -160,6 +167,25 @@ fn strike_steps() {
         assert_eq!(state.seats[1].life, life);
         assert_eq!(state.seats[1].battlefield.len(), 1);
     }
+}
+
+/// KEY-1.7: gain life for hits on either target, but not for an idle
+/// creature or an attacker whose blocker is gone.
+#[test]
+fn simultaneous_lifelink() {
+    let cards = combat_catalog();
+    let mut attackers = [0, 1, 2].map(|n| creature(&cards, n, "Cat"));
+    for p in &mut attackers {
+        p.combat = Combat::Attacking { blocked: p.number != 1 };
+    }
+    let mut blocker = creature(&cards, 3, "Cat");
+    blocker.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+    let mut b = seat(&[], vec![blocker, creature(&cards, 4, "Cat")]);
+    b.life = 1;
+    let mut state = table(Phase::CombatDamage, cards, seat(&[], attackers.to_vec()), b);
+    state.combat_damage();
+    assert_eq!(state.seats[0].life, 22);
+    assert_eq!(state.seats[1].life, 1);
 }
 
 /// KEY-1.5: a single point of deathtouch damage kills even a pumped attacker.

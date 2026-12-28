@@ -574,7 +574,7 @@ proof fn lemma_advance(s: State)
             Phase::DeclareBlockers | Phase::EarlyDamage => {
                 lemma_rearranged(s, t);
                 if t.priority is None {
-                    lemma_same_to_give(t, enter(s, next_damage(s)));
+                    lemma_same_to_give(t, enter_damage(s));
                 }
             },
             _ => {

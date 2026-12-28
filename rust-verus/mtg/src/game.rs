@@ -578,9 +578,11 @@ impl Table {
         &&& self.seats@[1].battlefield@.len() <= MOST_CARDS
     }
 
-    /// And the damage too.
+    /// Enough room for combat damage and simultaneous life gain.
     pub open spec fn fit_to_add(&self) -> bool {
         &&& self.fit()
+        &&& self.seats@[0].life <= MOST_LIFE
+        &&& self.seats@[1].life <= MOST_LIFE
         &&& forall|k: int, i: int|
             0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() ==> (
             #[trigger] self.seats@[k].battlefield@[i]).damage <= MOST_DAMAGE
@@ -883,6 +885,63 @@ impl Table {
         false
     }
 
+    /// Sum only lifelink sources that still have a damage recipient.
+    fn life_gain(&self, side: Side) -> (result: usize)
+        requires self.fit_to_add(),
+        ensures
+            result == gain(state_of(*self), side),
+            result <= MOST_CARDS * (MOST_POWER + 20),
+    {
+        let k = seat_of(side);
+        let other = 1 - k;
+        let ghost s = state_of(*self);
+        let ghost own = s.player(side).battlefield;
+        let ghost linked = own.map_values(|p: Permanent<nat>| linked_power(s, side, p));
+        let mut amount = 0;
+        let mut i = 0;
+        assert(linked.take(0) =~= Seq::empty());
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit_to_add(),
+                s == state_of(*self),
+                k == place(side),
+                k < 2,
+                other == 1 - k,
+                own == s.player(side).battlefield,
+                own == field_of(self.seats@[k as int].battlefield@),
+                s.player(side.spec_other()).battlefield == field_of(self.seats@[other as int].battlefield@),
+                linked == own.map_values(|p: Permanent<nat>| linked_power(s, side, p)),
+                i <= own.len() <= MOST_CARDS,
+                amount == total(linked.take(i as int)),
+                amount <= i * (MOST_POWER + 20),
+            decreases own.len() - i,
+        {
+            proof { lemma_room(i as int); }
+            let p = self.seats[k].battlefield[i];
+            assert(own[i as int] == permanent(p));
+            assert(fine(s.cards, p));
+            assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            assert(linked.take(i + 1).drop_last() =~= linked.take(i as int));
+            if self.catalog.cards[p.card].keywords.lifelink {
+                let deals = match p.combat {
+                    Combat::Idle => false,
+                    Combat::Attacking { blocked } => !blocked || self.blockers_of(other, p.number).0 > 0,
+                    Combat::Blocking { attacker, .. } => {
+                        let field = &self.seats[other].battlefield;
+                        let j = find_on(field.as_slice(), attacker);
+                        j < field.len() && matches!(field[j].combat, Combat::Attacking { .. })
+                    },
+                };
+                if deals {
+                    amount += self.power_of(p);
+                }
+            }
+            i += 1;
+        }
+        assert(linked.take(i as int) =~= linked);
+        amount
+    }
+
     /// Every attacking and blocking creature deals its damage at once.
     fn combat_damage(&mut self)
         requires
@@ -1007,7 +1066,10 @@ impl Table {
             to_blockers.push(struck);
             i += 1;
         }
-        let life = self.seats[theirs].life;
+        let attacking_gain = self.life_gain(self.active);
+        let defending_gain = self.life_gain(self.active.other());
+        self.seats[mine].life += attacking_gain;
+        let life = self.seats[theirs].life + defending_gain;
         self.seats[theirs].life = life.saturating_sub(unblocked);
         self.seats[mine].battlefield = to_attackers;
         self.seats[theirs].battlefield = to_blockers;
@@ -1130,6 +1192,7 @@ impl Table {
                 let early = matches!(table.phase, Phase::DeclareBlockers) &&
                     (table.has_early(0) || table.has_early(1));
                 table.enter(if early { Phase::EarlyDamage } else { Phase::CombatDamage });
+                table.priority = None;
                 table.damage_step();
             },
             Phase::CombatDamage => {

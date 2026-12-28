@@ -733,13 +733,6 @@ pub open spec fn TURN_1_1() -> bool {
         })
 }
 
-/// TURN-2.1: no move raises a life total.
-pub open spec fn TURN_2_1() -> bool {
-    forall|s: State, m: Move|
-        legal(s, m) ==> (#[trigger] apply(s, m) matches Step::Next(t) ==> t.a.life <= s.a.life
-            && t.b.life <= s.b.life)
-}
-
 /// TURN-3.1: playing a card adds no card to a hand. Nor does anything but a
 /// pass.
 pub open spec fn TURN_3_1() -> bool {
@@ -1008,6 +1001,18 @@ pub open spec fn KEY_1_5() -> bool {
             let q = #[trigger] bury(cards, p).battlefield[i];
             is_creature(cards, q) && q.touched ==> cards[q.card as int].keywords.indestructible
         }
+}
+
+/// KEY-1.7: lifelink and player damage are simultaneous.
+pub open spec fn KEY_1_7() -> bool {
+    forall|s: State| {
+        let t = #[trigger] combat_damage(s);
+        let defender = s.active.spec_other();
+        let attackers = s.player(s.active);
+        &&& t.player(s.active).life == attackers.life + gain(s, s.active)
+        &&& t.player(defender).life == less_by(s.player(defender).life + gain(s, defender),
+            unblocked_power(s.phase, s.cards, attackers.battlefield))
+    }
 }
 
 /// KEY-1.8: the complete indestructible permanent, including marked damage, survives.

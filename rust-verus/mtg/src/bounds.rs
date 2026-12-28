@@ -116,6 +116,14 @@ pub open spec fn combat_limit(s: State) -> nat {
     }
 }
 
+#[cfg(verus_only)]
+pub const MOST_LIFE: usize = STARTING_LIFE + (2 * MOST_CARDS + 3) * 2 * STEP_DAMAGE;
+
+/// Each turn allows up to two combat steps of lifelink per player.
+pub open spec fn life_limit(s: State) -> nat {
+    STARTING_LIFE + s.turn * (2 * STEP_DAMAGE) + combat_limit(s)
+}
+
 pub open spec fn permanent_bounded(cards: Seq<Face>, cap: nat, p: Permanent<nat>, b: nat, waiting: nat) -> bool {
     &&& p.damage + 20 * waiting <= cap + 20 * b
     &&& p.bonus_power + 20 * waiting <= 20 * b
@@ -145,7 +153,7 @@ pub open spec fn bounded(s: State) -> bool {
     } else {
         0
     }
-    &&& s.a.life <= STARTING_LIFE && s.b.life <= STARTING_LIFE
+    &&& s.a.life <= life_limit(s) && s.b.life <= life_limit(s)
     &&& s.a.land_allowance == 1 && s.b.land_allowance == 1
     &&& s.a.lands_played <= 1 && s.b.lands_played <= 1
     &&& s.stack.len() <= budget(s)
@@ -572,6 +580,7 @@ proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, targe
 proof fn lemma_kept(s: State, t: State)
     requires
         bounded(s),
+        t.turn == s.turn,
         combat_limit(t) >= combat_limit(s),
         t.cards == s.cards && t.stack == s.stack && t.next == s.next,
         t.turn + t.a.library.len() + t.b.library.len() <= 1 + 2 * MOST_CARDS + if t.phase is Upkeep
@@ -665,6 +674,7 @@ proof fn lemma_damage_room(s: State)
         cards_known(s.cards.len(), s.a),
         cards_known(s.cards.len(), s.b),
     ensures
+        forall|side: Side| #[trigger] gain(s, side) <= STEP_DAMAGE,
         forall|side: Side, i: int| 0 <= i < s.player(side).battlefield.len() ==>
             (#[trigger] combat_damage(s).player(side).battlefield[i]).damage <=
                 s.player(side).battlefield[i].damage + STEP_DAMAGE,
@@ -679,6 +689,16 @@ proof fn lemma_damage_room(s: State)
         assert(permanent_bounded(s.cards, combat_limit(s), p, budget(s), s.stack.len()));
         assert(cards_known(s.cards.len(), s.player(side)));
         assert(s.cards[p.card as int].power <= 20);
+    }
+    assert forall|side: Side| #[trigger] gain(s, side) <= STEP_DAMAGE by {
+        let own = s.player(side).battlefield;
+        let linked = |p: Permanent<nat>| linked_power(s, side, p);
+        assert forall|j: int| 0 <= j < own.len() implies
+            #[trigger] own.map_values(linked)[j] <= MOST_POWER by {
+            assert(power(s.cards, own[j]) <= MOST_POWER);
+        }
+        lemma_damage_sum(own.map_values(linked));
+        assert(own.len() <= zones(s, side));
     }
     assert forall|j: int| 0 <= j < field.len() implies
         #[trigger] field.map_values(each)[j] <= MOST_POWER by {
@@ -784,7 +804,7 @@ proof fn lemma_advance_bounded(s: State)
                 lemma_kept(s, t);
             },
             Phase::DeclareBlockers | Phase::EarlyDamage => {
-                let e = State { priority: None, ..enter(s, next_damage(s)) };
+                let e = enter_damage(s);
                 assert(t == damage_step(e));
                 lemma_kept(s, e);
                 lemma_damage_step_bounded(e);
