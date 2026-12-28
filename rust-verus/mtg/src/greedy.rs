@@ -4890,28 +4890,21 @@ fn assign_of(seen: &Seen) -> (m: Action)
     let (_, j) = seen.seats();
     let field = seen.game.seats[j].battlefield.as_slice();
     let ghost all = theirs(v).battlefield;
-    let ghost holds = |i: int|
-        all[i].combat matches Combat::Blocking { attacker, .. } && to_give(v.game, attacker) > 0;
+    let ghost holds = |i: int| needs_point(v.game, all[i]);
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < field.len()
         invariant
             ready(*seen),
             v == seen.sight(),
             all == field_of(field@),
-            holds == (|i: int|
-                all[i].combat matches Combat::Blocking { attacker, .. } && to_give(v.game, attacker)
-                    > 0),
+            holds == (|i: int| needs_point(v.game, all[i])),
             marks@.len() <= field@.len(),
             forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(i),
         decreases field@.len() - marks@.len(),
     {
         let p = field[marks.len()];
         assert(all[marks@.len() as int] == permanent(p));
-        let mark = match p.combat {
-            Combat::Blocking { attacker, .. } => seen.game.to_give(attacker) > 0,
-            _ => false,
-        };
-        marks.push(mark);
+        marks.push(seen.game.needs_point(p));
     }
     proof {
         lemma_marked(marks@, all.len(), holds);
@@ -4922,7 +4915,7 @@ fn assign_of(seen: &Seen) -> (m: Action)
             assert(all[i as int] == permanent(field@[i as int]));
             Action::Assign(field[i].number)
         },
-        None => Action::Pass,
+        None => Action::Done,
     }
 }
 

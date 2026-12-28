@@ -1419,6 +1419,18 @@ pub proof fn key_1_5()
     }
 }
 
+// Spec: KEY-1.6
+// Why: any surviving blocker makes the trampler's balance a choice to divide.
+pub proof fn key_1_6()
+    ensures KEY_1_6(),
+{
+    assert forall|field: Seq<Permanent<nat>>, n: nat, j: int|
+        0 <= j < field.len() && blocks(#[trigger] field[j], n) implies
+        #[trigger] blockers(field, n).len() > 0 by {
+        field.lemma_filter_contains(|q: Permanent<nat>| blocks(q, n), j);
+    }
+}
+
 // Spec: KEY-1.7
 // Why: apply both armies' gains before checking either player's life.
 pub proof fn key_1_7()

@@ -730,7 +730,7 @@ proof fn lemma_damage_room(s: State)
 
 // Spec: SAFE-1, no number overflows.
 // Why: combat damage changes damage and life alone.
-proof fn lemma_damage_step_bounded(s: State)
+proof fn lemma_damage_step_bounded(s: State, finish: bool)
     requires
         bounded(s),
         s.phase is CombatDamage || s.phase is EarlyDamage,
@@ -740,12 +740,12 @@ proof fn lemma_damage_step_bounded(s: State)
         cards_known(s.cards.len(), s.b),
         s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS,
     ensures
-        bounded(damage_step(s)),
+        bounded(if finish { give(combat_damage(s), s.active) } else { damage_step(s) }),
 {
-    let t = damage_step(s);
+    let t = if finish { give(combat_damage(s), s.active) } else { damage_step(s) };
     let n = s.stack.len();
     let b = budget(s);
-    if left_to_give(s) > 0 {
+    if !finish && left_to_give(s) > 0 {
         lemma_kept(s, t);
     } else {
         lemma_damage_room(s);
@@ -807,7 +807,7 @@ proof fn lemma_advance_bounded(s: State)
                 let e = enter_damage(s);
                 assert(t == damage_step(e));
                 lemma_kept(s, e);
-                lemma_damage_step_bounded(e);
+                lemma_damage_step_bounded(e, false);
             },
             Phase::EndCombat => {
                 lemma_sum_same(s.a.battlefield, t.a.battlefield, tapped_one());
@@ -1197,7 +1197,7 @@ proof fn lemma_bounded_assign_move(s: State, blocker: nat)
     lemma_keeps_formed(s, m);
     let u = on_creature(s, blocker, assign_one());
     lemma_assign_bounded(s, blocker, u);
-    lemma_damage_step_bounded(u);
+    lemma_damage_step_bounded(u, false);
 }
 
 // Spec: SAFE-1, no number overflows.
@@ -1291,12 +1291,11 @@ proof fn lemma_bounded_done(s: State)
             bounded(t)
         }),
 {
-    let m = Move::Done;
-    let side = s.actor();
-    let t = effect_of_move(s, m)->Next_0;
-    lemma_keeps_formed(s, m);
-    lemma_kept(s, t);
-        
+    if s.phase is EarlyDamage || s.phase is CombatDamage {
+        lemma_damage_step_bounded(s, true);
+    } else {
+        lemma_kept(s, effect_of_move(s, Move::Done)->Next_0);
+    }
 }
 
 // Spec: SAFE-1, no number overflows.

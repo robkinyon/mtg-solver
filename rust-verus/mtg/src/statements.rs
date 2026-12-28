@@ -1007,6 +1007,20 @@ pub open spec fn KEY_1_5() -> bool {
         }
 }
 
+/// KEY-1.6: positive excess requires lethal damage for every remaining blocker.
+pub open spec fn KEY_1_6() -> bool {
+    forall|s: State, i: int, j: int| {
+        let attackers = s.player(s.active).battlefield;
+        let field = s.player(s.active.spec_other()).battlefield;
+        let p = #[trigger] attackers[i];
+        let q = #[trigger] field[j];
+        0 <= i < attackers.len() && 0 <= j < field.len()
+            && find(attackers, p.number) == i && p.combat == (Combat::<nat>::Attacking { blocked: true })
+            && blocks(q, p.number) && can_finish(s) && player_damage(s, p) > 0
+            ==> s.cards[p.card as int].keywords.trample && lethal(s.cards, p, q)
+    }
+}
+
 /// KEY-1.7: lifelink and player damage are simultaneous.
 pub open spec fn KEY_1_7() -> bool {
     forall|s: State| {
@@ -1015,7 +1029,7 @@ pub open spec fn KEY_1_7() -> bool {
         let attackers = s.player(s.active);
         &&& t.player(s.active).life == attackers.life + gain(s, s.active)
         &&& t.player(defender).life == less_by(s.player(defender).life + gain(s, defender),
-            unblocked_power(s.phase, s.cards, attackers.battlefield))
+            to_player(s))
     }
 }
 

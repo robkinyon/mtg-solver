@@ -836,12 +836,44 @@ impl Table {
         let p = self.seats[mine].battlefield[i];
         assert(s.player(self.active).battlefield[i as int] == permanent(p));
         let (count, given) = self.blockers_of(theirs, number);
-        if matches!(p.combat, Combat::Attacking { .. }) && count >= 2 {
+        assert(fine(s.cards, p));
+        assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+        if matches!(p.combat, Combat::Attacking { .. }) && count > 0
+            && (count >= 2 || self.catalog.cards[p.card].keywords.trample) {
             let power = self.power_of(p);
             power.saturating_sub(given)
         } else {
             0
         }
+    }
+
+    /// A trampler may stop assigning to this blocker when it has lethal damage.
+    pub fn needs_point(&self, q: Permanent<usize>) -> (needed: bool)
+        requires
+            self.fit_to_add(),
+            fine(state_of(*self).cards, q),
+            q.damage <= MOST_DAMAGE,
+        ensures
+            needed == needs_point(state_of(*self), permanent(q)),
+    {
+        if let Combat::Blocking { attacker, assigned } = q.combat {
+            if self.to_give(attacker) > 0 {
+                let ghost s = state_of(*self);
+                let k = seat_of(self.active);
+                let field = &self.seats[k].battlefield;
+                assert(s.player(self.active).battlefield == field_of(field@));
+                let i = find_on(field.as_slice(), attacker);
+                let p = field[i];
+                assert(fine(s.cards, p));
+                assert(s.player(self.active).battlefield[i as int] == permanent(p));
+                assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                assert(s.cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+                let kw = self.catalog.cards[p.card].keywords;
+                let toughness = self.catalog.cards[q.card].toughness + q.bonus_toughness;
+                return !kw.trample || (q.damage + assigned < toughness && !(kw.deathtouch && assigned > 0));
+            }
+        }
+        false
     }
 
     /// Whether any attacker's damage is still to be divided.
@@ -925,7 +957,8 @@ impl Table {
             if self.catalog.cards[p.card].keywords.lifelink {
                 let deals = match p.combat {
                     Combat::Idle => false,
-                    Combat::Attacking { blocked } => !blocked || self.blockers_of(other, p.number).0 > 0,
+                    Combat::Attacking { blocked } => !blocked || self.catalog.cards[p.card].keywords.trample
+                        || self.blockers_of(other, p.number).0 > 0,
                     Combat::Blocking { attacker, .. } => {
                         let field = &self.seats[other].battlefield;
                         let j = find_on(field.as_slice(), attacker);
@@ -958,15 +991,7 @@ impl Table {
         let ghost blocking = s.player(self.active.spec_other()).battlefield;
         assert(attackers == field_of(self.seats@[mine as int].battlefield@));
         assert(blocking == field_of(self.seats@[theirs as int].battlefield@));
-        let ghost open_power = Seq::new(
-            attackers.len(),
-            |i: int|
-                if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                    combat_power(cards, attackers[i], self.phase)
-                } else {
-                    0
-                },
-        );
+        let ghost open_power = attackers.map_values(|p: Permanent<nat>| player_damage(s, p));
         // What each creature takes, worked out before any of it is dealt.
         let mut to_attackers: Vec<Permanent<usize>> = Vec::new();
         let mut unblocked = 0;
@@ -981,15 +1006,7 @@ impl Table {
                 cards == faces_of(self.catalog.cards@),
                 attackers == field_of(self.seats@[mine as int].battlefield@),
                 blocking == field_of(self.seats@[theirs as int].battlefield@),
-                open_power == Seq::new(
-                    attackers.len(),
-                    |i: int|
-                        if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                            combat_power(cards, attackers[i], self.phase)
-                        } else {
-                            0
-                        },
-                ),
+                open_power == attackers.map_values(|p: Permanent<nat>| player_damage(s, p)),
                 i <= attackers.len() <= MOST_CARDS,
                 to_attackers@.len() == i,
                 forall|j: int|
@@ -1010,8 +1027,13 @@ impl Table {
                 let (taken, touched) = self.blocking_power(theirs, p.number);
                 struck.touched = touched;
                 struck.damage = p.damage + taken;
+                assert(fine(cards, p));
+                assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
                 if !blocked {
                     unblocked += self.power_of(p);
+                } else if self.catalog.cards[p.card].keywords.trample {
+                    let (_, given) = self.blockers_of(theirs, p.number);
+                    unblocked += self.power_of(p).saturating_sub(given);
                 }
             }
             to_attackers.push(struck);
@@ -1053,13 +1075,14 @@ impl Table {
                     let p = self.seats[mine].battlefield[j];
                     assert(attackers[j as int] == permanent(p));
                     let (count, _) = self.blockers_of(theirs, attacker);
-                    let dealt = if count == 1 {
+                    assert(fine(cards, p));
+                    assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    let dealt = if count == 1 && !self.catalog.cards[p.card].keywords.trample {
                         self.power_of(p)
                     } else {
                         assigned
                     };
                     struck.damage = q.damage + dealt;
-                    assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
                     struck.touched = dealt > 0 && self.catalog.cards[p.card].keywords.deathtouch;
                 }
             }
@@ -2158,6 +2181,9 @@ impl Game for Magic {
                 }
             },
             AnyMove::Done => {
+                if matches!(table.phase, Phase::EarlyDamage | Phase::CombatDamage) {
+                    table.combat_damage();
+                }
                 let active = table.active;
                 table.give(active);
             },

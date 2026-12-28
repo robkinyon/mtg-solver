@@ -137,6 +137,13 @@ mana_cost = "0"
 power = 1
 toughness = 1
 keywords = ["lifelink"]
+[[card]]
+name = "Beast"
+type = "Creature"
+mana_cost = "0"
+power = 4
+toughness = 4
+keywords = ["trample", "deathtouch", "lifelink"]
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
@@ -167,6 +174,31 @@ fn strike_steps() {
         assert_eq!(state.seats[1].life, life);
         assert_eq!(state.seats[1].battlefield.len(), 1);
     }
+}
+
+/// KEY-1.6: one deathtouch point per blocker, then trample the rest.
+#[test]
+fn trample_excess() {
+    let cards = combat_catalog();
+    let mut beast = creature(&cards, 0, "Beast");
+    beast.combat = Combat::Attacking { blocked: true };
+    let blockers = [1, 2].map(|n| {
+        let mut p = creature(&cards, n, "Soldier");
+        p.bonus_toughness = 2;
+        p.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+        p
+    });
+    let mut state = table(Phase::CombatDamage, cards, seat(&[], vec![beast]), seat(&[], blockers.to_vec()));
+    state.attacked = true;
+    for n in [1, 2] {
+        assert!(matches!(chosen(&state), Action::Assign(i) if i == n));
+        state = after(state, Action::Assign(n));
+    }
+    assert!(matches!(chosen(&state), Action::Done));
+    state = after(state, Action::Done);
+    assert_eq!(state.seats[0].life, 24);
+    assert_eq!(state.seats[1].life, 18);
+    assert!(state.seats[1].battlefield.is_empty());
 }
 
 /// KEY-1.7: gain life for hits on either target, but not for an idle

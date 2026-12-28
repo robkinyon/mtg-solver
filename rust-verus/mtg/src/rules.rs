@@ -465,16 +465,37 @@ pub open spec fn own_main(s: State, side: Side) -> bool {
 }
 
 /// The damage of the attacker of this number not yet divided among its
-/// blockers; only an attacker with several blockers has damage to divide.
+/// blockers. A trampler may split damage even with just one blocker.
 pub open spec fn to_give(s: State, attacker: nat) -> nat {
     let field = s.player(s.active).battlefield;
     let i = find(field, attacker);
     let by = blockers(s.player(s.active.spec_other()).battlefield, attacker);
-    if i < field.len() && field[i].combat is Attacking && by.len() >= 2 {
+    if i < field.len() && field[i].combat is Attacking && by.len() > 0
+        && (by.len() >= 2 || s.cards[field[i].card as int].keywords.trample) {
         less_by(combat_power(s.cards, field[i], s.phase), total(by.map_values(|p: Permanent<nat>| assigned(p))))
     } else {
         0
     }
+}
+
+/// A lethal assignment considers damage already marked and deathtouch.
+pub open spec fn lethal(cards: Seq<Face>, p: Permanent<nat>, q: Permanent<nat>) -> bool {
+    q.damage + assigned(q) >= toughness(cards, q)
+        || (cards[p.card as int].keywords.deathtouch && assigned(q) > 0)
+}
+
+/// A required assignment prevents sending the balance to the player.
+pub open spec fn needs_point(s: State, q: Permanent<nat>) -> bool {
+    q.combat matches Combat::Blocking { attacker, .. } && {
+        let field = s.player(s.active).battlefield;
+        let p = field[find(field, attacker)];
+        to_give(s, attacker) > 0 && (!s.cards[p.card as int].keywords.trample || !lethal(s.cards, p, q))
+    }
+}
+
+pub open spec fn can_finish(s: State) -> bool {
+    let field = s.player(s.active.spec_other()).battlefield;
+    forall|i: int| 0 <= i < field.len() ==> !needs_point(s, #[trigger] field[i])
 }
 
 pub open spec fn legal(s: State, m: Move) -> bool {
@@ -541,7 +562,8 @@ pub open spec fn legal(s: State, m: Move) -> bool {
         },
         Move::Pass => s.priority is Some,
         Move::Done => s.priority is None && (s.phase is DeclareAttackers
-            || s.phase is DeclareBlockers),
+            || s.phase is DeclareBlockers
+            || ((s.phase is EarlyDamage || s.phase is CombatDamage) && can_finish(s))),
     }
 }
 
@@ -772,7 +794,7 @@ pub open spec fn dealt_to(
         Combat::Blocking { attacker, assigned } => {
             let i = find(attackers, attacker);
             if i < attackers.len() && attackers[i].combat is Attacking {
-                if blockers(blocking, attacker).len() == 1 {
+                if blockers(blocking, attacker).len() == 1 && !cards[attackers[i].card as int].keywords.trample {
                     combat_power(cards, attackers[i], phase)
                 } else {
                     assigned
@@ -785,19 +807,26 @@ pub open spec fn dealt_to(
     }
 }
 
-/// The damage the defending player takes: the power of the unblocked attackers.
-pub open spec fn unblocked_power(phase: Phase, cards: Seq<Face>, attackers: Seq<Permanent<nat>>) -> nat {
-    total(
-        Seq::new(
-            attackers.len(),
-            |i: int|
-                if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                    combat_power(cards, attackers[i], phase)
-                } else {
-                    0
-                },
-        ),
-    )
+/// A blocked trampler sends the unassigned balance to the defending player.
+pub open spec fn player_damage(s: State, p: Permanent<nat>) -> nat {
+    match p.combat {
+        Combat::Attacking { blocked } => {
+            let power = combat_power(s.cards, p, s.phase);
+            if !blocked {
+                power
+            } else if s.cards[p.card as int].keywords.trample {
+                let by = blockers(s.player(s.active.spec_other()).battlefield, p.number);
+                less_by(power, total(by.map_values(|q: Permanent<nat>| assigned(q))))
+            } else {
+                0
+            }
+        },
+        _ => 0,
+    }
+}
+
+pub open spec fn to_player(s: State) -> nat {
+    total(s.player(s.active).battlefield.map_values(|p: Permanent<nat>| player_damage(s, p)))
 }
 
 /// The power of the creatures blocking `p`, if it is attacking.
@@ -855,7 +884,7 @@ pub open spec fn linked_power(s: State, side: Side, p: Permanent<nat>) -> nat {
     let other = s.player(side.spec_other()).battlefield;
     let deals = match p.combat {
         Combat::Idle => false,
-        Combat::Attacking { blocked } => !blocked || blockers(other, p.number).len() > 0,
+        Combat::Attacking { blocked } => !blocked || s.cards[p.card as int].keywords.trample || blockers(other, p.number).len() > 0,
         Combat::Blocking { attacker, .. } => {
             let j = find(other, attacker);
             j < other.len() && other[j].combat is Attacking
@@ -887,7 +916,7 @@ pub open spec fn combat_damage(s: State) -> State {
             struck_blocker(s.phase, s.cards, attackers, blocking, q),
     );
     let life = less_by(theirs.life + gain(s, s.active.spec_other()),
-        unblocked_power(s.phase, s.cards, attackers));
+        to_player(s));
     s.with(s.active, Player { life: mine.life + gain(s, s.active), battlefield: hurt, ..mine }).with(
         s.active.spec_other(),
         Player { life, battlefield: struck, ..theirs },
@@ -1116,7 +1145,11 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
         } else {
             advance(s)
         },
-        Move::Done => Step::Next(give(s, s.active)),
+        Move::Done => Step::Next(if s.phase is EarlyDamage || s.phase is CombatDamage {
+            give(combat_damage(s), s.active)
+        } else {
+            give(s, s.active)
+        }),
     }
 }
 

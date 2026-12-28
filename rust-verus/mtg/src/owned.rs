@@ -236,22 +236,16 @@ proof fn lemma_spells_pushed(
 }
 
 // Spec: DECK-3.1
-// Why: combat damage marks creatures and takes life.
-proof fn lemma_fought(s: State)
+// Why: combat damage marks creatures and changes life.
+proof fn lemma_fought(s: State, t: State)
+    requires
+        t == damage_step(s) || t == give(combat_damage(s), s.active),
     ensures
-        same_cards(s, damage_step(s)),
+        same_cards(s, t),
 {
-    if left_to_give(s) > 0 {
-        lemma_same_players(s, damage_step(s));
-    } else {
-        let t = damage_step(s);
-        let other = s.active.spec_other();
-        lemma_changed(s.player(s.active), t.player(s.active));
-        let hurt = Player { life: t.player(other).life, ..s.player(other) };
-        lemma_changed(hurt, t.player(other));
-        assert forall|card: nat| #[trigger] kept_by(hurt, card) == kept_by(s.player(other), card) by {}
-        lemma_same_players(s, t);
-    }
+    lemma_changed(s.a, t.a);
+    lemma_changed(s.b, t.b);
+    lemma_same_players(s, t);
 }
 
 // Spec: DECK-3.1
@@ -282,7 +276,7 @@ proof fn lemma_advanced(s: State)
             Phase::DeclareBlockers | Phase::EarlyDamage => {
                 let u = enter_damage(s);
                 lemma_same_players(s, u);
-                lemma_fought(u);
+                lemma_fought(u, damage_step(u));
             },
             Phase::End => {
                 let u = enter(s, Phase::Cleanup);
@@ -528,7 +522,7 @@ proof fn lemma_moved(s: State, m: Move)
                 lemma_changed(s.a, u.a);
                 lemma_changed(s.b, u.b);
                 lemma_same_players(s, u);
-                lemma_fought(u);
+                lemma_fought(u, damage_step(u));
             },
             Move::Discard(card) => {
                 lemma_out_of_hand(me.hand, card);
@@ -560,7 +554,11 @@ proof fn lemma_moved(s: State, m: Move)
                 }
             },
             Move::Done => {
-                lemma_same_players(s, t);
+                if s.phase is EarlyDamage || s.phase is CombatDamage {
+                    lemma_fought(s, t);
+                } else {
+                    lemma_same_players(s, t);
+                }
             },
         }
     }

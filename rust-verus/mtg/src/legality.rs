@@ -851,17 +851,18 @@ proof fn lemma_declared(s: State, held: ManaCost)
         },
         Phase::EarlyDamage | Phase::CombatDamage => {
             let other = theirs(v).battlefield;
-            let waits = |i: int|
-                other[i].combat matches Combat::Blocking { attacker, .. } && to_give(
-                    v.game,
-                    attacker,
-                ) > 0;
+            let waits = |i: int| needs_point(v.game, other[i]);
             lemma_first(other.len(), waits);
-            let j = lemma_waiting(s);
-            assert(waits(j));
-            lemma_first_some(other.len(), waits, j);
-            let i = first(other.len(), waits)->0;
-            lemma_found(s, side.spec_other(), i);
+            if let Some(i) = first(other.len(), waits) {
+                lemma_found(s, side.spec_other(), i);
+            } else {
+                assert forall|i: int| 0 <= i < other.len() implies
+                    !needs_point(s, #[trigger] other[i]) by {
+                    if waits(i) {
+                        lemma_first_some(other.len(), waits, i);
+                    }
+                }
+            }
         },
         Phase::Cleanup => {
             let hand = mine(v).hand;
@@ -885,52 +886,6 @@ proof fn lemma_declared(s: State, held: ManaCost)
             assert(hand.to_multiset().count(HandCard::Known(card)) > 0);
         },
         _ => {},
-    }
-}
-
-// Spec: PLAY-1, only legal moves are made.
-// Why: damage left to divide has a blocker to take it.
-proof fn lemma_waiting(s: State) -> (j: int)
-    requires
-        playable(s),
-        s.priority is None,
-        s.phase is EarlyDamage || s.phase is CombatDamage,
-    ensures
-        ({
-            let other = s.player(s.active.spec_other()).battlefield;
-            &&& 0 <= j < other.len()
-            &&& other[j].combat matches Combat::Blocking { attacker, .. } && to_give(s, attacker) > 0
-        }),
-{
-    let field = s.player(s.active).battlefield;
-    let other = s.player(s.active.spec_other()).battlefield;
-    let each = Seq::new(field.len(), |i: int| to_give(s, field[i].number));
-    assert(left_to_give(s) == total(each));
-    let i = lemma_some_of_total(each);
-    let number = field[i].number;
-    let by = blockers(other, number);
-    assert(to_give(s, number) > 0);
-    assert(by.len() >= 2);
-    let holds = |p: Permanent<nat>| blocks(p, number);
-    other.lemma_filter_pred(holds, 0);
-    other.lemma_filter_contains_rev(holds, by[0]);
-    let j = choose|j: int| 0 <= j < other.len() && other[j] == by[0];
-    j
-}
-
-// Spec: PLAY-1, only legal moves are made.
-// Why: a total above nothing has a part above nothing.
-proof fn lemma_some_of_total(v: Seq<nat>) -> (i: int)
-    requires
-        total(v) > 0,
-    ensures
-        0 <= i < v.len() && v[i] > 0,
-    decreases v.len(),
-{
-    if v.last() > 0 {
-        v.len() - 1
-    } else {
-        lemma_some_of_total(v.drop_last())
     }
 }
 

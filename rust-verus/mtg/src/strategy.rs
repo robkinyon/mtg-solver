@@ -1052,17 +1052,12 @@ pub open spec fn block(v: Sight) -> Move {
     }
 }
 
-/// Its own blocks leave nothing to divide, but a division must be finished.
+/// Prefer lethal assignments, then send any excess to the player.
 pub open spec fn assign(v: Sight) -> Move {
     let field = theirs(v).battlefield;
-    match first(
-        field.len(),
-        |i: int|
-            field[i].combat matches Combat::Blocking { attacker, .. } && to_give(v.game, attacker)
-                > 0,
-    ) {
+    match first(field.len(), |i: int| needs_point(v.game, field[i])) {
         Some(i) => Move::Assign(field[i].number),
-        None => Move::Pass,
+        None => Move::Done,
     }
 }
 
