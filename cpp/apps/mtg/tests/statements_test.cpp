@@ -526,6 +526,31 @@ TEST_CASE("KEY_1_3") {
     CHECK(Rules::count(after) < Rules::count(state));
 }
 
+// Spec: KEY-1.5 "A creature dealt damage by a creature with deathtouch leaves the battlefield
+// unless it is indestructible."
+// Why: merely blocking with zero power does not deal damage.
+TEST_CASE("KEY_1_5") {
+    const auto power = GENERATE(0U, 1U);
+    const bool protected_card = GENERATE(false, true);
+    auto catalog = mtg::read_catalog(guard("['deathtouch']", "Asp") +
+                                     guard(protected_card ? "['indestructible']" : "[]", "Bear"));
+    catalog.front().power = power;
+    catalog.back().toughness = 4;
+    const Rules rules{catalog};
+    mtg::State state;
+    state.attacked = true;
+    state.phase = mtg::Phase::declare_blockers;
+    state.passed = true;
+    state.priority = mtg::Player::b;
+    state.sides.front().battlefield = {
+        {.number = 0, .card = 1, .attacking = true, .blocked = true}};
+    state.sides.back().battlefield = {{.number = 1, .card = 0, .blocking = 0}};
+    state.next_number = 2;
+    const auto after = statements::following(rules, state, mtg::Pass{});
+    CHECK(after.sides.front().battlefield.empty() == (power > 0 && !protected_card));
+    CHECK(after.sides.back().battlefield.empty());
+}
+
 // Spec: KEY-1.8 "Damage never takes an indestructible creature from the battlefield."
 // Why: lethal damage is marked, and a destroy spell still legally targets the survivor.
 TEST_CASE("KEY_1_8") {

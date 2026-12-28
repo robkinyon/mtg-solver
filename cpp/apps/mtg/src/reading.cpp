@@ -270,6 +270,9 @@ bool& keyword(CardInfo& card, std::string_view name) {
     if (name == "indestructible") {
         return card.indestructible;
     }
+    if (name == "deathtouch") {
+        return card.deathtouch;
+    }
     throw std::invalid_argument{"unknown keyword"};
 }
 

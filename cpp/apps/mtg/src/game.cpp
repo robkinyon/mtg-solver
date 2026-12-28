@@ -244,17 +244,20 @@ bool any_undivided(const Catalog& catalog, const State& state) {
 }
 
 // State-based actions, then priority for the player.
-turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Player player) {
+turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Player player,
+                                        const std::vector<std::size_t>& touched = {}) {
     for (const Player loser : {Player::a, Player::b}) {
         if (side_of(state, loser).life == 0) {
             return opponent(loser);
         }
     }
-    bury(state, [&catalog](const Permanent& permanent) {
+    bury(state, [&catalog, &touched](const Permanent& permanent) {
         const CardInfo& card = catalog.at(permanent.card);
         const auto toughness = toughness_of(catalog, permanent);
         return is_creature(card) &&
-               (toughness == 0 || (!card.indestructible && permanent.damage >= toughness));
+               (toughness == 0 ||
+                (!card.indestructible && (permanent.damage >= toughness ||
+                                          std::ranges::contains(touched, permanent.number))));
     });
     state.awaits = Awaits::priority;
     state.priority = player;
@@ -265,6 +268,13 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
 turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
     Side& attacking = side_of(state, state.active);
     Side& defending = side_of(state, opponent(state.active));
+    std::vector<std::size_t> touched;
+    const auto strike = [&](const Permanent& source, Permanent& target, std::size_t amount) {
+        target.damage += amount;
+        if (amount > 0 && catalog.at(source.card).deathtouch) {
+            touched.push_back(target.number);
+        }
+    };
     for (Permanent& attacker : attacking.battlefield) {
         if (!attacker.attacking) {
             continue;
@@ -277,12 +287,12 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         auto blockers = blockers_of(defending, attacker.number);
         const bool alone = std::ranges::distance(blockers) == 1;
         for (Permanent& blocker : blockers) {
-            blocker.damage += alone ? power : blocker.assigned;
-            attacker.damage += power_of(catalog, blocker);
+            strike(attacker, blocker, alone ? power : blocker.assigned);
+            strike(blocker, attacker, power_of(catalog, blocker));
         }
     }
     const Player active = state.active;
-    return give_priority(catalog, std::move(state), active);
+    return give_priority(catalog, std::move(state), active, touched);
 }
 
 // Every change of step empties the mana pools.
