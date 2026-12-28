@@ -76,6 +76,7 @@ power = 2
 toughness = 2
 [[card]]
 name = "Cub"
+keywords = ["reach"]
 type = "Creature"
 mana_cost = "G"
 power = 2
@@ -88,6 +89,7 @@ power = 4
 toughness = 4
 [[card]]
 name = "Shade"
+keywords = ["flying"]
 type = "Creature"
 mana_cost = "1B"
 power = 5
@@ -489,6 +491,20 @@ TEST_CASE("the program pumps, burns, attacks, blocks and discards as chapter 6 s
           .awaits = mtg::Awaits::blockers,
           .own_turn = false},
          "block Ogre > Raider"},
+        {"a ground blocker skips an earlier flyer",
+         {.own = {"Ogre"},
+          .theirs = {"Shade!", "Jackal!"},
+          .phase = mtg::Phase::declare_blockers,
+          .awaits = mtg::Awaits::blockers,
+          .own_turn = false},
+         "block Ogre > Jackal"},
+        {"reach blocks the earliest flyer ahead of a ground attacker",
+         {.own = {"Ogre", "Cub"},
+          .theirs = {"Shade!", "Jackal!"},
+          .phase = mtg::Phase::declare_blockers,
+          .awaits = mtg::Awaits::blockers,
+          .own_turn = false},
+         "block Cub > Shade"},
         {"with no blocker left the declaration is done",
          {.own = {"Kite*"},
           .theirs = {"Jackal!"},

@@ -1181,6 +1181,26 @@ inline bool TURN_7_3(const Rules& rules, const State& state) {
     });
 }
 
+// Each available blocker must be able to reach the airborne attacker.
+inline bool KEY_1_1(const Rules& rules, const State& state) {
+    const auto moves = rules.legal_moves(state);
+    for (const auto& attacker : mover(state).battlefield) {
+        if (!attacker.attacking || !rules.catalog().at(attacker.card).flying) {
+            continue;
+        }
+        for (const auto& blocker : acting(state).battlefield) {
+            const auto& card = rules.catalog().at(blocker.card);
+            const bool eligible = mtg::is_creature(card) && !blocker.tapped && !blocker.blocking &&
+                                  (card.flying || card.reach);
+            const Move block = Block{.blocker = blocker.number, .attacker = attacker.number};
+            if (std::ranges::contains(moves, block) != eligible) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Defender excludes the creature from the attack declaration.
 inline bool KEY_1_2(const Rules& rules, const State& state) {
     const auto moves = rules.legal_moves(state);

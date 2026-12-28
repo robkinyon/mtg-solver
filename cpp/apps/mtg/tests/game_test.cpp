@@ -241,7 +241,9 @@ std::vector<Move> declarations(const mtg::Catalog& catalog, const State& state) 
             }
         } else if (!permanent.blocking) {
             for (const mtg::Permanent& attacker : side(state, state.active).battlefield) {
-                if (attacker.attacking) {
+                const auto& blocker = catalog.at(permanent.card);
+                if (attacker.attacking &&
+                    (!catalog.at(attacker.card).flying || blocker.flying || blocker.reach)) {
                     result.emplace_back(
                         mtg::Block{.blocker = permanent.number, .attacker = attacker.number});
                 }

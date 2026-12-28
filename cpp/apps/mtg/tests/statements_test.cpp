@@ -476,18 +476,36 @@ mtg::State declaring_attack() {
     return state;
 }
 
-mtg::Catalog attacker_with(const std::string& keywords) {
-    return mtg::read_catalog(
-        "[[card]]\nname = 'Guard'\ntype = 'Creature'\nmana_cost = '0'\n"
-        "power = 1\ntoughness = 1\nkeywords = " +
-        keywords);
+std::string guard(const std::string& keywords, const std::string& name = "Guard") {
+    return "[[card]]\nname = \"" + name +
+           "\"\ntype = 'Creature'\nmana_cost = '0'\n"
+           "power = 1\ntoughness = 1\nkeywords = " +
+           keywords + "\n";
 }
 }  // namespace
+
+// Spec: KEY-1.1 "A block of a flying attacker is legal only for a blocker with flying or reach."
+// Why: both keywords permit a block that an ordinary creature cannot make.
+TEST_CASE("KEY_1_1") {
+    const auto catalog = mtg::read_catalog(guard("['flying']", "Falcon") +
+                                           guard("['reach']", "Spider") + guard("[]", "Wolf"));
+    REQUIRE(catalog.front().flying);
+    REQUIRE(catalog.at(1).reach);
+    auto state = declaring_attack();
+    state.phase = mtg::Phase::declare_blockers;
+    state.awaits = mtg::Awaits::blockers;
+    state.attacked = true;
+    state.sides.front().battlefield.front().attacking = true;
+    for (Card card = 0; card < catalog.size(); ++card) {
+        state.sides.back().battlefield.push_back({.number = state.next_number++, .card = card});
+    }
+    CHECK(statements::KEY_1_1(Rules{catalog}, state));
+}
 
 // Spec: KEY-1.2 "A creature with defender is never a legal attacker."
 // Why: an otherwise eligible defender must be excluded even with vigilance.
 TEST_CASE("KEY_1_2") {
-    const auto catalog = attacker_with("['defender', 'vigilance']");
+    const auto catalog = mtg::read_catalog(guard("['defender', 'vigilance']"));
     REQUIRE(catalog.front().defender);
     CHECK(statements::KEY_1_2(Rules{catalog}, declaring_attack()));
 }
@@ -496,7 +514,7 @@ TEST_CASE("KEY_1_2") {
 // Why: a vigilant creature must still spend its one attack declaration.
 TEST_CASE("KEY_1_3") {
     const bool vigilant = GENERATE(false, true);
-    const auto catalog = attacker_with(vigilant ? "['vigilance']" : "[]");
+    const auto catalog = mtg::read_catalog(guard(vigilant ? "['vigilance']" : "[]"));
     REQUIRE(catalog.front().vigilance == vigilant);
     const Rules rules{catalog};
     const auto state = declaring_attack();

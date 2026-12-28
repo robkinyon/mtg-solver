@@ -426,28 +426,34 @@ std::optional<Move> in_second_main(const Choice& choice, bool own_turn) {
     return move ? move : choice.burn();
 }
 
-// The attackers and blockers not yet paired, each the first in card order.
+// Pair the earliest unblocked attacker with its earliest legal blocker.
+// Keep both choices in one pass so a flyer cannot hide a later ground attacker.
 std::optional<Block> next_block(const Catalog& catalog, const View& view) {
-    std::optional<std::pair<Card, std::size_t>> attacker;
-    std::optional<std::pair<Card, std::size_t>> blocker;
-    const auto earlier = [](auto& best, const Permanent& permanent) {
-        const std::pair here{permanent.card, permanent.number};
-        best = best ? std::min(*best, here) : here;
-    };
-    for (const Permanent& permanent : view.theirs.battlefield) {
-        if (permanent.attacking && !permanent.blocked) {
-            earlier(attacker, permanent);
+    using Order = std::pair<Card, std::size_t>;
+    std::optional<Order> ground;
+    std::optional<Order> air;
+    for (const Permanent& blocker : view.own.battlefield) {
+        const auto& card = catalog.at(blocker.card);
+        if (!is_creature(card) || blocker.tapped || blocker.blocking) {
+            continue;
+        }
+        const Order key{blocker.card, blocker.number};
+        ground = ground ? std::min(*ground, key) : key;
+        if (blocks_flying(card)) {
+            air = air ? std::min(*air, key) : key;
         }
     }
-    for (const Permanent& permanent : view.own.battlefield) {
-        if (is_creature(catalog.at(permanent.card)) && !permanent.tapped && !permanent.blocking) {
-            earlier(blocker, permanent);
+    std::optional<Order> first;
+    std::optional<Block> choice;
+    for (const Permanent& attacker : view.theirs.battlefield) {
+        const auto& blocker = catalog.at(attacker.card).flying ? air : ground;
+        const Order key{attacker.card, attacker.number};
+        if (attacker.attacking && !attacker.blocked && blocker && (!first || key < *first)) {
+            first = key;
+            choice = Block{.blocker = blocker->second, .attacker = attacker.number};
         }
     }
-    if (!attacker || !blocker) {
-        return std::nullopt;
-    }
-    return Block{.blocker = blocker->second, .attacker = attacker->second};
+    return choice;
 }
 
 // The index of the move with priority.

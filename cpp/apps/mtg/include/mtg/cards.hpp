@@ -135,11 +135,15 @@ struct CardInfo {
     std::size_t power = 0;
     std::size_t toughness = 0;
     Colours colours = 0;
+    bool flying = false;
+    bool reach = false;
     bool defender = false;
     bool vigilance = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };
+
+inline bool blocks_flying(const CardInfo& card) { return card.flying || card.reach; }
 
 inline bool is_land(const CardInfo& card) { return card.type == CardType::land; }
 inline bool is_creature(const CardInfo& card) { return card.type == CardType::creature; }

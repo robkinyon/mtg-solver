@@ -252,6 +252,12 @@ CardType read_type(std::string_view text) {
 }
 
 bool& keyword(CardInfo& card, std::string_view name) {
+    if (name == "flying") {
+        return card.flying;
+    }
+    if (name == "reach") {
+        return card.reach;
+    }
     if (name == "defender") {
         return card.defender;
     }

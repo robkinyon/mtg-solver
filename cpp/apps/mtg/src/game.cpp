@@ -211,7 +211,8 @@ void add_blocks(const Catalog& catalog, const State& state, std::vector<Move>& m
             continue;
         }
         for (const Permanent& attacker : side_of(state, state.active).battlefield) {
-            if (attacker.attacking) {
+            if (attacker.attacking &&
+                (!catalog.at(attacker.card).flying || blocks_flying(catalog.at(blocker.card)))) {
                 moves.emplace_back(Block{.blocker = blocker.number, .attacker = attacker.number});
             }
         }
