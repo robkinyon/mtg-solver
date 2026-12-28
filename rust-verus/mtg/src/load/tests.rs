@@ -33,3 +33,17 @@ fn cards_read_from_a_document() {
         + &instant("Terror", &format!("{{ {destroy}, nonblack = true }}"));
     assert_eq!(read(&text).map(|cards| cards.len()), Some(2));
 }
+
+/// CARDS-1: malformed and repeated keywords invalidate the entire list.
+#[test]
+fn invalid_keywords_are_refused() {
+    let word = |name: &str| Node::Text(name.chars().collect());
+    for value in [
+        word("flying"),
+        Node::List(vec![Node::Flag(true)]),
+        Node::List(vec![word("unknown"), word("reach")]),
+        Node::List(vec![word("reach"), word("reach")]),
+    ] {
+        assert!(read_keywords(Some(&value)).is_none());
+    }
+}

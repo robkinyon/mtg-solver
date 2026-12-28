@@ -258,7 +258,8 @@ pub open spec fn dies(cards: Seq<Face>, p: Permanent<nat>) -> bool {
 
 /// Whether `p` may be declared an attacker.
 pub open spec fn may_attack(cards: Seq<Face>, p: Permanent<nat>) -> bool {
-    is_creature(cards, p) && !p.tapped && p.since_turn_began && p.combat is Idle
+    is_creature(cards, p) && !cards[p.card as int].keywords.defender
+        && !p.tapped && p.since_turn_began && p.combat is Idle
 }
 
 /// Whether `p` may be declared a blocker.
@@ -948,7 +949,7 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
         Move::Attack(number) => {
             let i = find(me.battlefield, number);
             let p = Permanent {
-                tapped: true,
+                tapped: !s.cards[me.battlefield[i].card as int].keywords.vigilance,
                 combat: Combat::Attacking { blocked: false },
                 ..me.battlefield[i]
             };
@@ -1096,17 +1097,13 @@ pub open spec fn phases_left(phase: Phase) -> nat {
 }
 
 /// What a permanent may still give up: itself, being untapped, being free to
-/// block.
+/// declare an attack or block.
 pub open spec fn weight(p: Permanent<nat>) -> nat {
     2 + (if p.tapped {
         0nat
     } else {
         2
-    }) + (if p.combat is Blocking {
-        0nat
-    } else {
-        1
-    })
+    }) + (if p.combat is Idle { 1nat } else { 0 })
 }
 
 /// A spell outweighs the permanent it may become; an ability does not.

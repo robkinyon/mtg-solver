@@ -1961,10 +1961,12 @@ impl Game for Magic {
                 assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
                 let p = table.seats[k].battlefield[i];
                 assert(me.battlefield[i as int] == permanent(p));
+                assert(s.cards[p.card as int] == table.catalog.cards@[p.card as int]@);
+                let tapped = !table.catalog.cards[p.card].keywords.vigilance;
                 table.set_permanent(
                     k,
                     i,
-                    Permanent { tapped: true, combat: Combat::Attacking { blocked: false }, ..p },
+                    Permanent { tapped, combat: Combat::Attacking { blocked: false }, ..p },
                 );
                 table.attacked = true;
             },

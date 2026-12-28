@@ -112,10 +112,23 @@ pub enum Kind {
     Instant,
 }
 
+#[derive(Clone, Copy)]
+pub struct Keywords {
+    pub flying: bool,
+    pub reach: bool,
+    pub defender: bool,
+    pub vigilance: bool,
+}
+
+pub const NO_KEYWORDS: Keywords = Keywords {
+    flying: false, reach: false, defender: false, vigilance: false,
+};
+
 pub struct Face {
     /// Card order's last word is the name, by character code.
     pub name: Seq<char>,
     pub kind: Kind,
+    pub keywords: Keywords,
     /// The mana that casting it costs.
     pub cost: ManaCost,
     pub colors: Five<bool>,
@@ -535,7 +548,7 @@ pub open spec fn keys_of(kind: Kind) -> Seq<Seq<char>> {
     let every = seq!["name"@, "type"@, "mana_cost"@, "colors"@];
     match kind {
         Kind::Land => every + seq!["ability"@],
-        Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@],
+        Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@, "keywords"@],
         Kind::Instant => every + seq!["effect"@],
     }
 }
@@ -553,6 +566,39 @@ pub open spec fn well_named(name: Seq<char>) -> bool {
     name.len() > 0 && !name.contains(',') && !name.contains('=')
 }
 
+/// Read each keyword once. A bad entry invalidates the whole list.
+pub open spec fn keyword_prefix(items: Seq<Toml>, n: nat) -> Option<Keywords>
+    recommends n <= items.len(),
+    decreases n,
+{
+    if n == 0 {
+        Some(NO_KEYWORDS)
+    } else {
+        match (keyword_prefix(items, (n - 1) as nat), items[n - 1]) {
+            (Some(k), Toml::Text(name)) => if name == "flying"@ && !k.flying {
+                Some(Keywords { flying: true, ..k })
+            } else if name == "reach"@ && !k.reach {
+                Some(Keywords { reach: true, ..k })
+            } else if name == "defender"@ && !k.defender {
+                Some(Keywords { defender: true, ..k })
+            } else if name == "vigilance"@ && !k.vigilance {
+                Some(Keywords { vigilance: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+pub open spec fn keywords_of(value: Option<Toml>) -> Option<Keywords> {
+    match value {
+        None => Some(NO_KEYWORDS),
+        Some(Toml::List(items)) => keyword_prefix(items, items.len()),
+        _ => None,
+    }
+}
+
 /// What a card of each type states beyond the keys every card has.
 pub open spec fn typed(
     t: Seq<(Seq<char>, Toml)>,
@@ -562,6 +608,7 @@ pub open spec fn typed(
     colors: Five<bool>,
 ) -> Option<Face> {
     let bare = Face {
+        keywords: NO_KEYWORDS,
         name,
         kind,
         cost,
@@ -583,10 +630,11 @@ pub open spec fn typed(
         Kind::Creature => match (
             number_of(field(t, "power"@), 0, 20),
             number_of(field(t, "toughness"@), 0, 20),
+            keywords_of(field(t, "keywords"@)),
             abilities_of(field(t, "ability"@)),
         ) {
-            (Some(power), Some(toughness), Some(abilities)) => Some(
-                Face { power, toughness, abilities, ..bare },
+            (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
+                Face { power, toughness, keywords, abilities, ..bare },
             ),
             _ => None,
         },

@@ -3666,11 +3666,9 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool, preparing_attack: boo
             Kind::Creature
         );
         assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-        let mark = creature && !p.tapped && (!to_attack || p.since_turn_began && matches!(
-            p.combat,
-            Combat::Idle
-        ));
-        let paying = to_attack && preparing_attack && creature && p.since_turn_began
+        let eligible = creature && p.since_turn_began && !seen.game.catalog.cards[p.card].keywords.defender;
+        let mark = !p.tapped && if to_attack { eligible && matches!(p.combat, Combat::Idle) } else { creature };
+        let paying = to_attack && preparing_attack && eligible
             && (pool.w > 0 || pool.u > 0 || pool.b > 0 || pool.r > 0 || pool.g > 0)
             && !yields_of(&seen.game.catalog.cards[p.card]).is_empty();
         marks.push(mark || paying);
@@ -4102,6 +4100,7 @@ proof fn lemma_count_bound(n: nat, hand: Seq<HandCard<nat>>, good: spec_fn(int) 
 {
     let order = Seq::new(n, |c: int| c as nat);
     let blank = Face {
+        keywords: NO_KEYWORDS,
         name: Seq::empty(),
         kind: Kind::Creature,
         cost: ManaCost::zero(),

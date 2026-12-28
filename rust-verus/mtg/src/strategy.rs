@@ -736,7 +736,8 @@ pub open spec fn answer(held: ManaCost, v: Sight) -> Option<Move> {
 /// has been tapped to produce mana still in the pool.
 pub open spec fn preparing(cards: Seq<Face>, pool: Five<nat>, p: Permanent<nat>) -> bool {
     may_attack(cards, p) || (mana_total(pool) > 0 && is_creature(cards, p)
-        && p.since_turn_began && yields(cards[p.card as int]).len() > 0)
+        && !cards[p.card as int].keywords.defender && p.since_turn_began
+        && yields(cards[p.card as int]).len() > 0)
 }
 
 /// Clear a blocker before attacking.

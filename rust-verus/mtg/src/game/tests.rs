@@ -93,6 +93,35 @@ fn declaring() -> (Table, usize) {
     (table(Phase::DeclareAttackers, catalog, first, second), bolt)
 }
 
+/// KEY-1.2 and KEY-1.3: the defender stays home and vigilance is not a second attack.
+#[test]
+fn only_the_vigilant_attacker_declares() {
+    let text = r#"
+[[card]]
+name = "Wall"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["defender", "reach"]
+[[card]]
+name = "Guard"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["vigilance", "flying"]
+"#;
+    let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let first = seat(&[], vec![creature(&catalog, 0, "Wall"), creature(&catalog, 1, "Guard")]);
+    let start = table(Phase::DeclareAttackers, catalog, first, seat(&[], vec![]));
+    assert!(matches!(chosen(&start), Action::Attack(1)));
+    let next = after(start, Action::Attack(1));
+    assert!(!next.seats[0].battlefield[1].tapped);
+    assert!(matches!(chosen(&next), Action::Done));
+}
+
 /// TURN-7.1, rule 508.8: a declared attacker that has left the battlefield still
 /// gets its turn its declare blockers step.
 #[test]

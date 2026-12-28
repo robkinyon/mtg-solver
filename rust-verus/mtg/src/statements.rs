@@ -793,15 +793,24 @@ pub open spec fn made_a_block(s: State, t: State) -> bool {
             && after[i].combat is Blocking
 }
 
+/// A previously idle creature has been declared as an attacker.
+pub open spec fn made_an_attack(s: State, t: State) -> bool {
+    let before = s.player(s.actor()).battlefield;
+    let after = t.player(s.actor()).battlefield;
+    exists|i: int|
+        0 <= i < before.len() && (#[trigger] before[i]).combat is Idle && i < after.len()
+            && after[i].combat is Attacking
+}
+
 /// TURN-5.1: with cards from a card file, every move but a pass or done takes a
 /// card from a hand, taps or sacrifices a permanent, gives a point of damage or
-/// makes a creature block.
+/// declares an attacker or blocker.
 pub open spec fn TURN_5_1() -> bool {
     forall|doc: Toml, s: State, m: Move|
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(m is Done)
             ==> (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
-            || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t)))
+            || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t) || made_an_attack(s, t)))
 }
 
 /// TURN-6.1: a legal play is of a card the mover holds.
@@ -902,6 +911,26 @@ pub open spec fn TURN_7_3() -> bool {
             let p = field[find(field, number)];
             &&& on_field(field, number)
             &&& is_creature(s.cards, p) && !p.tapped && p.since_turn_began
+        }
+}
+
+/// KEY-1.2: defenders cannot be declared as attackers.
+pub open spec fn KEY_1_2() -> bool {
+    forall|s: State, number: nat|
+        #[trigger] legal(s, Move::Attack(number)) ==> {
+            let field = s.player(s.actor()).battlefield;
+            !s.cards[field[find(field, number)].card as int].keywords.defender
+        }
+}
+
+/// KEY-1.3: the attacker taps exactly when it lacks vigilance.
+pub open spec fn KEY_1_3() -> bool {
+    forall|s: State, number: nat|
+        #[trigger] legal(s, Move::Attack(number)) ==> {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, number);
+            effect_of_move(s, Move::Attack(number)) matches Step::Next(t)
+                && t.player(s.actor()).battlefield[i].tapped == !s.cards[field[i].card as int].keywords.vigilance
         }
 }
 

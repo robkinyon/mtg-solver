@@ -955,6 +955,29 @@ pub proof fn turn_7_3()
 {
 }
 
+// Spec: KEY-1.2
+// Why: the attacker's own card determines whether it has defender.
+pub proof fn key_1_2()
+    ensures KEY_1_2(),
+{
+}
+
+// Spec: KEY-1.3
+// Why: look up the declared attacker in the battlefield that the move updates.
+pub proof fn key_1_3()
+    ensures KEY_1_3(),
+{
+    assert forall|s: State, number: nat|
+        #[trigger] legal(s, Move::Attack(number)) implies {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, number);
+            effect_of_move(s, Move::Attack(number)) matches Step::Next(t)
+                && t.player(s.actor()).battlefield[i].tapped == !s.cards[field[i].card as int].keywords.vigilance
+        } by {
+        lemma_find(s.player(s.actor()).battlefield, number);
+    }
+}
+
 // Spec: TURN-6.2
 // Why: a pool that covers a cost has a way of paying it.
 pub proof fn turn_6_2()
@@ -1611,7 +1634,7 @@ pub proof fn turn_5_1()
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(
         m is Done) implies (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
-        || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t))) by {
+        || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t) || made_an_attack(s, t))) by {
         let side = s.actor();
         let me = s.player(side);
         match m {
@@ -1642,7 +1665,7 @@ pub proof fn turn_5_1()
                 let i = find(me.battlefield, number);
                 lemma_find(me.battlefield, number);
                 let t = effect_of_move(s, m)->Next_0;
-                assert(!me.battlefield[i].tapped && t.player(side).battlefield[i].tapped);
+                assert(me.battlefield[i].combat is Idle && t.player(side).battlefield[i].combat is Attacking);
             },
             Move::Block(blocker, attacker) => {
                 lemma_blocked(s, blocker, attacker);

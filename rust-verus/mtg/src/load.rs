@@ -144,6 +144,7 @@ impl View for Skill {
 pub struct Card {
     pub name: Vec<char>,
     pub kind: Kind,
+    pub keywords: Keywords,
     pub cost: Cost,
     pub colors: Five<bool>,
     pub power: usize,
@@ -163,6 +164,7 @@ impl View for Card {
         Face {
             name: self.name@,
             kind: self.kind,
+            keywords: self.keywords,
             cost: self.cost@,
             colors: self.colors,
             power: self.power as nat,
@@ -937,7 +939,7 @@ fn kind_table(node: &Node, kind: Kind) -> (entries: Option<&Vec<(Vec<char>, Node
             table(node, allowed.as_slice())
         },
         Kind::Creature => {
-            let allowed = ["name", "type", "mana_cost", "colors", "ability", "power", "toughness"];
+            let allowed = ["name", "type", "mana_cost", "colors", "ability", "power", "toughness", "keywords"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
@@ -967,6 +969,49 @@ fn read_name(text: &[char]) -> (name: Option<Vec<char>>)
         return None;
     }
     Some(vstd::slice::slice_to_vec(text))
+}
+
+fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
+    ensures
+        result == keywords_of(match value {
+            Some(node) => Some(tree(*node)),
+            None => None,
+        }),
+{
+    let list = match value {
+        None => return Some(NO_KEYWORDS),
+        Some(Node::List(items)) => items,
+        _ => return None,
+    };
+    let ghost items = tree(*value->0)->List_0;
+    assert(items =~= trees(list@));
+    let mut result = Some(NO_KEYWORDS);
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            items == trees(list@),
+            result == keyword_prefix(items, i as nat),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        result = match (result, &list[i]) {
+            (Some(k), Node::Text(name)) => if is_word(name.as_slice(), "flying") && !k.flying {
+                Some(Keywords { flying: true, ..k })
+            } else if is_word(name.as_slice(), "reach") && !k.reach {
+                Some(Keywords { reach: true, ..k })
+            } else if is_word(name.as_slice(), "defender") && !k.defender {
+                Some(Keywords { defender: true, ..k })
+            } else if is_word(name.as_slice(), "vigilance") && !k.vigilance {
+                Some(Keywords { vigilance: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        };
+        i += 1;
+    }
+    result
 }
 
 fn read_card(node: &Node) -> (card: Option<Card>)
@@ -1013,6 +1058,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                             kind,
                             cost,
                             colors,
+                            keywords: NO_KEYWORDS,
                             power: 0,
                             toughness: 0,
                             abilities,
@@ -1028,10 +1074,11 @@ fn read_card(node: &Node) -> (card: Option<Card>)
         Kind::Creature => match (
             number(find_field(entries, "power"), 0, 20),
             number(find_field(entries, "toughness"), 0, 20),
+            read_keywords(find_field(entries, "keywords")),
             read_abilities(find_field(entries, "ability")),
         ) {
-            (Some(power), Some(toughness), Some(abilities)) => Some(
-                Card { name, kind, cost, colors, power, toughness, abilities, effect: None },
+            (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
+                Card { name, kind, cost, colors, power, toughness, keywords, abilities, effect: None },
             ),
             _ => None,
         },
@@ -1045,6 +1092,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                         kind,
                         cost,
                         colors,
+                        keywords: NO_KEYWORDS,
                         power: 0,
                         toughness: 0,
                         abilities,

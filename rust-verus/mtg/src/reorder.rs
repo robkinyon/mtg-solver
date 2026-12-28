@@ -410,6 +410,9 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         assert("toughness"@ != "ability"@ && "toughness"@ != "effect"@) by {
             assert("toughness"@.len() != "ability"@.len() && "toughness"@.len() != "effect"@.len());
         }
+        assert("keywords"@ != "ability"@ && "keywords"@ != "effect"@) by {
+            assert("keywords"@.len() != "ability"@.len() && "keywords"@.len() != "effect"@.len());
+        }
         assert("ability"@ != "effect"@) by {
             assert("ability"@.len() != "effect"@.len());
         }
@@ -432,6 +435,7 @@ proof fn lemma_typed_moved(
         forall|a: Toml, b: Toml| #[trigger] alike("colors"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("power"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("toughness"@, a, b) ==> a == b,
+        forall|a: Toml, b: Toml| #[trigger] alike("keywords"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger]
             alike("ability"@, a, b) ==> any_order(a, b, ability_moved()),
         forall|a: Toml, b: Toml| #[trigger]
@@ -457,6 +461,7 @@ proof fn lemma_typed_moved(
         assert(field(x, "colors"@) is Some <==> field(y, "colors"@) is Some);
         assert(field(x, "power"@) is Some <==> field(y, "power"@) is Some);
         assert(field(x, "toughness"@) is Some <==> field(y, "toughness"@) is Some);
+        assert(field(x, "keywords"@) is Some <==> field(y, "keywords"@) is Some);
         assert(field(x, "ability"@) is Some <==> field(y, "ability"@) is Some);
         assert(field(x, "effect"@) is Some <==> field(y, "effect"@) is Some);
         assert(field(x, "type"@) == field(y, "type"@));
@@ -465,6 +470,7 @@ proof fn lemma_typed_moved(
         assert(field(x, "colors"@) == field(y, "colors"@));
         assert(field(x, "power"@) == field(y, "power"@));
         assert(field(x, "toughness"@) == field(y, "toughness"@));
+        assert(field(x, "keywords"@) == field(y, "keywords"@));
         lemma_effect_moved(field(x, "effect"@), field(y, "effect"@));
         lemma_abilities_moved(field(x, "ability"@), field(y, "ability"@));
     }

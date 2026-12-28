@@ -398,7 +398,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
             let i = find(me.battlefield, number);
             lemma_find(me.battlefield, number);
             let p = Permanent {
-                tapped: true,
+                tapped: !s.cards[me.battlefield[i].card as int].keywords.vigilance,
                 combat: Combat::Attacking { blocked: false },
                 ..me.battlefield[i]
             };
