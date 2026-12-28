@@ -1,5 +1,5 @@
 import LSpec
-import Mtg.Turn
+import Mtg.Game
 
 open LSpec Mtg TurnGame
 
@@ -223,6 +223,25 @@ def after (state : State) (moves : List Move) : Option State :=
       | .won _ => none
     else none
 
+/-- Keep clearing a blocker while the only attacker's mana is available. -/
+def clearingAfterTap : Bool :=
+  let ability : Ability := ⟨[.tap], .addMana [.red], rfl⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], none⟩
+  let view := (State.start .a [] []).view
+  let tapped := { view with
+    phase := .firstMain
+    battlefield := [⟨0, source, true, true, 0, 0, 0⟩]
+    theirBattlefield := [⟨1, source, false, true, 0, 0, 0⟩] }
+  !clearing tapped && clearing { tapped with pool := [.red] }
+
+/-- A mana spell for a creature needs a main phase in which the player can cast it. -/
+def ritualTiming : Bool :=
+  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red])⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], none⟩
+  let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
+  !(manaSpells .nothing state.view).isEmpty &&
+    (manaSpells .nothing { state.view with active := .b }).isEmpty
+
 /-- Whether declare blockers and combat damage still come when the only attacker is destroyed
 after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
@@ -302,6 +321,9 @@ def main (args : List String) : IO UInt32 := do
         itBool "are there" (!checks.isEmpty)
         for (input, expected, output) in checks do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
+    describe "mana timing" do
+      itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap
+      itBool "waits for the creature's controller to be active" ritualTiming
     describe "a combat whose only attacker is gone" do
       itBool "still has declare blockers and combat damage" emptiedCombat
     describe "a deck of 10000 cards" do
