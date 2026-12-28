@@ -459,8 +459,7 @@ def discardAim (view : View) : Aim :=
   | some card => .make (.discard card)
   | none => .make .done
 
-/-- What to do next. Its own blocks are one to an attacker, so it has no damage to divide: asked
-to, it takes the first way. -/
+/-- Finish assigning when possible, otherwise take the first required assignment. -/
 def aim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : Aim :=
   match view.stage with
   | .priority _ => priorityAim own hold view moves

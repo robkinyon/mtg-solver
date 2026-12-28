@@ -1394,6 +1394,20 @@ theorem key_1_5 : Spec.KEY_1_5 := by
   have same : (p.mark hits).card = p.card := rfl
   simp [Permanent.dies, same, creature, vulnerable, touched]
 
+/-- Spec: KEY-1.6.
+Why: every surviving blocker witnesses the block and must have a lethal assignment. -/
+theorem key_1_6 : Spec.KEY_1_6 := by
+  intro state attacker blocker member positive
+  have pair := (List.mem_filter.mp member).2
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at pair
+  have blocked : state.blocks.any (·.2 = attacker.number) = true :=
+    List.any_eq_true.mpr ⟨(blocker.number, attacker.number), pair.2, by simp⟩
+  simp only [State.toPlayer, blocked, ↓reduceIte] at positive
+  split at positive
+  · rename_i allowed
+    exact ⟨allowed.1, List.all_eq_true.mp allowed.2 blocker member⟩
+  · omega
+
 /-- Spec: KEY-1.7.
 Why: gains from both armies use damage before any casualties leave the battlefield. -/
 theorem key_1_7 : Spec.KEY_1_7 := by

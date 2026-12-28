@@ -352,7 +352,7 @@ def Permanent.combatPower (p : Permanent) (phase : Phase) : Nat :=
 /-- The points of this attacker's damage still to be divided. -/
 def State.owed (state : State) (attacker : Permanent) : Nat :=
   let blockers := state.blockersOf attacker.number
-  if 2 ≤ blockers.length then
+  if 2 ≤ blockers.length ∨ .trample ∈ attacker.card.keywords then
     attacker.combatPower state.phase - state.assigned.countP (· ∈ blockers.map (·.number))
   else 0
 
@@ -361,6 +361,17 @@ def State.divisions (state : State) : List Nat :=
   state.attacking.flatMap fun attacker =>
     if state.owed attacker = 0 then [] else (state.blockersOf attacker.number).map (·.number)
 
+/-- Already marked damage counts, even if the blocker cannot be destroyed. -/
+def State.lethal (state : State) (attacker blocker : Permanent) : Bool :=
+  let given := state.assigned.count blocker.number
+  decide (blocker.toughness ≤ blocker.damage + given ∨
+    (.deathtouch ∈ attacker.card.keywords ∧ 0 < given))
+
+def State.required (state : State) (number : Nat) : Bool :=
+  state.attacking.any fun p =>
+    (state.blockersOf p.number).any fun q =>
+      q.number == number && !(decide (.trample ∈ p.card.keywords) && state.lethal p q)
+
 /-- Each source and its share of the simultaneous combat damage to one permanent. -/
 abbrev Strikes := List (Permanent × Nat)
 
@@ -368,7 +379,7 @@ def State.toBlocker (state : State) (blocker : Permanent) : Strikes :=
   state.attacking.filterMap fun attacker =>
     let blockers := state.blockersOf attacker.number
     if attacker.strikes (decide (state.phase = .damage true)) && blockers.any (·.number = blocker.number) then
-      some (attacker, if blockers.length = 1 then attacker.power else state.assigned.count blocker.number)
+      some (attacker, if blockers.length = 1 ∧ .trample ∉ attacker.card.keywords then attacker.power else state.assigned.count blocker.number)
     else none
 
 def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
@@ -381,16 +392,22 @@ def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
   { p with damage := p.damage + (hits.map Prod.snd).sum
            touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.card.keywords) }
 
-/-- Damage reaching the defending player, with its sources. -/
-def State.unblocked (state : State) : Strikes :=
-  (state.attacking.filter fun attacker => !state.blocks.any (·.2 = attacker.number)).map
-    fun p => (p, p.combatPower state.phase)
+/-- A trampler may send the balance to the player once every blocker has lethal damage. -/
+def State.toPlayer (state : State) (p : Permanent) : Nat :=
+  if state.blocks.any (·.2 = p.number) then
+    if .trample ∈ p.card.keywords ∧ (state.blockersOf p.number).all (state.lethal p) then
+      state.owed p
+    else 0
+  else p.combatPower state.phase
+
+def State.playerHits (state : State) : Strikes :=
+  state.attacking.map fun p => (p, state.toPlayer p)
 
 def lifelinkGain (hits : Strikes) : Nat :=
   ((hits.filter fun hit => .lifelink ∈ hit.1.card.keywords).map Prod.snd).sum
 
 def State.attackerHits (state : State) : Strikes :=
-  state.unblocked ++ (state.player state.active.other).battlefield.flatMap state.toBlocker
+  state.playerHits ++ (state.player state.active.other).battlefield.flatMap state.toBlocker
 
 def State.blockerHits (state : State) : Strikes :=
   (state.player state.active).battlefield.flatMap state.toAttacker
@@ -404,7 +421,7 @@ def Player.struck (player : Player) (damage : Permanent → Strikes) (gain loss 
 def State.deal (state : State) : State :=
   (state.update state.active (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
     state.active.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
-      (state.unblocked.map Prod.snd).sum)
+      (state.playerHits.map Prod.snd).sum)
 
 /-! ## Steps -/
 
@@ -575,6 +592,11 @@ def orDone : List Move → List Move
   | [] => [.done]
   | moves => moves
 
+/-- Prefer lethal assignments. Only excess damage may be left unassigned. -/
+def State.divisionMoves (state : State) : List Move :=
+  orDone ((state.divisions.filter state.required).map .assign) ++
+    ((state.divisions.filter fun n => !state.required n).map .assign)
+
 def State.moves (state : State) : List Move :=
   let player := state.player state.acting
   match state.stage with
@@ -585,7 +607,7 @@ def State.moves (state : State) : List Move :=
         permanent.card.isCreature && !permanent.tapped &&
           !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
       (state.attacking.filter blocker.canReach).map fun attacker => .block blocker.number attacker.number) ++ [.done]
-  | .dividing => orDone (state.divisions.map .assign)
+  | .dividing => state.divisionMoves
   | .discarding =>
     orDone (if handSize < player.hand.length then player.hand.eraseDups.map .discard else [])
 

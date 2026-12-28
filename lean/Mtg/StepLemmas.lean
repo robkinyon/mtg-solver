@@ -150,7 +150,7 @@ theorem State.deal_next (state : State) :
   have shape : ∀ side, state.active = side →
       state.deal = (state.update side (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
         side.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
-          (state.unblocked.map Prod.snd).sum) := by
+          (state.playerHits.map Prod.snd).sum) := by
     rintro side rfl
     rfl
   have rest : state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧

@@ -43,7 +43,25 @@ theorem State.some_move (state : State) : state.moves ≠ [] := by
     intro moves
     cases moves <;> simp [orDone]
   unfold State.moves State.priorityMoves
-  cases state.stage <;> simp [some]
+  cases state.stage <;> simp [State.divisionMoves, some]
+
+/-- Spec: chapter 7, "trample".
+Why: separating optional assignments does not create new damage recipients. -/
+theorem State.division_mem {state : State} {move : Move} (legal : move ∈ state.divisionMoves) :
+    move = .done ∨ move ∈ state.divisions.map .assign := by
+  unfold State.divisionMoves at legal
+  rcases List.mem_append.mp legal with needed | extra
+  · cases h : (state.divisions.filter state.required).map Move.assign with
+    | nil => left; simpa [h, orDone] using needed
+    | cons m ms =>
+      rw [h] at needed
+      have member : move ∈ (state.divisions.filter state.required).map Move.assign := by
+        rw [h]
+        exact needed
+      obtain ⟨n, found, rfl⟩ := List.mem_map.mp member
+      exact .inr (List.mem_map.mpr ⟨n, (List.mem_filter.mp found).1, rfl⟩)
+  · obtain ⟨n, found, rfl⟩ := List.mem_map.mp extra
+    exact .inr (List.mem_map.mpr ⟨n, (List.mem_filter.mp found).1, rfl⟩)
 
 /-- Spec: chapter 6, "legal moves".
 Why: what each legal move is one of, read by every clause about a kind of move. -/
@@ -67,7 +85,7 @@ theorem State.priority_of_mem {state : State} {move : Move} (legal : move ∈ st
     rcases kind with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | rfl <;> simp at legal
   case dividing =>
     exfalso
-    have := none _ legal
+    have := State.division_mem legal
     rcases kind with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | rfl <;> simp at this
   case discarding =>
     exfalso
@@ -262,7 +280,8 @@ theorem State.attack_mem {state : State} {number : Nat} (legal : .attack number 
     exact ⟨rfl, permanent, member, same, attacks.1, same ▸ attacks.2⟩
   case blocking => simp at legal
   case dividing =>
-    cases divided : state.divisions <;> simp [divided, orDone] at legal
+    have := State.division_mem legal
+    simp at this
   case discarding =>
     exfalso
     split at legal
@@ -303,7 +322,8 @@ theorem State.block_mem {state : State} {blocker attacker : Nat}
     exact ⟨rfl, ⟨permanent, member, same, creature, untapped⟩, same ▸ free, other, attacks, also,
       permanent, member, same, reaches⟩
   case dividing =>
-    cases divided : state.divisions <;> simp [divided, orDone] at legal
+    have := State.division_mem legal
+    simp at this
   case discarding =>
     exfalso
     split at legal
@@ -331,8 +351,7 @@ theorem State.assign_mem {state : State} {blocker : Nat} (legal : .assign blocke
   case blocking => simp at legal
   case dividing =>
     refine ⟨rfl, ?_⟩
-    cases divided : state.divisions <;> rw [divided] at legal <;>
-      simp [orDone] at legal ⊢ <;> exact legal
+    simpa using State.division_mem legal
   case discarding =>
     exfalso
     split at legal
@@ -359,7 +378,8 @@ theorem State.discard_mem {state : State} {card : Card} (legal : .discard card �
   case attacking => simp at legal
   case blocking => simp at legal
   case dividing =>
-    cases divided : state.divisions <;> simp [divided, orDone] at legal
+    have := State.division_mem legal
+    simp at this
   case discarding =>
     refine ⟨rfl, ?_⟩
     split at legal
@@ -1324,7 +1344,7 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
           attacker.number = state.blockersOf attacker.number := rfl
       rw [this]
       simp only [List.countP_cons, decide_eq_true among, ↓reduceIte]
-      by_cases many : 2 ≤ (state.blockersOf attacker.number).length
+      by_cases many : 2 ≤ (state.blockersOf attacker.number).length ∨ .trample ∈ attacker.card.keywords
       · simp only [many, ↓reduceIte] at owes ⊢
         omega
       · exact absurd (ite_eq_right many) owes
