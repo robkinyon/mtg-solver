@@ -5,6 +5,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
@@ -494,17 +495,16 @@ TEST_CASE("KEY_1_2") {
 // Spec: KEY-1.3 "Attacking taps a creature exactly when it lacks vigilance."
 // Why: a vigilant creature must still spend its one attack declaration.
 TEST_CASE("KEY_1_3") {
-    for (bool vigilant : {false, true}) {
-        const auto catalog = attacker_with(vigilant ? "['vigilance']" : "[]");
-        REQUIRE(catalog.front().vigilance == vigilant);
-        const Rules rules{catalog};
-        const auto state = declaring_attack();
-        REQUIRE(statements::TURN_7_3(rules, state));
-        CHECK(statements::KEY_1_3(rules, state));
-        const auto after = statements::following(rules, state, mtg::Attack{0});
-        CHECK(statements::TURN_7_3(rules, after));
-        CHECK(Rules::count(after) < Rules::count(state));
-    }
+    const bool vigilant = GENERATE(false, true);
+    const auto catalog = attacker_with(vigilant ? "['vigilance']" : "[]");
+    REQUIRE(catalog.front().vigilance == vigilant);
+    const Rules rules{catalog};
+    const auto state = declaring_attack();
+    REQUIRE(statements::TURN_7_3(rules, state));
+    CHECK(statements::KEY_1_3(rules, state));
+    const auto after = statements::following(rules, state, mtg::Attack{0});
+    CHECK(statements::TURN_7_3(rules, after));
+    CHECK(Rules::count(after) < Rules::count(state));
 }
 
 // Spec: COMBAT-1.1 "A block is legal only for an untapped creature of the defending player that

@@ -261,6 +261,16 @@ bool& keyword(CardInfo& card, std::string_view name) {
     throw std::invalid_argument{"unknown keyword"};
 }
 
+void read_keywords(CardInfo& card, const toml::table& table) {
+    if (const auto* keywords = table.get("keywords")) {
+        for (const auto& item : array_of(*keywords)) {
+            if (std::exchange(keyword(card, text_of(item)), true)) {
+                throw std::invalid_argument{"repeated keyword"};
+            }
+        }
+    }
+}
+
 CardInfo read_card(const toml::table& table) {
     CardInfo card{
         .name = std::string{text_of(required(table, "name"))},
@@ -287,13 +297,7 @@ CardInfo read_card(const toml::table& table) {
     } else if (is_creature(card)) {
         allow(table,
               {"name", "type", "mana_cost", "colors", "ability", "power", "toughness", "keywords"});
-        if (const auto* keywords = table.get("keywords")) {
-            for (const auto& item : array_of(*keywords)) {
-                if (std::exchange(keyword(card, text_of(item)), true)) {
-                    throw std::invalid_argument{"repeated keyword"};
-                }
-            }
-        }
+        read_keywords(card, table);
         card.power = number_of(required(table, "power"), 0);
         card.toughness = number_of(required(table, "toughness"), 0);
     } else {
