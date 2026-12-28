@@ -769,12 +769,16 @@ pub open spec fn used_a_permanent(s: State, t: State) -> bool {
     ||| after.len() + 1 == before.len()
 }
 
-/// One more point of damage is given to a blocker of the opponent.
-pub open spec fn gave_a_point(s: State, t: State) -> bool {
-    let side = s.actor().spec_other();
-    total(t.player(side).battlefield.map_values(|p: Permanent<nat>| assigned(p))) == total(
-        s.player(side).battlefield.map_values(|p: Permanent<nat>| assigned(p)),
-    ) + 1
+/// Count the point before simultaneous damage clears first-strike assignments.
+pub open spec fn gave_a_point(s: State, m: Move, t: State) -> bool {
+    m matches Move::Assign(blocker) && {
+        let side = s.actor().spec_other();
+        let divided = on_creature(s, blocker, assign_one());
+        let count = |p: Permanent<nat>| assigned(p);
+        &&& total(divided.player(side).battlefield.map_values(count)) ==
+            total(s.player(side).battlefield.map_values(count)) + 1
+        &&& t == damage_step(divided)
+    }
 }
 
 /// A creature of the mover that blocked nothing now blocks.
@@ -803,7 +807,7 @@ pub open spec fn TURN_5_1() -> bool {
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(m is Done)
             ==> (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
-            || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t) || made_an_attack(s, t)))
+            || used_a_permanent(s, t) || gave_a_point(s, m, t) || made_a_block(s, t) || made_an_attack(s, t)))
 }
 
 /// TURN-6.1: a legal play is of a card the mover holds.

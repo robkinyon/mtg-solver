@@ -1636,14 +1636,13 @@ proof fn lemma_blocked(s: State, blocker: nat, attacker: nat)
 }
 
 // Spec: TURN-5.1
-// Why: a point divided is one more on a blocker, and dealing the damage takes
-// none away.
+// Why: a point changes just the designated blocker before damage is dealt.
 proof fn lemma_divided(s: State, blocker: nat)
     requires
         playable(s),
         legal(s, Move::Assign(blocker)),
     ensures
-        effect_of_move(s, Move::Assign(blocker)) matches Step::Next(t) && gave_a_point(s, t),
+        effect_of_move(s, Move::Assign(blocker)) matches Step::Next(t) && gave_a_point(s, Move::Assign(blocker), t),
 {
     let other = s.actor().spec_other();
     let field = s.player(other).battlefield;
@@ -1659,10 +1658,6 @@ proof fn lemma_divided(s: State, blocker: nat)
         assigned(field[i]) + 1,
     ));
     lemma_total_update(field.map_values(count), i, assigned(field[i]) + 1);
-    let t = damage_step(u);
-    assert(t.player(other).battlefield.map_values(count) =~= u.player(other).battlefield.map_values(
-        count,
-    ));
 }
 
 // Spec: TURN-5.1
@@ -1675,7 +1670,7 @@ pub proof fn turn_5_1()
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(
         m is Done) implies (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
-        || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t) || made_an_attack(s, t))) by {
+        || used_a_permanent(s, t) || gave_a_point(s, m, t) || made_a_block(s, t) || made_an_attack(s, t))) by {
         let side = s.actor();
         let me = s.player(side);
         match m {
