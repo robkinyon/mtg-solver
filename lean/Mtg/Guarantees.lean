@@ -737,7 +737,7 @@ theorem State.pool_shrinks {state next : State} {move : Move}
       exact here
   | attack number =>
     cases moved
-    have := updated (·.change number ({ · with tapped := true })) fun _ => Nat.le_refl _
+    have := updated (·.change number Permanent.onAttack) fun _ => Nat.le_refl _
     cases side <;> exact this
   | block blocker attacker =>
     cases moved
@@ -1016,19 +1016,12 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
       show (!permanent.dies) = true
       simp [old state.acting permanent has]
   | attack number =>
-    obtain ⟨_, permanent, has, named, attacks⟩ := State.attack_mem legal
+    obtain ⟨_, _, _, _, _, fresh⟩ := State.attack_mem legal
     cases moved
-    simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
-    refine .inr (.inl ⟨permanent, has, attacks.2, ?_⟩)
-    have : after.battlefield = me.battlefield.map fun p =>
-        if p.number = number then { p with tapped := true } else p := by
-      simp only [after, me]
-      cases side : state.acting <;> simp [State.update, State.player, Player.change, side]
-    rw [this]
-    exact List.mem_map.mpr ⟨permanent, has, by simp [named]⟩
+    exact .inr (.inr (.inr (.inr (.inr ⟨number, fresh, rfl⟩))))
   | block blocker attacker =>
     cases moved
-    exact .inr (.inr (.inr (.inr ⟨_, rfl⟩)))
+    exact .inr (.inr (.inr (.inr (.inl ⟨_, rfl⟩))))
   | assign blocker =>
     simp only [State.apply] at moved
     refine .inr (.inr (.inr (.inl ⟨blocker, ?_⟩)))
@@ -1136,7 +1129,7 @@ began".
 Why: a creature that could attack as it arrived would be another game. -/
 theorem turn_7_3 : Spec.TURN_7_3 := by
   refine ⟨fun state number legal => ?_, fun state stage permanent member attacks => ?_, fun _ _ => rfl⟩
-  obtain ⟨_, permanent, has, named, attacks⟩ := State.attack_mem legal
+  obtain ⟨_, permanent, has, named, attacks, _⟩ := State.attack_mem legal
   simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
   exact ⟨permanent, has, named, attacks.1.1.1, attacks.2, attacks.1.2⟩
   simp only [State.moves, stage, List.mem_append, List.mem_map, List.mem_filter]
@@ -1155,9 +1148,24 @@ theorem key_1_1 : Spec.KEY_1_1 := by
 Why: even a ready untapped defender stays out of the attack declaration. -/
 theorem key_1_2 : Spec.KEY_1_2 := by
   intro state number legal
-  obtain ⟨_, permanent, member, named, attacks⟩ := State.attack_mem legal
+  obtain ⟨_, permanent, member, named, attacks, _⟩ := State.attack_mem legal
   simp only [Permanent.attacks, Bool.and_eq_true, decide_eq_true_eq] at attacks
   exact ⟨permanent, member, named, attacks.1.1.2⟩
+
+/-- Spec: KEY-1.3, "attacking taps a creature exactly when it lacks vigilance".
+Why: an attacker remains on the field and vigilance preserves its ability to tap. -/
+theorem key_1_3 : Spec.KEY_1_3 := by
+  intro state next number legal moved
+  obtain ⟨_, permanent, has, named, attacks, _⟩ := State.attack_mem legal
+  cases moved
+  simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
+  refine ⟨permanent, has, named, ?_⟩
+  have kept : permanent.onAttack ∈
+      ((state.player state.acting).change number Permanent.onAttack).battlefield :=
+    List.mem_map.mpr ⟨permanent, has, by simp [named]⟩
+  rw [show ({ permanent with tapped := decide (.vigilance ∉ permanent.card.keywords) } : Permanent)
+        = permanent.onAttack by simp [Permanent.onAttack, attacks.2]]
+  cases side : state.acting <;> rw [side] at kept <;> exact kept
 
 /-- Spec: COMBAT-1.1, "only an untapped creature of the defending player blocks, one attacker,
 once".
@@ -1321,7 +1329,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       cases moved
       refine .inl fun side => .of_eq ?_
       have same : ∀ battlefield : List Permanent, (battlefield.map fun p =>
-          if p.number = number then { p with tapped := true } else p).map (·.number)
+          if p.number = number then p.onAttack else p).map (·.number)
             = battlefield.map (·.number) := by
         intro battlefield
         rw [List.map_map]

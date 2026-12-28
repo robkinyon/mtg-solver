@@ -495,7 +495,8 @@ def TURN_5_1 : Prop :=
         { permanent with tapped := true } ∈ after.battlefield) ∨
       after.battlefield.length + 1 = me.battlefield.length ∨
       (∃ blocker, next.assigned = blocker :: state.assigned) ∨
-      ∃ pair, next.blocks = pair :: state.blocks
+      (∃ pair, next.blocks = pair :: state.blocks) ∨
+      ∃ number, number ∉ state.attackers ∧ next.attackers = number :: state.attackers
 
 def TURN_6_1 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨ .discard card ∈ state.moves ∨
@@ -533,11 +534,18 @@ def TURN_7_3 : Prop :=
     ∃ permanent ∈ (state.player state.acting).battlefield, permanent.number = number ∧
       permanent.card.isCreature = true ∧ permanent.tapped = false ∧ permanent.since = true) ∧
   (∀ state : State, state.stage = .attacking →
-    ∀ permanent ∈ (state.player state.acting).battlefield, permanent.attacks = true →
+    ∀ permanent ∈ (state.player state.acting).battlefield, permanent.mayDeclare state.attackers = true →
       .attack permanent.number ∈ state.moves) ∧
   ∀ (number : Nat) (card : Card), (Permanent.entering number card).since = false
 
 /-! ## Combat -/
+
+def KEY_1_3 : Prop :=
+  ∀ (state next : State) (number : Nat), .attack number ∈ state.moves →
+    state.apply (.attack number) = .next next →
+    ∃ p ∈ (state.player state.acting).battlefield, p.number = number ∧
+      { p with tapped := decide (.vigilance ∉ p.card.keywords) } ∈
+        (next.player state.acting).battlefield
 
 def KEY_1_1 : Prop :=
   ∀ (state : State) (blocker attacker : Nat), .block blocker attacker ∈ state.moves →

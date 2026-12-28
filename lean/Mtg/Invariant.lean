@@ -157,12 +157,12 @@ theorem Inv.move {state next : State} {move : Move} (inv : Inv state)
     obtain ⟨now, _⟩ := State.attack_mem legal
     cases moved
     obtain ⟨_, phase, active, acting, stage, _⟩ :=
-      State.update_rest state state.acting (·.change number ({ · with tapped := true }))
+      State.update_rest state state.acting (·.change number Permanent.onAttack)
     have settled : Spec.Settled
-        (state.update state.acting (·.change number ({ · with tapped := true }))) := by
+        (state.update state.acting (·.change number Permanent.onAttack)) := by
       intro permanent member
       have changed : ∀ s, permanent ∈ ((state.update state.acting
-            (·.change number ({ · with tapped := true }))).player s).battlefield →
+            (·.change number Permanent.onAttack)).player s).battlefield →
           ∃ old ∈ (state.player s).battlefield, permanent.dies = old.dies := by
         intro s inside
         rw [State.update_player] at inside

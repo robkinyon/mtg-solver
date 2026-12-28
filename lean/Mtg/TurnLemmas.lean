@@ -241,7 +241,7 @@ theorem State.activate_mem {state : State} {number : Nat} {ability : Ability}
 Why: exactly what being legal says of declaring an attacker. -/
 theorem State.attack_mem {state : State} {number : Nat} (legal : .attack number ∈ state.moves) :
     state.stage = .attacking ∧ ∃ permanent ∈ (state.player state.acting).battlefield,
-      permanent.number = number ∧ permanent.attacks = true := by
+      permanent.number = number ∧ permanent.attacks = true ∧ number ∉ state.attackers := by
   have priority : .attack number ∉ state.priorityMoves := by
     rw [State.mem_priorityMoves]
     rintro (⟨_, same, _⟩ | ⟨_, _, _, cast⟩ | ⟨_, _, used⟩ | pass)
@@ -258,7 +258,8 @@ theorem State.attack_mem {state : State} {number : Nat} (legal : .attack number 
     simp only [List.mem_append, List.mem_map, List.mem_filter, List.mem_singleton, reduceCtorEq,
       or_false, Move.attack.injEq] at legal
     obtain ⟨permanent, ⟨member, attacks⟩, same⟩ := legal
-    exact ⟨rfl, permanent, member, same, attacks⟩
+    simp only [Permanent.mayDeclare, Bool.and_eq_true, decide_eq_true_eq] at attacks
+    exact ⟨rfl, permanent, member, same, attacks.1, same ▸ attacks.2⟩
   case blocking => simp at legal
   case dividing =>
     cases divided : state.divisions <;> simp [divided, orDone] at legal
@@ -1187,30 +1188,39 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
         omega
       · exact State.lower_advance moved
   | attack number =>
-    obtain ⟨now, permanent, member, named, attacks⟩ := State.attack_mem legal
+    obtain ⟨now, permanent, member, named, _, fresh⟩ := State.attack_mem legal
     cases moved
-    have untapped : permanent.tapped = false := by
-      simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
-      exact attacks.2
-    have less : ((state.player state.acting).change number
-          ({ · with tapped := true })).value state.blocks
-        < (state.player state.acting).value state.blocks := by
+    -- Marking an attacker never increases the value of its battlefield.
+    have le : ∀ player : Player, (player.change number Permanent.onAttack).value state.blocks
+        ≤ player.value state.blocks := by
+      intro player
       simp only [Player.value, Player.change, List.map_map]
-      refine Nat.add_lt_add_left (sum_lower _ _ _ (fun p _ => ?_) member ?_) _
-      · simp only [Function.comp]
+      refine Nat.add_le_add_left ?_ _
+      induction player.battlefield with
+      | nil => exact Nat.le_refl _
+      | cons p rest ih =>
+        simp only [List.map_cons, List.sum_cons]
+        refine Nat.add_le_add ?_ ih
+        simp only [Function.comp_apply]
         split
-        · simp only [Permanent.value, ↓reduceIte]
-          split <;> split <;> omega
+        · cases tap : p.tapped <;> simp [Permanent.value, Permanent.onAttack, tap] <;> split <;> omega
         · exact Nat.le_refl _
-      · simp only [Function.comp, named, ↓reduceIte, Permanent.value, untapped,
-          Bool.false_eq_true]
-        omega
+    have less : (((state.player state.acting).change number Permanent.onAttack).battlefield.map
+          fun p => if p.number ∈ number :: state.attackers then 0 else 1).sum
+        < ((state.player state.acting).battlefield.map
+          fun p => if p.number ∈ state.attackers then 0 else 1).sum := by
+      simp only [Player.change, List.map_map]
+      refine sum_lower _ _ _ (fun p _ => ?_) member ?_
+      · by_cases same : p.number = number
+        · simp [Function.comp_apply, same, Permanent.onAttack]
+        · simp [Function.comp_apply, same]
+      · simp [Function.comp_apply, named, fresh, Permanent.onAttack]
+    have bound := le (state.player state.acting)
     refine within _ ?_ ?_ ?_ ?_ ?_ <;>
       cases side : state.acting <;> first | rfl | skip
     all_goals
-      rw [side] at less
-      simp only [State.inStep, State.update, State.player, now,
-        Nat.add_zero] at less ⊢
+      rw [side] at less bound
+      simp only [State.inStep, State.update, State.player, now, side] at less bound ⊢
       omega
   | block blocker attacker =>
     obtain ⟨now, ⟨permanent, member, named, _, _⟩, free, _⟩ := State.block_mem legal

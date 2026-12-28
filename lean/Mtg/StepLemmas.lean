@@ -961,20 +961,20 @@ theorem State.apply_step {state next : State} {move : Move}
       exact .inl stays
   | attack number =>
     cases moved
-    have kept := marked state.acting number ({ · with tapped := true }) (fun _ => rfl) fun _ => rfl
+    have kept := marked state.acting number Permanent.onAttack (fun _ => rfl) fun _ => rfl
     obtain ⟨turn, phase, active, _, _, stack, _⟩ :=
-      State.update_rest state state.acting (·.change number ({ · with tapped := true }))
+      State.update_rest state state.acting (·.change number Permanent.onAttack)
     have numbered : ∀ after : State, after.turn = state.turn → after.phase = state.phase →
         after.active = state.active → after.stack = state.stack →
         after.a = (state.update state.acting
-          (·.change number ({ · with tapped := true }))).a →
+          (·.change number Permanent.onAttack)).a →
         after.b = (state.update state.acting
-          (·.change number ({ · with tapped := true }))).b →
+          (·.change number Permanent.onAttack)).b →
         Step state after (.attack number) := by
       intro after turn phase active stack a b
       refine .inl (.of_kept turn phase active stack fun s => ?_)
       have : after.player s = (state.update state.acting
-          (·.change number ({ · with tapped := true }))).player s := by
+          (·.change number Permanent.onAttack)).player s := by
         cases s
         · exact a
         · exact b

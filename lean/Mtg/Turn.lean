@@ -53,6 +53,12 @@ def Permanent.attacks (permanent : Permanent) : Bool :=
   permanent.card.isCreature && decide (.defender ∉ permanent.card.keywords) &&
     permanent.since && !permanent.tapped
 
+def Permanent.mayDeclare (declared : List Nat) (p : Permanent) : Bool :=
+  p.attacks && decide (p.number ∉ declared)
+
+def Permanent.onAttack (p : Permanent) : Permanent :=
+  { p with tapped := p.tapped || decide (.vigilance ∉ p.card.keywords) }
+
 /-- A ground creature needs reach to block a flyer. -/
 def Permanent.canReach (blocker attacker : Permanent) : Bool :=
   decide (.flying ∈ attacker.card.keywords →
@@ -540,7 +546,7 @@ def State.moves (state : State) : List Move :=
   let player := state.player state.acting
   match state.stage with
   | .priority _ => state.priorityMoves
-  | .attacking => (player.battlefield.filter Permanent.attacks).map (.attack ·.number) ++ [.done]
+  | .attacking => (player.battlefield.filter (Permanent.mayDeclare state.attackers)).map (.attack ·.number) ++ [.done]
   | .blocking =>
     (player.battlefield.filter fun permanent =>
         permanent.card.isCreature && !permanent.tapped &&
@@ -595,7 +601,7 @@ def State.apply (state : State) : Move → Outcome State
     | _, _ => .next state
   | .pass => state.pass
   | .attack number =>
-    .next { state.update state.acting (·.change number ({ · with tapped := true })) with
+    .next { state.update state.acting (·.change number Permanent.onAttack) with
       attackers := number :: state.attackers }
   | .block blocker attacker =>
     .next { state with blocks := (blocker, attacker) :: state.blocks }
@@ -696,6 +702,8 @@ noncomputable def State.inStep (state : State) : Nat :=
   4 * (state.a.value state.blocks + state.b.value state.blocks
       + (state.stack.map Object.value).sum
       + match state.stage with
+        | .attacking => ((state.player state.acting).battlefield.map fun p =>
+            if p.number ∈ state.attackers then 0 else 1).sum
         | .dividing => (state.attacking.map state.owed).sum
         | _ => 0)
     + match state.stage with

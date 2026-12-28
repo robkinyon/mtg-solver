@@ -438,7 +438,7 @@ def priorityAim (own : List Card) (hold : ManaCost) (view : View) (moves : List 
 
 /-- Every creature that may attack does. -/
 def attackAim (view : View) : Aim :=
-  match view.battlefield.find? Permanent.attacks with
+  match view.battlefield.find? (Permanent.mayDeclare view.attackers) with
   | some creature => .make (.attack creature.number)
   | none => .make .done
 
