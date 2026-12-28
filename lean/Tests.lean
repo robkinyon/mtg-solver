@@ -116,7 +116,7 @@ def rich : String :=
     land "Taiga" "RG",
     card "Vent" "Land" "0" [ability "{ tap = true }, { mana = \"1\" }"
       "{ damage = 1, target = \"any\" }"],
-    creature "Fanatic" "R" "1" "1" ["keywords = [\"flying\", \"vigilance\", \"hexproof\"]", ability "{ sacrifice = true }, { mana = \"R\" }"
+    creature "Fanatic" "R" "1" "1" ["keywords = [\"flying\", \"vigilance\", \"hexproof\", \"indestructible\"]", ability "{ sacrifice = true }, { mana = \"R\" }"
       "{ damage = 20, target = \"any\" }"],
     creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\"]", "colors = \"\"",
       ability "{ tap = true }, { sacrifice = true }" "{ pump = [20, 0], target = \"creature\" }",

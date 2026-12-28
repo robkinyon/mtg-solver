@@ -45,7 +45,8 @@ def Permanent.toughness (permanent : Permanent) : Nat :=
 
 /-- A creature that state-based actions put into the graveyard. -/
 def Permanent.dies (permanent : Permanent) : Bool :=
-  permanent.card.isCreature && decide (permanent.toughness ≤ permanent.damage)
+  permanent.card.isCreature && decide (permanent.toughness = 0 ∨
+    (permanent.toughness ≤ permanent.damage ∧ .indestructible ∉ permanent.card.keywords))
 
 /-- Whether it may be declared as an attacker: an untapped creature its controller has had since
 their turn began, without defender. -/
@@ -459,7 +460,9 @@ def State.affect (state : State) : Effect → Target → State
       { permanent with
         bonusPower := permanent.bonusPower + power
         bonusToughness := permanent.bonusToughness + toughness })
-  | .destroy _, .permanent number => state.both (·.bury number)
+  | .destroy _, .permanent number =>
+    if (state.find number).any (fun p => decide (.indestructible ∈ p.card.keywords)) then state
+    else state.both (·.bury number)
   | _, _ => state
 
 /-- An effect aimed at a target that is no longer legal does nothing. -/

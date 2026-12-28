@@ -569,7 +569,9 @@ theorem State.affect_kept (state : State) (effect : Effect) (target : Target) :
     · exact .refl _
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
-  · exact both _ fun player => Kept.bury player _
+  · split
+    · exact ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
+    · exact both _ fun player => Kept.bury player _
   · exact ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
 
 /-- Spec: chapter 6, "a spell or ability whose target is no longer legal does nothing".

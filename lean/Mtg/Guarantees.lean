@@ -1380,14 +1380,21 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
     exact absurd (List.mem_map_of_mem (f := (·.number))
       ((members next gone).mpr ⟨side, stay side gone member⟩)) missing
 
-/-- Spec: COMBAT-3.1, "no player has priority while a creature has as much damage as its
-toughness".
-Why: it would be a creature that should be gone. -/
+/-- Spec: COMBAT-3.1.
+Why: zero toughness always kills, but lethal damage requires a destructible creature. -/
 theorem combat_3_1 : Spec.COMBAT_3_1 := by
   intro first mine theirs state reached _ _ permanent member creature
   have alive := (Inv.reached reached).settled permanent member
-  simp only [Permanent.dies, Bool.and_eq_false_imp] at alive
-  exact Nat.lt_of_not_le (of_decide_eq_false (alive creature))
+  simp only [Permanent.dies, creature, Bool.true_and, decide_eq_false_iff_not] at alive
+  exact ⟨Nat.pos_of_ne_zero (fun zero => alive (.inl zero)),
+    fun destructible => Nat.lt_of_not_le (fun lethal => alive (.inr ⟨lethal, destructible⟩))⟩
+
+/-- Spec: KEY-1.8.
+Why: sweeping keeps a positive-toughness indestructible permanent with all its damage. -/
+theorem key_1_8 : Spec.KEY_1_8 := by
+  intro player p present protectedCard positive
+  exact List.mem_filter.mpr ⟨present, by
+    simp [Permanent.dies, protectedCard, Nat.ne_of_gt positive]⟩
 
 /-! ## Spells -/
 

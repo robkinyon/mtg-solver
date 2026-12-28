@@ -167,6 +167,7 @@ inductive Keyword where
   | defender
   | vigilance
   | hexproof
+  | indestructible
 deriving DecidableEq
 
 structure Card where
@@ -334,6 +335,7 @@ def Keyword.ofData? (data : Data) : Option Keyword := do
   | "defender" => some .defender
   | "vigilance" => some .vigilance
   | "hexproof" => some .hexproof
+  | "indestructible" => some .indestructible
   | _ => none
 
 /-- The keys every card may have. -/

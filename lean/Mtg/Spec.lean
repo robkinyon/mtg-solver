@@ -581,7 +581,12 @@ def COMBAT_3_1 : Prop :=
   ∀ (first : Side) (mine theirs : List Card) (state : State),
     Reachable (State.start first mine theirs) state → ∀ passed, state.stage = .priority passed →
       ∀ permanent ∈ permanents state, permanent.card.isCreature = true →
-        permanent.damage < permanent.toughness
+        0 < permanent.toughness ∧
+          (.indestructible ∉ permanent.card.keywords → permanent.damage < permanent.toughness)
+
+def KEY_1_8 : Prop :=
+  ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →
+    .indestructible ∈ p.card.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield
 
 /-! ## Spells -/
 

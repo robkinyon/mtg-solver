@@ -939,7 +939,9 @@ theorem State.affect_keeps (state : State) (effect : Effect) (target : Target) :
       intro p n
       unfold Player.bury
       split <;> rfl
-    exact ⟨rfl, rfl, rfl, rfl, library _ _, library _ _, value_bury _ _ _, value_bury _ _ _⟩
+    split
+    · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
+    · exact ⟨rfl, rfl, rfl, rfl, library _ _, library _ _, value_bury _ _ _, value_bury _ _ _⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
 
 /-- Spec: PLAY-2.1.
