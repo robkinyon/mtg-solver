@@ -34,7 +34,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | MANA-3 | 5 | A mana pool does not carry over from one phase to the next. |
 | MANA-4 | 5 | Mana is made only by paying an ability's cost. |
 | TURN-1 | 5 | A turn advances the turn number by exactly one. |
-| TURN-2 | 5 | Nothing raises a life total. |
+| TURN-2 | 5 | Nothing raises a life total. Withdrawn at milestone 7, when cards gain life. |
 | TURN-3 | 5 | Playing cards never adds a card to the hand; only draws and returns do. |
 | TURN-4 | 5 | A player plays no more lands in a turn than their allowance. |
 | TURN-5 | 5 | Every action uses something up, so a phase ends. |
@@ -49,6 +49,10 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | SPELL-4 | 6 | A spell or ability whose target is no longer legal changes nothing but its own place. |
 | DECK-3 | 6 | Every card of a deck is in exactly one place: library, hand, stack, battlefield or graveyard. |
 | HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
+| KEY-1 | 7 | Each card ability changes what is legal, or what happens, exactly as its rule says. |
+| TRIG-1 | 7 | A triggered ability goes on the stack once for each time its event happens, before any player moves. |
+| LAND-1 | 7 | A permanent that entered tapped makes no mana before it untaps. |
+| SHUFFLE-5 | 7 | A shuffle during a game depends only on the cards left, the seed, the game, the player and how many such shuffles came before. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
 | SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |
