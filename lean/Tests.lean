@@ -116,9 +116,9 @@ def rich : String :=
     land "Taiga" "RG",
     card "Vent" "Land" "0" [ability "{ tap = true }, { mana = \"1\" }"
       "{ damage = 1, target = \"any\" }"],
-    creature "Fanatic" "R" "1" "1" [ability "{ sacrifice = true }, { mana = \"R\" }"
+    creature "Fanatic" "R" "1" "1" ["keywords = [\"flying\"]", ability "{ sacrifice = true }, { mana = \"R\" }"
       "{ damage = 20, target = \"any\" }"],
-    creature "Trainer" "G" "0" "20" ["colors = \"\"",
+    creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\"]", "colors = \"\"",
       ability "{ tap = true }, { sacrifice = true }" "{ pump = [20, 0], target = \"creature\" }",
       ability tap "{ add_mana = \"WUBRGWUBRGWUBRGWUBRG\" }"],
     instant "Doom" "2" "{ destroy = true, target = \"creature\" }",
@@ -160,6 +160,8 @@ def refusedFiles : List String :=
     card "A" "Land" "0" [ability tap "{ add_mana = \"1\" }"],
     card "A" "Land" "0" [s!"[[card.ability]]\ncost = [{tap}]"],
     card "A" "Land" "0" [ability tap "{ add_mana = \"R\" }" ++ "\nextra = 1"],
+    creature "A" "0" "1" "1" ["keywords = [\"unknown\"]"],
+    creature "A" "0" "1" "1" ["keywords = [\"reach\", \"reach\"]"],
     -- Effects.
     instant "A" "R" "{ damage = 0, target = \"any\" }",
     instant "A" "R" "{ damage = 21, target = \"any\" }", instant "A" "R" "{ damage = 1 }",
@@ -226,7 +228,7 @@ def after (state : State) (moves : List Move) : Option State :=
 /-- Keep clearing a blocker while the only attacker's mana is available. -/
 def clearingAfterTap : Bool :=
   let ability : Ability := ⟨[.tap], .addMana [.red], rfl⟩
-  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], none⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], none, []⟩
   let view := (State.start .a [] []).view
   let tapped := { view with
     phase := .firstMain
@@ -236,8 +238,8 @@ def clearingAfterTap : Bool :=
 
 /-- A mana spell for a creature needs a main phase in which the player can cast it. -/
 def ritualTiming : Bool :=
-  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red])⟩
-  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], none⟩
+  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red]), []⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], none, []⟩
   let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
   !(manaSpells .nothing state.view).isEmpty &&
     (manaSpells .nothing { state.view with active := .b }).isEmpty
@@ -247,7 +249,7 @@ after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
   let ability : Ability := ⟨[.sacrifice], .destroy false, rfl⟩
   let permanent (number : Nat) (kind : Kind) (abilities : List Ability) : Permanent :=
-    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none⟩, false, true, 0, 0, 0⟩
+    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, []⟩, false, true, 0, 0, 0⟩
   let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
   let declaring : State :=
     ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,

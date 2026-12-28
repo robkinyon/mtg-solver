@@ -486,7 +486,7 @@ theorem Card.ofData?_same {first second : Data} (same : Spec.SameCard first seco
     rw [plain "colors" (by decide) (by decide)]
   simp only [plain "name" (by decide) (by decide), plain "type" (by decide) (by decide),
     plain "mana_cost" (by decide) (by decide), plain "power" (by decide) (by decide),
-    plain "toughness" (by decide) (by decide), plain "colors" (by decide) (by decide),
+    plain "keywords" (by decide) (by decide), plain "toughness" (by decide) (by decide), plain "colors" (by decide) (by decide),
     fields.only, Option.bind_eq_bind] at effects ⊢
   simp only [effects, assoc]
   repeat' (first

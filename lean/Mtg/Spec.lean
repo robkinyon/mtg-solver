@@ -539,6 +539,17 @@ def TURN_7_3 : Prop :=
 
 /-! ## Combat -/
 
+def KEY_1_1 : Prop :=
+  ∀ (state : State) (blocker attacker : Nat), .block blocker attacker ∈ state.moves →
+    ∃ target ∈ state.attacking, target.number = attacker ∧
+      ∃ source ∈ (state.player state.acting).battlefield, source.number = blocker ∧
+        (.flying ∈ target.card.keywords → .flying ∈ source.card.keywords ∨ .reach ∈ source.card.keywords)
+
+def KEY_1_2 : Prop :=
+  ∀ (state : State) (number : Nat), .attack number ∈ state.moves →
+    ∃ permanent ∈ (state.player state.acting).battlefield, permanent.number = number ∧
+      .defender ∉ permanent.card.keywords
+
 def COMBAT_1_1 : Prop :=
   ∀ (first : Side) (mine theirs : List Card) (state : State),
     Reachable (State.start first mine theirs) state →

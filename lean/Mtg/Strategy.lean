@@ -263,8 +263,8 @@ def threatened (view : View) : Bool :=
 blocker removal it started. This affects planning in first main only. -/
 def preparingAttack (view : View) : Bool :=
   view.battlefield.any fun permanent =>
-    permanent.attacks || (!view.pool.isEmpty && permanent.card.isCreature &&
-      permanent.since && !permanent.card.yields.isEmpty)
+    permanent.attacks || (!view.pool.isEmpty && { permanent with tapped := false }.attacks &&
+      !permanent.card.yields.isEmpty)
 
 /-- 3. Whether to clear a blocker: in the player's own first main, with something to attack with
 and an untapped creature in the way. -/
@@ -448,9 +448,9 @@ def blockAim (view : View) : Aim :=
     decide (creature.number ∈ view.attackers) && !view.blocks.any (·.2 = creature.number))
   let blockers := inCardOrder ((creaturesAmong view.battlefield).filter fun creature =>
     !creature.tapped && !view.blocks.any (·.1 = creature.number))
-  match blockers, attackers with
-  | blocker :: _, attacker :: _ => .make (.block blocker.number attacker.number)
-  | _, _ => .make .done
+  let pair := attackers.findSome? fun attacker =>
+    (blockers.find? (·.canReach attacker)).map fun blocker => Move.block blocker.number attacker.number
+  .make (pair.getD .done)
 
 /-- The last card in card order. -/
 def discardAim (view : View) : Aim :=

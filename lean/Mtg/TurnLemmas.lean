@@ -278,7 +278,9 @@ theorem State.block_mem {state : State} {blocker attacker : Nat}
       (∃ permanent ∈ (state.player state.acting).battlefield, permanent.number = blocker ∧
         permanent.card.isCreature = true ∧ permanent.tapped = false) ∧
       (state.blocks.any (·.1 = blocker)) = false ∧
-      ∃ permanent ∈ state.attacking, permanent.number = attacker := by
+      ∃ target ∈ state.attacking, target.number = attacker ∧
+        ∃ source ∈ (state.player state.acting).battlefield, source.number = blocker ∧
+          source.canReach target = true := by
   have priority : .block blocker attacker ∉ state.priorityMoves := by
     rw [State.mem_priorityMoves]
     rintro (⟨_, same, _⟩ | ⟨_, _, _, cast⟩ | ⟨_, _, used⟩ | pass)
@@ -296,8 +298,9 @@ theorem State.block_mem {state : State} {blocker attacker : Nat}
     simp only [List.mem_append, List.mem_flatMap, List.mem_map, List.mem_filter,
       List.mem_singleton, reduceCtorEq, or_false, Move.block.injEq, Bool.and_eq_true,
       Bool.not_eq_true'] at legal
-    obtain ⟨permanent, ⟨member, ⟨creature, untapped⟩, free⟩, other, attacks, same, also⟩ := legal
-    exact ⟨rfl, ⟨permanent, member, same, creature, untapped⟩, same ▸ free, other, attacks, also⟩
+    obtain ⟨permanent, ⟨member, ⟨creature, untapped⟩, free⟩, other, ⟨attacks, reaches⟩, same, also⟩ := legal
+    exact ⟨rfl, ⟨permanent, member, same, creature, untapped⟩, same ▸ free, other, attacks, also,
+      permanent, member, same, reaches⟩
   case dividing =>
     cases divided : state.divisions <;> simp [divided, orDone] at legal
   case discarding =>

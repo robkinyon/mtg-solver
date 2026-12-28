@@ -48,9 +48,15 @@ def Permanent.dies (permanent : Permanent) : Bool :=
   permanent.card.isCreature && decide (permanent.toughness ≤ permanent.damage)
 
 /-- Whether it may be declared as an attacker: an untapped creature its controller has had since
-their turn began. -/
+their turn began, without defender. -/
 def Permanent.attacks (permanent : Permanent) : Bool :=
-  permanent.card.isCreature && permanent.since && !permanent.tapped
+  permanent.card.isCreature && decide (.defender ∉ permanent.card.keywords) &&
+    permanent.since && !permanent.tapped
+
+/-- A ground creature needs reach to block a flyer. -/
+def Permanent.canReach (blocker attacker : Permanent) : Bool :=
+  decide (.flying ∈ attacker.card.keywords →
+    .flying ∈ blocker.card.keywords ∨ .reach ∈ blocker.card.keywords)
 
 /-- Whether it can be tapped to pay a cost. A creature must have been its controller's since
 their turn began (302.6). -/
@@ -539,7 +545,7 @@ def State.moves (state : State) : List Move :=
     (player.battlefield.filter fun permanent =>
         permanent.card.isCreature && !permanent.tapped &&
           !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
-      state.attacking.map fun attacker => .block blocker.number attacker.number) ++ [.done]
+      (state.attacking.filter blocker.canReach).map fun attacker => .block blocker.number attacker.number) ++ [.done]
   | .dividing => orDone (state.divisions.map .assign)
   | .discarding =>
     orDone (if handSize < player.hand.length then player.hand.eraseDups.map .discard else [])

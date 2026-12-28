@@ -1141,11 +1141,26 @@ theorem turn_7_3 : Spec.TURN_7_3 := by
   refine ⟨fun state number legal => ?_, fun state stage permanent member attacks => ?_, fun _ _ => rfl⟩
   obtain ⟨_, permanent, has, named, attacks⟩ := State.attack_mem legal
   simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
-  exact ⟨permanent, has, named, attacks.1.1, attacks.2, attacks.1.2⟩
+  exact ⟨permanent, has, named, attacks.1.1.1, attacks.2, attacks.1.2⟩
   simp only [State.moves, stage, List.mem_append, List.mem_map, List.mem_filter]
   exact .inl ⟨permanent, ⟨member, attacks⟩, rfl⟩
 
 /-! ## Combat -/
+
+/-- Spec: KEY-1.1, "a block of a flying attacker".
+Why: the filter on the actual pair must rule out ground blockers without reach. -/
+theorem key_1_1 : Spec.KEY_1_1 := by
+  intro state blocker attacker legal
+  obtain ⟨_, _, _, target, has, named, source, member, number, reaches⟩ := State.block_mem legal
+  exact ⟨target, has, named, source, member, number, of_decide_eq_true reaches⟩
+
+/-- Spec: KEY-1.2, "a creature with defender is never a legal attacker".
+Why: even a ready untapped defender stays out of the attack declaration. -/
+theorem key_1_2 : Spec.KEY_1_2 := by
+  intro state number legal
+  obtain ⟨_, permanent, member, named, attacks⟩ := State.attack_mem legal
+  simp only [Permanent.attacks, Bool.and_eq_true, decide_eq_true_eq] at attacks
+  exact ⟨permanent, member, named, attacks.1.1.2⟩
 
 /-- Spec: COMBAT-1.1, "only an untapped creature of the defending player blocks, one attacker,
 once".
@@ -1154,7 +1169,8 @@ theorem combat_1_1 : Spec.COMBAT_1_1 := by
   intro first mine theirs state reached blocker attacker legal
   obtain ⟨stage, blocks, free, attacking⟩ := State.block_mem legal
   rw [(Inv.reached reached).blocking stage] at blocks
-  refine ⟨blocks, fun other member => ?_, attacking⟩
+  obtain ⟨target, has, named, _⟩ := attacking
+  refine ⟨blocks, fun other member => ?_, target, has, named⟩
   have : state.blocks.any (·.1 = blocker) = true :=
     List.any_eq_true.mpr ⟨_, member, decide_eq_true rfl⟩
   rw [free] at this

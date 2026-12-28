@@ -161,6 +161,12 @@ inductive Kind where
   | instant
 deriving DecidableEq
 
+inductive Keyword where
+  | flying
+  | reach
+  | defender
+deriving DecidableEq
+
 structure Card where
   name : String
   kind : Kind
@@ -173,6 +179,7 @@ structure Card where
   abilities : List Ability
   /-- What an instant does. -/
   effect : Option Effect
+  keywords : List Keyword
 deriving DecidableEq
 
 def Card.isLand (card : Card) : Bool := card.kind matches .land
@@ -308,7 +315,7 @@ def Ability.ofData? (data : Data) : Option Ability := do
 /-- The keys a card of this type may have besides those every card may have. -/
 def Kind.keys : Kind → List String
   | .land => ["ability"]
-  | .creature => ["power", "toughness", "ability"]
+  | .creature => ["power", "toughness", "keywords", "ability"]
   | .instant => ["effect"]
 
 def Kind.ofText? : String → Option Kind
@@ -317,12 +324,20 @@ def Kind.ofText? : String → Option Kind
   | "Instant" => some .instant
   | _ => none
 
+/-- The keyword names accepted on creatures. -/
+def Keyword.ofData? (data : Data) : Option Keyword := do
+  match ← data.text? with
+  | "flying" => some .flying
+  | "reach" => some .reach
+  | "defender" => some .defender
+  | _ => none
+
 /-- The keys every card may have. -/
 def cardKeys : List String := ["name", "type", "mana_cost", "colors"]
 
 /-- One `[[card]]` table, if it keeps every rule. -/
 def Card.ofData? (data : Data) : Option Card := do
-  let entries ← data.entries? (cardKeys ++ ["power", "toughness", "ability", "effect"])
+  let entries ← data.entries? (cardKeys ++ ["power", "toughness", "keywords", "ability", "effect"])
   let name ← field? entries "name" >>= Data.text?
   guard (name ≠ "" ∧ ',' ∉ name.toList ∧ '=' ∉ name.toList)
   let kind ← field? entries "type" >>= Data.text? >>= Kind.ofText?
@@ -334,13 +349,16 @@ def Card.ofData? (data : Data) : Option Card := do
     | none => some (Color.set cost.colored)
   let items ← (fieldOr entries "ability" (.list [])).list?
   let abilities ← items.mapM Ability.ofData?
-  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none⟩
+  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none, []⟩
   match kind with
   | .land => return card
   | .creature =>
     let power ← field? entries "power" >>= Data.amount?
     let toughness ← field? entries "toughness" >>= Data.amount?
-    return { card with power, toughness }
+    let names ← ((field? entries "keywords").getD (.list [])).list?
+    let keywords ← names.mapM Keyword.ofData?
+    guard keywords.Nodup
+    return { card with power, toughness, keywords }
   | .instant =>
     let effect ← field? entries "effect" >>= oneEffect?
     return { card with effect := some effect }
