@@ -526,12 +526,12 @@ TEST_CASE("KEY_1_3") {
     CHECK(Rules::count(after) < Rules::count(state));
 }
 
-// Spec: KEY-1.9 Hexproof protects against opposing spells and abilities.
-// Why: the same card on either side must have different target legality.
+// Spec: KEY-1.9 "No target of a player's spell or ability is a hexproof creature of the
+// opponent's." Why: the same card on either side must have different target legality.
 TEST_CASE("KEY_1_9") {
     const auto catalog = mtg::read_catalog(guard("['hexproof']") +
-                                        "[[card]]\nname='Zap'\ntype='Instant'\nmana_cost='0'\n"
-                                        "effect=[{damage=1,target='any'}]\n");
+                                           "[[card]]\nname='Zap'\ntype='Instant'\nmana_cost='0'\n"
+                                           "effect=[{damage=1,target='any'}]\n");
     const Rules rules{catalog};
     mtg::State state;
     state.sides.front().hand = {Card{1}};

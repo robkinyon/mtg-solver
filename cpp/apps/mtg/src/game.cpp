@@ -417,7 +417,8 @@ void resolve(const Catalog& catalog, State& state) {
     if (const auto* mana = effect ? std::get_if<AddMana>(&*effect) : nullptr) {
         add_to(own.pool, *mana);
     } else if (effect && object.target &&
-               std::ranges::contains(targets(catalog, state, object.controller, effect), object.target)) {
+               std::ranges::contains(targets(catalog, state, object.controller, effect),
+                                     object.target)) {
         affect(state, *effect, *object.target);
     }
     if (!object.ability) {
