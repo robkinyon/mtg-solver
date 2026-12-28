@@ -527,6 +527,23 @@ TEST_CASE("KEY_1_3") {
     CHECK(Rules::count(after) < Rules::count(state));
 }
 
+namespace {
+void advance_damage(const Rules& rules, mtg::State& state) {
+    state = statements::following(rules, state, mtg::Pass{});
+    CHECK(statements::TURN_7_1(rules, state));
+    state = statements::following(rules, state, mtg::Pass{});
+}
+
+void check_early_damage(const Rules& rules, mtg::State& state, bool protects) {
+    advance_damage(rules, state);
+    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
+    CHECK(state.sides.back().battlefield.empty() == !protects);
+    CHECK(state.sides.front().battlefield.size() == 2);
+    CHECK(state.sides.back().life == 19);
+}
+
+}  // namespace
+
 // Spec: KEY-1.4 "A creature without first strike or double strike deals no damage in the
 // earlier damage step, and one with only first strike deals none in the later."
 // Why: the earlier step grants priority and a killed blocker cannot strike back.
@@ -540,24 +557,17 @@ TEST_CASE("KEY_1_4") {
     mtg::State state;
     state.phase = mtg::Phase::declare_blockers;
     state.attacked = true;
-    state.sides.front().battlefield = {{.number = 0, .card = 0, .attacking = true, .blocked = true},
-                                       {.number = 1, .card = 0, .attacking = true}};
+    state.sides.front().battlefield = {
+        {.number = 0, .card = 0, .attacking = true, .blocked = true},
+        {.number = 1, .card = 0, .attacking = true},
+    };
     state.sides.back().battlefield = {{.number = 2, .card = 1, .blocking = 0}};
     state.next_number = 3;
-    const auto advance = [&] {
-        state = statements::following(rules, state, mtg::Pass{});
-        CHECK(statements::TURN_7_1(rules, state));
-        state = statements::following(rules, state, mtg::Pass{});
-    };
-    advance();
-    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
-    CHECK(state.sides.back().battlefield.empty() == !protects);
-    CHECK(state.sides.front().battlefield.size() == 2);
-    CHECK(state.sides.back().life == 19);
-    advance();
+    check_early_damage(rules, state, protects);
+    advance_damage(rules, state);
     CHECK(state.phase == mtg::Phase::combat_damage);
     CHECK(state.sides.back().life == (twice ? 18 : 19));
-    CHECK(state.sides.front().battlefield.size() == (protects ? 1 : 2));
+    CHECK(state.sides.front().battlefield.size() == (protects ? 1U : 2U));
 }
 
 // Spec: KEY-1.5 "A creature dealt damage by a creature with deathtouch leaves the battlefield
@@ -577,7 +587,8 @@ TEST_CASE("KEY_1_5") {
     state.passed = true;
     state.priority = mtg::Player::b;
     state.sides.front().battlefield = {
-        {.number = 0, .card = 1, .attacking = true, .blocked = true}};
+        {.number = 0, .card = 1, .attacking = true, .blocked = true},
+    };
     state.sides.back().battlefield = {{.number = 1, .card = 0, .blocking = 0}};
     state.next_number = 2;
     const auto after = statements::following(rules, state, mtg::Pass{});

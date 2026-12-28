@@ -1136,11 +1136,12 @@ inline bool TURN_7_1(const Rules& rules, const State& state) {
         }
         if (*there == Phase::first_strike_damage &&
             std::ranges::none_of(permanents(state), [&](const auto& both) {
-                const auto& p = both.second;
-                const auto& card = rules.catalog().at(p.card);
-                return (p.attacking || p.blocking) && (card.first_strike || card.double_strike);
+                const auto& permanent = both.second;
+                const auto& card = rules.catalog().at(permanent.card);
+                return (permanent.attacking || permanent.blocking) &&
+                       (card.first_strike || card.double_strike);
             })) {
-            ++there;
+            there = std::next(there);
         }
         if (*there == Phase::cleanup && mover(state).hand.size() <= mtg::most_held) {
             there = std::next(there);

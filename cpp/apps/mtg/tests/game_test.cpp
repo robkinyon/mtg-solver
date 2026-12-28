@@ -463,6 +463,11 @@ void check_mana_added(const Rules& rules, const State& state, const mtg::AddMana
     RC_ASSERT((statements::whole(std::get<State>(outcome)) == statements::whole(expected)));
 }
 
+bool dies_after_effect(const mtg::CardInfo& card, const mtg::Permanent& permanent, bool destroys) {
+    const auto toughness = card.toughness + permanent.toughness_bonus;
+    return toughness == 0 || (!card.indestructible && (destroys || permanent.damage >= toughness));
+}
+
 }  // namespace
 
 TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
@@ -521,11 +526,7 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
                     found->power_bonus += pump->power;
                     found->toughness_bonus += pump->toughness;
                 }
-                const auto& card = catalog.at(found->card);
-                const auto toughness = card.toughness + found->toughness_bonus;
-                const bool dies = toughness == 0 || (!card.indestructible &&
-                                                     (destroys || found->damage >= toughness));
-                if (dies) {
+                if (dies_after_effect(catalog.at(found->card), *found, destroys)) {
                     owner.graveyard.push_back(found->card);
                     owner.battlefield.erase(found);
                 }

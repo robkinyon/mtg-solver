@@ -344,9 +344,9 @@ Phase following(const Catalog& catalog, const State& state) {
     }
     if (state.phase == Phase::declare_blockers) {
         for (const Side& side : state.sides) {
-            for (const Permanent& p : side.battlefield) {
-                if ((p.attacking || p.blocking) &&
-                    strikes(catalog.at(p.card), Phase::first_strike_damage)) {
+            for (const Permanent& permanent : side.battlefield) {
+                if ((permanent.attacking || permanent.blocking) &&
+                    strikes(catalog.at(permanent.card), Phase::first_strike_damage)) {
                     return Phase::first_strike_damage;
                 }
             }
@@ -370,8 +370,8 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
         }
     }
     if (state.phase == Phase::first_strike_damage) {
-        for (Permanent& p : side_of(state, opponent(state.active)).battlefield) {
-            p.assigned = 0;
+        for (Permanent& permanent : side_of(state, opponent(state.active)).battlefield) {
+            permanent.assigned = 0;
         }
     }
     enter(state, following(catalog, state));
@@ -453,10 +453,12 @@ void resolve(const Catalog& catalog, State& state) {
     // is no longer legal.
     if (const auto* mana = effect ? std::get_if<AddMana>(&*effect) : nullptr) {
         add_to(own.pool, *mana);
-    } else if (effect && object.target &&
-               std::ranges::contains(targets(catalog, state, object.controller, effect),
-                                     object.target)) {
-        affect(catalog, state, *effect, *object.target);
+    } else if (effect && object.target) {
+        const auto target = *object.target;
+        if (std::ranges::contains(targets(catalog, state, object.controller, effect),
+                                  object.target)) {
+            affect(catalog, state, *effect, target);
+        }
     }
     if (!object.ability) {
         own.graveyard.push_back(object.card);
