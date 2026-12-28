@@ -726,7 +726,6 @@ theorem State.lower_granted {state after next : State} {side : Side} {passed : B
     (phase : after.phase = state.phase)
     (libraries : after.a.library.cards.length + after.b.library.cards.length
       = state.a.library.cards.length + state.b.library.cards.length)
-    (priority : state.stage ≠ .dividing)
     (less : after.a.value after.blocks + after.b.value after.blocks
         + (after.stack.map Object.value).sum
       < state.a.value state.blocks + state.b.value state.blocks
@@ -737,7 +736,7 @@ theorem State.lower_granted {state after next : State} {side : Side} {passed : B
     simp only [State.wait, turned, turn, phased, phase]
   have size : 4 * (state.a.value state.blocks + state.b.value state.blocks
       + (state.stack.map Object.value).sum) ≤ state.inStep := by
-    simp only [State.inStep, Nat.add_zero]
+    unfold State.inStep
     omega
   refine lower_of (by rw [turned, turn]; exact Nat.le_refl _) (by rw [one, two]; omega)
     (.inr (.inr (.inr ⟨Nat.le_of_eq wait, by omega⟩)))
@@ -1058,19 +1057,15 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
     intro after turn phase one two less
     exact lower_of (by rw [turn]; exact Nat.le_refl _) (by rw [one, two]; exact Nat.le_refl _)
       (.inr (.inr (.inr ⟨by simp [State.wait, turn, phase], less⟩)))
-  have priority : ∀ passed, state.stage = .priority passed → state.stage ≠ .dividing := by
-    intro passed now
-    rw [now]
-    nofun
   cases move with
   | land card =>
-    obtain ⟨⟨passed, now⟩, _, _, _, _, held, _⟩ := State.land_mem legal
+    obtain ⟨_, _, _, _, _, held, _⟩ := State.land_mem legal
     have length := (List.perm_cons_erase held).length_eq
     rw [List.length_cons] at length
     have fresh : (Permanent.entering state.number card).value state.blocks ≤ 5 := by
       simp only [Permanent.value, Permanent.entering, Bool.false_eq_true, ↓reduceIte]
       split <;> omega
-    refine State.lower_granted moved ?_ ?_ ?_ (priority _ now) ?_ <;>
+    refine State.lower_granted moved ?_ ?_ ?_ ?_ <;>
       cases side : state.acting <;> first | rfl | skip
     all_goals
       rw [side] at length
@@ -1079,13 +1074,13 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
         List.map_nil, List.sum_cons, List.sum_nil]
       omega
   | cast card spent target =>
-    obtain ⟨⟨passed, now⟩, held, _, _⟩ := State.cast_mem legal
+    obtain ⟨_, held, _, _⟩ := State.cast_mem legal
     have length := (List.perm_cons_erase held).length_eq
     rw [List.length_cons] at length
     have weight : (Object.spell state.acting card target).value ≤ 6 := by
       simp only [Object.value]
       split <;> omega
-    refine State.lower_granted moved ?_ ?_ ?_ (priority _ now) ?_ <;>
+    refine State.lower_granted moved ?_ ?_ ?_ ?_ <;>
       cases side : state.acting <;> first | rfl | skip
     all_goals
       rw [side] at length weight
@@ -1093,7 +1088,7 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
       simp only [Player.value, List.map_cons, List.sum_cons]
       omega
   | activate number ability spent target =>
-    obtain ⟨⟨passed, now⟩, member⟩ := State.activate_mem legal
+    obtain ⟨_, member⟩ := State.activate_mem legal
     simp only [State.apply] at moved
     split at moved
     · rename_i permanent used found done
@@ -1125,7 +1120,7 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
             omega
       cases target with
       | none =>
-        refine State.lower_granted moved ?_ ?_ ?_ (priority _ now) ?_ <;>
+        refine State.lower_granted moved ?_ ?_ ?_ ?_ <;>
           cases side : state.acting <;> first | rfl | skip
         all_goals
           rw [side] at worth
@@ -1133,7 +1128,7 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
           simp only [Player.value]
           omega
       | some aimed =>
-        refine State.lower_granted moved ?_ ?_ ?_ (priority _ now) ?_ <;>
+        refine State.lower_granted moved ?_ ?_ ?_ ?_ <;>
           cases side : state.acting <;> first | rfl | skip
         all_goals
           rw [side] at worth
