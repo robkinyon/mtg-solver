@@ -188,12 +188,8 @@ intent held own seen = case seenWindow seen of
 -- order.
 declaration :: View -> Move
 declaration seen = fromMaybe Done $ case seenPhase seen of
-  DeclareAttackers ->
-    Attack . number <$> listToMaybe (inCardOrder (filter mayAttack (myBattlefield seen)))
-  DeclareBlockers ->
-    let blockers = inCardOrder (filter mayBlock (myBattlefield seen))
-        attackers = inCardOrder [there | there <- theirBattlefield seen, combat there == Attacking False]
-     in listToMaybe [Block (number blocker) (number attacker) | attacker <- attackers, blocker <- blockers, canReach blocker attacker]
+  DeclareAttackers -> listToMaybe (attackMoves (inCardOrder (myBattlefield seen)))
+  DeclareBlockers -> listToMaybe (blockMoves (inCardOrder (myBattlefield seen)) (inCardOrder (theirBattlefield seen)))
   damagePhase | damagePhase `elem` [EarlyDamage, CombatDamage] ->
     listToMaybe (assignments damagePhase (myBattlefield seen) (theirBattlefield seen))
   _ -> Discard <$> listToMaybe (sortOn Down (knownCards (myHand seen)))

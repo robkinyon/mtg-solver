@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','lifelink','reach','trample','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Trample, Vigilance]]
+    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','lifelink','needs_companion','reach','trample','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, NeedsCompanion, Reach, Trample, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Trample, Vigilance]
+  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, NeedsCompanion, Reach, Trample, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -356,6 +356,22 @@ rules = do
     over <- after [Pass, Pass, Pass, Pass] dealt
     phase over `shouldBe` SecondMain
     map combat (battlefield (active over)) `shouldBe` [Out, Out]
+
+  -- Spec: "A creature that requires a companion neither attacks nor blocks alone."
+  -- Why: two such creatures can pair up, including against a single attacker.
+  it "KEY-1.11 requires a distinct eligible companion to finish declaring" $ do
+    let pack n = onField n ((creature "pack" 3 3) {keywords = Set.singleton NeedsCompanion})
+        bear n = onField n (creature "bear" 2 2)
+    moves (attacking [pack 0] []) `shouldBe` [Done]
+    first <- after [Attack 0] (attacking [pack 0, pack 1] [])
+    moves first `shouldBe` [Attack 1]
+    both <- after [Attack 1] first
+    moves both `shouldBe` [Done]
+    alone <- after [Attack 0, Attack 1, Done, Pass, Pass] (attacking [bear 0, bear 1] [pack 2])
+    moves alone `shouldBe` [Done]
+    forced <- after [Attack 0, Done, Pass, Pass, Block 1 0] (attacking [bear 0] [pack 1, pack 2])
+    moves forced `shouldBe` [Block 2 0]
+    choose' forced `shouldBe` Block 2 0
 
   -- Spec: "A creature without first strike or double strike deals no damage in the earlier damage step, and one with only first strike deals none in the later."
   -- Why: the blocker dies before striking and only double strike hits the player again.

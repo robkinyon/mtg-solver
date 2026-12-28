@@ -23,8 +23,8 @@ module Mtg.Game
   , deal
   , draw
   , mayAttack
-  , mayBlock
-  , canReach
+  , attackMoves
+  , blockMoves
   , assignments
   , mayPay
   , destructible
@@ -594,19 +594,40 @@ legal state = case window state of
     first : rest -> first :| rest
   Priority side _ -> foldr NonEmpty.cons (Pass :| []) (plays side state)
 
+-- | Declarations are built one creature at a time. A lone companion must
+-- have a distinct partner available, and cannot finish until it has one.
+combatMoves :: [Permanent] -> [(Permanent, Move)] -> [(Permanent, Move)] -> [Move]
+combatMoves field preferred extra =
+  case filter ((/= Out) . combat) field of
+    [] -> case preferred <> extra of
+      (own, _) : rest | dependent own && all ((== number own) . number . fst) rest -> [Done]
+      _ -> choices [Done]
+    [own] | dependent own -> choices []
+    _ -> choices [Done]
+  where
+    dependent = Set.member NeedsCompanion . keywords . permanentCard
+    choices finish = map snd preferred <> finish <> map snd extra
+
+attackMoves :: [Permanent] -> [Move]
+attackMoves field = combatMoves field [(own, Attack (number own)) | own <- field, mayAttack own] []
+
+-- | Prefer one blocker per attacker but allow a second one to accompany the first.
+blockMoves :: [Permanent] -> [Permanent] -> [Move]
+blockMoves field attackers = combatMoves field (against False) (against True)
+  where
+    against blocked =
+      [ (own, Block (number own) (number attacker))
+      | attacker <- attackers
+      , combat attacker == Attacking blocked
+      , own <- field
+      , mayBlock own
+      , canReach own attacker
+      ]
+
 declarations :: State -> [Move]
 declarations state = case phase state of
-  DeclareAttackers ->
-    [Attack (number own) | own <- battlefield (active state), mayAttack own] <> [Done]
-  DeclareBlockers ->
-    [ Block (number own) (number attacker)
-    | own <- battlefield (inactive state)
-    , mayBlock own
-    , attacker <- battlefield (active state)
-    , isAttacking attacker
-    , canReach own attacker
-    ]
-      <> [Done]
+  DeclareAttackers -> attackMoves (battlefield (active state))
+  DeclareBlockers -> blockMoves (battlefield (inactive state)) (battlefield (active state))
   damagePhase | damagePhase `elem` [EarlyDamage, CombatDamage] ->
     assignments damagePhase (battlefield (active state)) (battlefield (inactive state))
   Cleanup -> map Discard (nubOrd (knownCards (hand (active state))))
