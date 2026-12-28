@@ -139,6 +139,7 @@ struct CardInfo {
     bool reach = false;
     bool defender = false;
     bool vigilance = false;
+    bool hexproof = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };

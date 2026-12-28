@@ -146,11 +146,12 @@ inline const Permanent* on_battlefield(const Side& side, std::size_t number) {
 
 // Whether the effect may aim at the target now.
 inline bool legal_target(const Catalog& catalog, const State& state, const mtg::Effect& effect,
-                         const Target& target) {
+                         const Target& target, Player controller) {
     if (const auto* number = std::get_if<std::size_t>(&target)) {
         return std::ranges::any_of(permanents(state), [&](const auto& both) {
             const Permanent& permanent = both.second;
-            if (permanent.number != *number || !creature(catalog, permanent)) {
+            if (permanent.number != *number || !creature(catalog, permanent) ||
+                (both.first != controller && catalog.at(permanent.card).hexproof)) {
                 return false;
             }
             const auto* destroy = std::get_if<mtg::Destroy>(&effect);
@@ -174,7 +175,7 @@ inline std::vector<std::optional<Target>> aims(const Catalog& catalog, const Sta
     }
     std::vector<std::optional<Target>> result;
     for (const Target& target : all) {
-        if (legal_target(catalog, state, *effect, target)) {
+        if (legal_target(catalog, state, *effect, target, state.priority)) {
             result.emplace_back(target);
         }
     }
@@ -1354,7 +1355,7 @@ inline bool SPELL_4_1(const Rules& rules, const State& state) {
     }
     const std::optional<mtg::Effect> effect =
         top.ability ? std::optional{info.abilities.at(*top.ability).effect} : info.effect;
-    if (!effect || legal_target(rules.catalog(), state, *effect, *top.target)) {
+    if (!effect || legal_target(rules.catalog(), state, *effect, *top.target, top.controller)) {
         return true;
     }
     State expected = state;

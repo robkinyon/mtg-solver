@@ -526,6 +526,27 @@ TEST_CASE("KEY_1_3") {
     CHECK(Rules::count(after) < Rules::count(state));
 }
 
+// Spec: KEY-1.9 Hexproof protects against opposing spells and abilities.
+// Why: the same card on either side must have different target legality.
+TEST_CASE("KEY_1_9") {
+    const auto catalog = mtg::read_catalog(guard("['hexproof']") +
+                                        "[[card]]\nname='Zap'\ntype='Instant'\nmana_cost='0'\n"
+                                        "effect=[{damage=1,target='any'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{1}};
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.back().battlefield = {{.number = 1, .card = 0}};
+    state.next_number = 2;
+    const mtg::Cast own{.card = 1, .target = std::size_t{0}};
+    CHECK(statements::is_legal(rules, state, own));
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 1, .target = std::size_t{1}}));
+    state = statements::following(rules, state, own);
+    state = statements::following(rules, state, mtg::Pass{});
+    state = statements::following(rules, state, mtg::Pass{});
+    CHECK(state.sides.front().battlefield.empty());
+}
+
 // Spec: COMBAT-1.1 "A block is legal only for an untapped creature of the defending player that
 // blocks nothing yet, against an attacker."
 // Why: COMBAT-1 says a creature that has blocked is not available to block again in that combat.

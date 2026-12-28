@@ -39,11 +39,11 @@ bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost)
     return taps <= (ready ? 1 : 0) && sacrifices <= 1;
 }
 
-bool may_target(const CardInfo& card, const Effect& effect) {
+bool may_target(const CardInfo& card, const Effect& effect, bool opposing) {
     const auto* destroy = std::get_if<Destroy>(&effect);
     const bool black = (card.colours & colour(colour_letters.find('B'))) != 0;
     return !std::holds_alternative<AddMana>(effect) && is_creature(card) &&
-           (destroy == nullptr || !destroy->nonblack || !black);
+           !(opposing && card.hexproof) && (destroy == nullptr || !destroy->nonblack || !black);
 }
 
 namespace {
@@ -107,33 +107,23 @@ std::vector<ManaPool> payments(const ManaPool& pool, const Mana& cost) {
     return paying;
 }
 
-// Whether the effect may aim at the target now.
-bool legal_target(const Catalog& catalog, const State& state, const Effect& effect,
-                  const Target& target) {
-    if (std::holds_alternative<Player>(target)) {
-        return std::holds_alternative<Damage>(effect);
-    }
-    const Permanent* permanent = find(state, std::get<std::size_t>(target));
-    return permanent != nullptr && may_target(catalog.at(permanent->card), effect);
-}
-
 // Every target a spell or ability of the effect may name: none to choose, for
 // one that adds mana or a creature spell.
 std::vector<std::optional<Target>> targets(const Catalog& catalog, const State& state,
-                                           const std::optional<Effect>& effect) {
+                                           Player controller, const std::optional<Effect>& effect) {
     if (!effect || std::holds_alternative<AddMana>(*effect)) {
         return {std::nullopt};
     }
-    std::vector<Target> all{Player::a, Player::b};
-    for (const Side& side : state.sides) {
-        for (const Permanent& permanent : side.battlefield) {
-            all.emplace_back(permanent.number);
-        }
-    }
     std::vector<std::optional<Target>> result;
-    for (const Target& target : all) {
-        if (legal_target(catalog, state, *effect, target)) {
-            result.emplace_back(target);
+    if (std::holds_alternative<Damage>(*effect)) {
+        result.emplace_back(Player::a);
+        result.emplace_back(Player::b);
+    }
+    for (const Player side : {Player::a, Player::b}) {
+        for (const Permanent& permanent : side_of(state, side).battlefield) {
+            if (may_target(catalog.at(permanent.card), *effect, side != controller)) {
+                result.emplace_back(permanent.number);
+            }
         }
     }
     return result;
@@ -168,7 +158,7 @@ void add_plays(const Catalog& catalog, const State& state, std::vector<Move>& mo
         if (is_creature(info) && !own_time) {
             continue;
         }
-        const auto aims = targets(catalog, state, info.effect);
+        const auto aims = targets(catalog, state, state.priority, info.effect);
         for (const ManaPool& mana : payments(own.pool, info.cost)) {
             for (const std::optional<Target>& target : aims) {
                 moves.emplace_back(Cast{
@@ -190,7 +180,7 @@ void add_activations(const Catalog& catalog, const State& state, std::vector<Mov
             if (!can_use(info, permanent, one.cost)) {
                 continue;
             }
-            const auto aims = targets(catalog, state, one.effect);
+            const auto aims = targets(catalog, state, state.priority, one.effect);
             for (const ManaPool& mana : payments(own.pool, mana_of(one.cost))) {
                 for (const std::optional<Target>& target : aims) {
                     moves.emplace_back(Activate{
@@ -426,7 +416,8 @@ void resolve(const Catalog& catalog, State& state) {
     // is no longer legal.
     if (const auto* mana = effect ? std::get_if<AddMana>(&*effect) : nullptr) {
         add_to(own.pool, *mana);
-    } else if (effect && object.target && legal_target(catalog, state, *effect, *object.target)) {
+    } else if (effect && object.target &&
+               std::ranges::contains(targets(catalog, state, object.controller, effect), object.target)) {
         affect(state, *effect, *object.target);
     }
     if (!object.ability) {
