@@ -87,12 +87,19 @@ intent held own seen = case seenWindow seen of
 
     -- 2. Destroy or kill a creature, with an instant or else by sacrificing.
     answer = if not quiet || any attacking (theirBattlefield seen) then remove else []
+    -- A creature tapped to pay for removal still counts while that mana is in the pool.
+    preparingAttack = any prepares mine
+    prepares there =
+      mayAttack there
+        || (not (null (myPool seen)) && ready there && isCreature (permanentCard there)
+            && not (null (tapMana (permanentCard there))))
+
     -- 3. The same to clear a blocker before attacking.
     clear =
       if myTurn seen
         && now == FirstMain
         && quiet
-        && any mayAttack (myBattlefield seen)
+        && preparingAttack
         && any (\there -> isCreature (permanentCard there) && not (tapped there)) (theirBattlefield seen)
         then remove
         else []
@@ -121,7 +128,7 @@ intent held own seen = case seenWindow seen of
     -- 4. The lands for a pump, before attacking.
     readyPump =
       [ PlayLand card
-      | myTurn seen && now == FirstMain && any mayAttack (myBattlefield seen)
+      | myTurn seen && now == FirstMain && preparingAttack
       , cost <- take 1 [manaCost card | (card, Pump _ _) <- instants, counts (manaCost card)]
       , lands <- maybeToList (landsFor held seen Nothing [] cost cost)
       , card <- take 1 lands
@@ -140,7 +147,7 @@ intent held own seen = case seenWindow seen of
     -- it is paid with must leave so.
     manaSpells =
       [ (spell card Nothing) {later = rest}
-      | now == SecondMain && quiet
+      | now == SecondMain && quiet && myTurn seen
       , (card, AddMana made) <- instants
       , rest <-
           take
