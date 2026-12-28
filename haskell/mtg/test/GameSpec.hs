@@ -237,13 +237,15 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  prop "compares colours, costs, cards, permanents' states and targets consistently" $
+  let traits = [Defender, Flying, Reach, Vigilance]
+  prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
         conjoin
           [ agree a b
           , agree (kind a) (kind b)
           , agree (manaCost a) (manaCost b)
+          , conjoin [agree x y | x <- traits, y <- traits]
           , conjoin [agree x y | x <- everyColour, y <- everyColour]
           , conjoin [agree x y | x <- abilities a, y <- abilities b]
           , conjoin [agree x y | Ability p _ <- abilities a, Ability q _ <- abilities b, x <- p, y <- q]
