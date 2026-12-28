@@ -415,17 +415,33 @@ blockersOf :: Natural -> [Permanent] -> [Permanent]
 blockersOf attacker defenders =
   [own | own <- defenders, Blocking blocked _ <- [combat own], blocked == attacker]
 
--- | Only an attacker dealing damage this step has points to assign.
+tramples :: Permanent -> Bool
+tramples = Set.member Trample . keywords . permanentCard
+
+-- | Marked damage counts toward lethal even on an indestructible blocker.
+needsDamage :: Permanent -> Permanent -> Bool
+needsDamage attacker blocker =
+  damage blocker + given blocker < endurance blocker
+    && (given blocker == 0 || Set.notMember Deathtouch (keywords (permanentCard attacker)))
+
+-- | Put the strategy's preferred moves first. Once every remaining point
+-- can trample over, Done sends the excess to the defending player.
 assignments :: Phase -> [Permanent] -> [Permanent] -> [Move]
 assignments damagePhase attackers defenders =
-  [ Assign (number blocker)
-  | attacker <- attackers
-  , isAttacking attacker && strikes damagePhase attacker
-  , let several = blockersOf (number attacker) defenders
-  , length several > 1
-  , sum (map given several) < strength attacker
-  , blocker <- several
-  ]
+  case partition fst choices of
+    ([], []) -> []
+    ([], extra) -> Done : map snd extra
+    (needed, extra) -> map snd (needed <> extra)
+  where
+    choices =
+      [ (not (tramples attacker) || needsDamage attacker blocker, Assign (number blocker))
+      | attacker <- attackers
+      , isAttacking attacker && strikes damagePhase attacker
+      , let several = blockersOf (number attacker) defenders
+      , tramples attacker || length several > 1
+      , sum (map given several) < strength attacker
+      , blocker <- several
+      ]
 
 damageStep :: State -> Either Side State
 damageStep state
@@ -448,14 +464,20 @@ combatDamage state =
       }
   where
     attackers = filter isAttacking (battlefield (active state))
-    openHits = [(own, strength own) | own <- attackers, combat own == Attacking False, strikes (phase state) own]
+    openHits =
+      [ (own, strength own `less` sum (map given blockers))
+      | own <- attackers
+      , strikes (phase state) own
+      , let blockers = blockersOf (number own) (battlefield (inactive state))
+      , combat own == Attacking False || (tramples own && not (any (needsDamage own) blockers))
+      ]
     -- Both sides deal damage before the state-based check for deathtouch.
     hits =
       [ hit
       | attacker <- attackers
       , let blockers = blockersOf (number attacker) (battlefield (inactive state))
       , blocker <- blockers
-      , hit@(source, _, _) <- [(attacker, number blocker, if length blockers == 1 then strength attacker else given blocker)
+      , hit@(source, _, _) <- [(attacker, number blocker, if not (tramples attacker) && length blockers == 1 then strength attacker else given blocker)
                , (blocker, number attacker, strength blocker)]
       , strikes (phase state) source
       ]
@@ -670,7 +692,7 @@ make move state = case move of
           _ -> own
         next = onPlayer (other mine) (onPermanents one) state
      in damageStep next
-  -- Only a declaration of attackers or blockers can be ended.
+  Done | phase state `elem` [EarlyDamage, CombatDamage] -> combatDamage state
   Done -> priority (activeSide state) state
   Discard card ->
     let next = onPlayer mine (discarded card . leaveHand card) state

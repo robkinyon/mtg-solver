@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','lifelink','reach','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Vigilance]]
+    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','lifelink','reach','trample','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Trample, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Vigilance]
+  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Trample, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -385,6 +385,33 @@ rules = do
     dealt <- after [Assign 2] late
     map damage (battlefield (inactive dealt)) `shouldBe` [1, 1]
     map damage (battlefield (active dealt)) `shouldBe` [2]
+
+  -- Spec: "A trampling attacker deals the player damage only when every blocker left has been given lethal damage."
+  -- Why: deathtouch needs one point per blocker, and the excess is optional.
+  it "KEY-1.6 permits trample only after every blocker has lethal damage" $ do
+    let beast = (creature "beast" 4 4) {keywords = Set.fromList [Trample, Deathtouch, Lifelink]}
+        bear n = onField n (creature "bear" 1 3)
+        start = attacking [onField 0 beast] [bear 1, bear 2]
+    blocked <- after [Attack 0, Done, Pass, Pass, Block 1 0, Block 2 0, Done, Pass, Pass] start
+    first <- after [Assign 1] blocked
+    moves first `shouldNotContain` [Done]
+    choose' first `shouldBe` Assign 2
+    lethal <- after [Assign 2] first
+    choose' lethal `shouldBe` Done
+    dealt <- after [Done] lethal
+    life (inactive dealt) `shouldBe` 18
+    life (active dealt) `shouldBe` 24
+    excess <- after [Assign 2, Done] lethal
+    life (inactive excess) `shouldBe` 19
+
+  it "counts marked damage toward trample across both strike steps" $ do
+    let beast = (creature "beast" 2 4) {keywords = Set.fromList [Trample, DoubleStrike]}
+        start = attacking [onField 0 beast] [onField 1 (creature "bear" 1 3)]
+    late <- after [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Pass,
+                   Assign 1, Assign 1, Pass, Pass, Assign 1] start
+    choose' late `shouldBe` Done
+    dealt <- after [Done] late
+    life (inactive dealt) `shouldBe` 19
 
   -- Spec: "A player's life rises by the damage their lifelink creatures deal."
   -- Why: the blocker saves its controller even though it dies.
