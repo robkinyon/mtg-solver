@@ -122,8 +122,8 @@ cardFile = do
         ]
 
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
-    let parse names = fmap (map keywords . catalogCards) $
-          read' ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
+    let parse names = map keywords . catalogCards <$> read'
+          ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
     parse "['defender','flying','reach','vigilance']" `shouldBe` Right [Set.fromList [Defender, Flying, Reach, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
