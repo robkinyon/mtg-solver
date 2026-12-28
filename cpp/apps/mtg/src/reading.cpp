@@ -279,6 +279,9 @@ bool& keyword(CardInfo& card, std::string_view name) {
     if (name == "double_strike") {
         return card.double_strike;
     }
+    if (name == "lifelink") {
+        return card.lifelink;
+    }
     throw std::invalid_argument{"unknown keyword"};
 }
 

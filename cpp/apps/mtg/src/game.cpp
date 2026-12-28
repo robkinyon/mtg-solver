@@ -274,6 +274,12 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
     Side& attacking = side_of(state, state.active);
     Side& defending = side_of(state, opponent(state.active));
     std::vector<std::size_t> touched;
+    std::size_t unblocked = 0;
+    const auto gain = [&](Side& controller, const Permanent& source, std::size_t amount) {
+        if (catalog.at(source.card).lifelink) {
+            controller.life += amount;
+        }
+    };
     const auto strike = [&](const Permanent& source, Permanent& target, std::size_t amount) {
         target.damage += amount;
         if (amount > 0 && catalog.at(source.card).deathtouch) {
@@ -287,18 +293,25 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         const std::size_t power =
             strikes(catalog.at(attacker.card), state.phase) ? power_of(catalog, attacker) : 0;
         if (!attacker.blocked) {
-            defending.life -= std::min(defending.life, power);
+            unblocked += power;
+            gain(attacking, attacker, power);
             continue;
         }
         auto blockers = blockers_of(defending, attacker.number);
         const bool alone = std::ranges::distance(blockers) == 1;
         for (Permanent& blocker : blockers) {
-            strike(attacker, blocker, alone ? power : blocker.assigned);
+            const auto amount = alone ? power : blocker.assigned;
+            strike(attacker, blocker, amount);
+            gain(attacking, attacker, amount);
             if (strikes(catalog.at(blocker.card), state.phase)) {
-                strike(blocker, attacker, power_of(catalog, blocker));
+                const auto retaliation = power_of(catalog, blocker);
+                strike(blocker, attacker, retaliation);
+                gain(defending, blocker, retaliation);
             }
         }
     }
+    // Apply the loss after simultaneous gains so subtraction clamps only once.
+    defending.life -= std::min(defending.life, unblocked);
     const Player active = state.active;
     return give_priority(catalog, std::move(state), active, touched);
 }

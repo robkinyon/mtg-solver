@@ -443,12 +443,12 @@ combatDamage :: State -> Either Side State
 combatDamage state =
   grant touched (Priority (activeSide state) False)
     state
-      { active = onPermanents struck (active state)
-      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state)) unblocked}
+      { active = (onPermanents struck (active state)) {life = life (active state) + gain True}
+      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state) + gain False) (sum (map snd openHits))}
       }
   where
     attackers = filter isAttacking (battlefield (active state))
-    unblocked = sum [strength own | own <- attackers, combat own == Attacking False, strikes (phase state) own]
+    openHits = [(own, strength own) | own <- attackers, combat own == Attacking False, strikes (phase state) own]
     -- Both sides deal damage before the state-based check for deathtouch.
     hits =
       [ hit
@@ -459,6 +459,10 @@ combatDamage state =
                , (blocker, number attacker, strength blocker)]
       , strikes (phase state) source
       ]
+    gain attackingSide = sum
+      [ amount | (source, amount) <- openHits <> [(own, points) | (own, _, points) <- hits]
+      , isAttacking source == attackingSide
+      , Set.member Lifelink (keywords (permanentCard source)) ]
     touched = Set.fromList
       [ victim | (source, victim, amount) <- hits, amount > 0
       , Set.member Deathtouch (keywords (permanentCard source)) ]

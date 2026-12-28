@@ -144,6 +144,7 @@ struct CardInfo {
     bool deathtouch = false;
     bool first_strike = false;
     bool double_strike = false;
+    bool lifelink = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };

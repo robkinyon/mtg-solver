@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','reach','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Reach, Vigilance]]
+    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','lifelink','reach','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Reach, Vigilance]
+  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, Reach, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -385,6 +385,16 @@ rules = do
     dealt <- after [Assign 2] late
     map damage (battlefield (inactive dealt)) `shouldBe` [1, 1]
     map damage (battlefield (active dealt)) `shouldBe` [2]
+
+  -- Spec: "A player's life rises by the damage their lifelink creatures deal."
+  -- Why: the blocker saves its controller even though it dies.
+  it "KEY-1.7 counts combat damage to creatures and players simultaneously" $ do
+    let cat = (creature "cat" 1 1) {keywords = Set.singleton Lifelink}
+        start = attacking [onField 0 cat, onField 1 cat] [onField 2 cat]
+    dealt <- after [Attack 0, Attack 1, Done, Pass, Pass, Block 2 0, Done, Pass, Pass]
+      start {inactive = (inactive start) {life = 1}}
+    life (active dealt) `shouldBe` 22
+    life (inactive dealt) `shouldBe` 1
 
   -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
   -- Why: A blocker with zero power deals no damage, and both creatures strike together.

@@ -570,6 +570,25 @@ TEST_CASE("KEY_1_4") {
     CHECK(state.sides.front().battlefield.size() == (protects ? 1U : 2U));
 }
 
+// Spec: KEY-1.7 "A player's life rises by the damage their lifelink creatures deal."
+// Why: a dying blocker can save its controller from otherwise lethal damage.
+TEST_CASE("KEY_1_7") {
+    const auto catalog = mtg::read_catalog(guard("['lifelink']"));
+    mtg::State state;
+    state.phase = mtg::Phase::declare_blockers;
+    state.attacked = true;
+    state.sides.front().battlefield = {
+        {.number = 0, .card = 0, .attacking = true, .blocked = true},
+        {.number = 1, .card = 0, .attacking = true},
+    };
+    state.sides.back().life = 1;
+    state.sides.back().battlefield = {{.number = 2, .card = 0, .blocking = 0}};
+    state.next_number = 3;
+    advance_damage(Rules{catalog}, state);
+    CHECK(state.sides.front().life == 22);
+    CHECK(state.sides.back().life == 1);
+}
+
 // Spec: KEY-1.5 "A creature dealt damage by a creature with deathtouch leaves the battlefield
 // unless it is indestructible."
 // Why: merely blocking with zero power does not deal damage.
