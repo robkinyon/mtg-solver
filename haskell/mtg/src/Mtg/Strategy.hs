@@ -194,21 +194,9 @@ declaration seen = fromMaybe Done $ case seenPhase seen of
     let blockers = inCardOrder (filter mayBlock (myBattlefield seen))
         attackers = inCardOrder [there | there <- theirBattlefield seen, combat there == Attacking False]
      in listToMaybe [Block (number blocker) (number attacker) | attacker <- attackers, blocker <- blockers, canReach blocker attacker]
-  CombatDamage ->
-    listToMaybe
-      [ Assign (number blocker)
-      | attacker <- myBattlefield seen
-      , attacking attacker
-      , let several = [there | there <- theirBattlefield seen, blocks (number attacker) there]
-      , length several > 1
-      , sum [points | there <- several, Blocking _ points <- [combat there]] < strength attacker
-      , blocker <- take 1 several
-      ]
+  step | step `elem` [EarlyDamage, CombatDamage] ->
+    listToMaybe (assignments step (myBattlefield seen) (theirBattlefield seen))
   _ -> Discard <$> listToMaybe (sortOn Down (knownCards (myHand seen)))
-  where
-    blocks wanted there = case combat there of
-      Blocking blocked _ -> blocked == wanted
-      _ -> False
 
 attacking, blocking :: Permanent -> Bool
 attacking there = case combat there of

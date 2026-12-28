@@ -25,6 +25,7 @@ module Mtg.Game
   , mayAttack
   , mayBlock
   , canReach
+  , assignments
   , mayPay
   , destructible
   , mayAffect
@@ -130,6 +131,7 @@ data Phase
   | BeginCombat
   | DeclareAttackers
   | DeclareBlockers
+  | EarlyDamage
   | CombatDamage
   | EndCombat
   | SecondMain
@@ -147,6 +149,7 @@ phases =
   , BeginCombat
   , DeclareAttackers
   , DeclareBlockers
+  , EarlyDamage
   , CombatDamage
   , EndCombat
   , SecondMain
@@ -301,7 +304,8 @@ enter next before = case next of
   Draw -> drawStep state >>= begin
   DeclareAttackers -> Right declaring
   DeclareBlockers -> Right declaring
-  CombatDamage -> if null (assignable state) then combatDamage state else Right declaring
+  EarlyDamage -> damageStep state
+  CombatDamage -> damageStep state
   SecondMain -> begin (onBoth (onPermanents (\own -> own {combat = Out})) state)
   Cleanup -> if length (hand (active state)) > 7 then Right declaring else endTurn state
   _ -> begin state
@@ -318,7 +322,15 @@ advance state = case phase state of
   FirstMain -> enter BeginCombat state
   BeginCombat -> enter DeclareAttackers state
   DeclareAttackers -> enter (if attacked state then DeclareBlockers else EndCombat) state
-  DeclareBlockers -> enter CombatDamage state
+  DeclareBlockers ->
+    let early p = combat p /= Out && strikes EarlyDamage p
+        fighting = battlefield (active state) <> battlefield (inactive state)
+     in enter (if any early fighting then EarlyDamage else CombatDamage) state
+  EarlyDamage ->
+    let clear own = case combat own of
+          Blocking n _ -> own {combat = Blocking n 0}
+          _ -> own
+     in enter CombatDamage state {inactive = onPermanents clear (inactive state)}
   CombatDamage -> enter EndCombat state
   EndCombat -> enter SecondMain state
   SecondMain -> enter End state
@@ -393,27 +405,32 @@ bury picked player =
 
 -- * Combat
 
--- | The defending player's blockers of the attacker of that number.
-blockersOf :: Natural -> State -> [Permanent]
-blockersOf attacker state =
-  [own | own <- battlefield (inactive state), blocks (combat own)]
-  where
-    blocks = \case
-      Blocking blocked _ -> blocked == attacker
-      _ -> False
+-- | Double strike participates twice, first strike only in the earlier step.
+strikes :: Phase -> Permanent -> Bool
+strikes step own =
+  let traits = keywords (permanentCard own)
+   in Set.member DoubleStrike traits || Set.member FirstStrike traits == (step == EarlyDamage)
 
--- | The blockers that may be given a point of damage: those of an attacker with
--- several blockers and power not yet divided among them (510.1c).
-assignable :: State -> [Permanent]
-assignable state =
-  concat
-    [ several
-    | attacker <- battlefield (active state)
-    , isAttacking attacker
-    , let several = blockersOf (number attacker) state
-    , length several > 1
-    , sum (map given several) < strength attacker
-    ]
+blockersOf :: Natural -> [Permanent] -> [Permanent]
+blockersOf attacker defenders =
+  [own | own <- defenders, Blocking blocked _ <- [combat own], blocked == attacker]
+
+-- | Only an attacker dealing damage this step has points to assign.
+assignments :: Phase -> [Permanent] -> [Permanent] -> [Move]
+assignments step attackers defenders =
+  [ Assign (number blocker)
+  | attacker <- attackers
+  , isAttacking attacker && strikes step attacker
+  , let several = blockersOf (number attacker) defenders
+  , length several > 1
+  , sum (map given several) < strength attacker
+  , blocker <- several
+  ]
+
+damageStep :: State -> Either Side State
+damageStep state
+  | null (declarations state) = combatDamage state
+  | otherwise = Right state {window = Declaring}
 
 -- | The points of damage given to a blocker.
 given :: Permanent -> Natural
@@ -431,15 +448,16 @@ combatDamage state =
       }
   where
     attackers = filter isAttacking (battlefield (active state))
-    unblocked = sum [strength own | own <- attackers, combat own == Attacking False]
+    unblocked = sum [strength own | own <- attackers, combat own == Attacking False, strikes (phase state) own]
     -- Both sides deal damage before the state-based check for deathtouch.
     strikes =
       [ hit
       | attacker <- attackers
-      , let blockers = blockersOf (number attacker) state
+      , let blockers = blockersOf (number attacker) (battlefield (inactive state))
       , blocker <- blockers
-      , hit <- [(attacker, number blocker, if length blockers == 1 then strength attacker else given blocker)
+      , hit@(source, _, _) <- [(attacker, number blocker, if length blockers == 1 then strength attacker else given blocker)
                , (blocker, number attacker, strength blocker)]
+      , strikes (phase state) source
       ]
     touched = Set.fromList
       [ victim | (source, victim, amount) <- strikes, amount > 0
@@ -563,7 +581,8 @@ declarations state = case phase state of
     , canReach own attacker
     ]
       <> [Done]
-  CombatDamage -> map (Assign . number) (assignable state)
+  step | step `elem` [EarlyDamage, CombatDamage] ->
+    assignments step (battlefield (active state)) (battlefield (inactive state))
   Cleanup -> map Discard (nubOrd (knownCards (hand (active state))))
   _ -> []
 
@@ -646,7 +665,7 @@ make move state = case move of
           Blocking blocked points | number own == blocker -> own {combat = Blocking blocked (points + 1)}
           _ -> own
         next = onPlayer (other mine) (onPermanents one) state
-     in if null (assignable next) then combatDamage next else Right next
+     in damageStep next
   -- Only a declaration of attackers or blockers can be ended.
   Done -> priority (activeSide state) state
   Discard card ->
@@ -664,7 +683,7 @@ make move state = case move of
 -- come, the steps left in the turn, what there is left to use up, and who is to
 -- move.
 measure :: State -> Natural
-measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
+measure state = ((drawsLeft * genericLength phases + stepsLeft) * above + unused) * 3 + urgency
   where
     players = [active state, inactive state]
     total :: (Player -> [a]) -> Natural
@@ -691,7 +710,7 @@ measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
       (if tapped own then 2 else 4) + (if window state == Declaring && combat own == Out then 1 else 0)
     -- The points of combat damage still to be divided.
     points =
-      if window state == Declaring && phase state == CombatDamage
+      if window state == Declaring && phase state `elem` [EarlyDamage, CombatDamage]
         then
           sum (map strength (battlefield (active state)))
             `less` sum (map given (battlefield (inactive state)))

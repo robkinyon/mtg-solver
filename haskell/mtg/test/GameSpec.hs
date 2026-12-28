@@ -124,7 +124,7 @@ cardFile = do
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
-    parse "['deathtouch','defender','flying','hexproof','indestructible','reach','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]]
+    parse "['deathtouch','defender','double_strike','first_strike','flying','hexproof','indestructible','reach','vigilance']" `shouldBe` Right [Set.fromList [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Reach, Vigilance]]
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
@@ -237,7 +237,7 @@ cardFile = do
 
 rules :: Spec
 rules = do
-  let traits = [Deathtouch, Defender, Flying, Hexproof, Indestructible, Reach, Vigilance]
+  let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Reach, Vigilance]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -356,6 +356,35 @@ rules = do
     over <- after [Pass, Pass, Pass, Pass] dealt
     phase over `shouldBe` SecondMain
     map combat (battlefield (active over)) `shouldBe` [Out, Out]
+
+  -- Spec: "A creature without first strike or double strike deals no damage in the earlier damage step, and one with only first strike deals none in the later."
+  -- Why: the blocker dies before striking and only double strike hits the player again.
+  it "KEY-1.4 grants priority between damage steps" $ do
+    let fight trait = do
+          let asp = (creature "asp" 1 1) {keywords = Set.singleton trait}
+              start = attacking [onField 0 asp, onField 1 asp] [onField 2 (creature "bear" 1 1)]
+          early <- after [Attack 0, Attack 1, Done, Pass, Pass, Block 2 0, Done, Pass, Pass] start
+          phase early `shouldBe` EarlyDamage
+          battlefield (inactive early) `shouldBe` []
+          map damage (battlefield (active early)) `shouldBe` [0, 0]
+          life (inactive early) `shouldBe` 19
+          late <- after [Pass, Pass] early
+          phase late `shouldBe` CombatDamage
+          pure (life (inactive late))
+    fight FirstStrike `shouldReturn` 19
+    fight DoubleStrike `shouldReturn` 18
+
+  it "divides double strike damage afresh among surviving blockers" $ do
+    let asp = (creature "asp" 1 3) {keywords = Set.singleton DoubleStrike}
+        bear n = onField n (creature "bear" 1 4)
+        start = attacking [onField 0 asp] [bear 1, bear 2]
+    early <- after [Attack 0, Done, Pass, Pass, Block 1 0, Block 2 0, Done, Pass, Pass] start
+    choose' early `shouldBe` Assign 1
+    late <- after [Assign 1, Pass, Pass] early
+    moves late `shouldBe` [Assign 1, Assign 2]
+    dealt <- after [Assign 2] late
+    map damage (battlefield (inactive dealt)) `shouldBe` [1, 1]
+    map damage (battlefield (active dealt)) `shouldBe` [2]
 
   -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
   -- Why: A blocker with zero power deals no damage, and both creatures strike together.

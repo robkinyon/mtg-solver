@@ -107,7 +107,7 @@ data Ability = Ability Cost Effect
 data Kind = Land | Creature | Instant Effect
   deriving (Eq, Ord)
 
-data Keyword = Flying | Reach | Defender | Vigilance | Hexproof | Indestructible | Deathtouch
+data Keyword = Flying | Reach | Defender | Vigilance | Hexproof | Indestructible | Deathtouch | FirstStrike | DoubleStrike
   deriving (Eq, Ord)
 
 data Card = Card
@@ -227,6 +227,8 @@ readKeyword value = string value >>= \case
   "hexproof" -> Right Hexproof
   "indestructible" -> Right Indestructible
   "deathtouch" -> Right Deathtouch
+  "first_strike" -> Right FirstStrike
+  "double_strike" -> Right DoubleStrike
   _ -> Left "unknown keyword"
 
 readAbility :: Reader Ability

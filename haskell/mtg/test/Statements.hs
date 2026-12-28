@@ -577,11 +577,15 @@ turn_7_1 state =
       _ -> False
     order =
       [ Untap, Upkeep, Draw, FirstMain, BeginCombat, DeclareAttackers
-      , DeclareBlockers, CombatDamage, EndCombat, SecondMain, End, Cleanup
+      , DeclareBlockers, EarlyDamage, CombatDamage, EndCombat, SecondMain, End, Cleanup
       ]
     follows new = case drop 1 (dropWhile (/= phase state) order) of
       DeclareBlockers : _
         | not (attacked state) -> new == EndCombat
+      EarlyDamage : _ ->
+        let early own = combat own /= Out &&
+              any (`Set.member` keywords (permanentCard own)) [FirstStrike, DoubleStrike]
+         in new == (if any early (battlefields state) then EarlyDamage else CombatDamage)
       due : _ -> new == due
       [] -> False
 
