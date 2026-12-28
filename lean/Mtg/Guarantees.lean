@@ -900,14 +900,6 @@ theorem turn_1_1 : Spec.TURN_1_1 := by
     rw [within.phase] at from_
     exact .inr ⟨turn, upkeep, from_⟩
 
-/-- Spec: TURN-2.1, "no move raises a life total".
-Why: nothing in these cards gains life. -/
-theorem turn_2_1 : Spec.TURN_2_1 := by
-  intro state next move moved side
-  rcases State.apply_cases moved with within | ⟨before, within, _, _, advanced, _⟩
-  · exact within.life side
-  exact Nat.le_trans (advanced.life side) (within.life side)
-
 /-- Spec: TURN-3.1, "playing a card adds no card to a hand".
 Why: nothing but a draw does. -/
 theorem turn_3_1 : Spec.TURN_3_1 := by
@@ -1401,6 +1393,13 @@ theorem key_1_5 : Spec.KEY_1_5 := by
     List.any_eq_true.mpr ⟨(source, amount), member, by simp [positive, deadly]⟩
   have same : (p.mark hits).card = p.card := rfl
   simp [Permanent.dies, same, creature, vulnerable, touched]
+
+/-- Spec: KEY-1.7.
+Why: gains from both armies use damage before any casualties leave the battlefield. -/
+theorem key_1_7 : Spec.KEY_1_7 := by
+  intro state
+  unfold State.deal
+  cases state.active <;> exact ⟨rfl, rfl⟩
 
 /-- Spec: KEY-1.8.
 Why: sweeping keeps a positive-toughness indestructible permanent with all its damage. -/

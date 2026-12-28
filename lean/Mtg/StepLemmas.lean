@@ -25,22 +25,20 @@ Why: numbers that are the same are among themselves. -/
 theorem _root_.List.Sublist.of_eq {α : Type} {first second : List α} (same : first = second) :
     first.Sublist second := same ▸ .refl _
 
-/-- What a change to a player leaves: only the battlefield, the graveyard and a life total that
-does not rise may differ, and no card is gained or lost between them. -/
+/-- Only battlefield, graveyard and life may change. No card is gained or lost. -/
 structure Kept (before after : Player) : Prop where
   pool : after.pool = before.pool
   hand : after.hand = before.hand
   library : after.library = before.library
   allowance : after.allowance = before.allowance
   landsPlayed : after.landsPlayed = before.landsPlayed
-  life : after.life ≤ before.life
   cards : after.cards.Perm before.cards
   numbers : (after.battlefield.map (·.number)).Sublist (before.battlefield.map (·.number))
 
 /-- Spec: DECK-3.1.
 Why: a change that changes nothing keeps everything. -/
 theorem Kept.refl (player : Player) : Kept player player :=
-  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, .rfl, .refl _⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, .rfl, .refl _⟩
 
 /-- Spec: DECK-3.1.
 Why: two changes that keep keep. -/
@@ -48,7 +46,7 @@ theorem Kept.trans {first second third : Player} (one : Kept first second)
     (two : Kept second third) : Kept first third :=
   ⟨two.pool.trans one.pool, two.hand.trans one.hand, two.library.trans one.library,
     two.allowance.trans one.allowance, two.landsPlayed.trans one.landsPlayed,
-    Nat.le_trans two.life one.life, two.cards.trans one.cards, two.numbers.trans one.numbers⟩
+    two.cards.trans one.cards, two.numbers.trans one.numbers⟩
 
 /-- Spec: DECK-3.1.
 Why: a change to permanents that leaves their cards leaves the player's. -/
@@ -56,14 +54,14 @@ theorem Kept.permanents (player : Player) (change : Permanent → Permanent)
     (same : ∀ permanent, (change permanent).card = permanent.card)
     (named : ∀ permanent, (change permanent).number = permanent.number) :
     Kept player { player with battlefield := player.battlefield.map change } := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, .of_eq ?_, .of_eq ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, .of_eq ?_, .of_eq ?_⟩
   · simp only [Player.cards, List.map_map, Function.comp_def, same]
   · simp only [List.map_map, Function.comp_def, named]
 
 /-- Spec: DECK-3.1, "library, hand, spells on the stack, permanents and graveyard".
 Why: state-based actions move cards from the battlefield to the graveyard. -/
 theorem Kept.sweep (player : Player) : Kept player player.sweep := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, ?_, List.filter_sublist.map _⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, List.filter_sublist.map _⟩
   simp only [Player.cards, Player.sweep, List.append_assoc]
   refine .append_left _ (.append_left _ (.append_left _ ?_))
   rw [← List.map_append]
@@ -95,7 +93,7 @@ theorem Kept.bury (player : Player) (number : Nat) : Kept player (player.bury nu
   split
   · exact .refl _
   · rename_i permanent found
-    exact ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, cards_bury player found,
+    exact ⟨rfl, rfl, rfl, rfl, rfl, cards_bury player found,
       (List.eraseIdx_sublist ..).map _⟩
 
 /-! ## The state -/
@@ -143,21 +141,16 @@ theorem State.grant_settled {state next : State} {side : Side} {passed : Bool}
   · exact alive _ inside
 
 /-- Spec: chapter 6, "combat damage".
-Why: dealing it marks damage and lowers life, and nothing else. -/
+Why: dealing it marks damage and changes life, and nothing else. -/
 theorem State.deal_next (state : State) :
     state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧
       state.deal.active = state.active ∧ state.deal.stack = state.stack ∧
       state.deal.blocks = state.blocks ∧ state.deal.assigned = state.assigned ∧
       state.deal.attackers = state.attackers ∧ ∀ s, Kept (state.player s) (state.deal.player s) := by
   have shape : ∀ side, state.active = side →
-      state.deal = (state.update side fun player =>
-          { player with battlefield := player.battlefield.map (fun p =>
-              p.mark (state.toAttacker p)) }).update side.other
-        (fun player =>
-          { player with
-            life := player.life - state.unblocked
-            battlefield := player.battlefield.map (fun p =>
-              p.mark (state.toBlocker p)) }) := by
+      state.deal = (state.update side (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+        side.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
+          (state.unblocked.map Prod.snd).sum) := by
     rintro side rfl
     rfl
   have rest : state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧
@@ -168,27 +161,22 @@ theorem State.deal_next (state : State) :
     cases side : state.active <;> exact ⟨rfl, rfl, side, rfl, rfl, rfl, rfl⟩
   refine ⟨rest.1, rest.2.1, rest.2.2.1, rest.2.2.2.1, rest.2.2.2.2.1, rest.2.2.2.2.2.1,
     rest.2.2.2.2.2.2, fun s => ?_⟩
-  have marked : ∀ (player : Player) (damage : Permanent → Strikes),
-      Kept player { player with battlefield := player.battlefield.map (fun p => p.mark (damage p)) } :=
-    fun player damage => Kept.permanents player _ (fun _ => rfl) fun _ => rfl
-  have struck : ∀ (player : Player) (damage : Permanent → Strikes),
-      Kept player { player with
-        life := player.life - state.unblocked
-        battlefield := player.battlefield.map (fun p => p.mark (damage p)) } := fun player damage => by
-    have one := marked player damage
-    exact ⟨one.pool, one.hand, one.library, one.allowance, one.landsPlayed, Nat.sub_le _ _,
+  have struck : ∀ player : Player, ∀ damage gain loss, Kept player (player.struck damage gain loss) := by
+    intro player damage gain loss
+    have one := Kept.permanents player (fun p => p.mark (damage p)) (fun _ => rfl) (fun _ => rfl)
+    exact ⟨one.pool, one.hand, one.library, one.allowance, one.landsPlayed,
       one.cards, one.numbers⟩
   rw [shape _ rfl, State.update_player, State.update_player, State.update_player]
   have differ : ∀ side : Side, side.other ≠ side := fun side => by cases side <;> nofun
   by_cases defends : s = state.active.other
   · subst defends
     rw [ite_eq_left rfl, ite_eq_right (differ _)]
-    exact struck _ _
+    exact struck _ _ _ _
   · rw [ite_eq_right defends]
     by_cases attacks : s = state.active
     · subst attacks
       rw [ite_eq_left rfl]
-      exact marked _ _
+      exact struck _ _ _ _
     · rw [ite_eq_right attacks]
       exact .refl _
 
@@ -203,7 +191,6 @@ structure Advanced (state next : State) : Prop where
       (next.turn = state.turn + 1 ∧ next.active = state.active.other ∧ next.acting = next.active ∧
         next.phase = .upkeep ∧ (state.phase = .ending ∨ state.phase = .cleanup))
   pool : ∀ s, (next.player s).pool = []
-  life : ∀ s, (next.player s).life ≤ (state.player s).life
   allowance : ∀ s, (next.player s).allowance = (state.player s).allowance
   landsPlayed : next.turn = state.turn →
     ∀ s, (next.player s).landsPlayed = (state.player s).landsPlayed
@@ -232,7 +219,6 @@ theorem State.finishTurn_advanced {state before next : State}
   have each : ∀ s, (next.player s).pool = [] ∧ (next.player s).hand = (before.player s).hand ∧
       (next.player s).library = (before.player s).library ∧
       (next.player s).allowance = (before.player s).allowance ∧
-      (next.player s).life ≤ (before.player s).life ∧
       (next.player s).cards.Perm (before.player s).cards ∧
       ((next.player s).battlefield.map (·.number)).Sublist
         ((before.player s).battlefield.map (·.number)) := by
@@ -241,14 +227,14 @@ theorem State.finishTurn_advanced {state before next : State}
       Kept.permanents _ _ (fun _ => rfl) fun _ => rfl
     have entered : ∃ player : Player, next.player s = ({ player with pool := [] } : Player).sweep ∧
         player.hand = (state.player s).hand ∧ player.library = (state.player s).library ∧
-        player.allowance = (state.player s).allowance ∧ player.life ≤ (state.player s).life ∧
+        player.allowance = (state.player s).allowance ∧
         player.cards.Perm (state.player s).cards ∧
         (player.battlefield.map (·.number)).Sublist
           ((state.player s).battlefield.map (·.number)) := by
       rw [players]
       by_cases other : s = state.active.other
       · refine ⟨(state.player s).heal.untap, ?_, healed.hand, healed.library, healed.allowance,
-          healed.life, ?_, ?_⟩
+          ?_, ?_⟩
         · subst other
           cases side : state.active <;>
             simp [State.enter, State.both, State.update, State.player, Side.other, side]
@@ -257,29 +243,28 @@ theorem State.finishTurn_advanced {state before next : State}
         · refine .trans (.of_eq ?_) healed.numbers
           simp [Player.untap, Function.comp_def]
       · refine ⟨(state.player s).heal, ?_, healed.hand, healed.library, healed.allowance,
-          healed.life, healed.cards, healed.numbers⟩
+          healed.cards, healed.numbers⟩
         revert other
         cases side : state.active <;> cases s <;>
           simp [State.enter, State.both, State.update, State.player, Side.other, side]
-    obtain ⟨player, eq, hand, library, allowance, life, cards, numbers⟩ := entered
+    obtain ⟨player, eq, hand, library, allowance, cards, numbers⟩ := entered
     have swept := Kept.sweep { player with pool := [] }
     have was := kept s
     rw [eq]
-    refine ⟨swept.pool, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨swept.pool, ?_, ?_, ?_, ?_, ?_⟩
     · exact swept.hand.trans (hand.trans was.hand)
     · exact swept.library.trans (library.trans was.library)
     · exact swept.allowance.trans (allowance.trans was.allowance)
-    · exact Nat.le_trans swept.life (Nat.le_trans life was.life)
     · exact swept.cards.trans (cards.trans was.cards)
     · exact swept.numbers.trans (numbers.trans was.numbers)
   have number : next.turn = before.turn + 1 := by rw [turned, ← turn]; rfl
   have upkeep : next.phase = .upkeep := phased
   have whose : next.active = before.active.other := by rw [activated, ← active]; rfl
   refine ⟨?_, (by rw [staged]; nofun), .inr ⟨number, whose, ?_, upkeep, from_⟩,
-    fun s => (each s).1, fun s => (each s).2.2.2.2.1, fun s => (each s).2.2.2.1,
-    fun same => by omega, fun s => (each s).2.2.2.2.2.1, fun _ s => (each s).2.2.1,
+    fun s => (each s).1, fun s => (each s).2.2.2.1,
+    fun same => by omega, fun s => (each s).2.2.2.2.1, fun _ s => (each s).2.2.1,
     fun _ draw => (by rw [upkeep] at draw; cases draw), fun _ s => (each s).2.1,
-    fun s => (each s).2.2.2.2.2.2⟩
+    fun s => (each s).2.2.2.2.2⟩
   · rw [stacked, ← stack]
     cases side : state.active <;> rfl
   · rw [acting, activated]
@@ -294,7 +279,7 @@ theorem State.entered_advanced {state after : State} (turn : after.turn = state.
     (kept : ∀ s, Kept { state.player s with pool := [] } (after.player s)) :
     Advanced state after :=
   ⟨stack, unpassed, .inl ⟨turn, active, phase, during⟩, fun s => (kept s).pool,
-    fun s => (kept s).life, fun s => (kept s).allowance, fun _ s => (kept s).landsPlayed,
+    fun s => (kept s).allowance, fun _ s => (kept s).landsPlayed,
     fun s => (kept s).cards, fun _ s => (kept s).library,
     fun upkeep _ later => absurd (early upkeep) (Nat.not_le.mpr later), fun _ s => (kept s).hand,
     fun s => (kept s).numbers⟩
@@ -400,7 +385,6 @@ theorem State.advance_advanced {state next : State} (moved : state.advance = .ne
       have phase : next.phase = .draw := phased.trans updated.2.1
       have swept : ∀ s, next.player s = (next.player s) := fun _ => rfl
       have kept : ∀ s, (next.player s).pool = [] ∧
-          (next.player s).life ≤ (state.player s).life ∧
           (next.player s).allowance = (state.player s).allowance ∧
           (next.player s).landsPlayed = (state.player s).landsPlayed ∧
           (next.player s).cards.Perm (state.player s).cards ∧
@@ -414,21 +398,21 @@ theorem State.advance_advanced {state next : State} (moved : state.advance = .ne
           have sweeping := Kept.sweep { state.player state.active with
             pool := [], library := .ofList rest,
             hand := card :: (state.player state.active).hand }
-          refine ⟨sweeping.pool, sweeping.life, sweeping.allowance, sweeping.landsPlayed,
+          refine ⟨sweeping.pool, sweeping.allowance, sweeping.landsPlayed,
             sweeping.cards.trans ?_, sweeping.numbers⟩
           simp only [Player.cards, Library.ofList, cards, List.append_assoc, List.cons_append]
           exact List.perm_middle
         · have sweeping := Kept.sweep { state.player s with pool := [] }
-          exact ⟨sweeping.pool, sweeping.life, sweeping.allowance, sweeping.landsPlayed,
+          exact ⟨sweeping.pool, sweeping.allowance, sweeping.landsPlayed,
             sweeping.cards, sweeping.numbers⟩
       refine ⟨stacked.trans updated.2.2.2.2.2.1, (by rw [staged]; nofun),
         .inl ⟨turn, activated.trans updated.2.2.1, by rw [phase]; simp [Spec.following, now],
           during⟩,
-        fun s => (kept s).1, fun s => (kept s).2.1, fun s => (kept s).2.2.1,
-        fun _ s => (kept s).2.2.2.1, fun s => (kept s).2.2.2.2.1,
+        fun s => (kept s).1, fun s => (kept s).2.1,
+        fun _ s => (kept s).2.2.1, fun s => (kept s).2.2.2.1,
         fun none => absurd ⟨now, phase, Nat.lt_of_not_le later⟩ none, fun _ _ _ => ?_,
         fun cleanup => (by rw [now] at cleanup; cases cleanup),
-        fun s => (kept s).2.2.2.2.2⟩
+        fun s => (kept s).2.2.2.2⟩
       refine ⟨card, ?_, ?_⟩
       · rw [each, ite_eq_left rfl]
         exact cards
@@ -488,7 +472,6 @@ structure Within (state next : State) (landed : Nat) (legal : Prop) : Prop where
   phase : next.phase = state.phase
   active : next.active = state.active
   library : ∀ s, (next.player s).library = (state.player s).library
-  life : ∀ s, (next.player s).life ≤ (state.player s).life
   allowance : ∀ s, (next.player s).allowance = (state.player s).allowance
   landsPlayed : ∀ s, (next.player s).landsPlayed
     = (state.player s).landsPlayed + if s = state.acting then landed else 0
@@ -508,7 +491,7 @@ theorem Within.of_kept {state next : State} (turn : next.turn = state.turn)
     (stack : next.stack = state.stack)
     (kept : ∀ s, Kept (state.player s) (next.player s)) {legal : Prop} :
     Within state next 0 legal := by
-  refine ⟨turn, phase, active, fun s => (kept s).library, fun s => (kept s).life,
+  refine ⟨turn, phase, active, fun s => (kept s).library,
     fun s => (kept s).allowance, fun s => by simp [(kept s).landsPlayed],
     fun s => (kept s).hand ▸ .refl _, fun _ s => ?_⟩
   rw [held_eq, held_eq, stack]
@@ -525,7 +508,6 @@ theorem Within.granted {state before next : State} {landed : Nat} {legal : Prop}
     exact .sweep _
   exact ⟨turn.trans within.turn, phase.trans within.phase, active.trans within.active,
     fun s => (swept s).library.trans (within.library s),
-    fun s => Nat.le_trans (swept s).life (within.life s),
     fun s => (swept s).allowance.trans (within.allowance s),
     fun s => (swept s).landsPlayed.trans (within.landsPlayed s),
     fun s => (swept s).hand ▸ within.hand s,
@@ -568,7 +550,7 @@ theorem State.affect_kept (state : State) (effect : Effect) (target : Target) :
     split
     · rename_i same
       subst same
-      exact ⟨rfl, rfl, rfl, rfl, rfl, Nat.sub_le _ _, .rfl, .refl _⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, .rfl, .refl _⟩
     · exact .refl _
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
@@ -603,7 +585,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
       (change : Player → Player), top = .spell controller card target → from_.stack = rest →
       (∀ s, Kept (state.player s) (from_.player s)) →
       (∀ player : Player, (change player).library = player.library ∧
-        (change player).hand = player.hand ∧ (change player).life = player.life ∧
+        (change player).hand = player.hand ∧
         (change player).allowance = player.allowance ∧
         (change player).landsPlayed = player.landsPlayed ∧
         (change player).cards.Perm (card :: player.cards)) →
@@ -615,7 +597,6 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
     have each : ∀ s, ((from_.update controller change).player s).library
           = (state.player s).library ∧
         ((from_.update controller change).player s).hand = (state.player s).hand ∧
-        ((from_.update controller change).player s).life ≤ (state.player s).life ∧
         ((from_.update controller change).player s).allowance = (state.player s).allowance ∧
         ((from_.update controller change).player s).landsPlayed = (state.player s).landsPlayed ∧
         ((from_.update controller change).player s).cards.Perm
@@ -625,18 +606,18 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
       by_cases mine : s = controller
       · subst mine
         rw [ite_eq_left rfl, ite_eq_left rfl]
-        obtain ⟨library, hand, life, allowance, lands, cards⟩ := adds (from_.player s)
+        obtain ⟨library, hand, allowance, lands, cards⟩ := adds (from_.player s)
         have was := kept s
-        exact ⟨library.trans was.library, hand.trans was.hand, life ▸ was.life,
+        exact ⟨library.trans was.library, hand.trans was.hand,
           allowance.trans was.allowance, lands.trans was.landsPlayed,
           cards.trans (was.cards.cons _)⟩
       · rw [ite_eq_right mine, ite_eq_right (Ne.symm mine)]
         have was := kept s
-        exact ⟨was.library, was.hand, was.life, was.allowance, was.landsPlayed, was.cards⟩
+        exact ⟨was.library, was.hand, was.allowance, was.landsPlayed, was.cards⟩
     refine ⟨turned.trans turn, phased.trans phase, activated.trans active, fun s => (each s).1,
-      fun s => (each s).2.2.1, fun s => (each s).2.2.2.1,
-      fun s => by simp [(each s).2.2.2.2.1], fun s => (each s).2.1 ▸ .refl _, fun _ s => ?_⟩
-    have cards := (each s).2.2.2.2.2
+      fun s => (each s).2.2.1,
+      fun s => by simp [(each s).2.2.2.1], fun s => (each s).2.1 ▸ .refl _, fun _ s => ?_⟩
+    have cards := (each s).2.2.2.2
     rw [held_eq, held_eq, stacked', stacked, stack, spell]
     refine (cards.append_right _).trans ?_
     by_cases mine : controller = s
@@ -650,7 +631,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
       (∀ s, Kept (state.player s) (after.player s)) → after.turn = state.turn →
       after.phase = state.phase → after.active = state.active → Within state after 0 legal := by
     intro after controller card effect target ability stacked kept turn phase active
-    refine ⟨turn, phase, active, fun s => (kept s).library, fun s => (kept s).life,
+    refine ⟨turn, phase, active, fun s => (kept s).library,
       fun s => (kept s).allowance, fun s => by simp [(kept s).landsPlayed],
       fun s => (kept s).hand ▸ .refl _, fun _ s => ?_⟩
     rw [held_eq, held_eq, stacked, stack, ability]
@@ -668,16 +649,13 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
     · have entered := moved { state with stack := rest } controller card target
         (fun player => { player with battlefield := player.battlefield ++
           [.entering state.number card] }) rfl under (fun s => same s ▸ .refl _)
-        (fun player => ⟨rfl, rfl, rfl, rfl, rfl, by
+        (fun player => ⟨rfl, rfl, rfl, rfl, by
           simp only [Player.cards, List.map_append, List.map_cons, List.map_nil,
             Permanent.entering, ← List.append_assoc]
           exact List.perm_append_singleton _ _⟩) rfl rfl rfl
       exact ⟨entered.turn, entered.phase, entered.active,
         fun s => by
           have this := entered.library s
-          cases controller <;> cases s <;> exact this,
-        fun s => by
-          have this := entered.life s
           cases controller <;> cases s <;> exact this,
         fun s => by
           have this := entered.allowance s
@@ -707,7 +685,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
             exact ⟨turn, phase, active, stacked, fun s => same s ▸ kept s⟩
         obtain ⟨turn, phase, active, stacked, kept⟩ := facts
         refine moved after controller card target _ rfl stacked kept
-          (fun player => ⟨rfl, rfl, rfl, rfl, rfl, ?_⟩) turn phase active
+          (fun player => ⟨rfl, rfl, rfl, rfl, ?_⟩) turn phase active
         simp only [Player.cards, ← List.append_assoc]
         refine ((List.perm_append_singleton _ _).append_right _).trans ?_
         exact .rfl
@@ -724,7 +702,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
           cases controller <;> rfl
         rw [once]
         refine moved _ controller card _ _ rfl under (fun s => same s ▸ .refl _)
-          (fun player => ⟨rfl, rfl, rfl, rfl, rfl, ?_⟩) rfl rfl rfl
+          (fun player => ⟨rfl, rfl, rfl, rfl, ?_⟩) rfl rfl rfl
         simp only [Player.cards, ← List.append_assoc]
         exact ((List.perm_append_singleton _ _).append_right _).trans .rfl
       · exact tried _ (.inr ⟨_, _, rfl⟩)
@@ -771,7 +749,6 @@ theorem State.apply_step {state next : State} {move : Move}
     have marking : Within state before.deal 0 legal := by
       refine ⟨turn.trans within.turn, phase.trans within.phase, active.trans within.active,
         fun s => (kept s).library.trans (within.library s),
-        fun s => Nat.le_trans (kept s).life (within.life s),
         fun s => (kept s).allowance.trans (within.allowance s),
         fun s => (kept s).landsPlayed.trans (within.landsPlayed s),
         fun s => (kept s).hand ▸ within.hand s, fun legal s => ?_⟩
@@ -793,7 +770,6 @@ theorem State.apply_step {state next : State} {move : Move}
             battlefield := player.battlefield ++ [.entering state.number card]
             landsPlayed := player.landsPlayed + 1 }).player s) → after.stack = state.stack →
         (after.player s).library = (state.player s).library ∧
-        (after.player s).life ≤ (state.player s).life ∧
         (after.player s).allowance = (state.player s).allowance ∧
         (after.player s).landsPlayed
           = (state.player s).landsPlayed + (if s = state.acting then 1 else 0) ∧
@@ -804,7 +780,7 @@ theorem State.apply_step {state next : State} {move : Move}
       by_cases mine : s = state.acting
       · subst mine
         simp only [↓reduceIte]
-        refine ⟨by trivial, Nat.le_refl _, by trivial, by trivial, List.erase_sublist,
+        refine ⟨by trivial, by trivial, by trivial, List.erase_sublist,
           fun legal => .append_right _ ?_⟩
         obtain ⟨_, _, _, _, _, held, _⟩ := State.land_mem legal
         have back := (List.perm_cons_erase held).symm
@@ -816,16 +792,16 @@ theorem State.apply_step {state next : State} {move : Move}
         simp only [List.cons_append]
         exact List.perm_middle.symm
       · simp only [mine, ↓reduceIte]
-        exact ⟨by trivial, Nat.le_refl _, by trivial, by trivial, .refl _, fun _ => .rfl⟩
+        exact ⟨by trivial, by trivial, by trivial, .refl _, fun _ => .rfl⟩
     have all := fun s => each s
       { state.update state.acting (fun player => { player with
           hand := player.hand.erase card
           battlefield := player.battlefield ++ [.entering state.number card]
           landsPlayed := player.landsPlayed + 1 }) with number := state.number + 1 }
       (fun s => by cases s <;> rfl) stack
-    exact ⟨turn, phase, active, fun s => (all s).1, fun s => (all s).2.1,
-      fun s => (all s).2.2.1, fun s => (all s).2.2.2.1, fun s => (all s).2.2.2.2.1,
-      fun legal s => (all s).2.2.2.2.2 legal⟩
+    exact ⟨turn, phase, active, fun s => (all s).1,
+      fun s => (all s).2.1, fun s => (all s).2.2.1, fun s => (all s).2.2.2.1,
+      fun legal s => (all s).2.2.2.2 legal⟩
   | cast card spent target =>
     refine .inl (Within.granted ?_ moved)
     obtain ⟨turn, phase, active, _⟩ := State.update_rest state state.acting
@@ -838,7 +814,6 @@ theorem State.apply_step {state next : State} {move : Move}
             pool := spent.foldl List.erase player.pool }).player s) →
         after.stack = .spell state.acting card target :: state.stack →
         (after.player s).library = (state.player s).library ∧
-        (after.player s).life ≤ (state.player s).life ∧
         (after.player s).allowance = (state.player s).allowance ∧
         (after.player s).landsPlayed = (state.player s).landsPlayed ∧
         (after.player s).hand.Sublist (state.player s).hand ∧
@@ -849,7 +824,7 @@ theorem State.apply_step {state next : State} {move : Move}
       by_cases mine : s = state.acting
       · subst mine
         simp only [↓reduceIte]
-        refine ⟨by trivial, Nat.le_refl _, by trivial, by trivial, List.erase_sublist,
+        refine ⟨by trivial, by trivial, by trivial, List.erase_sublist,
           fun legal => ?_⟩
         obtain ⟨_, held, _, _⟩ := State.cast_mem legal
         have back := (List.perm_cons_erase held).symm
@@ -861,16 +836,16 @@ theorem State.apply_step {state next : State} {move : Move}
         exact List.perm_middle
       · have other : ¬state.acting = s := Ne.symm mine
         simp only [mine, ↓reduceIte, stackCards, List.filterMap_cons, other]
-        exact ⟨by trivial, Nat.le_refl _, by trivial, by trivial, .refl _, fun _ => .rfl⟩
+        exact ⟨by trivial, by trivial, by trivial, .refl _, fun _ => .rfl⟩
     have all := fun s => each s
       { state.update state.acting (fun player => { player with
           hand := player.hand.erase card
           pool := spent.foldl List.erase player.pool }) with
         stack := .spell state.acting card target :: state.stack }
       (fun s => by cases s <;> rfl) rfl
-    exact ⟨turn, phase, active, fun s => (all s).1, fun s => (all s).2.1,
-      fun s => (all s).2.2.1, fun s => by simp [Move.landed, (all s).2.2.2.1],
-      fun s => (all s).2.2.2.2.1, fun legal s => (all s).2.2.2.2.2 legal⟩
+    exact ⟨turn, phase, active, fun s => (all s).1,
+      fun s => (all s).2.1, fun s => by simp [Move.landed, (all s).2.2.1],
+      fun s => (all s).2.2.2.1, fun legal s => (all s).2.2.2.2 legal⟩
   | activate number ability spent target =>
     simp only [State.apply] at moved
     split at moved
@@ -915,7 +890,7 @@ theorem State.apply_step {state next : State} {move : Move}
               · split at shape <;> (cases shape; rfl)
             rw [battlefield]
             exact .of_eq (by simp [named])
-        refine ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, ?_, numbers⟩
+        refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, numbers⟩
         simp only [Player.cards, change, List.append_assoc]
         refine .append_left _ (.append_left _ (.append_left _ ?_))
         rw [split]
@@ -935,7 +910,7 @@ theorem State.apply_step {state next : State} {move : Move}
       intro after players stacked turn phase active
       have kept : ∀ s, Kept { state.player s with pool := [] }
           { after.player s with pool := [] } := fun s => players s ▸ changed s
-      refine ⟨turn, phase, active, fun s => (kept s).library, fun s => (kept s).life,
+      refine ⟨turn, phase, active, fun s => (kept s).library,
         fun s => (kept s).allowance, fun s => by
           have := (kept s).landsPlayed
           simpa using this,
@@ -1039,7 +1014,6 @@ theorem State.apply_step {state next : State} {move : Move}
         (.discard card ∈ state.moves) := by
       have each : ∀ s, ((state.update state.acting change).player s).library
             = (state.player s).library ∧
-          ((state.update state.acting change).player s).life = (state.player s).life ∧
           ((state.update state.acting change).player s).allowance = (state.player s).allowance ∧
           ((state.update state.acting change).player s).landsPlayed
             = (state.player s).landsPlayed ∧
@@ -1051,7 +1025,7 @@ theorem State.apply_step {state next : State} {move : Move}
         split
         · rename_i mine
           subst mine
-          refine ⟨rfl, rfl, rfl, rfl, List.erase_sublist, fun legal => ?_⟩
+          refine ⟨rfl, rfl, rfl, List.erase_sublist, fun legal => ?_⟩
           obtain ⟨_, held⟩ := State.discard_mem legal
           simp only [Player.cards, change, List.append_assoc]
           refine .append_left _ ?_
@@ -1060,12 +1034,12 @@ theorem State.apply_step {state next : State} {move : Move}
           rw [List.cons_append]
           refine (List.Perm.append_left _ ?_).trans List.perm_middle
           exact List.perm_middle
-        · exact ⟨rfl, rfl, rfl, rfl, .refl _, fun _ => .rfl⟩
-      refine ⟨turn, phase, active, fun s => (each s).1, fun s => Nat.le_of_eq (each s).2.1,
-        fun s => (each s).2.2.1, fun s => by simp [(each s).2.2.2.1],
-        fun s => (each s).2.2.2.2.1, fun legal s => ?_⟩
+        · exact ⟨rfl, rfl, rfl, .refl _, fun _ => .rfl⟩
+      refine ⟨turn, phase, active, fun s => (each s).1,
+        fun s => (each s).2.1, fun s => by simp [(each s).2.2.1],
+        fun s => (each s).2.2.2.1, fun legal s => ?_⟩
       rw [held_eq, held_eq, stack]
-      exact ((each s).2.2.2.2.2 legal).append_right _
+      exact ((each s).2.2.2.2 legal).append_right _
     simp only [State.apply] at moved
     split at moved
     · cases moved

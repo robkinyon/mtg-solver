@@ -171,6 +171,7 @@ inductive Keyword where
   | deathtouch
   | firstStrike
   | doubleStrike
+  | lifelink
 deriving DecidableEq
 
 structure Card where
@@ -342,6 +343,7 @@ def Keyword.ofData? (data : Data) : Option Keyword := do
   | "deathtouch" => some .deathtouch
   | "first_strike" => some .firstStrike
   | "double_strike" => some .doubleStrike
+  | "lifelink" => some .lifelink
   | _ => none
 
 /-- The keys every card may have. -/

@@ -461,10 +461,6 @@ def TURN_1_1 : Prop :=
       (next.turn = state.turn + 1 ∧ next.phase = .upkeep ∧
         (state.phase = .ending ∨ state.phase = .cleanup))
 
-def TURN_2_1 : Prop :=
-  ∀ (state next : State) (move : Move), state.apply move = .next next →
-    ∀ side, (next.player side).life ≤ (state.player side).life
-
 /-- Playing a card, or any move but those that can end a step, adds no card to a hand. -/
 def TURN_3_1 : Prop :=
   ∀ (state next : State) (move : Move), move ≠ .pass → move ≠ .done →
@@ -596,6 +592,14 @@ def KEY_1_5 : Prop :=
     p.card.isCreature = true → .indestructible ∉ p.card.keywords →
     (source, amount) ∈ hits → 0 < amount → .deathtouch ∈ source.card.keywords →
     (p.mark hits).dies = true
+
+def KEY_1_7 : Prop :=
+  ∀ state : State,
+    (state.deal.player state.active).life =
+      (state.player state.active).life + lifelinkGain state.attackerHits ∧
+    (state.deal.player state.active.other).life =
+      (state.player state.active.other).life + lifelinkGain state.blockerHits -
+        (state.unblocked.map Prod.snd).sum
 
 def KEY_1_8 : Prop :=
   ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →

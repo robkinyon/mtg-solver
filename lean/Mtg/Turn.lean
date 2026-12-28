@@ -381,19 +381,30 @@ def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
   { p with damage := p.damage + (hits.map Prod.snd).sum
            touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.card.keywords) }
 
-/-- The damage to the defending player: that of the attackers no creature ever blocked. -/
-def State.unblocked (state : State) : Nat :=
-  ((state.attacking.filter fun attacker => !state.blocks.any (·.2 = attacker.number)).map
-    (·.combatPower state.phase)).sum
+/-- Damage reaching the defending player, with its sources. -/
+def State.unblocked (state : State) : Strikes :=
+  (state.attacking.filter fun attacker => !state.blocks.any (·.2 = attacker.number)).map
+    fun p => (p, p.combatPower state.phase)
 
-/-- Combat damage, all at once. -/
+def lifelinkGain (hits : Strikes) : Nat :=
+  ((hits.filter fun hit => .lifelink ∈ hit.1.card.keywords).map Prod.snd).sum
+
+def State.attackerHits (state : State) : Strikes :=
+  state.unblocked ++ (state.player state.active.other).battlefield.flatMap state.toBlocker
+
+def State.blockerHits (state : State) : Strikes :=
+  (state.player state.active).battlefield.flatMap state.toAttacker
+
+def Player.struck (player : Player) (damage : Permanent → Strikes) (gain loss : Nat) : Player :=
+  { player with
+    life := player.life + gain - loss
+    battlefield := player.battlefield.map (fun p => p.mark (damage p)) }
+
+/-- Grant life before saturating the net loss at zero. -/
 def State.deal (state : State) : State :=
-  (state.update state.active fun player =>
-      { player with battlefield := player.battlefield.map (fun p => p.mark (state.toAttacker p)) }).update
-    state.active.other fun player =>
-      { player with
-        life := player.life - state.unblocked
-        battlefield := player.battlefield.map (fun p => p.mark (state.toBlocker p)) }
+  (state.update state.active (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+    state.active.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
+      (state.unblocked.map Prod.snd).sum)
 
 /-! ## Steps -/
 
