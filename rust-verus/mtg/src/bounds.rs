@@ -397,6 +397,9 @@ proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
         budget(affect(s, effect, target)) >= budget(s),
 {
     let t = affect(s, effect, target);
+    if t == s {
+        return;
+    }
     let n = s.stack.len();
     let b = budget(s);
     match target {

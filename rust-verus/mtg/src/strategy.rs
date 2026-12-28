@@ -636,7 +636,8 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
 
 /// Whether an effect destroys or can kill the creature.
 pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>) -> bool {
-    !cards[p.card as int].keywords.hexproof && can_target(cards, effect, p) && match effect {
+    let keywords = cards[p.card as int].keywords;
+    !keywords.hexproof && !keywords.indestructible && can_target(cards, effect, p) && match effect {
         Effect::Damage(n) => p.damage + n >= toughness(cards, p),
         Effect::Destroy(_) => true,
         _ => false,

@@ -1395,26 +1395,24 @@ pub proof fn combat_1_1()
 pub proof fn combat_3_1()
     ensures COMBAT_3_1(),
 {
-    assert forall|s: State| #[trigger] playable(s) && s.priority is Some implies forall|
-        side: Side,
-        i: int,
-    |
-        0 <= i < s.player(side).battlefield.len() && is_creature(
-            s.cards,
-            #[trigger] s.player(side).battlefield[i],
-        ) ==> toughness(s.cards, s.player(side).battlefield[i]) > s.player(
-            side,
-        ).battlefield[i].damage by {
+    assert forall|s: State, side: Side, i: int|
+        playable(s) && s.priority is Some && 0 <= i < s.player(side).battlefield.len() implies
+            survives_damage(s.cards, #[trigger] s.player(side).battlefield[i]) by {
         assert(standing(s));
-        assert forall|side: Side, i: int|
-            0 <= i < s.player(side).battlefield.len() && is_creature(
-                s.cards,
-                #[trigger] s.player(side).battlefield[i],
-            ) implies toughness(s.cards, s.player(side).battlefield[i]) > s.player(
-            side,
-        ).battlefield[i].damage by {
-            assert(!dies(s.cards, s.player(side).battlefield[i]));
-        }
+        assert(!dies(s.cards, s.player(side).battlefield[i]));
+    }
+}
+
+// Spec: KEY-1.8
+// Why: the state-based filter keeps the original creature regardless of its damage.
+pub proof fn key_1_8()
+    ensures KEY_1_8(),
+{
+    assert forall|cards: Seq<Face>, p: Player, i: int|
+        0 <= i < p.battlefield.len() && toughness(cards, p.battlefield[i]) > 0
+        && cards[p.battlefield[i].card as int].keywords.indestructible implies
+            #[trigger] bury(cards, p).battlefield.contains(p.battlefield[i]) by {
+        p.battlefield.lemma_filter_contains(|x: Permanent<nat>| !dies(cards, x), i);
     }
 }
 

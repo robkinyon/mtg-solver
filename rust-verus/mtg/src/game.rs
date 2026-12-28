@@ -1257,7 +1257,10 @@ impl Table {
                     },
                     // Mana has no target, so this destroys.
                     Deed::Destroy(_) | Deed::AddMana(_) => {
-                        self.bury_one(k, i);
+                        assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                        if !self.catalog.cards[p.card].keywords.indestructible {
+                            self.bury_one(k, i);
+                        }
                     },
                 }
             },
@@ -1511,8 +1514,9 @@ impl Table {
             }
             let card = &self.catalog.cards[x.card];
             assert(cards[x.card as int] == card@);
-            if matches!(card.kind, Kind::Creature) && x.damage >= card.toughness
-                + x.bonus_toughness {
+            let toughness = card.toughness + x.bonus_toughness;
+            if matches!(card.kind, Kind::Creature) &&
+                (toughness == 0 || (!card.keywords.indestructible && x.damage >= toughness)) {
                 let ghost held = self.seats@[k as int].graveyard@;
                 self.seats[k].graveyard.push(x.card);
                 proof {

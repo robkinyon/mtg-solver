@@ -331,6 +331,10 @@ proof fn lemma_affected(s: State, effect: Effect, target: Target<nat>)
         same_cards(s, affect(s, effect, target)),
 {
     let t = affect(s, effect, target);
+    if t == s {
+        lemma_same_players(s, t);
+        return;
+    }
     match (effect, target) {
         (Effect::Damage(n), Target::Player(side)) => {
             lemma_same_players(s, t);

@@ -485,6 +485,9 @@ proof fn lemma_affect_formed(s: State, effect: Effect, target: Target<nat>)
         affect(s, effect, target).priority == s.priority,
 {
     let t = affect(s, effect, target);
+    if t == s {
+        return;
+    }
     match (effect, target) {
         (Effect::Damage(n), Target::Player(side)) => {
             lemma_rearranged(s, t);

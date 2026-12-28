@@ -979,18 +979,24 @@ pub open spec fn COMBAT_2_1() -> bool {
         })
 }
 
-/// COMBAT-3.1: in every state where a player has priority, every creature has
-/// toughness above its marked damage. Every state play can come to is
-/// `playable` (GAME-3.1 and PLAY-2.1).
+/// COMBAT-3.1: a creature at priority has positive toughness and survives its damage.
+pub open spec fn survives_damage(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    is_creature(cards, p) ==> toughness(cards, p) > 0 &&
+        (cards[p.card as int].keywords.indestructible || toughness(cards, p) > p.damage)
+}
+
 pub open spec fn COMBAT_3_1() -> bool {
-    forall|s: State|
-        #[trigger] playable(s) && s.priority is Some ==> forall|side: Side, i: int|
-            0 <= i < s.player(side).battlefield.len() && is_creature(
-                s.cards,
-                #[trigger] s.player(side).battlefield[i],
-            ) ==> toughness(s.cards, s.player(side).battlefield[i]) > s.player(
-                side,
-            ).battlefield[i].damage
+    forall|s: State, side: Side, i: int|
+        playable(s) && s.priority is Some && 0 <= i < s.player(side).battlefield.len() ==>
+            survives_damage(s.cards, #[trigger] s.player(side).battlefield[i])
+}
+
+/// KEY-1.8: the complete indestructible permanent, including marked damage, survives.
+pub open spec fn KEY_1_8() -> bool {
+    forall|cards: Seq<Face>, p: Player, i: int|
+        0 <= i < p.battlefield.len() && toughness(cards, p.battlefield[i]) > 0
+        && cards[p.battlefield[i].card as int].keywords.indestructible ==>
+            #[trigger] bury(cards, p).battlefield.contains(p.battlefield[i])
 }
 
 // ---- Spells and the stack. ----

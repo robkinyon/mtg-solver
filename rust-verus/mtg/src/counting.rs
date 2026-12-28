@@ -247,6 +247,9 @@ proof fn lemma_affect_counts(s: State, effect: Effect, target: Target<nat>)
         affect(s, effect, target).b.library == s.b.library,
 {
     let t = affect(s, effect, target);
+    if t == s {
+        return;
+    }
     match target {
         Target::Player(_) => {},
         Target::Creature(c) => {

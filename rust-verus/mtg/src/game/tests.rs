@@ -101,7 +101,7 @@ type = "Creature"
 mana_cost = "0"
 power = 1
 toughness = 1
-keywords = ["defender", "reach"]
+keywords = ["defender", "reach", "indestructible"]
 [[card]]
 name = "Guard"
 type = "Creature"
@@ -118,6 +118,18 @@ toughness = 1
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
+}
+
+/// KEY-1.8: marking lethal damage and destroying do not remove an indestructible creature.
+#[test]
+fn indestructible_keeps_damage() {
+    let cards = combat_catalog();
+    let a = seat(&[], vec![creature(&cards, 0, "Wall")]);
+    let mut state = table(Phase::DeclareAttackers, cards, a, seat(&[], vec![]));
+    state.affect(Deed::Damage(2), Target::Creature(0));
+    state.bury(0);
+    state.affect(Deed::Destroy(false), Target::Creature(0));
+    assert_eq!(state.seats[0].battlefield[0].damage, 2);
 }
 
 /// KEY-1.9: an identical creature on the other side is protected from the same effect.

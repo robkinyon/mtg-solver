@@ -253,7 +253,8 @@ pub open spec fn toughness(cards: Seq<Face>, p: Permanent<nat>) -> nat {
 
 /// A creature with damage at least its toughness, which includes toughness 0.
 pub open spec fn dies(cards: Seq<Face>, p: Permanent<nat>) -> bool {
-    is_creature(cards, p) && p.damage >= toughness(cards, p)
+    is_creature(cards, p) && (toughness(cards, p) == 0 ||
+        (!cards[p.card as int].keywords.indestructible && p.damage >= toughness(cards, p)))
 }
 
 /// Whether `p` may be declared an attacker.
@@ -658,10 +659,14 @@ pub open spec fn affect(s: State, effect: Effect, target: Target<nat>) -> State 
                 ..x
             },
         ),
-        (Effect::Destroy(_), Target::Creature(c)) => if on_field(s.a.battlefield, c) {
-            State { a: destroyed(s.a, c), ..s }
-        } else {
-            State { b: destroyed(s.b, c), ..s }
+        (Effect::Destroy(_), Target::Creature(c)) => {
+            let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
+            let field = s.player(side).battlefield;
+            if s.cards[field[find(field, c)].card as int].keywords.indestructible {
+                s
+            } else {
+                s.with(side, destroyed(s.player(side), c))
+            }
         },
         _ => s,
     }
