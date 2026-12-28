@@ -1033,6 +1033,8 @@ pub fn made_by(card: &Card) -> (made: Five<bool>)
         }
         i += 1;
     }
+    assert(card@.abilities.len() == i);
+    let ghost from_abilities = made;
     if let Some(crate::load::Deed::AddMana(m)) = card.effect {
         made = Five {
             w: made.w || m.w > 0,
@@ -1041,6 +1043,10 @@ pub fn made_by(card: &Card) -> (made: Five<bool>)
             r: made.r || m.r > 0,
             g: made.g || m.g > 0,
         };
+    }
+    assert forall|k: int| 0 <= k < 5 implies #[trigger] made.at(k) == can_make(card@, k) by {
+        let spell = card@.effect matches Some(Effect::AddMana(m)) && m.at(k) > 0;
+        assert(made.at(k) == (from_abilities.at(k) || spell));
     }
     made
 }

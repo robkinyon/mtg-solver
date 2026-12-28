@@ -913,6 +913,15 @@ pub open spec fn advance(s: State) -> Step<State> {
     }
 }
 
+/// A vigilant attacker joins combat without tapping.
+pub open spec fn declared_attacker(cards: Seq<Face>, p: Permanent<nat>) -> Permanent<nat> {
+    Permanent {
+        tapped: !cards[p.card as int].keywords.vigilance,
+        combat: Combat::Attacking { blocked: false },
+        ..p
+    }
+}
+
 /// What a move does, before state-based actions.
 pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
     let side = s.actor();
@@ -955,11 +964,7 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
         },
         Move::Attack(number) => {
             let i = find(me.battlefield, number);
-            let p = Permanent {
-                tapped: !s.cards[me.battlefield[i].card as int].keywords.vigilance,
-                combat: Combat::Attacking { blocked: false },
-                ..me.battlefield[i]
-            };
+            let p = declared_attacker(s.cards, me.battlefield[i]);
             Step::Next(
                 State { attacked: true, ..s }.with(
                     side,

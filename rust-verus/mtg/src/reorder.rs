@@ -382,6 +382,7 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         reveal_strlit("ability");
         reveal_strlit("power");
         reveal_strlit("toughness");
+        reveal_strlit("keywords");
         reveal_strlit("effect");
         // Which type a card is does not depend on the order, and with a key
         // twice it is refused either way.

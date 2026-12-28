@@ -363,6 +363,8 @@ proof fn lemma_affected(s: State, effect: Effect, target: Target<nat>)
 
 // Spec: DECK-3.1
 // Why: a spell leaves the stack for the battlefield or the graveyard.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_resolved_cards(s: State)
     requires
         s.stack.len() > 0,

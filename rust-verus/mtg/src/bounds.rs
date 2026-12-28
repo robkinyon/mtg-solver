@@ -368,6 +368,8 @@ proof fn lemma_without_one(
 
 // Spec: SAFE-1, no number overflows.
 // Why: an effect adds no more than a card file allows one to.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
     requires
         loosely_bounded(s),
@@ -985,26 +987,21 @@ proof fn lemma_bounded_attack(s: State, number: nat)
     lemma_keeps_formed(s, m);
     let i = find(me.battlefield, number);
     lemma_find(me.battlefield, number);
-    let p = Permanent {
-        tapped: true,
-        combat: Combat::Attacking { blocked: false },
-        ..me.battlefield[i]
-    };
+    let p = declared_attacker(s.cards, me.battlefield[i]);
     lemma_sum_update(me.battlefield, i, p, tapped_one());
-    assert(budget(t) == b + 1);
+    assert(budget(t) >= b);
     let other = s.player(side.spec_other()).battlefield;
-    lemma_carried(s.cards, other, other, b, n, b + 1, n);
+    lemma_carried(s.cards, other, other, b, n, budget(t), n);
     let mine = t.player(side).battlefield;
     assert forall|k: int| 0 <= k < mine.len() implies permanent_bounded(
         t.cards,
         #[trigger] mine[k],
-        b + 1,
+        budget(t),
         n,
-    ) && mine[k].damage <= 20 + 20 * (b + 1) by {
+    ) && mine[k].damage <= 20 + 20 * budget(t) by {
         assert(permanent_bounded(s.cards, me.battlefield[k], b, n));
         assert(me.battlefield[k].damage <= 20 + 20 * b);
     }
-        
 }
 
 // Spec: SAFE-1, no number overflows.

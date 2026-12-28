@@ -397,11 +397,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
         Move::Attack(number) => {
             let i = find(me.battlefield, number);
             lemma_find(me.battlefield, number);
-            let p = Permanent {
-                tapped: !s.cards[me.battlefield[i].card as int].keywords.vigilance,
-                combat: Combat::Attacking { blocked: false },
-                ..me.battlefield[i]
-            };
+            let p = declared_attacker(s.cards, me.battlefield[i]);
             lemma_sum_update(me.battlefield, i, p, weights());
             assert(t.player(side).battlefield.map_values(|p: Permanent<nat>| weight(p))
                 =~= t.player(side).battlefield.map_values(weights()));

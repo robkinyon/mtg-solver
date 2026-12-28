@@ -148,6 +148,8 @@ proof fn lemma_toward_holds(
     ensures
         keeps(s, held, toward(held, view(s), cost, later, used, source, deed)),
 {
+    hide(set_aside);
+    hide(rest);
     lemma_view(s);
     let v = view(s);
     let side = s.actor();
