@@ -169,14 +169,12 @@ theorem State.deal_next (state : State) :
   refine ⟨rest.1, rest.2.1, rest.2.2.1, rest.2.2.2.1, rest.2.2.2.2.1, rest.2.2.2.2.2.1,
     rest.2.2.2.2.2.2, fun s => ?_⟩
   have marked : ∀ (player : Player) (damage : Permanent → Strikes),
-      Kept player { player with battlefield := player.battlefield.map fun p =>
-        p.mark (damage p) } :=
+      Kept player { player with battlefield := player.battlefield.map (fun p => p.mark (damage p)) } :=
     fun player damage => Kept.permanents player _ (fun _ => rfl) fun _ => rfl
   have struck : ∀ (player : Player) (damage : Permanent → Strikes),
       Kept player { player with
         life := player.life - state.unblocked
-        battlefield := player.battlefield.map fun p =>
-          p.mark (damage p) } := fun player damage => by
+        battlefield := player.battlefield.map (fun p => p.mark (damage p)) } := fun player damage => by
     have one := marked player damage
     exact ⟨one.pool, one.hand, one.library, one.allowance, one.landsPlayed, Nat.sub_le _ _,
       one.cards, one.numbers⟩

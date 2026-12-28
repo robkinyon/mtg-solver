@@ -450,7 +450,7 @@ combatDamage state =
     attackers = filter isAttacking (battlefield (active state))
     unblocked = sum [strength own | own <- attackers, combat own == Attacking False, strikes (phase state) own]
     -- Both sides deal damage before the state-based check for deathtouch.
-    strikes =
+    hits =
       [ hit
       | attacker <- attackers
       , let blockers = blockersOf (number attacker) (battlefield (inactive state))
@@ -460,9 +460,9 @@ combatDamage state =
       , strikes (phase state) source
       ]
     touched = Set.fromList
-      [ victim | (source, victim, amount) <- strikes, amount > 0
+      [ victim | (source, victim, amount) <- hits, amount > 0
       , Set.member Deathtouch (keywords (permanentCard source)) ]
-    struck own = hurt (sum [amount | (_, victim, amount) <- strikes, victim == number own]) own
+    struck own = hurt (sum [amount | (_, victim, amount) <- hits, victim == number own]) own
 
 hurt :: Natural -> Permanent -> Permanent
 hurt points own = own {damage = damage own + points}
