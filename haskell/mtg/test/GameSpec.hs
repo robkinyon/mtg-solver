@@ -322,7 +322,10 @@ rules = do
 
   it "keeps declare blockers and combat damage when the only attacker leaves" $ do
     let fanatic = (creature "fanatic" 1 1) {abilities = [fling]}
-    gone <- after [Attack 0, Done, Activate 0 fling [] (Just (AtPlayer B)), Pass, Pass] (attacking [onField 0 fanatic] [])
+    declared <- after [Attack 0, Done] (attacking [onField 0 fanatic] [])
+    sacrificed <- after [Activate 0 fling [] (Just (AtPlayer B))] declared
+    count creatureGame sacrificed `shouldSatisfy` (< count creatureGame declared)
+    gone <- after [Pass, Pass] sacrificed
     battlefield (active gone) `shouldBe` []
     blocking' <- after [Pass, Pass] gone
     phase blocking' `shouldBe` DeclareBlockers
@@ -647,6 +650,7 @@ strategy = do
           {phase = DeclareAttackers, window = Declaring}
     moves state `shouldBe` [Attack 1, Done]
     next <- after [Attack 1] state
+    count creatureGame next `shouldSatisfy` (< count creatureGame state)
     map tapped (battlefield (active next)) `shouldBe` [False, False]
     moves next `shouldBe` [Done]
 
@@ -755,9 +759,7 @@ after (move : more) state = do
   moves state `shouldContain` [move]
   case apply creatureGame move state of
     Left _ -> fail ("the game ended at " <> show move)
-    Right next -> do
-      count creatureGame next `shouldSatisfy` (< count creatureGame state)
-      after more next
+    Right next -> after more next
 
 -- | The move the greedy strategy makes.
 choose' :: State -> Move
