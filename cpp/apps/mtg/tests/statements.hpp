@@ -768,9 +768,9 @@ inline bool can_fund(const Catalog& catalog, Side side, const mtg::Mana& cost) {
 inline std::vector<Card> expected_creatures(const Catalog& catalog, const Side& side) {
     auto held = mtg::in_card_order(counted(side.hand, catalog.size()));
     std::erase_if(held, [&](Card card) { return !mtg::is_creature(catalog.at(card)); });
-    std::ranges::stable_sort(held, [&](Card a, Card b) {
-        const auto& first = catalog.at(a);
-        const auto& second = catalog.at(b);
+    std::ranges::stable_sort(held, [&](Card left, Card right) {
+        const auto& first = catalog.at(left);
+        const auto& second = catalog.at(right);
         return first.power != second.power ? first.power > second.power
                                            : mtg::total(first.cost) < mtg::total(second.cost);
     });
@@ -1154,9 +1154,10 @@ inline bool TURN_7_2(const Rules& rules, const State& state) {
 inline bool TURN_7_3(const Rules& rules, const State& state) {
     const auto moves = rules.legal_moves(state);
     if (state.awaits == Awaits::attackers) {
-        for (const auto& p : mover(state).battlefield) {
-            const bool eligible = creature(rules.catalog(), p) && p.since_turn_began && !p.tapped;
-            if (std::ranges::contains(moves, Move{mtg::Attack{p.number}}) != eligible) {
+        for (const auto& permanent : mover(state).battlefield) {
+            const bool eligible = creature(rules.catalog(), permanent) &&
+                                  permanent.since_turn_began && !permanent.tapped;
+            if (std::ranges::contains(moves, Move{mtg::Attack{permanent.number}}) != eligible) {
                 return false;
             }
         }
