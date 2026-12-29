@@ -879,7 +879,7 @@ TEST_CASE("A sacrificed creature can kill a larger creature and gain life") {
     const Rules rules{catalog};
     mtg::State state;
     state.phase = mtg::Phase::first_main;
-    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
     state.sides.back().battlefield = {{.number = 1, .card = 1}};
     state.next_number = 2;
     const mtg::Cards deck{0};
