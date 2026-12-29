@@ -115,7 +115,7 @@ land = do
   colourings <- frequency [(7, colourSet 1 1), (3, colourSet 2 3), (1, pure Set.empty)]
   extra <- frequency [(5, pure []), (1, between 1 2 ability)]
   Card name Land (ManaCost 0 []) (sort (map manaAbility (Set.toList colourings) <> extra)) 0 0
-    <$> colourSet 0 1 <*> pure Set.empty <*> pure Set.empty
+    <$> colourSet 0 1 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 creature :: Gen Card
 creature =
@@ -126,14 +126,14 @@ creature =
     <*> frequency [(3, pure []), (1, sort <$> between 1 2 ability)]
     <*> oneof [upTo 0 3, upTo 0 20]
     <*> upTo 0 4
-    <*> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty
+    <*> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 instant :: Gen Card
 instant = do
   name <- elements cardNames
   effect <- frequency [(4, harm), (1, AddMana <$> made)]
   due <- manaCosts 1 1
-  Card name (Instant effect) due [] 0 0 <$> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty
+  Card name (Instant effect) due [] 0 0 <$> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 -- | A card as a card file can give it.
 fileCard :: Gen Card
@@ -397,7 +397,7 @@ casting = do
         Card (Text.pack (show price)) Creature price []
           <$> upTo low (low + 1)
           <*> pure 1
-          <*> pure Set.empty <*> pure Set.empty <*> pure Set.empty
+          <*> pure Set.empty <*> pure Set.empty <*> pure Set.empty <*> pure 0
       -- Those that any colour pays for are the stronger, so are paid first.
       cheap =
         oneof
@@ -406,7 +406,7 @@ casting = do
           , creature' (ManaCost 2 [Red]) 1
           ]
       source kind' colourings =
-        Card (Text.pack (concatMap show colourings)) kind' (ManaCost 0 []) <$> ways colourings <*> pure 0 <*> pure 1 <*> pure Set.empty <*> pure Set.empty <*> pure Set.empty
+        Card (Text.pack (concatMap show colourings)) kind' (ManaCost 0 []) <$> ways colourings <*> pure 0 <*> pure 1 <*> pure Set.empty <*> pure Set.empty <*> pure Set.empty <*> pure 0
       ways colourings =
         frequency
           [ (6, pure (map manaAbility colourings))
@@ -417,7 +417,7 @@ casting = do
       ritual = do
         adds <- between 2 3 (elements [Red, Green])
         due <- elements [ManaCost 0 [Red], ManaCost 1 []]
-        pure (Card (Text.pack "ritual") (Instant (AddMana (sort adds))) due [] 0 0 Set.empty Set.empty Set.empty)
+        pure (Card (Text.pack "ritual") (Instant (AddMana (sort adds))) due [] 0 0 Set.empty Set.empty Set.empty 0)
   creatures <- between 2 4 cheap
   rituals <- frequency [(2, pure []), (1, between 1 1 ritual)]
   inHand <- frequency [(2, pure []), (1, between 1 2 (colourings' >>= source Land))]

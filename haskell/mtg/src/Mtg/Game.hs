@@ -31,6 +31,7 @@ module Mtg.Game
   , duplicateLegend
   , destructible
   , mayAffect
+  , castingCost
   , payments
   , creatureGame
   ) where
@@ -674,6 +675,15 @@ declarations state = case phase state of
   Cleanup -> map Discard (nubOrd (knownCards (hand (active state))))
   _ -> []
 
+-- | Reduce only the generic cost, using the target at casting time.
+castingCost :: [Permanent] -> Card -> Maybe Target -> ManaCost
+castingCost field card aim
+  | discount card > 0 && any discounted field = cost {generic = generic cost `less` discount card}
+  | otherwise = cost
+  where
+    cost = manaCost card
+    discounted own = tapped own && aim == Just (AtPermanent (number own))
+
 -- | What the player with priority may do besides passing.
 plays :: Side -> State -> [Move]
 plays side state = lands <> activations <> casts
@@ -697,6 +707,7 @@ plays side state = lands <> activations <> casts
       , spent <- payments (manaIn price) (pool player)
       , aim <- aims effect
       ]
+    field = battlefield (active state) <> battlefield (inactive state)
     casts =
       [ Cast card spent aim
       | card <- held
@@ -704,7 +715,7 @@ plays side state = lands <> activations <> casts
           Land -> []
           Instant effect -> aims effect
           _ -> [Nothing | sorcery]
-      , spent <- payments (manaCost card) (pool player)
+      , spent <- payments (castingCost field card aim) (pool player)
       ]
     -- What an effect may be aimed at; adding mana takes no target.
     aims = \case

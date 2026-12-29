@@ -127,6 +127,8 @@ data Card = Card
   , colours :: Set Colour
   , keywords :: Set Keyword
   , supertypes :: Set Supertype
+  , discount :: Natural
+  -- ^ Generic mana saved when the target is tapped.
   }
   deriving (Eq)
 
@@ -202,7 +204,7 @@ readCard entry = do
     Nothing -> Right (Set.fromList (pips cost))
     Just value -> Set.fromList <$> coloured value
   supers <- distinct "supertype" readSupertype (Map.lookup "supertypes" entry)
-  let card k had strength endurance traits = Card name k cost had strength endurance colouring traits supers
+  let card k had strength endurance traits = Card name k cost had strength endurance colouring traits supers 0
       common = ["name", "type", "mana_cost", "colors", "supertypes"]
       written = case Map.lookup "ability" entry of
         Nothing -> Right []
@@ -219,9 +221,16 @@ readCard entry = do
       traits <- distinct "keyword" readKeyword (Map.lookup "keywords" entry)
       (\had -> card (if ty == "Creature" then Creature else ArtifactCreature) had strength endurance traits) <$> written
     "Instant" -> do
-      onlyKeys ("effect" : common) entry
+      onlyKeys ("discount" : "effect" : common) entry
       effect <- required "effect" oneEffect entry
-      pure (card (Instant effect) [] 0 0 Set.empty)
+      reduction <- case Map.lookup "discount" entry of
+        Nothing -> Right 0
+        Just value -> do
+          fields <- table value
+          onlyKeys ["target", "generic"] fields
+          required "target" (word "tapped") fields
+          required "generic" (number 0 20) fields
+      pure ((card (Instant effect) [] 0 0 Set.empty) {discount = reduction})
     _ -> Left "not a type"
 
 distinct :: Ord a => String -> Reader a -> Maybe Toml.Value -> Either String (Set a)

@@ -55,7 +55,8 @@ intent held own seen = case seenWindow seen of
     mine = inCardOrder (myBattlefield seen)
     performFirst = listToMaybe . mapMaybe (perform held seen)
     spell card aim =
-      Plan (manaCost card) (ManaCost 0 []) (manaCost card) [card] Nothing (\spent -> Cast card spent aim)
+      let cost = castingCost (myBattlefield seen <> theirBattlefield seen) card aim
+       in Plan cost (ManaCost 0 []) cost [card] Nothing (\spent -> Cast card spent aim)
     ability source used@(Ability price _) aim =
       Plan
         (manaIn price)

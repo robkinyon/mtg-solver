@@ -135,6 +135,10 @@ cardFile = do
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
+  it "reads a discount on a tapped target" $ do
+    let source = "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='2B'\neffect=[{destroy=true,target='creature'}]\n"
+    (map discount . catalogCards <$> read' (source <> "discount={target='tapped',generic=3}")) `shouldBe` Right [3]
+
   it "reads only the grantable keyword names" $ do
     let parse name = map kind . catalogCards <$> read'
           ("[[card]]\nname='Gift'\ntype='Instant'\nmana_cost='0'\neffect=[{grant='" <> name <> "',target='creature'}]")
@@ -650,6 +654,15 @@ strategy = do
     choose' (state [bolt]) `shouldBe` Cast bolt [] (Just (AtPlayer B))
     choose' (state []) `shouldBe` Activate 0 fling [] (Just (AtPlayer B))
 
+  it "discounts only generic mana and only for a tapped target" $ do
+    let kill = (instantCard "kill" [Black] (Destroy False False Nothing)) {manaCost = ManaCost 2 [Black], discount = 3}
+        bear = creature "bear" 2 2
+        initial = board [kill] [] [attacker (onField 1 bear), onField 2 bear]
+        state = initial {active = (active initial) {pool = [Black]}, phase = DeclareAttackers}
+    choose' state `shouldBe` Cast kill [Black] (Just (AtPermanent 1))
+    moves state `shouldNotContain` [Cast kill [Black] (Just (AtPermanent 2))]
+    moves initial `shouldNotContain` [Cast kill [] (Just (AtPermanent 1))]
+
   it "2: answers with an instant, else a sacrifice, at the strongest creature it can kill" $ do
     let zap = instantCard "zap" [] (Damage 2)
         dear = instantCard "dear" [Black, Black] (Destroy False False Nothing)
@@ -926,17 +939,17 @@ tap :: Natural -> Colour -> Move
 tap source colour = Activate source (manaAbility colour) [] Nothing
 
 landCard :: String -> [Colour] -> Card
-landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty Set.empty Set.empty
+landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty Set.empty Set.empty 0
 
 creature' :: String -> ManaCost -> Natural -> Card
-creature' name cost strong = Card (Text.pack name) Creature cost [] strong 1 Set.empty Set.empty Set.empty
+creature' name cost strong = Card (Text.pack name) Creature cost [] strong 1 Set.empty Set.empty Set.empty 0
 
 -- | A free creature of that power and toughness.
 creature :: String -> Natural -> Natural -> Card
-creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty Set.empty Set.empty
+creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty Set.empty Set.empty 0
 
 instantCard :: String -> [Colour] -> Effect -> Card
-instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty Set.empty
+instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty Set.empty 0
 
 onField :: Natural -> Card -> Permanent
 onField n card = Permanent n card False True 0 (0, 0) Set.empty False Out

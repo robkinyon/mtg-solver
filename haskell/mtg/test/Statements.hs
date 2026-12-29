@@ -319,10 +319,11 @@ mana_1_1 :: State -> Bool
 mana_1_1 state =
   and
     [ null (poolOf next \\ poolOf state)
-        && genericLength (poolOf state) == totalCost (manaCost card) + genericLength (poolOf next)
-    | (Cast card _ _, next) <- afterMoves state
+        && genericLength (poolOf state) == totalCost (castingCost field card aim) + genericLength (poolOf next)
+    | (Cast card _ aim, next) <- afterMoves state
     ]
   where
+    field = battlefield (active state) <> battlefield (inactive state)
     poolOf = pool . playerOf (toMove creatureGame state)
 
 -- | MANA-1.2: Each colour letter of the cost is paid with its own mana of that
