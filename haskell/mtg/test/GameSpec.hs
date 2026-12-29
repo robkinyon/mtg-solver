@@ -771,6 +771,8 @@ strategy = do
         state = board [gift] [onField 0 asp, onField 2 asp] [onField 1 bear, onField 3 bear]
     boosted <- after [Activate 2 ping [] (Just (AtPermanent 3)), Activate 0 ping [] (Just (AtPermanent 1)),
                       Cast gift [] (Just (AtPermanent 0)), Pass, Pass] state
+    map thing (stack boosted) `shouldBe`
+      [Activated 0 asp (Damage 1) (Set.singleton Deathtouch), Activated 2 asp (Damage 1) Set.empty]
     gone <- after [Activate 0 fling [] (Just (AtPlayer B)), Pass, Pass, Pass, Pass] boosted
     other <- after [Pass, Pass] gone
     map number (battlefield (inactive other)) `shouldBe` [3]
