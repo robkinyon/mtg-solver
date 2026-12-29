@@ -121,6 +121,13 @@ cardFile = do
           ]
         ]
 
+  it "accepts distinct supertypes on any card" $ do
+    let parse names = map supertypes . catalogCards <$> read'
+          ("[[card]]\nname='Peak'\ntype='Land'\nmana_cost='0'\nsupertypes=" <> names)
+    parse "['Basic','Legendary']" `shouldBe` Right [Set.fromList [Basic, Legendary]]
+    parse "['Basic','Basic']" `shouldBe` Left "card 1: repeated supertype"
+    parse "['Rare']" `shouldBe` Left "card 1: unknown supertype"
+
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
           ("[[card]]\nname='Guard'\ntype='Creature'\nmana_cost='0'\npower=1\ntoughness=1\nkeywords=" <> names)
@@ -779,6 +786,17 @@ strategy = do
     map tapped (battlefield (active next)) `shouldBe` [False, False]
     moves next `shouldBe` [Done]
 
+  -- Spec: "After state-based actions no player controls two legendary permanents of one name."
+  -- Why: a duplicate may be cast, but only the older one remains, even with indestructible.
+  it "KEY-1.10 keeps one legend per player and skips a duplicate cast" $ do
+    let hero = (creature "hero" 2 2) {supertypes = Set.singleton Legendary, keywords = Set.singleton Indestructible}
+        start = board [hero] [onField 0 hero] [onField 1 hero]
+    choose' start `shouldBe` Pass
+    next <- after [Cast hero [] Nothing, Pass, Pass] start
+    map number (battlefield (active next)) `shouldBe` [0]
+    map number (battlefield (inactive next)) `shouldBe` [1]
+    graveyard (active next) `shouldBe` [hero]
+
   it "pairs flyers only with creatures that have flying or reach" $ do
     let flyer = (creature "flyer" 4 4) {keywords = Set.singleton Flying}
         bear = creature "bear" 2 2
@@ -840,17 +858,17 @@ tap :: Natural -> Colour -> Move
 tap source colour = Activate source (manaAbility colour) [] Nothing
 
 landCard :: String -> [Colour] -> Card
-landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty Set.empty
+landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty Set.empty Set.empty
 
 creature' :: String -> ManaCost -> Natural -> Card
-creature' name cost strong = Card (Text.pack name) Creature cost [] strong 1 Set.empty Set.empty
+creature' name cost strong = Card (Text.pack name) Creature cost [] strong 1 Set.empty Set.empty Set.empty
 
 -- | A free creature of that power and toughness.
 creature :: String -> Natural -> Natural -> Card
-creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty Set.empty
+creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty Set.empty Set.empty
 
 instantCard :: String -> [Colour] -> Effect -> Card
-instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty
+instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty Set.empty
 
 onField :: Natural -> Card -> Permanent
 onField n card = Permanent n card False True 0 (0, 0) Out

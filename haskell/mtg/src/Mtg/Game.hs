@@ -27,6 +27,7 @@ module Mtg.Game
   , blockMoves
   , assignments
   , mayPay
+  , duplicateLegend
   , destructible
   , mayAffect
   , payments
@@ -379,6 +380,11 @@ drawStep state =
 destructible :: Permanent -> Bool
 destructible = Set.notMember Indestructible . keywords . permanentCard
 
+-- | Catalog names are unique. The default choice keeps the older permanent.
+duplicateLegend :: [Permanent] -> Card -> Bool
+duplicateLegend field card = Set.member Legendary (supertypes card)
+  && any ((== cardName card) . cardName . permanentCard) field
+
 -- | A player is about to receive priority: state-based actions first (704).
 grant :: Set.Set Natural -> Window -> State -> Either Side State
 grant touched next state = case (life (active state) == 0, life (inactive state) == 0) of
@@ -386,8 +392,11 @@ grant touched next state = case (life (active state) == 0, life (inactive state)
   (_, True) -> Left (activeSide state)
   _ -> Right (onBoth dying state {window = next})
   where
-    dying = bury (\own -> isCreature (permanentCard own)
-      && (endurance own == 0 || (destructible own && (damage own >= endurance own || Set.member (number own) touched))))
+    dying player = bury (remove (battlefield player)) player
+    remove field own =
+      duplicateLegend (takeWhile ((/= number own) . number) field) (permanentCard own)
+        || (isCreature (permanentCard own) && (endurance own == 0
+          || (destructible own && (damage own >= endurance own || Set.member (number own) touched))))
 
 -- | That player receives priority.
 priority :: Side -> State -> Either Side State

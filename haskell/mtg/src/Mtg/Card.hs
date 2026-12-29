@@ -8,6 +8,7 @@ module Mtg.Card
   , everyColour
   , Kind (..)
   , Keyword (..)
+  , Supertype (..)
   , ManaCost (..)
   , totalCost
   , combined
@@ -107,6 +108,9 @@ data Ability = Ability Cost Effect
 data Kind = Land | Creature | Instant Effect
   deriving (Eq, Ord)
 
+data Supertype = Basic | Legendary
+  deriving (Eq, Ord)
+
 data Keyword = Flying | Reach | Defender | Vigilance | Hexproof | Indestructible | Deathtouch | FirstStrike | DoubleStrike | Lifelink | Trample | NeedsCompanion
   deriving (Eq, Ord)
 
@@ -121,6 +125,7 @@ data Card = Card
   , toughness :: Natural
   , colours :: Set Colour
   , keywords :: Set Keyword
+  , supertypes :: Set Supertype
   }
   deriving (Eq)
 
@@ -151,7 +156,7 @@ instance Ord Card where
         , [Set.member colour (colours card) | colour <- everyColour]
         , cardName card
         , -- No two cards of a file share a name; this only agrees with '=='.
-          (kind card, abilities card)
+          (kind card, abilities card, keywords card, supertypes card)
         )
       rank :: Kind -> Int
       rank = \case
@@ -194,8 +199,9 @@ readCard entry = do
   colouring <- case Map.lookup "colors" entry of
     Nothing -> Right (Set.fromList (pips cost))
     Just value -> Set.fromList <$> coloured value
-  let card kind' = Card name kind' cost
-      common = ["name", "type", "mana_cost", "colors"]
+  supers <- distinct "supertype" readSupertype (Map.lookup "supertypes" entry)
+  let card k had strength endurance traits = Card name k cost had strength endurance colouring traits supers
+      common = ["name", "type", "mana_cost", "colors", "supertypes"]
       written = case Map.lookup "ability" entry of
         Nothing -> Right []
         Just value -> fmap sort . traverse readAbility =<< list value
@@ -203,20 +209,31 @@ readCard entry = do
     "Land" -> do
       onlyKeys ("ability" : common) entry
       unless (cost == ManaCost 0 []) $ Left "a land with a mana cost"
-      (\had -> card Land had 0 0 colouring Set.empty) <$> written
+      (\had -> card Land had 0 0 Set.empty) <$> written
     "Creature" -> do
       onlyKeys ("keywords" : "ability" : "power" : "toughness" : common) entry
       strength <- required "power" (number 0 20) entry
       endurance <- required "toughness" (number 0 20) entry
-      traits <- maybe (Right []) (list >=> traverse readKeyword) (Map.lookup "keywords" entry)
-      let unique = Set.fromList traits
-      unless (Set.size unique == length traits) $ Left "repeated keyword"
-      (\had -> card Creature had strength endurance colouring unique) <$> written
+      traits <- distinct "keyword" readKeyword (Map.lookup "keywords" entry)
+      (\had -> card Creature had strength endurance traits) <$> written
     "Instant" -> do
       onlyKeys ("effect" : common) entry
       effect <- required "effect" oneEffect entry
-      pure (card (Instant effect) [] 0 0 colouring Set.empty)
+      pure (card (Instant effect) [] 0 0 Set.empty)
     _ -> Left "not a type"
+
+distinct :: Ord a => String -> Reader a -> Maybe Toml.Value -> Either String (Set a)
+distinct label parse values = do
+  items <- maybe (Right []) (list >=> traverse parse) values
+  let unique = Set.fromList items
+  unless (Set.size unique == length items) $ Left ("repeated " <> label)
+  pure unique
+
+readSupertype :: Reader Supertype
+readSupertype value = string value >>= \case
+  "Basic" -> Right Basic
+  "Legendary" -> Right Legendary
+  _ -> Left "unknown supertype"
 
 readKeyword :: Reader Keyword
 readKeyword value = string value >>= \case

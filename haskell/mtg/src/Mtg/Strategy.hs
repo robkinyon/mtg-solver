@@ -50,7 +50,7 @@ intent held own seen = case seenWindow seen of
     them = other (mySide seen)
     now = seenPhase seen
     quiet = null (seenStack seen)
-    handCards = sort (knownCards (myHand seen))
+    handCards = sort (filter (not . duplicateLegend mine) (knownCards (myHand seen)))
     instants = [(card, effect) | card <- nubOrd handCards, Instant effect <- [kind card]]
     mine = inCardOrder (myBattlefield seen)
     performFirst = listToMaybe . mapMaybe (perform held seen)
@@ -172,7 +172,10 @@ intent held own seen = case seenWindow seen of
     creatureOrder =
       sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) (filter isCreature handCards)
     choose picked creature =
-      if counts (combined (map manaCost (creature : picked))) then picked <> [creature] else picked
+      if (Set.notMember Legendary (supertypes creature) || creature `notElem` picked)
+        && counts (combined (map manaCost (creature : picked)))
+        then picked <> [creature]
+        else picked
 
     -- 8. Burn in the second main.
     burn =
@@ -289,7 +292,7 @@ landsFor held seen but own together' total =
     -- The lands held that could be played now.
     usable =
       if myTurn seen && mainPhase (seenPhase seen) && null (seenStack seen)
-        then sort [card | card <- knownCards (myHand seen), kind card == Land, not (null (tapMana card))]
+        then sort (usableLands seen)
         else []
     standing = map snd (sourcesBut but seen)
     paid owed extra = payable held owed (standing <> map tapMana extra) (myPool seen)
@@ -344,6 +347,11 @@ pay (ManaCost anyColour letters) colour =
     then ManaCost anyColour (delete colour letters)
     else ManaCost (anyColour - min 1 anyColour) letters
 
+usableLands :: View -> [Card]
+usableLands seen =
+  [ card | card <- knownCards (myHand seen), kind card == Land
+  , not (duplicateLegend (myBattlefield seen) card), not (null (tapMana card)) ]
+
 -- | 9. In its own second main: the land to play, if one is wanted.
 land :: [Card] -> View -> [Move]
 land own seen =
@@ -357,7 +365,7 @@ land own seen =
   where
     spells = filter ((/= Land) . kind)
     held = spells (knownCards (myHand seen))
-    usable = [card | card <- knownCards (myHand seen), kind card == Land, not (null (tapMana card))]
+    usable = usableLands seen
     letters = concatMap (pips . manaCost) held
     untapped = map snd (sources seen)
     canPay cost = payable (ManaCost 0 []) cost untapped []
