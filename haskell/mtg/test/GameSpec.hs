@@ -793,6 +793,7 @@ strategy = do
     let big = creature "big" 3 3
         small = creature "small" 1 1
         declaring now own theirs = (board [] own theirs) {phase = now, window = Declaring}
+    choose' (declaring Cleanup [] []) `shouldBe` Done
     choose' (declaring DeclareAttackers [onField 0 small, onField 1 big] []) `shouldBe` Attack 1
     let blocks =
           declaring DeclareBlockers [attacker (onField 0 small), attacker (onField 1 big)] [onField 2 small, onField 3 big]

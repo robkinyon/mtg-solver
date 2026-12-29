@@ -444,9 +444,8 @@ assignments damagePhase attackers defenders =
       ]
 
 damageStep :: State -> Either Side State
-damageStep state
-  | null (declarations state) = combatDamage state
-  | otherwise = Right state {window = Declaring}
+damageStep state =
+  if null (declarations state) then combatDamage state else Right state {window = Declaring}
 
 -- | The points of damage given to a blocker.
 given :: Permanent -> Natural
@@ -501,11 +500,10 @@ less a b = if a > b then a - b else 0
 
 -- | Whether the effect may be aimed at that permanent's card.
 mayAffect :: Bool -> Effect -> Card -> Bool
-mayAffect opposing effect card
-  | opposing && Set.member Hexproof (keywords card) = False
-  | otherwise = case effect of
-      Destroy True -> isCreature card && Set.notMember Black (colours card)
-      _ -> isCreature card
+mayAffect opposing effect card =
+  isCreature card
+    && (not opposing || Set.notMember Hexproof (keywords card))
+    && (effect /= Destroy True || Set.notMember Black (colours card))
 
 -- | What an effect that goes on the stack may be aimed at.
 targets :: Side -> Effect -> State -> [Target]
