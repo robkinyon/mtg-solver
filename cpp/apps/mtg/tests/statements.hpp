@@ -166,21 +166,26 @@ inline bool legal_target(const Catalog& catalog, const State& state, const mtg::
     return std::holds_alternative<mtg::Damage>(effect);
 }
 
-// Every target a spell or ability of the effect may name, and no target for one
-// that needs none.
-inline std::vector<std::optional<Target>> aims(const Catalog& catalog, const State& state,
-                                               const std::optional<mtg::Effect>& effect) {
-    if (!effect || std::holds_alternative<mtg::AddMana>(*effect)) {
-        return {std::nullopt};
-    }
+// Extend each legal prefix by one independent target.
+inline std::vector<mtg::Targets> aims(const Catalog& catalog, const State& state,
+                                      const mtg::Effects& effects) {
     std::vector<Target> all{Player::a, Player::b};
     for (const auto& [player, permanent] : permanents(state)) {
         all.emplace_back(permanent.number);
     }
-    std::vector<std::optional<Target>> result;
-    for (const Target& target : all) {
-        if (legal_target(catalog, state, *effect, target, state.priority)) {
-            result.emplace_back(target);
+    std::vector<mtg::Targets> result(1);
+    for (const auto& effect : effects) {
+        if (!mtg::adds_mana(effect)) {
+            std::vector<mtg::Targets> next;
+            for (const auto& prefix : result) {
+                for (const auto& target : all) {
+                    if (legal_target(catalog, state, effect, target, state.priority)) {
+                        next.push_back(prefix);
+                        next.back().push_back(target);
+                    }
+                }
+            }
+            result = std::move(next);
         }
     }
     return result;
@@ -673,11 +678,12 @@ inline std::optional<mtg::ManaPool> spent_by(const Rules& rules, const State& st
 }
 
 inline mtg::Mana required_cost(const State& state, const mtg::CardInfo& card,
-                               const std::optional<Target>& target) {
+                               const mtg::Targets& targets) {
     auto cost = card.cost;
     for (const auto& [side, permanent] : permanents(state)) {
-        if (permanent.tapped && target == Target{permanent.number}) {
+        if (permanent.tapped && std::ranges::contains(targets, Target{permanent.number})) {
             cost.generic = cost.generic > card.discount ? cost.generic - card.discount : 0;
+            break;
         }
     }
     return cost;
@@ -691,7 +697,7 @@ inline bool MANA_1_1(const Rules& rules, const State& state, const Move& move) {
     }
     const auto spent = spent_by(rules, state, move);
     return spent && mana_in(*spent) == mtg::total(required_cost(
-                                           state, rules.catalog().at(spell->card), spell->target));
+                                           state, rules.catalog().at(spell->card), spell->targets));
 }
 
 // Each colour letter of the cost is paid with its own mana of that colour from the
@@ -706,8 +712,8 @@ inline bool MANA_1_2(const Rules& rules, const State& state, const Move& move) {
                                        std::less_equal{});
 }
 
-inline bool adds_mana(const mtg::Effect& effect) {
-    return std::holds_alternative<mtg::AddMana>(effect);
+inline bool adds_mana(const mtg::Effects& effects) {
+    return std::ranges::all_of(effects, mtg::adds_mana);
 }
 
 // Whether the mana holds each colour letter of the cost, and its total.
@@ -736,12 +742,11 @@ inline bool sources_can_pay(const Catalog& catalog, const Side& side, const mtg:
         }
         std::set<mtg::ManaPool> tapped;
         for (const mtg::Ability& ability : info.abilities) {
-            const auto* mana = std::get_if<mtg::AddMana>(&ability.effect);
-            if (mana == nullptr || ability.cost != mtg::Cost{mtg::TapThis{}}) {
+            if (!adds_mana(ability.effects) || ability.cost != mtg::Cost{mtg::TapThis{}}) {
                 continue;
             }
             for (mtg::ManaPool pool : pools) {
-                for (const std::size_t added : mana->colours) {
+                for (const std::size_t added : mtg::mana_added(ability.effects).colours) {
                     if (pool.at(added) < all) {
                         ++pool.at(added);
                     }
@@ -812,15 +817,14 @@ inline std::vector<Card> expected_creatures(const Catalog& catalog, const Side& 
 // again after each spell that adds mana, which gives more to choose with.
 inline bool MANA_1_3(const Matchup& matchup, State state) {
     const auto only_adds_mana = [&](Card card) {
-        const std::optional<mtg::Effect>& effect = matchup.catalog.at(card).effect;
-        return !effect || adds_mana(*effect);
+        return adds_mana(matchup.catalog.at(card).effects);
     };
     const bool spent_otherwise =
         std::ranges::any_of(permanents(state),
                             [&](const auto& both) {
                                 return !std::ranges::all_of(
                                     matchup.catalog.at(both.second.card).abilities, adds_mana,
-                                    &mtg::Ability::effect);
+                                    &mtg::Ability::effects);
                             }) ||
         std::ranges::any_of(state.sides, [&](const Side& side) {
             return !std::ranges::all_of(side.hand, only_adds_mana,
@@ -847,7 +851,7 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
         move = choice(matchup, *now);
         const auto* spell = std::get_if<Cast>(&move);
         if (spell != nullptr && now->priority == player) {
-            if (matchup.catalog.at(spell->card).effect) {
+            if (!matchup.catalog.at(spell->card).effects.empty()) {
                 added = true;
             } else {
                 cast.push_back(spell->card);
@@ -909,8 +913,8 @@ inline State activated(const Catalog& catalog, const State& state, const Activat
         own.graveyard.push_back(card);
         own.battlefield.erase(source);
     }
-    if (const auto* mana = std::get_if<mtg::AddMana>(&ability.effect)) {
-        for (const std::size_t added : mana->colours) {
+    if (adds_mana(ability.effects)) {
+        for (const std::size_t added : mtg::mana_added(ability.effects).colours) {
             ++own.pool.at(added);
         }
     } else {
@@ -918,7 +922,7 @@ inline State activated(const Catalog& catalog, const State& state, const Activat
             .controller = state.priority,
             .card = card,
             .ability = activation.ability,
-            .target = activation.target,
+            .targets = activation.targets,
             .source = activation.number,
             .granted = granted,
         });
@@ -939,17 +943,17 @@ inline std::vector<Activate> payable_activations(const Catalog& catalog, const S
             if (!can_give_up(catalog, permanent, ability.cost)) {
                 continue;
             }
-            const auto targets = aims(catalog, state, std::optional<mtg::Effect>{ability.effect});
+            const auto targets = aims(catalog, state, ability.effects);
             for (const mtg::ManaPool& amount : amounts_within(acting(state).pool)) {
                 if (!pays(amount, mtg::mana_of(ability.cost))) {
                     continue;
                 }
-                for (const std::optional<Target>& target : targets) {
+                for (const auto& target : targets) {
                     result.push_back({
                         .number = permanent.number,
                         .ability = index,
                         .mana = amount,
-                        .target = target,
+                        .targets = target,
                     });
                 }
             }
@@ -1372,38 +1376,38 @@ inline bool SPELL_1_1(const Rules& rules, const State& state, const Move& move) 
     return !after || (after->turn == state.turn && after->phase == state.phase);
 }
 
-inline std::optional<Target> move_target(const Move& move) {
+inline mtg::Targets move_targets(const Move& move) {
     if (const auto* spell = std::get_if<Cast>(&move)) {
-        return spell->target;
+        return spell->targets;
     }
     if (const auto* ability = std::get_if<Activate>(&move)) {
-        return ability->target;
+        return ability->targets;
     }
-    return std::nullopt;
+    return {};
 }
 
 inline bool KEY_1_9(const Rules& rules, const State& state) {
     const auto& opponent = side_of(state, mtg::opponent(to_move(state)));
-    return std::ranges::none_of(rules.legal_moves(state), [&](const Move& move) {
-        const auto target = move_target(move);
-        if (!target || std::holds_alternative<Player>(*target)) {
-            return false;
-        }
-        const auto* p = on_battlefield(opponent, std::get<std::size_t>(*target));
+    const auto protected_target = [&](const Target& target) {
+        const auto* n = std::get_if<std::size_t>(&target);
+        const auto* p = n == nullptr ? nullptr : on_battlefield(opponent, *n);
         return p != nullptr && mtg::traits_of(rules.catalog(), *p).hexproof;
+    };
+    return std::ranges::all_of(rules.legal_moves(state), [&](const Move& move) {
+        return std::ranges::none_of(move_targets(move), protected_target);
     });
 }
 
-// A legal cast or activation must name a target still in the game.
+// Each target is a player or a permanent on the battlefield.
 inline bool SPELL_2_1(const Rules& rules, const State& state) {
+    const auto present = [&](const Target& target) {
+        return std::holds_alternative<Player>(target) ||
+               std::ranges::any_of(permanents(state), [&](const auto& both) {
+                   return both.second.number == std::get<std::size_t>(target);
+               });
+    };
     return std::ranges::all_of(rules.legal_moves(state), [&](const Move& move) {
-        const auto target = move_target(move);
-        if (!target || std::holds_alternative<Player>(*target)) {
-            return true;
-        }
-        return std::ranges::any_of(permanents(state), [&](const auto& both) {
-            return both.second.number == std::get<std::size_t>(*target);
-        });
+        return std::ranges::all_of(move_targets(move), present);
     });
 }
 
@@ -1457,13 +1461,16 @@ inline bool SPELL_4_1(const Rules& rules, const State& state) {
     }
     const StackObject top = state.stack.back();
     const mtg::CardInfo& info = rules.catalog().at(top.card);
-    if (!top.target) {
+    if (top.targets.empty()) {
         return true;
     }
-    const std::optional<mtg::Effect> effect =
-        top.ability ? std::optional{info.abilities.at(*top.ability).effect} : info.effect;
-    if (!effect || legal_target(rules.catalog(), state, *effect, *top.target, top.controller)) {
-        return true;
+    const auto& effects = top.ability ? info.abilities.at(*top.ability).effects : info.effects;
+    std::size_t i = 0;
+    for (const auto& effect : effects) {
+        if (!mtg::adds_mana(effect) &&
+            legal_target(rules.catalog(), state, effect, top.targets.at(i++), top.controller)) {
+            return true;
+        }
     }
     State expected = state;
     expected.stack.pop_back();

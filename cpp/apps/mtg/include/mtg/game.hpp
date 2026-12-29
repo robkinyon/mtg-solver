@@ -116,13 +116,14 @@ enum class Awaits : std::uint8_t { priority, attackers, blockers, damage, discar
 
 // A player, or the number of a permanent.
 using Target = std::variant<Player, std::size_t>;
+using Targets = std::vector<Target>;
 
 // A spell or ability waiting to resolve.
 struct StackObject {
     Player controller = Player::a;                      // who is also the owner of a spell
     Card card = 0;                                      // the spell, or the source of the ability
     std::optional<std::size_t> ability = std::nullopt;  // among its card's; none for a spell
-    std::optional<Target> target = std::nullopt;
+    Targets targets{};  // NOLINT(readability-redundant-member-init): no targets by default
 
     std::optional<std::size_t> source = std::nullopt;
     Traits granted{};  // Last known grants, even if the source leaves play.
@@ -158,7 +159,7 @@ struct Activate {
     std::size_t number = 0;   // of the permanent
     std::size_t ability = 0;  // among its card's
     ManaPool mana{};          // taken from the pool to pay for it
-    std::optional<Target> target = std::nullopt;
+    Targets targets{};        // NOLINT(readability-redundant-member-init): no targets by default
 
     friend bool operator==(const Activate&, const Activate&) = default;
 };
@@ -167,7 +168,7 @@ struct Activate {
 struct Cast {
     Card card = 0;
     ManaPool mana{};
-    std::optional<Target> target = std::nullopt;
+    Targets targets{};  // NOLINT(readability-redundant-member-init): no targets by default
 
     friend bool operator==(const Cast&, const Cast&) = default;
 };
@@ -215,7 +216,7 @@ bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect
                 bool opposing);
 
 // Only generic mana can be discounted, using the target at casting time.
-Mana casting_cost(const CardInfo& card, const std::optional<Target>& target, const Battlefield& own,
+Mana casting_cost(const CardInfo& card, const Targets& chosen, const Battlefield& own,
                   const Battlefield& theirs);
 
 // What the player to move sees of one side.

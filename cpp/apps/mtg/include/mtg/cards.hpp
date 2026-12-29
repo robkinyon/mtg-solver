@@ -2,6 +2,7 @@
 #ifndef MTG_CARDS_HPP
 #define MTG_CARDS_HPP
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <compare>
@@ -138,15 +139,28 @@ struct Destroy {
 
 using Effect = std::variant<AddMana, Damage, Pump, Destroy>;
 
+using Effects = std::vector<Effect>;
+
 struct Ability {
     Cost cost;  // its parts in order
-    Effect effect;
+    Effects effects;
 
     friend auto operator<=>(const Ability&, const Ability&) = default;
 };
 
+inline bool adds_mana(const Effect& effect) { return std::holds_alternative<AddMana>(effect); }
+
 inline bool is_mana_ability(const Ability& ability) {
-    return std::holds_alternative<AddMana>(ability.effect);
+    return std::ranges::all_of(ability.effects, adds_mana);
+}
+
+// A pure mana spell or ability may add mana more than once.
+inline AddMana mana_added(const Effects& effects) {
+    AddMana result;
+    for (const auto& effect : effects) {
+        result.colours.append_range(std::get<AddMana>(effect).colours);
+    }
+    return result;
 }
 
 // In the order card order puts them.
@@ -155,8 +169,8 @@ enum class CardType : std::uint8_t { land, creature, instant };
 struct CardInfo {
     std::string name;
     CardType type = CardType::creature;
-    Mana cost;                                    // of casting it; a land has none
-    std::optional<Effect> effect = std::nullopt;  // of an instant
+    Mana cost;          // of casting it; a land has none
+    Effects effects{};  // NOLINT(readability-redundant-member-init): empty except on instants
     // Left out of most cards, which g++ warns about without an initializer.
     std::vector<Ability> abilities{};  // NOLINT(readability-redundant-member-init): in order
     std::size_t power = 0;
@@ -192,23 +206,23 @@ inline Mana mana_of(const Cost& cost) {
     return sum;
 }
 
-// The colours of the mana an ability adds: none unless it is a mana ability.
-inline Colours makes(const Ability& ability) {
+// Count every mana-producing instruction for card order.
+inline Colours makes(const Effects& effects) {
     Colours made = 0;
-    if (const auto* mana = std::get_if<AddMana>(&ability.effect)) {
-        for (const std::size_t index : mana->colours) {
-            made |= colour(index);
+    for (const auto& effect : effects) {
+        if (const auto* mana = std::get_if<AddMana>(&effect)) {
+            for (const auto index : mana->colours) {
+                made |= colour(index);
+            }
         }
     }
     return made;
 }
 
-// The colours of mana the card makes: by its mana abilities and, for an instant,
-// its effect.
 inline Colours makes(const CardInfo& card) {
-    Colours made = card.effect ? makes(Ability{.cost = {}, .effect = *card.effect}) : Colours{0};
+    Colours made = makes(card.effects);
     for (const Ability& ability : card.abilities) {
-        made |= makes(ability);
+        made |= makes(ability.effects);
     }
     return made;
 }

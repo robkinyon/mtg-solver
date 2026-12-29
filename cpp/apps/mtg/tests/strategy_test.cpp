@@ -188,14 +188,16 @@ struct Words {
         }
         return "?";
     }
-    [[nodiscard]] std::string at(const std::optional<mtg::Target>& target) const {
-        if (!target) {
-            return "";
+    [[nodiscard]] std::string at(const mtg::Targets& targets) const {
+        std::string result;
+        for (const auto& target : targets) {
+            if (const auto* player = std::get_if<mtg::Player>(&target)) {
+                result += *player == mtg::Player::a ? " > me" : " > them";
+            } else {
+                result += " > " + name(std::get<std::size_t>(target));
+            }
         }
-        if (const auto* player = std::get_if<mtg::Player>(&*target)) {
-            return *player == mtg::Player::a ? " > me" : " > them";
-        }
-        return " > " + name(std::get<std::size_t>(*target));
+        return result;
     }
 
     std::string operator()(const mtg::Pass& /*move*/) const { return "pass"; }
@@ -203,10 +205,10 @@ struct Words {
         return "play " + catalog.at(land.card).name;
     }
     std::string operator()(const mtg::Activate& ability) const {
-        return "use " + name(ability.number) + at(ability.target);
+        return "use " + name(ability.number) + at(ability.targets);
     }
     std::string operator()(const mtg::Cast& spell) const {
-        return "cast " + catalog.at(spell.card).name + at(spell.target);
+        return "cast " + catalog.at(spell.card).name + at(spell.targets);
     }
     std::string operator()(const mtg::Attack& attack) const {
         return "attack " + name(attack.number);
@@ -271,7 +273,7 @@ std::string choice(const Board& board) {
         const mtg::Move move = moves.at(program(rules.view(state), moves));
         const std::string said = std::visit(Words{.catalog = catalog, .state = state}, move);
         const auto* ability = std::get_if<mtg::Activate>(&move);
-        if (ability == nullptr || ability->target) {
+        if (ability == nullptr || !ability->targets.empty()) {
             return lands.empty() ? said : said + " (" + lands.substr(1) + ")";
         }
         lands += " " + Words{.catalog = catalog, .state = state}.name(ability->number);

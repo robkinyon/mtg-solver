@@ -253,18 +253,20 @@ Effect read_effect(const toml::table& table) {
     return destroy;
 }
 
-// The one effect of an array of them.
-Effect read_only_effect(const toml::node& node) {
-    const auto effects = tables_of(node);
-    if (effects.size() != 1) {
-        throw std::invalid_argument{"there is exactly one effect"};
+Effects read_effects(const toml::node& node) {
+    Effects result;
+    for (const auto* table : tables_of(node)) {
+        result.push_back(read_effect(*table));
     }
-    return read_effect(*effects.front());
+    if (result.empty()) {
+        throw std::invalid_argument{"empty effect list"};
+    }
+    return result;
 }
 
 Ability read_ability(const toml::table& table) {
     allow(table, {"cost", "effect"});
-    Ability ability{.cost = {}, .effect = read_only_effect(required(table, "effect"))};
+    Ability ability{.cost = {}, .effects = read_effects(required(table, "effect"))};
     for (const toml::table* part : tables_of(required(table, "cost"))) {
         ability.cost.push_back(read_cost_part(*part));
     }
@@ -378,7 +380,7 @@ CardInfo read_card(const toml::table& table) {
             require_target(discount, "tapped");
             card.discount = number_of(required(discount, "generic"), 0);
         }
-        card.effect = read_only_effect(required(table, "effect"));
+        card.effects = read_effects(required(table, "effect"));
     }
     if (const toml::node* abilities = table.get("ability")) {
         for (const toml::table* ability : tables_of(*abilities)) {

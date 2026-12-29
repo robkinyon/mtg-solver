@@ -132,39 +132,23 @@ class Choice {
 
     // 1. Damage that takes the opponent's last life.
     [[nodiscard]] std::optional<Move> finish() const {
-        const Target them = opponent(view_.player);
-        const auto last = [&](const Effect& effect) -> std::optional<Target> {
-            const auto* damage = std::get_if<Damage>(&effect);
-            return damage != nullptr && damage->amount >= view_.theirs.life ? std::optional{them}
-                                                                            : std::nullopt;
-        };
-        if (auto move = first_spell(last)) {
+        if (auto move = first_spell(Goal::finish)) {
             return move;
         }
-        return first_ability(all_permanents(), [&](const Ability& ability, const Traits&) {
-            return last(ability.effect);
-        });
+        return first_ability(all_permanents(), Goal::finish);
     }
 
     // 2. An instant that destroys or kills their strongest creature it can, or
     // else a creature sacrificed for damage that kills one.
     [[nodiscard]] std::optional<Move> answer() const {
-        const auto removes = [this](const Effect& effect) {
-            return std::holds_alternative<Pump>(effect) ? std::nullopt : strongest_prey(effect);
-        };
-        if (auto move = first_spell(removes)) {
+        if (auto move = first_spell(Goal::remove)) {
             return move;
         }
         std::vector<Permanent> creatures = all_permanents();
         std::erase_if(creatures, [this](const Permanent& permanent) {
             return !is_creature(catalog_.at(permanent.card));
         });
-        return first_ability(creatures, [&](const Ability& ability, const Traits& source) {
-            return std::holds_alternative<Damage>(ability.effect) &&
-                           std::ranges::contains(ability.cost, CostPart{SacrificeThis{}})
-                       ? strongest_prey(ability.effect, source.deathtouch)
-                       : std::nullopt;
-        });
+        return first_ability(creatures, Goal::remove);
     }
 
     // Whether the player has a creature that can attack. One tapped for the mana
@@ -183,8 +167,7 @@ class Choice {
     [[nodiscard]] std::optional<Move> ready_pump() const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            if (hand_.at(card) == 0 || !info.effect ||
-                !std::holds_alternative<Pump>(*info.effect)) {
+            if (hand_.at(card) == 0 || !std::ranges::any_of(info.effects, boosts)) {
                 continue;
             }
             Mana cost = info.cost;
@@ -211,10 +194,7 @@ class Choice {
         if (!first) {
             return std::nullopt;
         }
-        return first_spell([&](const Effect& effect) {
-            return std::holds_alternative<Pump>(effect) ? std::optional<Target>{first->second}
-                                                        : std::nullopt;
-        });
+        return first_spell(Goal::pump, first->second);
     }
 
     // 6. The first instant held that adds mana and after which some creature
@@ -222,14 +202,15 @@ class Choice {
     [[nodiscard]] std::optional<Move> mana_spell() const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            const auto* added = info.effect ? std::get_if<AddMana>(&*info.effect) : nullptr;
-            if (hand_.at(card) == 0 || added == nullptr) {
+            if (hand_.at(card) == 0 || info.effects.empty() ||
+                !std::ranges::all_of(info.effects, adds_mana)) {
                 continue;
             }
             Mana cost = info.cost;
             add(cost, held_);
             const auto lands = lands_needed(catalog_, means_, cost, but(card));
-            if (lands && gains(after_casting(means_, *lands, info.cost, held_, *added))) {
+            if (lands &&
+                gains(after_casting(means_, *lands, info.cost, held_, mana_added(info.effects)))) {
                 return towards({
                     .use = Cast{.card = card},
                     .cost = info.cost,
@@ -263,17 +244,68 @@ class Choice {
 
     // 8. The first damage spell held, at the strongest creature it can kill, or
     // else at the opponent.
-    [[nodiscard]] std::optional<Move> burn() const {
-        return first_spell([this](const Effect& effect) -> std::optional<Target> {
-            if (!std::holds_alternative<Damage>(effect)) {
-                return std::nullopt;
-            }
-            const std::optional<Target> prey = strongest_prey(effect);
-            return prey ? prey : std::optional<Target>{opponent(view_.player)};
-        });
-    }
+    [[nodiscard]] std::optional<Move> burn() const { return first_spell(Goal::burn); }
 
    private:
+    enum class Goal : std::uint8_t { finish, remove, pump, burn };
+
+    static bool boosts(const Effect& effect) { return std::holds_alternative<Pump>(effect); }
+
+    // A plan needs a legal target for every targeted instruction.
+    [[nodiscard]] std::optional<Targets> aim(const Effects& effects, Goal goal,
+                                             std::optional<std::size_t> ally, bool deadly) const {
+        Targets chosen;
+        std::size_t damage = 0;
+        bool removes = false;
+        for (const auto& effect : effects) {
+            if (adds_mana(effect)) {
+                continue;
+            }
+            if (boosts(effect)) {
+                if (!ally) {
+                    ally = first_creature();
+                }
+                if (!ally) {
+                    return std::nullopt;
+                }
+                chosen.emplace_back(*ally);
+                continue;
+            }
+            const auto* hit = std::get_if<Damage>(&effect);
+            if (hit != nullptr) {
+                damage += hit->amount;
+            }
+            const auto victim = hit != nullptr && goal == Goal::finish
+                                    ? std::nullopt
+                                    : strongest_prey(effect, deadly);
+            if (!victim && hit == nullptr) {
+                return std::nullopt;
+            }
+            removes = removes || victim.has_value();
+            chosen.push_back(victim.value_or(opponent(view_.player)));
+        }
+        if (!fits_goal(goal, effects, damage, removes)) {
+            return std::nullopt;
+        }
+        return chosen;
+    }
+
+    [[nodiscard]] bool fits_goal(Goal goal, const Effects& effects, std::size_t damage,
+                                 bool removes) const {
+        return (goal == Goal::finish && damage >= view_.theirs.life) ||
+               (goal == Goal::burn && damage > 0) || (goal == Goal::remove && removes) ||
+               (goal == Goal::pump && std::ranges::any_of(effects, boosts));
+    }
+
+    [[nodiscard]] std::optional<std::size_t> first_creature() const {
+        for (const auto& p : all_permanents()) {
+            if (is_creature(catalog_.at(p.card))) {
+                return p.number;
+            }
+        }
+        return std::nullopt;
+    }
+
     // The spells held but one of the card.
     [[nodiscard]] std::vector<std::size_t> but(Card card) const {
         std::vector<std::size_t> others = hand_;
@@ -329,20 +361,21 @@ class Choice {
 
     // Towards casting the first instant held, in card order, that aim gives a
     // target and that counts.
-    [[nodiscard]] std::optional<Move> first_spell(const auto& aim) const {
+    [[nodiscard]] std::optional<Move> first_spell(
+        Goal goal, std::optional<std::size_t> ally = std::nullopt) const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            if (hand_.at(card) == 0 || !info.effect) {
+            if (hand_.at(card) == 0 || info.effects.empty()) {
                 continue;
             }
-            if (const std::optional<Target> target = aim(*info.effect)) {
+            if (const auto target = aim(info.effects, goal, ally, false)) {
                 if (auto move = towards({
                         .use =
                             Cast{
                                 .card = card,
-                                .target = target,
+                                .targets = *target,
                             },
-                        .cost = casting_cost(info, target, view_.own.battlefield,
+                        .cost = casting_cost(info, *target, view_.own.battlefield,
                                              view_.theirs.battlefield),
                         .also = held_,
                         .others = but(card),
@@ -357,7 +390,7 @@ class Choice {
     // Towards activating the first ability of the permanents that aim gives a
     // target and that counts.
     [[nodiscard]] std::optional<Move> first_ability(const std::vector<Permanent>& permanents,
-                                                    const auto& aim) const {
+                                                    Goal goal) const {
         for (const Permanent& permanent : permanents) {
             const CardInfo& info = catalog_.at(permanent.card);
             for (std::size_t index = 0; index < info.abilities.size(); ++index) {
@@ -365,14 +398,21 @@ class Choice {
                 if (is_mana_ability(ability) || !can_use(info, permanent, ability.cost)) {
                     continue;
                 }
-                if (const std::optional<Target> target =
-                        aim(ability, traits_of(catalog_, permanent))) {
+                if (goal == Goal::remove &&
+                    (!std::ranges::contains(ability.cost, CostPart{SacrificeThis{}}) ||
+                     !std::ranges::any_of(ability.effects, [](const auto& e) {
+                         return std::holds_alternative<Damage>(e);
+                     }))) {
+                    continue;
+                }
+                if (const auto target = aim(ability.effects, goal, std::nullopt,
+                                            traits_of(catalog_, permanent).deathtouch)) {
                     if (auto move = towards({
                             .use =
                                 Activate{
                                     .number = permanent.number,
                                     .ability = index,
-                                    .target = target,
+                                    .targets = *target,
                                 },
                             .cost = mana_of(ability.cost),
                             .also = held_,

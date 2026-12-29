@@ -58,12 +58,12 @@ bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect
               toughness_of(catalog, permanent) <= *destroy->max_toughness)));
 }
 
-Mana casting_cost(const CardInfo& card, const std::optional<Target>& target, const Battlefield& own,
+Mana casting_cost(const CardInfo& card, const Targets& chosen, const Battlefield& own,
                   const Battlefield& theirs) {
     Mana cost = card.cost;
-    if (card.discount != 0 && target) {
+    if (card.discount != 0 && !chosen.empty()) {
         const auto tapped = [&](const Permanent& permanent) {
-            return permanent.tapped && *target == Target{permanent.number};
+            return permanent.tapped && std::ranges::contains(chosen, Target{permanent.number});
         };
         if (std::ranges::any_of(own, tapped) || std::ranges::any_of(theirs, tapped)) {
             cost.generic -= std::min(cost.generic, card.discount);
@@ -132,24 +132,39 @@ std::vector<ManaPool> payments(const ManaPool& pool, const Mana& cost) {
     return paying;
 }
 
-// Every target a spell or ability of the effect may name: none to choose, for
-// one that adds mana or a creature spell.
-std::vector<std::optional<Target>> targets(const Catalog& catalog, const State& state,
-                                           Player controller, const std::optional<Effect>& effect) {
-    if (!effect || std::holds_alternative<AddMana>(*effect)) {
-        return {std::nullopt};
+// Every targeted instruction has its own choice, including repeated targets.
+Targets choices(const Catalog& catalog, const State& state, Player controller,
+                const Effect& effect) {
+    Targets result;
+    if (std::holds_alternative<Damage>(effect)) {
+        result = {Player::a, Player::b};
     }
-    std::vector<std::optional<Target>> result;
-    if (std::holds_alternative<Damage>(*effect)) {
-        result.emplace_back(Player::a);
-        result.emplace_back(Player::b);
-    }
-    for (const Player side : {Player::a, Player::b}) {
-        for (const Permanent& permanent : side_of(state, side).battlefield) {
-            if (may_target(catalog, permanent, *effect, side != controller)) {
+    for (const auto side : {Player::a, Player::b}) {
+        for (const auto& permanent : side_of(state, side).battlefield) {
+            if (may_target(catalog, permanent, effect, side != controller)) {
                 result.emplace_back(permanent.number);
             }
         }
+    }
+    return result;
+}
+
+std::vector<Targets> targets(const Catalog& catalog, const State& state, Player controller,
+                             const Effects& effects) {
+    std::vector<Targets> result(1);
+    for (const auto& effect : effects) {
+        if (adds_mana(effect)) {
+            continue;
+        }
+        const auto options = choices(catalog, state, controller, effect);
+        std::vector<Targets> next;
+        for (const auto& prefix : result) {
+            for (const auto& option : options) {
+                next.push_back(prefix);
+                next.back().push_back(option);
+            }
+        }
+        result = std::move(next);
     }
     return result;
 }
@@ -166,7 +181,7 @@ std::vector<bool> held(const Catalog& catalog, const Side& side) {
 void add_casts(const Catalog& catalog, const State& state, Card card, std::vector<Move>& moves) {
     const auto& info = catalog.at(card);
     const Side& own = side_of(state, state.priority);
-    const auto aims = targets(catalog, state, state.priority, info.effect);
+    const auto aims = targets(catalog, state, state.priority, info.effects);
     const auto& theirs = side_of(state, opponent(state.priority)).battlefield;
     const auto full = payments(own.pool, info.cost);
     std::optional<std::vector<ManaPool>> reduced;
@@ -177,7 +192,7 @@ void add_casts(const Catalog& catalog, const State& state, Card card, std::vecto
             reduced = payments(own.pool, cost);
         }
         for (const auto& mana : cheaper ? *reduced : full) {
-            moves.emplace_back(Cast{.card = card, .mana = mana, .target = target});
+            moves.emplace_back(Cast{.card = card, .mana = mana, .targets = target});
         }
     }
 }
@@ -215,14 +230,14 @@ void add_activations(const Catalog& catalog, const State& state, std::vector<Mov
             if (!can_use(info, permanent, one.cost)) {
                 continue;
             }
-            const auto aims = targets(catalog, state, state.priority, one.effect);
+            const auto aims = targets(catalog, state, state.priority, one.effects);
             for (const ManaPool& mana : payments(own.pool, mana_of(one.cost))) {
-                for (const std::optional<Target>& target : aims) {
+                for (const auto& target : aims) {
                     moves.emplace_back(Activate{
                         .number = permanent.number,
                         .ability = ability,
                         .mana = mana,
-                        .target = target,
+                        .targets = target,
                     });
                 }
             }
@@ -529,7 +544,7 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
 void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
 
 // Does what a spell or ability does to a target that is legal.
-void affect(const Catalog& catalog, State& state, const StackObject& object, const Target& target,
+void affect(const Catalog& catalog, State& state, StackObject& object, const Target& target,
             const Effect& effect, std::vector<std::size_t>& touched) {
     if (const auto* damage = std::get_if<Damage>(&effect)) {
         const auto* creature = std::get_if<std::size_t>(&target);
@@ -547,6 +562,9 @@ void affect(const Catalog& catalog, State& state, const StackObject& object, con
         recipient.power_bonus += pump->power;
         recipient.toughness_bonus += pump->toughness;
         recipient.granted = recipient.granted | pump->traits;
+        if (object.source == number) {
+            object.granted = recipient.granted;
+        }
         for (auto& pending : state.stack) {
             if (pending.source == number) {
                 pending.granted = recipient.granted;
@@ -565,9 +583,36 @@ void add_to(ManaPool& pool, const AddMana& mana) {
     }
 }
 
+void resolve_effects(const Catalog& catalog, State& state, StackObject& object,
+                     const Effects& effects, std::vector<std::size_t>& touched) {
+    // Check targets before any instruction changes the battlefield.
+    std::vector<bool> legal;
+    for (const auto& effect : effects) {
+        if (!adds_mana(effect)) {
+            legal.push_back(
+                std::ranges::contains(choices(catalog, state, object.controller, effect),
+                                      object.targets.at(legal.size())));
+        }
+    }
+    if (legal.empty() || std::ranges::contains(legal, true)) {
+        std::size_t index = 0;
+        for (const auto& effect : effects) {
+            if (const auto* mana = std::get_if<AddMana>(&effect)) {
+                add_to(side_of(state, object.controller).pool, *mana);
+                continue;
+            }
+            const auto& target = object.targets.at(index);
+            const auto* number = std::get_if<std::size_t>(&target);
+            if (legal.at(index++) && (number == nullptr || find(state, *number) != nullptr)) {
+                affect(catalog, state, object, target, effect, touched);
+            }
+        }
+    }
+}
+
 // Carries out the top of the stack.
 void resolve(const Catalog& catalog, State& state, std::vector<std::size_t>& touched) {
-    const StackObject object = state.stack.back();
+    StackObject object = std::move(state.stack.back());
     state.stack.pop_back();
     const CardInfo& info = catalog.at(object.card);
     Side& own = side_of(state, object.controller);
@@ -575,19 +620,9 @@ void resolve(const Catalog& catalog, State& state, std::vector<std::size_t>& tou
         own.battlefield.push_back({.number = state.next_number++, .card = object.card});
         return;
     }
-    const std::optional<Effect> effect =
-        object.ability ? std::optional{info.abilities.at(*object.ability).effect} : info.effect;
-    // Every instant and every ability put here has an effect: a spell that adds
-    // mana, which has no target, or one with a target, which does nothing if it
-    // is no longer legal.
-    if (const auto* mana = effect ? std::get_if<AddMana>(&*effect) : nullptr) {
-        add_to(own.pool, *mana);
-    } else if (effect && object.target) {
-        if (std::ranges::contains(targets(catalog, state, object.controller, effect),
-                                  object.target)) {
-            affect(catalog, state, object, *object.target, *effect, touched);
-        }
-    }
+    const auto& effects =
+        object.ability ? info.abilities.at(*object.ability).effects : info.effects;
+    resolve_effects(catalog, state, object, effects, touched);
     if (!object.ability) {
         own.graveyard.push_back(object.card);
     }
@@ -635,7 +670,7 @@ struct Doing {
         state.stack.push_back({
             .controller = state.priority,
             .card = move.card,
-            .target = move.target,
+            .targets = move.targets,
         });
         return keep_priority();
     }
@@ -654,14 +689,14 @@ struct Doing {
             own.graveyard.push_back(card);
             own.battlefield.erase(source);
         }
-        if (const auto* mana = std::get_if<AddMana>(&ability.effect)) {
-            add_to(own.pool, *mana);
+        if (is_mana_ability(ability)) {
+            add_to(own.pool, mana_added(ability.effects));
         } else {
             state.stack.push_back({
                 .controller = state.priority,
                 .card = card,
                 .ability = move.ability,
-                .target = move.target,
+                .targets = move.targets,
                 .source = move.number,
                 .granted = granted,
             });

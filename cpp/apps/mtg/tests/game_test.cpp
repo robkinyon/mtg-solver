@@ -263,13 +263,13 @@ void check_instant(const mtg::Catalog& catalog, const State& state, Card card,
     const bool held = statements::copies(own.hand, card) > 0;
     std::ptrdiff_t casts = 0;
     for (const mtg::ManaPool& amount : statements::amounts_within(own.pool)) {
-        for (const auto& target : statements::aims(catalog, state, info.effect)) {
+        for (const auto& target : statements::aims(catalog, state, info.effects)) {
             const bool legal =
                 held && statements::pays(amount, statements::required_cost(state, info, target));
             RC_ASSERT(std::ranges::count(moves, Move{mtg::Cast{
                                                     .card = card,
                                                     .mana = amount,
-                                                    .target = target,
+                                                    .targets = target,
                                                 }}) == (legal ? 1 : 0));
             casts += legal ? 1 : 0;
         }
@@ -290,8 +290,8 @@ TEST_CASE("MANA-1: the program casts and pays as chapter 5 says") {
         for (mtg::CardInfo& card : catalog) {
             std::erase_if(card.abilities, [&](const mtg::Ability& ability) {
                 return !mtg::is_land(card) || ability.cost != mtg::Cost{mtg::TapThis{}} ||
-                       !statements::adds_mana(ability.effect) ||
-                       std::get<mtg::AddMana>(ability.effect).colours.size() != 1;
+                       !statements::adds_mana(ability.effects) ||
+                       mtg::mana_added(ability.effects).colours.size() != 1;
             });
         }
         // With no land play left and no mana made, as at the start of a second
@@ -481,14 +481,14 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
         const State state = state_of(position);
         const mtg::StackObject top = state.stack.back();
         const mtg::CardInfo& info = catalog.at(top.card);
-        RC_PRE((top.ability || info.effect));
+        RC_PRE((top.ability || !info.effects.empty()));
         const mtg::Effect effect =
-            top.ability ? info.abilities.at(*top.ability).effect : *info.effect;
+            (top.ability ? info.abilities.at(*top.ability).effects : info.effects).front();
         if (const auto* mana = std::get_if<mtg::AddMana>(&effect)) {
             check_mana_added(rules, state, *mana);
             return;
         }
-        const mtg::Target target = *top.target;
+        const mtg::Target target = top.targets.front();
         RC_PRE(statements::legal_target(catalog, state, effect, target, top.controller));
         const statements::Outcome outcome = rules.apply(state, mtg::Pass{});
 
@@ -592,7 +592,7 @@ TEST_CASE("TURN-7: an attacker that has left still has blockers declared") {
     SECTION("an attacker was declared") {
         make(mtg::Attack{0});
         make(mtg::Done{});
-        make(mtg::Activate{.number = 0, .ability = 0, .target = mtg::Target{Player::b}});
+        make(mtg::Activate{.number = 0, .ability = 0, .targets = {Player::b}});
         CHECK(state.sides.at(0).battlefield.empty());
         both_pass();  // the ability resolves
         both_pass();

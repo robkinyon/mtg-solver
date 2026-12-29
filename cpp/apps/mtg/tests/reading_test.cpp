@@ -86,11 +86,11 @@ TEST_CASE("a card is read from its table") {
     CHECK(named("Grove").abilities ==
           std::vector<mtg::Ability>{{.cost = {mtg::Mana{.generic = 1, .coloured = {1, 0, 0, 0, 0}},
                                               mtg::TapThis{}, mtg::SacrificeThis{}},
-                                     .effect = mtg::AddMana{{0, 4}}}});
-    CHECK(named("Zap").effect == mtg::Effect{mtg::Damage{3}});
+                                     .effects = {mtg::AddMana{{0, 4}}}}});
+    CHECK(named("Zap").effects == mtg::Effects{mtg::Damage{3}});
     // A card's colours default to those of its cost.
     CHECK(named("Zap").colours == mtg::colour(3));
-    CHECK(named("Rite").effect == mtg::Effect{mtg::AddMana{{2, 2, 2}}});
+    CHECK(named("Rite").effects == mtg::Effects{mtg::AddMana{{2, 2, 2}}});
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {
