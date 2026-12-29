@@ -42,7 +42,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | TURN-7 | 5 | Each phase of a turn allows only what belongs to it. |
 | COMBAT-1 | 6 | A creature that has blocked is not available to block again in that combat. |
 | COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
-| COMBAT-3 | 6 | A creature with toughness 0 or damage at least its toughness leaves the battlefield before any player moves again. |
+| COMBAT-3 | 6 | Before any player moves again, a creature with zero toughness leaves the battlefield. A creature with damage at least equal to its toughness also leaves unless it has indestructible. |
 | SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |
 | SPELL-2 | 6 | A chosen target is on the battlefield or is a player. |
 | SPELL-3 | 6 | The stack resolves last in, first out, and only after both players pass one after the other. |
