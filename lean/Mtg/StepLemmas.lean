@@ -529,7 +529,7 @@ theorem Within.granted {state before next : State} {landed : Nat} {legal : Prop}
       exact (swept s).cards.append_right _⟩
 
 /-- Spec: chapter 6, "an effect".
-Why: an effect marks damage, pumps, destroys or takes life, and nothing else. -/
+Why: a grant changes traits but preserves the identity of every permanent. -/
 theorem State.affect_kept (state : State) (traits : List Keyword) (effect : Effect) (target : Target) :
     let after := state.affect traits effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.active = state.active ∧
@@ -566,7 +566,10 @@ theorem State.affect_kept (state : State) (traits : List Keyword) (effect : Effe
     · exact .refl _
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
-  · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
+  · rename_i trait number
+    refine ⟨rfl, rfl, rfl, rfl, fun side => ?_⟩
+    cases side <;> exact changed number (fun p => { p with granted := trait :: p.granted })
+      (fun _ => rfl) (fun _ => rfl) _
   · split
     · exact ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
     · exact both _ fun player => Kept.bury player _

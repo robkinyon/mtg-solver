@@ -993,9 +993,10 @@ theorem State.affect_keeps (state : State) (traits : List Keyword) (effect : Eff
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
       value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).2 _ _),
       value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).2 _ _)⟩
-  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
-      value_change _ _ _ _ fun _ => Nat.le_refl _,
-      value_change _ _ _ _ fun _ => Nat.le_refl _⟩
+  · rename_i trait number
+    have kept := fun player => value_change state.blocks player number
+      (fun p => { p with granted := trait :: p.granted }) (fun _ => Nat.le_refl _)
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, kept state.a, kept state.b⟩
   · have library : ∀ (p : Player) n, (p.bury n).library = p.library := by
       intro p n
       unfold Player.bury
