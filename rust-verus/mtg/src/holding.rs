@@ -235,9 +235,33 @@ pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option
         keeps(s, held, casting(held, view(s), c, target)),
 {
     lemma_view(s);
-    lemma_casting(s, held, c, target);
+    lemma_casting(s, held, c, ManaCost::zero(), target);
     lemma_toward_holds(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None,
         Use::Cast(c as nat, target));
+}
+
+// Spec: PLAY-1, HOLD-1.1
+// Why: a mana spell is paid for keeping what `later` will cost.
+pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+        0 <= c < s.cards.len(),
+        s.cards[c].kind is Instant,
+        s.cards[c].effect matches Some(Effect::AddMana(_)),
+        copies_in(s.player(s.actor()).hand, c as nat) > 0,
+        counts(held, view(s), s.cards[c].cost.add(later), None),
+    ensures
+        ({
+            let m = toward(held, view(s), s.cards[c].cost, later, seq![c as nat], None,
+                Use::Cast(c as nat, None));
+            legal(s, m) && keeps(s, held, m)
+        }),
+{
+    lemma_view(s);
+    lemma_casting(s, held, c, later, None);
+    lemma_toward_holds(s, held, s.cards[c].cost, later, seq![c as nat], None,
+        Use::Cast(c as nat, None));
 }
 
 // Spec: HOLD-1.1

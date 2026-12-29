@@ -869,23 +869,23 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
     }
 }
 
-/// Whether, after adding `mana` for `cost`, some creature held that does not
-/// count now would.
-pub open spec fn enables(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> bool {
-    let cards = v.game.cards;
-    exists|c: int|
-        0 <= c < cards.len() && (#[trigger] cards[c]).kind is Creature && copies_in(
-            mine(v).hand,
-            c as nat,
-        ) > 0 && !counts(held, v, cards[c].cost, None) && counts(
-            held,
-            v,
-            cost.add(rest(cards[c].cost, mana)),
-            None,
-        )
+/// Whether the creature at `i`, among those held in the order they are cast,
+/// does not count now but would after adding `mana` for `cost`.
+pub open spec fn unlocks(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>, i: int) -> bool {
+    let card = v.game.cards[candidates(v.game.cards, mine(v).hand)[i] as int];
+    !counts(held, v, card.cost, None) && counts(held, v, cost.add(rest(card.cost, mana)), None)
 }
 
-/// In a second main, cast a mana spell that brings a creature within reach.
+/// The first such creature.
+pub open spec fn unlocked(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> Option<int> {
+    first(
+        candidates(v.game.cards, mine(v).hand).len(),
+        |i: int| unlocks(held, v, cost, mana, i),
+    )
+}
+
+/// In a second main, cast a mana spell that brings a creature within reach,
+/// paying so that what its mana leaves of that creature stays payable.
 pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
     if v.game.phase is SecondMain && own_main(v.game, v.me) {
@@ -893,14 +893,33 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
             cards.len(),
             |c: int|
                 cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                cards[c].effect matches Some(Effect::AddMana(mana)) && enables(
+                cards[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
                     held,
                     v,
                     cards[c].cost,
                     mana,
-                )) && counts(held, v, cards[c].cost, None),
+                ) is Some) && counts(held, v, cards[c].cost, None),
         ) {
-            Some(c) => Some(casting(held, v, c, None)),
+            Some(c) => {
+                let mana = cards[c].effect->0->AddMana_0;
+                let creature = candidates(cards, mine(v).hand)[unlocked(
+                    held,
+                    v,
+                    cards[c].cost,
+                    mana,
+                )->0];
+                Some(
+                    toward(
+                        held,
+                        v,
+                        cards[c].cost,
+                        rest(cards[creature as int].cost, mana),
+                        seq![c as nat],
+                        None,
+                        Use::Cast(c as nat, None),
+                    ),
+                )
+            },
             None => None,
         }
     } else {
