@@ -232,6 +232,9 @@ struct View {
     friend bool operator==(const View&, const View&) = default;
 };
 
+// A second copy may be played, but the strategy declines it.
+bool duplicate_legend(const Catalog& catalog, const View& view, Card card);
+
 // The rules, as turn_game takes them, over the cards of a catalog. The catalog
 // must outlive them.
 class Rules {

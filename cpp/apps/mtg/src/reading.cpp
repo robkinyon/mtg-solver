@@ -291,11 +291,21 @@ bool& keyword(CardInfo& card, std::string_view name) {
     throw std::invalid_argument{"unknown keyword"};
 }
 
-void read_keywords(CardInfo& card, const toml::table& table) {
-    if (const auto* keywords = table.get("keywords")) {
-        for (const auto& item : array_of(*keywords)) {
-            if (std::exchange(keyword(card, text_of(item)), true)) {
-                throw std::invalid_argument{"repeated keyword"};
+bool& supertype(CardInfo& card, std::string_view name) {
+    if (name == "Basic") {
+        return card.basic;
+    }
+    if (name == "Legendary") {
+        return card.legendary;
+    }
+    throw std::invalid_argument{"unknown supertype"};
+}
+
+void read_flags(CardInfo& card, const toml::node* names, const auto& flag) {
+    if (names != nullptr) {
+        for (const auto& item : array_of(*names)) {
+            if (std::exchange(flag(card, text_of(item)), true)) {
+                throw std::invalid_argument{"repeated keyword or supertype"};
             }
         }
     }
@@ -319,19 +329,20 @@ CardInfo read_card(const toml::table& table) {
             }
         }
     }
+    read_flags(card, table.get("supertypes"), supertype);
     if (is_land(card)) {
-        allow(table, {"name", "type", "mana_cost", "colors", "ability"});
+        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "ability"});
         if (card.cost != Mana{}) {
             throw std::invalid_argument{"a land's cost is 0"};
         }
     } else if (is_creature(card)) {
-        allow(table,
-              {"name", "type", "mana_cost", "colors", "ability", "power", "toughness", "keywords"});
-        read_keywords(card, table);
+        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "ability", "power",
+                      "toughness", "keywords"});
+        read_flags(card, table.get("keywords"), keyword);
         card.power = number_of(required(table, "power"), 0);
         card.toughness = number_of(required(table, "toughness"), 0);
     } else {
-        allow(table, {"name", "type", "mana_cost", "colors", "effect"});
+        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "effect"});
         card.effect = read_only_effect(required(table, "effect"));
     }
     if (const toml::node* abilities = table.get("ability")) {

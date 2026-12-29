@@ -7,6 +7,7 @@
 #include <mtg/game.hpp>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <stdexcept>
 #include <turn_game/game.hpp>
 #include <utility>
@@ -14,6 +15,11 @@
 #include <vector>
 
 namespace mtg {
+
+bool duplicate_legend(const Catalog& catalog, const View& view, Card card) {
+    return catalog.at(card).legendary &&
+           std::ranges::contains(view.own.battlefield, card, &Permanent::card);
+}
 
 std::vector<Card> in_card_order(const Cards& cards) {
     std::vector<Card> result;
@@ -68,15 +74,14 @@ auto* find(auto& state, std::size_t number) {
 }
 
 // Puts the permanents that match into their owners' graveyards, all at once.
-void bury(State& state, const auto& matches) {
-    for (Side& side : state.sides) {
-        for (const Permanent& permanent : side.battlefield) {
-            if (matches(permanent)) {
-                side.graveyard.push_back(permanent.card);
-            }
+void bury(Side& side, const auto& matches) {
+    std::erase_if(side.battlefield, [&](const Permanent& permanent) {
+        if (!matches(permanent)) {
+            return false;
         }
-        std::erase_if(side.battlefield, matches);
-    }
+        side.graveyard.push_back(permanent.card);
+        return true;
+    });
 }
 
 // Every way of taking the cost from the pool: the mana of each letter, and for
@@ -302,14 +307,21 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
             return opponent(loser);
         }
     }
-    bury(state, [&catalog, &touched](const Permanent& permanent) {
-        const CardInfo& card = catalog.at(permanent.card);
-        const auto toughness = toughness_of(catalog, permanent);
-        return is_creature(card) &&
-               (toughness == 0 ||
-                (!card.indestructible && (permanent.damage >= toughness ||
-                                          std::ranges::contains(touched, permanent.number))));
-    });
+    for (Side& side : state.sides) {
+        // Catalog names are unique. Keep the oldest copy on each side.
+        std::set<Card> legends;
+        bury(side, [&](const Permanent& permanent) {
+            const CardInfo& card = catalog.at(permanent.card);
+            if (card.legendary && !legends.insert(permanent.card).second) {
+                return true;
+            }
+            const auto toughness = toughness_of(catalog, permanent);
+            return is_creature(card) &&
+                   (toughness == 0 ||
+                    (!card.indestructible && (permanent.damage >= toughness ||
+                                              std::ranges::contains(touched, permanent.number))));
+        });
+    }
     state.awaits = Awaits::priority;
     state.priority = player;
     return state;
@@ -487,7 +499,9 @@ void affect(const Catalog& catalog, State& state, const Effect& effect, const Ta
         find(state, number)->power_bonus += pump->power;
         find(state, number)->toughness_bonus += pump->toughness;
     } else if (!catalog.at(find(state, number)->card).indestructible) {
-        bury(state, [number](const Permanent& permanent) { return permanent.number == number; });
+        for (Side& side : state.sides) {
+            bury(side, [number](const Permanent& permanent) { return permanent.number == number; });
+        }
     }
 }
 

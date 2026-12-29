@@ -11,6 +11,7 @@
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
+#include <mtg/strategy.hpp>
 #include <optional>
 #include <string>
 #include <utility>
@@ -545,7 +546,7 @@ TEST_CASE("KEY_1_3") {
 }
 
 namespace {
-void advance_damage(const Rules& rules, mtg::State& state) {
+void pass_twice(const Rules& rules, mtg::State& state) {
     state = statements::following(rules, state, mtg::Pass{});
     CHECK(statements::TURN_7_1(rules, state));
     state = statements::following(rules, state, mtg::Pass{});
@@ -565,7 +566,7 @@ mtg::State one_blocked_attacker(std::size_t blocker) {
 }
 
 void check_early_damage(const Rules& rules, mtg::State& state, bool protects) {
-    advance_damage(rules, state);
+    pass_twice(rules, state);
     REQUIRE(state.phase == mtg::Phase::first_strike_damage);
     CHECK(state.sides.back().battlefield.empty() == !protects);
     CHECK(state.sides.front().battlefield.size() == 2);
@@ -586,7 +587,7 @@ TEST_CASE("KEY_1_4") {
     const Rules rules{catalog};
     auto state = one_blocked_attacker(1);
     check_early_damage(rules, state, protects);
-    advance_damage(rules, state);
+    pass_twice(rules, state);
     CHECK(state.phase == mtg::Phase::combat_damage);
     CHECK(state.sides.back().life == 19U - static_cast<unsigned>(twice));
     CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
@@ -605,7 +606,7 @@ TEST_CASE("KEY_1_6") {
     state.sides.front().battlefield.pop_back();
     state.sides.back().battlefield.push_back({.number = 3, .card = 1, .blocking = 0});
     state.next_number = 4;
-    advance_damage(rules, state);
+    pass_twice(rules, state);
     state = statements::following(rules, state, mtg::Assign{2});
     CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
     state = statements::following(rules, state, mtg::Assign{3});
@@ -615,13 +616,35 @@ TEST_CASE("KEY_1_6") {
     CHECK(state.sides.back().life == 18);
 }
 
+// Spec: KEY-1.10 "After state-based actions no player controls two legendary permanents of one
+// name." Why: the older copy survives and the opponent's copy is independent.
+TEST_CASE("KEY_1_10") {
+    const auto hero = guard("['indestructible']");
+    const auto catalog = mtg::read_catalog(hero + "supertypes = ['Legendary']\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::second_main;
+    state.sides.front().hand.emplace_back(Card{0});
+    CHECK(mtg::chosen_creatures(catalog, rules.view(state), {}).size() == 1);
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.back().battlefield = {{.number = 1, .card = 0}};
+    state.next_number = 2;
+    CHECK(mtg::chosen_creatures(catalog, rules.view(state), {}).empty());
+    state = statements::following(rules, state, mtg::Cast{.card = 0});
+    pass_twice(rules, state);
+    REQUIRE(state.sides.front().battlefield.size() == 1);
+    CHECK(state.sides.front().battlefield.front().number == 0);
+    CHECK(state.sides.front().graveyard.size() == 1);
+    CHECK(state.sides.back().battlefield.size() == 1);
+}
+
 // Spec: KEY-1.7 "A player's life rises by the damage their lifelink creatures deal."
 // Why: a dying blocker can save its controller from otherwise lethal damage.
 TEST_CASE("KEY_1_7") {
     const auto catalog = mtg::read_catalog(guard("['lifelink']"));
     auto state = one_blocked_attacker(0);
     state.sides.back().life = 1;
-    advance_damage(Rules{catalog}, state);
+    pass_twice(Rules{catalog}, state);
     CHECK(state.sides.front().life == 22);
     CHECK(state.sides.back().life == 1);
 }

@@ -24,7 +24,12 @@ namespace {
 std::vector<std::size_t> held_counts(const Catalog& catalog, const View& view) {
     std::vector<std::size_t> counts(catalog.size());
     for (const HandCard& card : view.own.hand) {
-        ++counts.at(std::get<Card>(card));
+        const Card index = std::get<Card>(card);
+        if (!catalog.at(index).legendary) {
+            ++counts.at(index);
+        } else if (!duplicate_legend(catalog, view, index)) {
+            counts.at(index) = 1;
+        }
     }
     return counts;
 }
@@ -92,7 +97,8 @@ std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
     for (const auto& [index, move] : moves | std::views::enumerate) {
         const auto* play = std::get_if<PlayLand>(&move);
         // A land with no ability that taps for mana is not played.
-        if (play == nullptr || taps_of(catalog.at(play->card)).empty()) {
+        if (play == nullptr || duplicate_legend(catalog, view, play->card) ||
+            taps_of(catalog.at(play->card)).empty()) {
             continue;
         }
         const std::pair rank{land_score(catalog, view, play->card), SIZE_MAX - play->card};

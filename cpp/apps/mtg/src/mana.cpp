@@ -165,7 +165,8 @@ Means means_of(const Catalog& catalog, const View& view) {
         for (const HandCard& held : view.own.hand) {
             const Card card = std::get<Card>(held);
             std::vector<Tap> taps = taps_of(catalog.at(card));
-            if (is_land(catalog.at(card)) && !taps.empty()) {
+            if (is_land(catalog.at(card)) && !taps.empty() &&
+                !duplicate_legend(catalog, view, card)) {
                 means.lands.push_back({.card = card, .taps = std::move(taps)});
             }
         }

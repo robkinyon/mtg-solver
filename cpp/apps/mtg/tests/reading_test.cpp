@@ -107,6 +107,8 @@ TEST_CASE("a card file that breaks a rule is refused") {
         creature("keywords = 'defender'"),
         creature("keywords = ['unknown']"),
         creature("keywords = ['defender', 'defender']"),
+        land("supertypes = ['Basic','Basic']"),
+        land("supertypes = ['Unknown']"),
         land("keywords = ['vigilance']"),
         creature("") + creature(""),
         card({"name = \"\"", "type = \"Land\"", "mana_cost = \"0\""}),
