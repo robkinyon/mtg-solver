@@ -144,19 +144,20 @@ intent held own seen = case seenWindow seen of
         else []
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
-    -- it is paid with must leave so.
+    -- it is paid with must leave so. The lands for both are played first.
     manaSpells =
-      [ (spell card Nothing) {later = rest}
+      [ (spell card Nothing) {later = rest, together = both}
       | now == SecondMain && quiet && myTurn seen
       , (card, AddMana made) <- instants
-      , rest <-
+      , (rest, both) <-
           take
             1
-            [ rest
+            [ (rest, both)
             | creature <- creatureOrder
             , not (counts (manaCost creature))
             , let rest = foldl' pay (manaCost creature) made
-            , isJust (landsFor held seen Nothing [card] (manaCost card) (combined [manaCost card, rest]))
+                  both = combined [manaCost card, rest]
+            , counts both
             ]
       ]
 
