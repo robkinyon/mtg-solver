@@ -608,7 +608,7 @@ TEST_CASE("Choose each target before resolving the whole effect list") {
     mtg::State state;
     state.phase = mtg::Phase::second_main;
     state.sides.front().hand = {Card{1}};
-    const mtg::Cards deck{1};
+    const mtg::Cards deck{0, 1};
     const mtg::Program player{catalog, deck};
     const auto choice = [&] {
         const auto moves = rules.legal_moves(state);
