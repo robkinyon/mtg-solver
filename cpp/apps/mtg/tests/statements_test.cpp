@@ -506,7 +506,7 @@ TEST_CASE("KEY_1_11") {
     state.next_number = 2;
     REQUIRE(statements::is_legal(rules, state, mtg::Attack{0}));
     state = statements::following(rules, state, mtg::Attack{0});
-    CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
+    CHECK(statements::KEY_1_11(rules, state));
     state = statements::following(rules, state, mtg::Attack{1});
     CHECK(statements::is_legal(rules, state, mtg::Done{}));
     state.phase = mtg::Phase::declare_blockers;
@@ -517,7 +517,7 @@ TEST_CASE("KEY_1_11") {
     state.sides.back().battlefield.push_back({.number = 3, .card = 0});
     state.next_number = 4;
     state = statements::following(rules, state, mtg::Block{.blocker = 2, .attacker = 0});
-    CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
+    CHECK(statements::KEY_1_11(rules, state));
     CHECK(statements::is_legal(rules, state, mtg::Block{.blocker = 3, .attacker = 0}));
 }
 
@@ -589,9 +589,11 @@ TEST_CASE("KEY_1_4") {
     const Rules rules{catalog};
     auto state = one_blocked_attacker(1);
     check_early_damage(rules, state, protects);
+    const auto before = state;
     pass_twice(rules, state);
     CHECK(state.phase == mtg::Phase::combat_damage);
-    CHECK(state.sides.back().life == 19U - static_cast<unsigned>(twice));
+    CHECK(statements::KEY_1_4(catalog, before.sides.front().battlefield.back(),
+                              before.sides.back().life - state.sides.back().life));
     CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
 }
 
@@ -654,7 +656,7 @@ TEST_CASE("KEY_1_6") {
     state.next_number = 4;
     pass_twice(rules, state);
     state = statements::following(rules, state, mtg::Assign{2});
-    CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
+    CHECK(statements::KEY_1_6(rules, state, state.sides.front().battlefield.front()));
     state = statements::following(rules, state, mtg::Assign{3});
     REQUIRE(statements::is_legal(rules, state, mtg::Done{}));
     CHECK(statements::is_legal(rules, state, mtg::Assign{3}));
@@ -678,6 +680,7 @@ TEST_CASE("KEY_1_10") {
     CHECK(mtg::chosen_creatures(catalog, rules.view(state), {}).empty());
     state = statements::following(rules, state, mtg::Cast{.card = 0});
     pass_twice(rules, state);
+    CHECK(statements::KEY_1_10(catalog, state));
     REQUIRE(state.sides.front().battlefield.size() == 1);
     CHECK(state.sides.front().battlefield.front().number == 0);
     CHECK(state.sides.front().graveyard.size() == 1);
@@ -690,9 +693,10 @@ TEST_CASE("KEY_1_7") {
     const auto catalog = mtg::read_catalog(guard("['lifelink']"));
     auto state = one_blocked_attacker(0);
     state.sides.back().life = 1;
+    const auto before = state;
     pass_twice(Rules{catalog}, state);
-    CHECK(state.sides.front().life == 22);
-    CHECK(state.sides.back().life == 1);
+    CHECK(statements::KEY_1_7(before.sides.front(), state.sides.front(), 2, 0));
+    CHECK(statements::KEY_1_7(before.sides.back(), state.sides.back(), 1, 1));
 }
 
 // Spec: KEY-1.5 "A creature dealt damage by a creature with deathtouch leaves the battlefield
@@ -717,6 +721,8 @@ TEST_CASE("KEY_1_5") {
     state.sides.back().battlefield = {{.number = 1, .card = 0, .blocking = 0}};
     state.next_number = 2;
     const auto after = statements::following(rules, state, mtg::Pass{});
+    CHECK(statements::KEY_1_5(catalog, state.sides.front().battlefield.front(), after.sides.front(),
+                              power));
     CHECK(after.sides.front().battlefield.empty() == (power > 0 && !protected_card));
     CHECK(after.sides.back().battlefield.empty());
 }
@@ -735,12 +741,13 @@ TEST_CASE("KEY_1_8") {
     state.sides.front().hand = {Card{1}, Card{2}};
     state.sides.back().battlefield = {{.number = 0, .card = 0}};
     state.next_number = 1;
+    const auto target = state.sides.back().battlefield.front();
     for (Card card : {Card{2}, Card{1}}) {
         state =
             statements::following(rules, state, mtg::Cast{.card = card, .target = std::size_t{0}});
         state = statements::following(rules, state, mtg::Pass{});
         state = statements::following(rules, state, mtg::Pass{});
-        REQUIRE(state.sides.back().battlefield.size() == 1);
+        REQUIRE(statements::KEY_1_8(state.sides.back(), target));
         CHECK(state.sides.back().battlefield.front().damage == 1);
         CHECK(statements::COMBAT_3_1(catalog, state));
     }
@@ -760,7 +767,7 @@ TEST_CASE("KEY_1_9") {
     state.next_number = 2;
     const mtg::Cast own{.card = 1, .target = std::size_t{0}};
     CHECK(statements::is_legal(rules, state, own));
-    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 1, .target = std::size_t{1}}));
+    CHECK(statements::KEY_1_9(rules, state));
     state = statements::following(rules, state, own);
     state = statements::following(rules, state, mtg::Pass{});
     state = statements::following(rules, state, mtg::Pass{});

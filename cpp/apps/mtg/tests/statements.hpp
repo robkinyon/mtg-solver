@@ -1248,6 +1248,68 @@ inline bool KEY_1_3(const Rules& rules, const State& state) {
     });
 }
 
+// An unblocked attacker in the second step uses its first-step history.
+inline bool KEY_1_4(const Catalog& catalog, const Permanent& attacker, std::size_t loss) {
+    const bool strikes = !attacker.struck_early || catalog.at(attacker.card).double_strike;
+    return loss == (strikes ? mtg::power_of(catalog, attacker) : 0);
+}
+
+// A single positive deathtouch hit removes a vulnerable target.
+inline bool KEY_1_5(const Catalog& catalog, const Permanent& target, const Side& after,
+                    std::size_t damage) {
+    return damage == 0 || mtg::traits_of(catalog, target).indestructible ||
+           on_battlefield(after, target.number) == nullptr;
+}
+
+// Check the blockers of a trampler before accepting a finished assignment with overflow.
+inline bool KEY_1_6(const Rules& rules, const State& state, const Permanent& attacker) {
+    const auto traits = mtg::traits_of(rules.catalog(), attacker);
+    const auto& blockers = side_of(state, mtg::opponent(state.active)).battlefield;
+    std::size_t assigned = 0;
+    bool lethal = true;
+    for (const auto& p : blockers) {
+        if (p.blocking == attacker.number) {
+            assigned += p.assigned;
+            lethal = lethal && (p.damage + p.assigned >= mtg::toughness_of(rules.catalog(), p) ||
+                                (traits.deathtouch && p.assigned > 0));
+        }
+    }
+    return assigned >= mtg::power_of(rules.catalog(), attacker) || lethal ||
+           !is_legal(rules, state, Done{});
+}
+
+inline bool KEY_1_7(const Side& before, const Side& after, std::size_t dealt, std::size_t lost) {
+    return after.life + lost == before.life + dealt;
+}
+
+// A positive-toughness indestructible target must survive damage and destruction.
+inline bool KEY_1_8(const Side& after, const Permanent& target) {
+    return on_battlefield(after, target.number) != nullptr;
+}
+
+inline bool KEY_1_10(const Catalog& catalog, const State& state) {
+    return std::ranges::all_of(state.sides, [&](const Side& side) {
+        std::set<Card> seen;
+        for (const auto& p : side.battlefield) {
+            if (catalog.at(p.card).legendary && !seen.insert(p.card).second) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
+inline bool KEY_1_11(const Rules& rules, const State& state) {
+    if (!is_legal(rules, state, Done{})) {
+        return true;
+    }
+    auto participants = acting(state).battlefield | std::views::filter([](const Permanent& p) {
+                            return p.attacking || p.blocking.has_value();
+                        });
+    return std::ranges::distance(participants) != 1 ||
+           !rules.catalog().at(participants.begin()->card).needs_companion;
+}
+
 // A block is legal only for an untapped creature of the defending player that
 // blocks nothing yet, against an attacker.
 inline bool COMBAT_1_1(const Rules& rules, const State& state) {
@@ -1310,16 +1372,32 @@ inline bool SPELL_1_1(const Rules& rules, const State& state, const Move& move) 
     return !after || (after->turn == state.turn && after->phase == state.phase);
 }
 
-// A legal cast or activation with a target names a player or a permanent on the
-// battlefield.
+inline std::optional<Target> move_target(const Move& move) {
+    if (const auto* spell = std::get_if<Cast>(&move)) {
+        return spell->target;
+    }
+    if (const auto* ability = std::get_if<Activate>(&move)) {
+        return ability->target;
+    }
+    return std::nullopt;
+}
+
+inline bool KEY_1_9(const Rules& rules, const State& state) {
+    const auto& opponent = side_of(state, mtg::opponent(to_move(state)));
+    return std::ranges::none_of(rules.legal_moves(state), [&](const Move& move) {
+        const auto target = move_target(move);
+        if (!target || std::holds_alternative<Player>(*target)) {
+            return false;
+        }
+        const auto* p = on_battlefield(opponent, std::get<std::size_t>(*target));
+        return p != nullptr && mtg::traits_of(rules.catalog(), *p).hexproof;
+    });
+}
+
+// A legal cast or activation must name a target still in the game.
 inline bool SPELL_2_1(const Rules& rules, const State& state) {
     return std::ranges::all_of(rules.legal_moves(state), [&](const Move& move) {
-        std::optional<Target> target;
-        if (const auto* spell = std::get_if<Cast>(&move)) {
-            target = spell->target;
-        } else if (const auto* ability = std::get_if<Activate>(&move)) {
-            target = ability->target;
-        }
+        const auto target = move_target(move);
         if (!target || std::holds_alternative<Player>(*target)) {
             return true;
         }
