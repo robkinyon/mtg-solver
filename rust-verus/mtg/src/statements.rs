@@ -1009,11 +1009,13 @@ pub open spec fn KEY_1_5() -> bool {
 
 /// KEY-1.6: positive excess requires lethal damage for every remaining blocker.
 pub open spec fn KEY_1_6() -> bool {
-    forall|s: State, i: int, j: int| {
+    forall|s: State, i: int, j: int|
+        #![trigger s.player(s.active).battlefield[i], s.player(s.active.spec_other()).battlefield[j]]
+    {
         let attackers = s.player(s.active).battlefield;
         let field = s.player(s.active.spec_other()).battlefield;
-        let p = #[trigger] attackers[i];
-        let q = #[trigger] field[j];
+        let p = attackers[i];
+        let q = field[j];
         0 <= i < attackers.len() && 0 <= j < field.len()
             && find(attackers, p.number) == i && p.combat == (Combat::<nat>::Attacking { blocked: true })
             && blocks(q, p.number) && can_finish(s) && player_damage(s, p) > 0

@@ -1007,6 +1007,8 @@ impl Table {
                 cards == faces_of(self.catalog.cards@),
                 attackers == field_of(self.seats@[mine as int].battlefield@),
                 blocking == field_of(self.seats@[theirs as int].battlefield@),
+                s == state_of(*self),
+                blocking == s.player(s.active.spec_other()).battlefield,
                 open_power == attackers.map_values(|p: Permanent<nat>| player_damage(s, p)),
                 i <= attackers.len() <= MOST_CARDS,
                 to_attackers@.len() == i,
@@ -1411,6 +1413,8 @@ impl Table {
     /// The object put on the stack last resolves.
     // Verus has no `let` chains.
     #[allow(clippy::unnecessary_unwrap)]
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(40)]
     fn resolve(&mut self)
         requires
             fits(*old(self)),

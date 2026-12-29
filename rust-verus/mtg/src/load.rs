@@ -1018,6 +1018,7 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
                 Some(Keywords { lifelink: true, ..k })
             } else if is_word(name.as_slice(), "trample") && !k.trample {
                 Some(Keywords { trample: true, ..k })
+
             } else {
                 None
             },
@@ -1028,6 +1029,8 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
     result
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 fn read_card(node: &Node) -> (card: Option<Card>)
     ensures
         match card {

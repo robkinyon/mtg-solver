@@ -4896,6 +4896,8 @@ fn assign_of(seen: &Seen) -> (m: Action)
         invariant
             ready(*seen),
             v == seen.sight(),
+            j < 2,
+            field@ == seen.game.seats@[j as int].battlefield@,
             all == field_of(field@),
             holds == (|i: int| needs_point(v.game, all[i])),
             marks@.len() <= field@.len(),
@@ -5038,6 +5040,9 @@ proof fn lemma_seen(seen: Seen)
     assert(g.b.battlefield.len() <= zones(g, turn_game::Side::B));
     assert(shaped(seen.game));
     assert(tame(g.cards));
+    assert(g.turn <= 2 * MOST_CARDS + 2);
+    assert(life_limit(g) <= MOST_LIFE);
+    assert(g.a.life == seen.game.seats@[0].life && g.b.life == seen.game.seats@[1].life);
     assert(seen.game.fit_to_add());
     assert(cards_known(g.cards.len(), g.player(seen.me))) by {
         assert(seen.me == s.actor());
