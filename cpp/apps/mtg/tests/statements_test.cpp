@@ -867,3 +867,28 @@ TEST_CASE("SAMPLE_1_2") {
     }));
 }
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+
+// Spec: KEY-1.5 and KEY-1.7 "Any damage from it is lethal."
+// Why: sacrificing the source must not lose deathtouch or lifelink.
+TEST_CASE("A sacrificed creature can kill a larger creature and gain life") {
+    auto catalog = mtg::read_catalog(
+        guard("['deathtouch','lifelink']", "Asp") +
+        "ability = [{cost = [{sacrifice = true}], effect = [{damage = 1, target = 'any'}]}]\n" +
+        guard("[]", "Bear"));
+    catalog.back().toughness = 4;
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::first_main;
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.back().battlefield = {{.number = 1, .card = 1}};
+    state.next_number = 2;
+    const mtg::Cards deck{0};
+    const mtg::Program player{catalog, deck};
+    const auto moves = rules.legal_moves(state);
+    const auto& choice = moves.at(player(rules.view(state), moves));
+    REQUIRE(choice == mtg::Move{mtg::Activate{.number = 0, .target = std::size_t{1}}});
+    state = statements::following(rules, state, choice);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.empty());
+    CHECK(state.sides.front().life == 21);
+}

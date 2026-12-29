@@ -141,8 +141,9 @@ class Choice {
         if (auto move = first_spell(last)) {
             return move;
         }
-        return first_ability(all_permanents(),
-                             [&](const Ability& ability) { return last(ability.effect); });
+        return first_ability(all_permanents(), [&](const Ability& ability, const CardInfo&) {
+            return last(ability.effect);
+        });
     }
 
     // 2. An instant that destroys or kills their strongest creature it can, or
@@ -158,10 +159,10 @@ class Choice {
         std::erase_if(creatures, [this](const Permanent& permanent) {
             return !is_creature(catalog_.at(permanent.card));
         });
-        return first_ability(creatures, [&](const Ability& ability) {
+        return first_ability(creatures, [&](const Ability& ability, const CardInfo& source) {
             return std::holds_alternative<Damage>(ability.effect) &&
                            std::ranges::contains(ability.cost, CostPart{SacrificeThis{}})
-                       ? strongest_prey(ability.effect)
+                       ? strongest_prey(ability.effect, source.deathtouch)
                        : std::nullopt;
         });
     }
@@ -296,7 +297,8 @@ class Choice {
 
     // The strongest of the opponent's creatures that the effect destroys or can
     // kill: highest power, then card order, then lowest number.
-    [[nodiscard]] std::optional<Target> strongest_prey(const Effect& effect) const {
+    [[nodiscard]] std::optional<Target> strongest_prey(const Effect& effect,
+                                                       bool deathtouch = false) const {
         const auto rank = [this](const Permanent& permanent) {
             return std::tuple{SIZE_MAX - power_of(catalog_, permanent), permanent.card,
                               permanent.number};
@@ -304,8 +306,9 @@ class Choice {
         const Permanent* best = nullptr;
         for (const Permanent& permanent : view_.theirs.battlefield) {
             const auto* damage = std::get_if<Damage>(&effect);
-            const bool dies = damage == nullptr || damage->amount + permanent.damage >=
-                                                       toughness_of(catalog_, permanent);
+            const bool dies =
+                deathtouch || damage == nullptr ||
+                damage->amount + permanent.damage >= toughness_of(catalog_, permanent);
             const CardInfo& card = catalog_.at(permanent.card);
             if (!card.indestructible && may_target(card, effect, true) && dies &&
                 (best == nullptr || rank(permanent) < rank(*best))) {
@@ -361,7 +364,7 @@ class Choice {
                 if (is_mana_ability(ability) || !can_use(info, permanent, ability.cost)) {
                     continue;
                 }
-                if (const std::optional<Target> target = aim(ability)) {
+                if (const std::optional<Target> target = aim(ability, info)) {
                     if (auto move = towards({
                             .use =
                                 Activate{

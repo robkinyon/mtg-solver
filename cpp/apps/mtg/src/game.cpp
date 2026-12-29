@@ -327,23 +327,26 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
     return state;
 }
 
+// Gain life before any simultaneous loss is clamped to zero.
+void deal(const CardInfo& source, Side& controller, std::size_t amount, Permanent* target,
+          std::vector<std::size_t>& touched) {
+    if (source.lifelink) {
+        controller.life += amount;
+    }
+    if (target != nullptr) {
+        target->damage += amount;
+        if (amount > 0 && source.deathtouch) {
+            touched.push_back(target->number);
+        }
+    }
+}
+
 // All the combat damage, at once.
 turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
     Side& attacking = side_of(state, state.active);
     Side& defending = side_of(state, opponent(state.active));
     std::vector<std::size_t> touched;
     std::size_t unblocked = 0;
-    const auto gain = [&](Side& controller, const Permanent& source, std::size_t amount) {
-        if (catalog.at(source.card).lifelink) {
-            controller.life += amount;
-        }
-    };
-    const auto strike = [&](const Permanent& source, Permanent& target, std::size_t amount) {
-        target.damage += amount;
-        if (amount > 0 && catalog.at(source.card).deathtouch) {
-            touched.push_back(target.number);
-        }
-    };
     for (Permanent& attacker : attacking.battlefield) {
         if (!attacker.attacking) {
             continue;
@@ -357,17 +360,15 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         for (Permanent& blocker : blockers) {
             const auto amount = alone ? power : blocker.assigned;
             remaining -= amount;
-            strike(attacker, blocker, amount);
-            gain(attacking, attacker, amount);
+            deal(catalog.at(attacker.card), attacking, amount, &blocker, touched);
             if (strikes(catalog.at(blocker.card), state.phase)) {
                 const auto retaliation = power_of(catalog, blocker);
-                strike(blocker, attacker, retaliation);
-                gain(defending, blocker, retaliation);
+                deal(catalog.at(blocker.card), defending, retaliation, &attacker, touched);
             }
         }
         if (!attacker.blocked || trample) {
             unblocked += remaining;
-            gain(attacking, attacker, remaining);
+            deal(catalog.at(attacker.card), attacking, remaining, nullptr, touched);
         }
     }
     // Apply the loss after simultaneous gains so subtraction clamps only once.
@@ -486,16 +487,21 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
 void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
 
 // Does what a spell or ability does to a target that is legal.
-void affect(const Catalog& catalog, State& state, const Effect& effect, const Target& target) {
-    if (const auto* player = std::get_if<Player>(&target)) {
-        std::size_t& life = side_of(state, *player).life;
-        life -= std::min(life, std::get<Damage>(effect).amount);
+void affect(const Catalog& catalog, State& state, const StackObject& object, const Effect& effect,
+            std::vector<std::size_t>& touched) {
+    const Target& target = *object.target;
+    if (const auto* damage = std::get_if<Damage>(&effect)) {
+        const auto* creature = std::get_if<std::size_t>(&target);
+        deal(catalog.at(object.card), side_of(state, object.controller), damage->amount,
+             creature ? find(state, *creature) : nullptr, touched);
+        if (const auto* player = std::get_if<Player>(&target)) {
+            auto& life = side_of(state, *player).life;
+            life -= std::min(life, damage->amount);
+        }
         return;
     }
     const std::size_t number = std::get<std::size_t>(target);
-    if (const auto* damage = std::get_if<Damage>(&effect)) {
-        find(state, number)->damage += damage->amount;
-    } else if (const auto* pump = std::get_if<Pump>(&effect)) {
+    if (const auto* pump = std::get_if<Pump>(&effect)) {
         find(state, number)->power_bonus += pump->power;
         find(state, number)->toughness_bonus += pump->toughness;
     } else if (!catalog.at(find(state, number)->card).indestructible) {
@@ -512,7 +518,7 @@ void add_to(ManaPool& pool, const AddMana& mana) {
 }
 
 // Carries out the top of the stack.
-void resolve(const Catalog& catalog, State& state) {
+void resolve(const Catalog& catalog, State& state, std::vector<std::size_t>& touched) {
     const StackObject object = state.stack.back();
     state.stack.pop_back();
     const CardInfo& info = catalog.at(object.card);
@@ -529,10 +535,9 @@ void resolve(const Catalog& catalog, State& state) {
     if (const auto* mana = effect ? std::get_if<AddMana>(&*effect) : nullptr) {
         add_to(own.pool, *mana);
     } else if (effect && object.target) {
-        const auto target = *object.target;
         if (std::ranges::contains(targets(catalog, state, object.controller, effect),
                                   object.target)) {
-            affect(catalog, state, *effect, target);
+            affect(catalog, state, object, *effect, touched);
         }
     }
     if (!object.ability) {
@@ -546,10 +551,10 @@ struct Doing {
     const Catalog& catalog;
     State state;
 
-    turn_game::Outcome<State> keep_priority() {
+    turn_game::Outcome<State> keep_priority(const std::vector<std::size_t>& touched = {}) {
         state.passed = false;
         const Player player = state.priority;
-        return give_priority(catalog, std::move(state), player);
+        return give_priority(catalog, std::move(state), player, touched);
     }
 
     turn_game::Outcome<State> operator()(const Pass& /*move*/) {
@@ -561,9 +566,10 @@ struct Doing {
         if (state.stack.empty()) {
             return end_step(catalog, std::move(state));
         }
-        resolve(catalog, state);
+        std::vector<std::size_t> touched;
+        resolve(catalog, state, touched);
         state.priority = state.active;
-        return keep_priority();
+        return keep_priority(touched);
     }
 
     turn_game::Outcome<State> operator()(const PlayLand& move) {
