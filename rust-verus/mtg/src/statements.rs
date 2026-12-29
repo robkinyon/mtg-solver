@@ -716,7 +716,7 @@ pub open spec fn MANA_1_3() -> bool {
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() ==> #[trigger] cast_by(
             held,
             s,
-        ) == walk(held, view(s), candidates(s.cards, s.player(s.active).hand), Seq::empty())
+        ) == walk(held, view(s), candidates(view(s)), Seq::empty())
 }
 
 // ---- What a turn may do. ----

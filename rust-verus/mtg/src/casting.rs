@@ -12,7 +12,7 @@ use crate::deck::listing;
 #[cfg(verus_only)]
 use crate::deck_list::*;
 #[cfg(verus_only)]
-use crate::greedy::{lemma_first, lemma_least, lemma_gives_tap, runs};
+use crate::greedy::{lemma_first, lemma_least, lemma_gives_tap};
 #[cfg(verus_only)]
 use crate::invariants::*;
 #[cfg(verus_only)]
@@ -85,7 +85,7 @@ pub proof fn lemma_plan_funded(held: ManaCost, v: Sight)
     ensures
         plan(held, v).len() > 0 ==> counts(held, v, together(v.game.cards, plan(held, v)), None),
 {
-    lemma_funded(held, v, candidates(v.game.cards, mine(v).hand), Seq::empty());
+    lemma_funded(held, v, candidates(v), Seq::empty());
 }
 
 // ---- One creature cast. ----
@@ -158,30 +158,36 @@ proof fn lemma_shorten(before: Seq<(nat, nat)>, after: Seq<(nat, nat)>, i: int)
 
 // Spec: MANA-1.3
 // Why: casting a creature takes its first copy out of the candidates.
-proof fn lemma_candidates_less(cards: Seq<Face>, hand: Seq<HandCard<nat>>, card: nat)
+proof fn lemma_candidates_less(v: Sight, w: Sight, card: nat)
     requires
-        card < cards.len(),
-        cards[card as int].kind is Creature,
-        copies_in(hand, card) > 0,
-        candidates(cards, hand).contains(card),
-    ensures
-        ({
-            let queue = candidates(cards, hand);
-            let i = queue.index_of_first(card)->0;
-            &&& queue.index_of_first(card) is Some
-            &&& candidates(cards, without(hand, card)) == queue.remove(i)
+        v.game.cards == w.game.cards,
+        card < v.game.cards.len(),
+        v.game.cards[card as int].kind is Creature,
+        mine(w).hand == without(mine(v).hand, card),
+        mine(w).battlefield == (if v.game.cards[card as int].toughness == 0 {
+            mine(v).battlefield
+        } else {
+            mine(v).battlefield.push(arriving(v.game.next, card))
         }),
+        candidates(v).contains(card),
+    ensures ({
+        let queue = candidates(v);
+        &&& queue.index_of_first(card) is Some
+        &&& candidates(w) == queue.remove(queue.index_of_first(card)->0)
+    }),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
-
-    let queue = candidates(cards, hand);
+    let cards = v.game.cards;
+    let hand = mine(v).hand;
+    let queue = candidates(v);
     let order = ranked(cards);
     lemma_ranked(cards);
-    let old_runs = runs(cards, hand, order);
-    let new_runs = runs(cards, without(hand, card), order);
+    let old_runs = creature_runs(v, order);
+    let new_runs = creature_runs(w, order);
     assert(queue =~= listing(old_runs));
-    assert(candidates(cards, without(hand, card)) =~= listing(new_runs));
+    assert(candidates(w) =~= listing(new_runs));
     lemma_without(hand, card);
+    lemma_legend_entry(cards, mine(v).battlefield, arriving(v.game.next, card));
     // The run of the card.
     queue.index_of_first_ensures(card);
     let i = queue.index_of_first(card)->0;
@@ -193,7 +199,7 @@ proof fn lemma_candidates_less(cards: Seq<Face>, hand: Seq<HandCard<nat>>, card:
     assert forall|j: int| 0 <= j < r implies (#[trigger] old_runs[j]).0 != old_runs[r].0 by {
         assert(order[j] != order[r]);
     }
-    let count = copies_in(hand, card);
+    let count = available(v, card);
     assert(new_runs =~= old_runs.update(r, (card, (count - 1) as nat))) by {
         assert forall|j: int| 0 <= j < new_runs.len() implies #[trigger] new_runs[j]
             == old_runs.update(r, (card, (count - 1) as nat))[j] by {
@@ -629,7 +635,7 @@ proof fn lemma_hand(v: Sight, w: Sight, card: nat)
             &&& list.contains(card)
             &&& list.index_of_first(card) is Some
             &&& playable_lands(w) == list.remove(list.index_of_first(card)->0)
-            &&& candidates(v.game.cards, mine(v).hand) == candidates(w.game.cards, mine(w).hand)
+            &&& candidates(v) == candidates(w)
         } else {
             playable_lands(w) == playable_lands(v)
         },
@@ -637,7 +643,6 @@ proof fn lemma_hand(v: Sight, w: Sight, card: nat)
     broadcast use vstd::multiset::group_multiset_axioms;
     let cards = v.game.cards;
     let hand = mine(v).hand;
-    let after = mine(w).hand;
     lemma_without(hand, card);
     let before = land_runs(v);
     let updated = land_runs(w);
@@ -656,8 +661,8 @@ proof fn lemma_hand(v: Sight, w: Sight, card: nat)
         lemma_shorten(before, updated, i);
         let order = ranked(cards);
         lemma_ranked(cards);
-        assert(runs(cards, hand, order) =~= runs(cards, after, order)) by {
-            assert forall|j: int| 0 <= j < order.len() implies #[trigger] runs(cards, hand, order)[j] == runs(cards, after, order)[j] by {
+        assert(creature_runs(v, order) =~= creature_runs(w, order)) by {
+            assert forall|j: int| 0 <= j < order.len() implies #[trigger] creature_runs(v, order)[j] == creature_runs(w, order)[j] by {
                 if order[j] != card {
                     assert(HandCard::Known(order[j]) != HandCard::Known(card));
                 }
@@ -761,7 +766,7 @@ proof fn lemma_before_cast(held: ManaCost, v: Sight, w: Sight, card: nat, spend:
 // the rest of the plan in the same order.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
-proof fn lemma_cast_continues(held: ManaCost, v: Sight, w: Sight, spend: Five<nat>)
+proof fn lemma_cast_continues(held: ManaCost, v: Sight, w: Sight, spend: Five<nat>, remaining: Seq<nat>)
     requires
         v.game.cards == w.game.cards,
         own_main(v.game, v.me) && own_main(w.game, w.me),
@@ -774,18 +779,17 @@ proof fn lemma_cast_continues(held: ManaCost, v: Sight, w: Sight, spend: Five<na
         mine(w).pool == five(|i: int| (mine(v).pool.at(i) - spend.at(i)) as nat),
         pays_mana(mine(v).pool, spend, v.game.cards[plan(held, v)[0] as int].cost),
         payable(sources(w, None), due(held, w, together(w.game.cards, plan(held, v).drop_first()))),
+        remaining == candidates(v).remove(candidates(v).index_of_first(plan(held, v)[0])->0),
     ensures
-        plan(held, w) == plan(held, v).drop_first(),
+        walk(held, w, remaining, Seq::empty()) == plan(held, v).drop_first(),
 {
     let cards = v.game.cards;
     let p = plan(held, v);
     let card = p[0];
-    let queue = candidates(cards, mine(v).hand);
-    let remaining = candidates(cards, mine(w).hand);
+    let queue = candidates(v);
     lemma_planned(held, v);
     lemma_hand(v, w, card);
     lemma_first_card(held, v, queue);
-    lemma_candidates_less(cards, mine(v).hand, card);
     let i = queue.index_of_first(card)->0;
     assert(remaining == queue.remove(i));
     assert(remaining.skip(i) =~= queue.skip(i + 1));
@@ -802,7 +806,7 @@ proof fn lemma_cast_continues(held: ManaCost, v: Sight, w: Sight, spend: Five<na
     lemma_rejected(held, w, remaining, i);
     lemma_now(held, w, together(cards, p.drop_first()));
     lemma_shift(held, v, w, queue.skip(i + 1), card, Seq::empty());
-    assert(p.drop_first() =~= plan(held, w));
+    assert(p.drop_first() =~= walk(held, w, remaining, Seq::empty()));
 }
 
 // Spec: MANA-1.3
@@ -860,6 +864,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
         s.stack.len() == 0,
         legal(s, Move::Cast(card, spend, None)),
         s.cards[card as int].kind is Creature,
+        !duplicate_legend(s.cards, s.player(s.active).battlefield, card),
     ensures
         ({
             let m = Move::Cast(card, spend, None);
@@ -871,8 +876,11 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
             &&& t.phase is SecondMain && t.stack.len() == 0
             &&& t.player(side).hand == without(s.player(side).hand, card)
             &&& t.player(side).pool == five(|i: int| (s.player(side).pool.at(i) - spend.at(i)) as nat)
-            &&& (t.player(side).battlefield == s.player(side).battlefield
-                || t.player(side).battlefield == s.player(side).battlefield.push(arriving(s.next, card)))
+            &&& t.player(side).battlefield == (if s.cards[card as int].toughness == 0 {
+                s.player(side).battlefield
+            } else {
+                s.player(side).battlefield.push(arriving(s.next, card))
+            })
             &&& plays_left(t.player(side)) == plays_left(s.player(side))
             &&& (sources(view(t), None) == sources(view(s), None)
                 || sources(view(t), None) == sources(view(s), None).push(Seq::empty()))
@@ -894,7 +902,6 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     assert(raw.stack =~= Seq::empty());
     assert(raw.priority == Some(side));
     let x = arriving(u.next, card);
-    let duplicate = duplicate_legend(s.cards, me.battlefield, card);
     lemma_keeps_playable(u, Move::Pass);
     lemma_move_counts(u, Move::Pass);
     let end = apply(u, Move::Pass)->Next_0;
@@ -904,7 +911,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     lemma_filter_kept(me.battlefield, lives, died);
     reveal(Seq::filter);
     assert(me.battlefield.push(x).drop_last() =~= me.battlefield);
-    if duplicate || dies(s.cards, x) {
+    if dies(s.cards, x) {
         assert(end.player(side).battlefield == me.battlefield);
     } else {
         assert(end.player(side).battlefield == me.battlefield.push(x));
@@ -1008,17 +1015,20 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
     assert(playable_lands(same) == playable_lands(w));
     assert(plays_left(mine(same)) == plays_left(new));
     assert(mine(same).pool == new.pool);
-    lemma_cast_continues(held, v, same, spend);
+    let queue = candidates(v);
+    lemma_first_card(held, v, queue);
+    lemma_candidates_less(v, w, p[0]);
+    lemma_cast_continues(held, v, same, spend, candidates(w));
     assert forall|cost: ManaCost| #[trigger] counts(held, w, cost, None) == counts(held, same, cost, None) by {
         if more != from {
             lemma_empty_last(held, same, w, cost);
         }
     }
     if p.drop_first().len() > 0 {
-        lemma_plan_funded(held, same);
-        lemma_follow(held, same, w, candidates(w.game.cards, new.hand), Seq::empty());
+        lemma_funded(held, same, candidates(w), Seq::empty());
+        lemma_follow(held, same, w, candidates(w), Seq::empty());
     } else {
-        lemma_walk_empty(held, same, w, candidates(w.game.cards, new.hand));
+        lemma_walk_empty(held, same, w, candidates(w));
     }
 }
 
@@ -1191,6 +1201,7 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
             assert(after[k].card == c);
         }
     }
+    assert(creature_runs(v, ranked(s.cards)) =~= creature_runs(w, ranked(s.cards)));
     assert(land_runs(v) =~= land_runs(w));
     let remaining = from.update(i, Seq::empty());
     let filled = plus_mana(mine(v).pool, mana);
@@ -1214,7 +1225,7 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     assert forall|c: ManaCost| #[trigger] counts(held, w, c, None) implies counts(held, v, c, None) by {
         lemma_before_tap(held, v, w, c, i, j);
     }
-    lemma_follow(held, v, w, candidates(s.cards, mine(v).hand), Seq::empty());
+    lemma_follow(held, v, w, candidates(v), Seq::empty());
 }
 
 
@@ -1487,7 +1498,7 @@ proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
     assert forall|c: ManaCost| #[trigger] counts(held, w, c, None) implies counts(held, v, c, None) by {
         lemma_before_land(held, v, w, c, land);
     }
-    lemma_follow(held, v, w, candidates(s.cards, mine(v).hand), Seq::empty());
+    lemma_follow(held, v, w, candidates(v), Seq::empty());
 }
 
 // Spec: MANA-1.3

@@ -908,7 +908,7 @@ pub proof fn mana_1_3()
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() implies #[trigger] cast_by(
         held,
         s,
-    ) == walk(held, view(s), candidates(s.cards, s.player(s.active).hand), Seq::empty()) by {
+    ) == walk(held, view(s), candidates(view(s)), Seq::empty()) by {
         lemma_casts_plan(held, s);
     }
 }

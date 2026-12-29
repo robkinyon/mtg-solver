@@ -159,7 +159,8 @@ pub open spec fn available(v: Sight, c: nat) -> nat {
     let held = copies_in(mine(v).hand, c);
     if duplicate_legend(v.game.cards, mine(v).battlefield, c) {
         0
-    } else if v.game.cards[c as int].supertypes.legendary && held > 0 {
+    } else if v.game.cards[c as int].supertypes.legendary && held > 0 &&
+        (!(v.game.cards[c as int].kind is Creature) || v.game.cards[c as int].toughness > 0) {
         1
     } else {
         held
@@ -339,21 +340,16 @@ pub open spec fn by_rank(cards: Seq<Face>) -> spec_fn(nat, nat) -> bool {
     |a: nat, b: nat| lex_le(rank(cards, a), rank(cards, b))
 }
 
-/// The creature cards held, in the order they are considered.
-pub open spec fn candidates(cards: Seq<Face>, hand: Seq<HandCard<nat>>) -> Seq<nat> {
-    listing(
-        Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards)).map_values(
-            |c: nat|
-                (
-                    c,
-                    if cards[c as int].kind is Creature {
-                        copies_in(hand, c)
-                    } else {
-                        0
-                    },
-                ),
-        ),
-    )
+/// A zero-toughness creature leaves immediately, freeing the name again.
+pub open spec fn creature_runs(v: Sight, order: Seq<nat>) -> Seq<(nat, nat)> {
+    order.map_values(|c: nat| (c,
+        if v.game.cards[c as int].kind is Creature { available(v, c) } else { 0 }))
+}
+
+/// The creatures the strategy considers, in casting order.
+pub open spec fn candidates(v: Sight) -> Seq<nat> {
+    let cards = v.game.cards;
+    listing(creature_runs(v, Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards))))
 }
 
 /// Goes through `queue`, choosing each one whose cost, combined with those
@@ -372,7 +368,7 @@ pub open spec fn walk(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat
 
 /// The creatures still to cast, in order.
 pub open spec fn plan(held: ManaCost, v: Sight) -> Seq<nat> {
-    walk(held, v, candidates(v.game.cards, mine(v).hand), Seq::empty())
+    walk(held, v, candidates(v), Seq::empty())
 }
 
 // ---- Making mana, and using it. ----

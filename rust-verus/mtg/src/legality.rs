@@ -397,37 +397,27 @@ pub proof fn lemma_planned(held: ManaCost, v: Sight)
         plan(held, v).len() > 0 ==> {
             let c = plan(held, v)[0];
             &&& c < v.game.cards.len() && v.game.cards[c as int].kind is Creature
-            &&& copies_in(mine(v).hand, c) > 0
+            &&& available(v, c) > 0
         },
 {
     let cards = v.game.cards;
     let holds = |c: nat|
-        c < cards.len() && cards[c as int].kind is Creature && copies_in(mine(v).hand, c) > 0;
+        c < cards.len() && cards[c as int].kind is Creature && available(v, c) > 0;
     lemma_ranked(cards);
     let order = Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards));
     assert(order == ranked(cards));
-    let runs = order.map_values(
-        |c: nat|
-            (
-                c,
-                if cards[c as int].kind is Creature {
-                    copies_in(mine(v).hand, c)
-                } else {
-                    0
-                },
-            ),
-    );
+    let runs = creature_runs(v, order);
     assert forall|i: int| 0 <= i < runs.len() && (#[trigger] runs[i]).1 > 0 implies holds(
         runs[i].0,
     ) by {
         assert(order[i] < cards.len());
     }
     lemma_listed(runs, holds);
-    assert(candidates(cards, mine(v).hand) == listing(runs));
+    assert(candidates(v) == listing(runs));
     lemma_walk(
         held,
         v,
-        candidates(cards, mine(v).hand),
+        candidates(v),
         Seq::empty(),
         holds,
     );

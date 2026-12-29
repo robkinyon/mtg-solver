@@ -624,12 +624,27 @@ supertypes = ["Legendary"]
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     let catalog = Rc::new(Catalog::new(cards));
-    let mut game = table(Phase::SecondMain, catalog, seat(&[], vec![]), seat(&[], vec![]));
-    game.arrive(0, 0);
+    let mut game = table(Phase::SecondMain, catalog, seat(&[0, 0], vec![]), seat(&[], vec![]));
+    game.priority = Some(Side::A);
+    let action = chosen(&game);
+    assert!(matches!(action, Action::Cast(0, _, None)));
+    game = after(after(after(game, action), Action::Pass), Action::Pass);
+    assert!(matches!(chosen(&game), Action::Pass));
     game.arrive(1, 0);
-    game.arrive(0, 0);
+    let duplicate = Action::Cast(0, game.seats[0].pool, None);
+    game = after(after(after(game, duplicate), Action::Pass), Action::Pass);
     assert_eq!(game.seats[0].battlefield.len(), 1);
     assert_eq!(game.seats[0].battlefield[0].number, 0);
     assert_eq!(game.seats[0].graveyard, vec![0]);
     assert_eq!(game.seats[1].battlefield.len(), 1);
+
+    // Zero toughness removes the first copy before the next cast.
+    let fragile = text.replace("toughness = 1", "toughness = 0");
+    let cards = read_catalog(&parse(fragile.as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let mut state = table(Phase::SecondMain, catalog, seat(&[0, 0], vec![]), seat(&[], vec![]));
+    state.priority = Some(Side::A);
+    let cast = chosen(&state);
+    let next = after(after(after(state, cast), Action::Pass), Action::Pass);
+    assert!(matches!(chosen(&next), Action::Cast(0, _, None)));
 }

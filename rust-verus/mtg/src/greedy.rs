@@ -1128,23 +1128,26 @@ pub open spec fn runs(cards: Seq<Face>, hand: Seq<HandCard<nat>>, order: Seq<nat
 }
 
 /// The creature cards held, in the order they are considered.
-fn creatures_held(catalog: &Catalog, hand: &[HandCard<usize>]) -> (queue: Vec<usize>)
-    requires
-        catalog.wf(),
-        hand@.len() <= MOST_CARDS,
+fn creatures_held(seen: &Seen) -> (queue: Vec<usize>)
+    requires ready(*seen),
     ensures
-        cards_of(queue@) == candidates(faces_of(catalog.cards@), hand_of(hand@)),
-        queue@.len() <= hand@.len(),
-        forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < catalog.cards@.len(),
+        cards_of(queue@) == candidates(seen.sight()),
+        queue@.len() <= mine(seen.sight()).hand.len(),
+        forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
 {
+    proof { lemma_mine(*seen); }
+    let catalog = &seen.game.catalog;
+    let ghost v = seen.sight();
     let ghost faces = faces_of(catalog.cards@);
-    let ghost held = hand_of(hand@);
+    let ghost held = mine(v).hand;
     let ghost order = cards_of(catalog.ranked@);
-    let ghost all = runs(faces, held, order);
+    let ghost all = creature_runs(v, order);
     proof {
         lemma_candidates_fit(faces, held);
+        lemma_total_le(all.map_values(|run: (nat, nat)| run.1),
+            runs(faces, held, order).map_values(|run: (nat, nat)| run.1));
         lemma_listing_len(all);
-        assert(candidates(faces, held) =~= listing(all));
+        assert(candidates(v) =~= listing(all));
     }
     let mut queue: Vec<usize> = Vec::new();
     let mut i = 0;
@@ -1154,9 +1157,12 @@ fn creatures_held(catalog: &Catalog, hand: &[HandCard<usize>]) -> (queue: Vec<us
             i <= catalog.ranked@.len(),
             catalog.wf(),
             faces == faces_of(catalog.cards@),
-            held == hand_of(hand@),
+            ready(*seen),
+            catalog.cards@ == seen.game.catalog.cards@,
+            v == seen.sight(),
+            held == mine(v).hand,
             order == cards_of(catalog.ranked@),
-            all == runs(faces, held, order),
+            all == creature_runs(v, order),
             listing(all).len() <= held.len(),
             cards_of(queue@) == listing(all.take(i as int)),
             forall|j: int| 0 <= j < queue@.len() ==> #[trigger] queue@[j] < catalog.cards@.len(),
@@ -1166,7 +1172,7 @@ fn creatures_held(catalog: &Catalog, hand: &[HandCard<usize>]) -> (queue: Vec<us
         assert(order[i as int] == card as nat);
         assert(faces[card as int] == catalog.cards@[card as int]@);
         let count = if matches!(catalog.cards[card].kind, Kind::Creature) {
-            copies_held(hand, card)
+            available_of(seen, card)
         } else {
             0
         };
@@ -1406,6 +1412,8 @@ fn available_of(seen: &Seen, c: usize) -> (n: usize)
         held
     } else if seen.game.duplicate_legend_of(k, c) {
         0
+    } else if matches!(card.kind, Kind::Creature) && card.toughness == 0 {
+        held
     } else {
         1
     }
@@ -4586,7 +4594,7 @@ fn creatures_of(held: Cost, seen: &Seen, queue: &[usize]) -> (m: Option<Action>)
     requires
         ready(*seen),
         held@.total() <= MOST_HELD,
-        cards_of(queue@) == candidates(state_of(seen.game).cards, mine(seen.sight()).hand),
+        cards_of(queue@) == candidates(seen.sight()),
         queue@.len() <= MOST_CARDS,
         forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
     ensures
@@ -4723,8 +4731,7 @@ fn priority_move(held: Cost, seen: &Seen) -> (m: Action)
     if let Some(m) = ritual_of(held, seen) {
         return m;
     }
-    let (k, _) = seen.seats();
-    let queue = creatures_held(&seen.game.catalog, seen.game.seats[k].hand.as_slice());
+    let queue = creatures_held(seen);
     if let Some(m) = creatures_of(held, seen, queue.as_slice()) {
         return m;
     }
