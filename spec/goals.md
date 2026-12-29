@@ -176,7 +176,7 @@ The game's rules, which sampling and exact solving both rest on.
 | KEY-1.1 | 7 | A block of a flying attacker is legal only for a blocker with flying or reach. | to do | to do |
 | KEY-1.2 | 7 | A creature with defender is never a legal attacker. | to do | to do |
 | KEY-1.3 | 7 | Attacking taps a creature exactly when it lacks vigilance. | to do | to do |
-| KEY-1.4 | 7 | A creature without first strike or double strike deals no damage in the earlier damage step, and one with only first strike deals none in the later. | to do | to do |
+| KEY-1.4 | 7 | Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike. | to do | to do |
 | KEY-1.5 | 7 | A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible. | to do | to do |
 | KEY-1.6 | 7 | A trampling attacker deals the player damage only when every blocker left has been given lethal damage. | to do | to do |
 | KEY-1.7 | 7 | A player's life rises by the damage their lifelink creatures deal. | to do | to do |

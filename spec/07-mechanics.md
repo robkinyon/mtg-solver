@@ -39,7 +39,7 @@ it cannot apply to refuses the file.
 | `reach` | See `flying`. |
 | `defender` | Cannot attack. |
 | `vigilance` | Does not tap to attack. |
-| `first_strike` | Deals combat damage in an earlier damage step, only (510.4). |
+| `first_strike` | If present as the first damage step begins, deals damage in that step and skips the second unless it then has double strike (510.4). |
 | `double_strike` | Deals combat damage in both damage steps. |
 | `deathtouch` | Any damage from it is lethal (702.2). |
 | `trample` | Attacking and blocked, it may deal the player what is left after giving every blocker lethal damage (702.19). |

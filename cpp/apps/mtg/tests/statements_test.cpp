@@ -575,8 +575,10 @@ void check_early_damage(const Rules& rules, mtg::State& state, bool protects) {
 
 }  // namespace
 
-// Spec: KEY-1.4 "A creature without first strike or double strike deals no damage in the
-// earlier damage step, and one with only first strike deals none in the later."
+// Spec: KEY-1.4 "Only creatures with first strike or double strike
+// as the first damage step begins deal damage in that step. In the second step,
+// creatures deal damage if they had neither ability at the start of the first step
+// or now have double strike."
 // Why: the earlier step grants priority and a killed blocker cannot strike back.
 TEST_CASE("KEY_1_4") {
     const bool protects = GENERATE(false, true);

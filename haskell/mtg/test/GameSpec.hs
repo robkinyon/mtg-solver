@@ -391,7 +391,7 @@ rules = do
     moves forced `shouldBe` [Block 2 0]
     choose' forced `shouldBe` Block 2 0
 
-  -- Spec: "A creature without first strike or double strike deals no damage in the earlier damage step, and one with only first strike deals none in the later."
+  -- Spec: "Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike."
   -- Why: the blocker dies before striking and only double strike hits the player again.
   it "KEY-1.4 grants priority between damage steps" $ do
     let fight trait = do
