@@ -1490,6 +1490,28 @@ pub proof fn key_1_9()
     }
 }
 
+// Spec: KEY-1.10
+// Why: the only new pair could end in the arriving card, which would be a duplicate.
+pub proof fn key_1_10()
+    ensures KEY_1_10(),
+{
+    assert forall|s: State, side: Side, card: nat, legend: nat|
+        s.cards[legend as int].supertypes.legendary && unique_copy(s.player(side).battlefield, legend)
+        implies #[trigger] unique_copy(arrive(s, side, card).player(side).battlefield, legend) by {
+        let field = s.player(side).battlefield;
+        let next = arrive(s, side, card).player(side).battlefield;
+        assert forall|i: int, j: int| 0 <= i < j < next.len() && (#[trigger] next[i]).card == legend
+            implies (#[trigger] next[j]).card != legend by {
+            assert(field[i].card == legend);
+            if j < field.len() {
+                assert(field[j].card != legend);
+            } else if card == legend {
+                assert(duplicate_legend(s.cards, field, card));
+            }
+        }
+    }
+}
+
 // Spec: SPELL-2.1
 // Why: a target that fits names something there.
 pub proof fn spell_2_1()

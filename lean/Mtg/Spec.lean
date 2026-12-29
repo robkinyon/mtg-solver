@@ -611,6 +611,13 @@ def KEY_1_8 : Prop :=
   ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →
     .indestructible ∈ p.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield
 
+/-- CARDS-1 makes each name identify one card. Entry is the only operation
+that can increase its multiplicity on a player's battlefield. -/
+def KEY_1_10 : Prop :=
+  ∀ (player : Player) (number : Nat) (incoming legend : Card), legend.legendary = true →
+    (player.battlefield.map (·.card)).count legend ≤ 1 →
+    ((player.enter number incoming).battlefield.map (·.card)).count legend ≤ 1
+
 /-- A dependent creature can start only with a distinct partner available,
 and cannot finish a declaration while that partner remains to be declared. -/
 def KEY_1_11 : Prop :=

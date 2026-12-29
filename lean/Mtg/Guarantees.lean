@@ -1455,6 +1455,21 @@ theorem key_1_8 : Spec.KEY_1_8 := by
   exact List.mem_filter.mpr ⟨present, by
     simp [Permanent.dies, protectedCard, Nat.ne_of_gt positive]⟩
 
+/-- Spec: KEY-1.10.
+Why: the same entry action handles a played land and a resolving permanent spell. -/
+theorem key_1_10 : Spec.KEY_1_10 := by
+  intro player number incoming legend legendary unique
+  simp only [Player.enter]
+  split
+  · exact unique
+  · rename_i fresh
+    rw [List.map_append, List.count_append]
+    by_cases same : incoming = legend
+    · subst incoming
+      have absent : legend ∉ player.battlefield.map (·.card) := fun h => fresh ⟨legendary, h⟩
+      simp [List.count_eq_zero.mpr absent, Permanent.entering]
+    · simpa [Permanent.entering, List.count_cons, same] using unique
+
 /-! ## Spells -/
 
 /-- Spec: SPELL-1.1, "with something on the stack, two passes resolve it and the step goes on".

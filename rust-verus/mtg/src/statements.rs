@@ -1103,6 +1103,19 @@ pub open spec fn KEY_1_9() -> bool {
         ==> !(s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof || s.player(s.actor().spec_other()).battlefield[i].granted.hexproof)
 }
 
+/// CARDS-1 gives every name a unique index.
+pub open spec fn unique_copy(field: Seq<Permanent<nat>>, card: nat) -> bool {
+    forall|i: int, j: int| 0 <= i < j < field.len() && (#[trigger] field[i]).card == card
+        ==> (#[trigger] field[j]).card != card
+}
+
+/// KEY-1.10: entry is the only operation that can add a permanent.
+pub open spec fn KEY_1_10() -> bool {
+    forall|s: State, side: Side, card: nat, legend: nat|
+        s.cards[legend as int].supertypes.legendary && unique_copy(s.player(side).battlefield, legend)
+        ==> #[trigger] unique_copy(arrive(s, side, card).player(side).battlefield, legend)
+}
+
 /// SPELL-2.1: a legal cast or activation with a target names a player or a
 /// permanent on the battlefield.
 pub open spec fn SPELL_2_1() -> bool {
