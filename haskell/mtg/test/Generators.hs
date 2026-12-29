@@ -92,8 +92,8 @@ made = sort <$> frequency [(4, between 1 1 colour), (1, between 2 3 colour)]
 ability :: Gen Ability
 ability =
   frequency
-    [ (3, Ability <$> fileCost <*> (AddMana <$> made))
-    , (4, Ability <$> fileCost <*> harm)
+    [ (3, Ability <$> fileCost <*> (pure . AddMana <$> made))
+    , (4, Ability <$> fileCost <*> (pure <$> harm))
     ]
 
 -- | An ability with any cost: nothing, tapping twice, mana alone and so on.
@@ -101,13 +101,13 @@ oddAbility :: Gen Ability
 oddAbility =
   Ability . sort
     <$> between 0 2 component
-    <*> oneof [AddMana <$> made, harm]
+    <*> (pure <$> oneof [AddMana <$> made, harm])
   where
     component =
       oneof [pure TapSelf, pure SacrificeSelf, Mana <$> manaCosts 1 1]
 
 manaAbility :: Colour -> Ability
-manaAbility one = Ability [TapSelf] (AddMana [one])
+manaAbility one = Ability [TapSelf] [AddMana [one]]
 
 land :: Gen Card
 land = do
@@ -133,7 +133,7 @@ instant = do
   name <- elements cardNames
   effect <- frequency [(4, harm), (1, AddMana <$> made)]
   due <- manaCosts 1 1
-  Card name (Instant effect) due [] 0 0 <$> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty <*> pure 0
+  Card name (Instant [effect]) due [] 0 0 <$> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 -- | A card as a card file can give it.
 fileCard :: Gen Card
@@ -286,20 +286,18 @@ objects pool'@(Pool _ creatures instants) there =
     object = do
       caster' <- elements [A, B]
       oneof $
-        [(\card -> Object caster' (Spell card) Nothing) <$> elements creatures | not (null creatures)]
+        [(\card -> Object caster' (Spell card) []) <$> elements creatures | not (null creatures)]
           <> [ do
                  card <- elements instants
                  case kind card of
-                   -- Adding mana takes no target.
-                   Instant (AddMana _) -> pure (Object caster' (Spell card) Nothing)
-                   Instant effect -> Object caster' (Spell card) . Just <$> aim effect
-                   _ -> pure (Object caster' (Spell card) Nothing)
+                   Instant effect -> Object caster' (Spell card) <$> traverse aim (filter targeted effect)
+                   _ -> pure (Object caster' (Spell card) [])
              | not (null instants)
              ]
           <> [ do
                  card <- anyOf pool'
                  effect <- harm
-                 Object caster' (Activated 0 card effect Set.empty) . Just <$> aim effect
+                 Object caster' (Activated 0 card [effect] Set.empty) . pure <$> aim effect
              ]
     aim effect =
       frequency $
@@ -410,14 +408,14 @@ casting = do
       ways colourings =
         frequency
           [ (6, pure (map manaAbility colourings))
-          , (1, pure [Ability [TapSelf] (AddMana (sort (take 2 (colourings <> colourings))))])
-          , (1, pure (sort (Ability [TapSelf] (AddMana (sort (take 2 (colourings <> colourings)))) : map manaAbility colourings)))
+          , (1, pure [Ability [TapSelf] [AddMana (sort (take 2 (colourings <> colourings)))]])
+          , (1, pure (sort (Ability [TapSelf] [AddMana (sort (take 2 (colourings <> colourings)))] : map manaAbility colourings)))
           ]
       colourings' = elements [[Red], [Green], [Red, Green]]
       ritual = do
         adds <- between 2 3 (elements [Red, Green])
         due <- elements [ManaCost 0 [Red], ManaCost 1 []]
-        pure (Card (Text.pack "ritual") (Instant (AddMana (sort adds))) due [] 0 0 Set.empty Set.empty Set.empty 0)
+        pure (Card (Text.pack "ritual") (Instant [AddMana (sort adds)]) due [] 0 0 Set.empty Set.empty Set.empty 0)
   creatures <- between 2 4 cheap
   rituals <- frequency [(2, pure []), (1, between 1 1 ritual)]
   inHand <- frequency [(2, pure []), (1, between 1 2 (colourings' >>= source Land))]
@@ -570,7 +568,7 @@ cardTable card =
     ]
       <> [(key, I (toInteger held)) | isCreature card, (key, held) <- [("power", power card), ("toughness", toughness card)]]
       <> [("ability", L (map abilityTable (abilities card))) | not (null (abilities card))]
-      <> [("effect", L [T (effectKeys effect)]) | Instant effect <- [kind card]]
+      <> [("effect", L (map (T . effectKeys) effect)) | Instant effect <- [kind card]]
   where
     typeName = case kind card of
       Land -> "Land"
@@ -578,7 +576,7 @@ cardTable card =
       ArtifactCreature -> "Artifact Creature"
       Instant _ -> "Instant"
     abilityTable (Ability price effect) =
-      T [("cost", L (map componentTable price)), ("effect", L [T (effectKeys effect)])]
+      T [("cost", L (map componentTable price)), ("effect", L (map (T . effectKeys) effect))]
     componentTable = \case
       Mana due -> T [("mana", S (costText due))]
       TapSelf -> T [("tap", Flag True)]

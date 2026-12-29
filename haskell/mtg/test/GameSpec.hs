@@ -114,10 +114,10 @@ cardFile = do
           \[[card.ability]]\ncost = [{tap = true}]\neffect = [{add_mana = 'GR'}]\n"
     fmap (map abilities . catalogCards) (read' file)
       `shouldBe` Right
-        [ [ Ability [Mana (ManaCost 1 [Red, Green]), TapSelf, SacrificeSelf] (Destroy False False Nothing)
-          , Ability [TapSelf] (AddMana [Red, Green])
-          , Ability [TapSelf] (Pump 0 20)
-          , Ability [SacrificeSelf] (Damage 20)
+        [ [ Ability [Mana (ManaCost 1 [Red, Green]), TapSelf, SacrificeSelf] [Destroy False False Nothing]
+          , Ability [TapSelf] [AddMana [Red, Green]]
+          , Ability [TapSelf] [Pump 0 20]
+          , Ability [SacrificeSelf] [Damage 20]
           ]
         ]
 
@@ -142,7 +142,7 @@ cardFile = do
   it "reads only the grantable keyword names" $ do
     let parse name = map kind . catalogCards <$> read'
           ("[[card]]\nname='Gift'\ntype='Instant'\nmana_cost='0'\neffect=[{grant='" <> name <> "',target='creature'}]")
-    parse "first_strike" `shouldBe` Right [Instant (Grant FirstStrike)]
+    parse "first_strike" `shouldBe` Right [Instant [Grant FirstStrike]]
     parse "flying" `shouldBe` Left "card 1: keyword cannot be granted"
 
   it "refuses a file that is not TOML, or has a key no file has" $ do
@@ -192,7 +192,6 @@ cardFile = do
           , entry "a" "Land" "0" [("power", I 0)]
           , entry "a" "Instant" "0" []
           , spell []
-          , spell [[("damage", I 1), ("target", S "any")], [("damage", I 1), ("target", S "any")]]
           , entry "a" "Instant" "0" [("effect", L [I 1])]
           , ability' [] add
           , ability' [T [("mana", S "R")]] add
@@ -236,7 +235,7 @@ cardFile = do
         "not a number from 0 to 20", "not a number from 0 to 20",
         "the key \"effect\" is not allowed", "the key \"extra\" is not allowed", "not a list",
         "not a table", "a land with a mana cost", "the key \"power\" is not allowed",
-        "the key \"effect\" is missing", "not exactly one effect", "not exactly one effect",
+        "the key \"effect\" is missing", "empty effect list",
         "not a table", "an ability that neither taps nor sacrifices",
         "an ability that neither taps nor sacrifices", "not true", "not true or false",
         "not a cost", "not a cost", "not a table", "not colour letters", "not an effect",
@@ -343,7 +342,7 @@ rules = do
   it "keeps declare blockers and combat damage when the only attacker leaves" $ do
     let fanatic = (creature "fanatic" 1 1) {abilities = [fling]}
     declared <- after [Attack 0, Done] (attacking [onField 0 fanatic] [])
-    sacrificed <- after [Activate 0 fling [] (Just (AtPlayer B))] declared
+    sacrificed <- after [Activate 0 fling [] [AtPlayer B]] declared
     count creatureGame sacrificed `shouldSatisfy` (< count creatureGame declared)
     gone <- after [Pass, Pass] sacrificed
     battlefield (active gone) `shouldBe` []
@@ -499,15 +498,49 @@ rules = do
 
   it "leaves a blocked attacker blocked when its blocker is gone, and a creature killed stops attacking" $ do
     let big = creature "big" 3 3
-        fanatic = (creature "fanatic" 1 1) {abilities = [Ability [SacrificeSelf] (Damage 1)]}
+        fanatic = (creature "fanatic" 1 1) {abilities = [Ability [SacrificeSelf] [Damage 1]]}
         state = attacking [onField 0 big] [onField 1 fanatic]
-    gone <- after [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Activate 1 (Ability [SacrificeSelf] (Damage 1)) [] (Just (AtPermanent 0))] state
+    gone <- after [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Activate 1 (Ability [SacrificeSelf] [Damage 1]) [] [AtPermanent 0]] state
     dealt <- after [Pass, Pass, Pass, Pass] gone
     phase dealt `shouldBe` CombatDamage
     life (inactive dealt) `shouldBe` 20
     let lone = attacking [onField 0 (creature "weak" 1 1)] [onField 1 fanatic]
-    killed <- after [Attack 0, Done, Pass, Activate 1 (Ability [SacrificeSelf] (Damage 1)) [] (Just (AtPermanent 0)), Pass, Pass] lone
+    killed <- after [Attack 0, Done, Pass, Activate 1 (Ability [SacrificeSelf] [Damage 1]) [] [AtPermanent 0], Pass, Pass] lone
     map combat (battlefield (active killed)) `shouldBe` []
+
+  it "chooses targets independently and checks lethal damage after all effects" $ do
+    let text = "[[card]]\nname='Trick'\ntype='Instant'\nmana_cost='0'\n"
+            <> "effect=[{damage=2,target='any'},{add_mana='R'},{pump=[0,1],target='creature'}]"
+    [spell] <- either fail (pure . catalogCards) (read' text)
+    let own = onField 0 (creature "bear" 2 2)
+        start = board [spell] [own] []
+        cast victim = Cast spell [] [victim, AtPermanent 0]
+    moves start `shouldContain` [cast (AtPlayer B)]
+    moves (board [spell] [] []) `shouldBe` [Pass]
+    choose' start `shouldBe` cast (AtPlayer B)
+    saved <- after [cast (AtPermanent 0), Pass, Pass] start
+    map damage (battlefield (active saved)) `shouldBe` [2]
+    pool (active saved) `shouldBe` [Red]
+
+  it "skips only illegal targets and skips untargeted instructions when every target is gone" $ do
+    let source = onField 0 ((creature "source" 1 1) {abilities = [fling]})
+        spell = (instantCard "split" [] (Damage 1)) {kind = Instant [Damage 1, Damage 2, AddMana [Red]]}
+        start = board [spell] [source] []
+        sacrifice = Activate 0 fling [] [AtPlayer B]
+        resolveWith second = after [Cast spell [] [AtPermanent 0, second], sacrifice, Pass, Pass, Pass, Pass] start
+    partial <- resolveWith (AtPlayer B)
+    life (inactive partial) `shouldBe` 17
+    pool (active partial) `shouldBe` [Red]
+    fizzled <- resolveWith (AtPermanent 0)
+    pool (active fizzled) `shouldBe` []
+
+  it "uses a granted keyword on later instructions of the same ability" $ do
+    let gift = Ability [TapSelf] [Grant Lifelink, Damage 1, Damage 1]
+        source = onField 0 ((creature "source" 1 1) {abilities = [gift]})
+        start = board [] [source] []
+    result <- after [Activate 0 gift [] [AtPermanent 0, AtPlayer B, AtPlayer B], Pass, Pass] start
+    life (active result) `shouldBe` 22
+    life (inactive result) `shouldBe` 18
 
   it "puts spells on the stack, resolves the last first, and an illegal target does nothing" $ do
     let bear = creature "bear" 2 2
@@ -520,13 +553,13 @@ rules = do
             , inactive = emptyPlayer {hand = [Known growth], pool = [Green], battlefield = [onField 0 bear]}
             , entered = 1
             }
-    pumped <- after [Cast bolt [Red] (Just (AtPermanent 0)), Pass, Cast growth [Green] (Just (AtPermanent 0)), Pass, Pass] start
+    pumped <- after [Cast bolt [Red] [AtPermanent 0], Pass, Cast growth [Green] [AtPermanent 0], Pass, Pass] start
     map (\own -> (strength own, endurance own, damage own)) (battlefield (inactive pumped)) `shouldBe` [(5, 5, 0)]
     survived <- after [Pass, Pass] pumped
     map damage (battlefield (inactive survived)) `shouldBe` [3]
     graveyard (active survived) `shouldBe` [bolt]
     graveyard (inactive survived) `shouldBe` [growth]
-    twice <- after [Cast bolt [Red] (Just (AtPermanent 0)), Pass, Pass] survived
+    twice <- after [Cast bolt [Red] [AtPermanent 0], Pass, Pass] survived
     battlefield (inactive twice) `shouldBe` []
     graveyard (inactive twice) `shouldBe` [bear, growth]
 
@@ -541,15 +574,15 @@ rules = do
             , entered = 2
             }
     moves start
-      `shouldBe` [Cast terror [] (Just (AtPermanent 1)), Cast murder [] (Just (AtPermanent 0)), Cast murder [] (Just (AtPermanent 1)), Pass]
-    gone <- after [Cast murder [] (Just (AtPermanent 0)), Pass, Pass] start
+      `shouldBe` [Cast terror [] [AtPermanent 1], Cast murder [] [AtPermanent 0], Cast murder [] [AtPermanent 1], Pass]
+    gone <- after [Cast murder [] [AtPermanent 0], Pass, Pass] start
     map number (battlefield (inactive gone)) `shouldBe` [1]
     graveyard (inactive gone) `shouldBe` [black]
 
   it "loses a player at 0 life as soon as a player would receive priority" $ do
     let bolt = instantCard "bolt" [] (Damage 3)
         start = (deal B [] []) {active = emptyPlayer {hand = [Known bolt]}, inactive = emptyPlayer {life = 3}}
-    cast <- after [Cast bolt [] (Just (AtPlayer A)), Pass] start
+    cast <- after [Cast bolt [] [AtPlayer A], Pass] start
     apply creatureGame Pass cast `shouldBe` Left B
     apply creatureGame Pass start {active = emptyPlayer {life = 0}} `shouldBe` Left A
 
@@ -572,7 +605,7 @@ rules = do
     length (hand (inactive next)) `shouldBe` 7
 
   it "does not let a creature new this turn tap for an ability, and numbers each permanent anew" $ do
-    let ping = Ability [TapSelf] (Damage 1)
+    let ping = Ability [TapSelf] [Damage 1]
         pinger = (creature "pinger" 1 1) {abilities = [ping]}
         state =
           (deal A [] [])
@@ -580,21 +613,21 @@ rules = do
             , active = emptyPlayer {hand = [Known pinger], battlefield = [onField 0 mountain]}
             , entered = 1
             }
-    resolved <- after [Cast pinger [] Nothing, Pass, Pass] state
+    resolved <- after [Cast pinger [] [], Pass, Pass] state
     map number (battlefield (active resolved)) `shouldBe` [0, 1]
     entered resolved `shouldBe` 2
-    moves resolved `shouldBe` [Activate 0 (manaAbility Red) [] Nothing, Pass]
+    moves resolved `shouldBe` [Activate 0 (manaAbility Red) [] [], Pass]
 
   it "pays every part of an ability's cost, however it is made up" $ do
-    let free = Ability [] (AddMana [White])
-        dear = Ability [Mana (ManaCost 1 []), Mana (ManaCost 0 [Red])] (AddMana [Green])
-        twice = Ability [TapSelf, TapSelf] (AddMana [Blue])
+    let free = Ability [] [AddMana [White]]
+        dear = Ability [Mana (ManaCost 1 []), Mana (ManaCost 0 [Red])] [AddMana [Green]]
+        twice = Ability [TapSelf, TapSelf] [AddMana [Blue]]
         rock = (landCard "rock" []) {abilities = [free, dear, twice]}
         state mana = (deal A [] []) {active = emptyPlayer {battlefield = [onField 0 rock], pool = mana}, entered = 1}
         offered mana = [move | move@Activate {} <- moves (state mana)]
-    offered [Red] `shouldBe` [Activate 0 free [] Nothing]
-    offered [Blue, Red] `shouldBe` [Activate 0 free [] Nothing, Activate 0 dear [Blue, Red] Nothing]
-    paid <- after [Activate 0 dear [Blue, Red] Nothing] (state [Blue, Red, Red])
+    offered [Red] `shouldBe` [Activate 0 free [] []]
+    offered [Blue, Red] `shouldBe` [Activate 0 free [] [], Activate 0 dear [Blue, Red] []]
+    paid <- after [Activate 0 dear [Blue, Red] []] (state [Blue, Red, Red])
     pool (active paid) `shouldBe` [Red, Green]
 
   prop "shows everything but the order of the libraries and the opponent's cards" $
@@ -651,17 +684,17 @@ strategy = do
     let bolt = instantCard "bolt" [] (Damage 3)
         fanatic = (creature "fanatic" 1 1) {abilities = [fling]}
         state hand' = (board hand' [onField 0 fanatic] []) {inactive = emptyPlayer {life = 1}}
-    choose' (state [bolt]) `shouldBe` Cast bolt [] (Just (AtPlayer B))
-    choose' (state []) `shouldBe` Activate 0 fling [] (Just (AtPlayer B))
+    choose' (state [bolt]) `shouldBe` Cast bolt [] [AtPlayer B]
+    choose' (state []) `shouldBe` Activate 0 fling [] [AtPlayer B]
 
   it "discounts only generic mana and only for a tapped target" $ do
     let kill = (instantCard "kill" [Black] (Destroy False False Nothing)) {manaCost = ManaCost 2 [Black], discount = 3}
         bear = creature "bear" 2 2
         initial = board [kill] [] [attacker (onField 1 bear), onField 2 bear]
         state = initial {active = (active initial) {pool = [Black]}, phase = DeclareAttackers}
-    choose' state `shouldBe` Cast kill [Black] (Just (AtPermanent 1))
-    moves state `shouldNotContain` [Cast kill [Black] (Just (AtPermanent 2))]
-    moves initial `shouldNotContain` [Cast kill [] (Just (AtPermanent 1))]
+    choose' state `shouldBe` Cast kill [Black] [AtPermanent 1]
+    moves state `shouldNotContain` [Cast kill [Black] [AtPermanent 2]]
+    moves initial `shouldNotContain` [Cast kill [] [AtPermanent 1]]
 
   it "2: answers with an instant, else a sacrifice, at the strongest creature it can kill" $ do
     let zap = instantCard "zap" [] (Damage 2)
@@ -669,15 +702,15 @@ strategy = do
         fanatic = (creature "fanatic" 1 1) {abilities = [fling]}
         theirs = [attacker (onField 1 (creature "weak" 1 1)), attacker (onField 2 (creature "mid" 2 2)), onField 3 (creature "huge" 9 9)]
         state hand' = (board hand' [onField 0 fanatic] theirs) {window = Priority A False, phase = DeclareAttackers}
-    choose' (state [dear, zap]) `shouldBe` Cast zap [] (Just (AtPermanent 2))
-    choose' (state []) `shouldBe` Activate 0 fling [] (Just (AtPermanent 1))
+    choose' (state [dear, zap]) `shouldBe` Cast zap [] [AtPermanent 2]
+    choose' (state []) `shouldBe` Activate 0 fling [] [AtPermanent 1]
 
   -- Spec: KEY-1.5 and KEY-1.7 "Any damage from it is lethal."
   -- Why: the sacrificed source is gone before damage resolves.
   it "uses deathtouch to clear a larger blocker and gains life from the ability" $ do
     let asp = (creature "asp" 1 1) {abilities = [fling], keywords = Set.fromList [Lifelink, Deathtouch]}
         state = (board [] [onField 0 asp] [onField 1 (creature "bear" 2 2)]) {phase = FirstMain}
-        action = Activate 0 fling [] (Just (AtPermanent 1))
+        action = Activate 0 fling [] [AtPermanent 1]
     choose' state `shouldBe` action
     result <- after [action, Pass, Pass] state
     battlefield (inactive result) `shouldBe` []
@@ -691,7 +724,7 @@ strategy = do
         bear = creature "bear" 2 2
         golem = (creature "golem" 2 2) {kind = ArtifactCreature}
         state = board [kill, grow] [] [onField 0 bear, onField 1 golem]
-        cast card n = Cast card [] (Just (AtPermanent n))
+        cast card n = Cast card [] [AtPermanent n]
     moves state `shouldNotContain` [cast kill 1]
     result <- after [cast kill 0, cast grow 0, Pass, Pass, Pass, Pass] state
     map endurance (battlefield (inactive result)) `shouldBe` [3, 2]
@@ -700,14 +733,14 @@ strategy = do
     let zap = instantCard "zap" [] (Damage 2)
         theirs = [onField 1 (creature "bear" 2 2)]
         state own = (board [zap] own theirs) {phase = FirstMain}
-    choose' (state [onField 0 (creature "bear" 2 2)]) `shouldBe` Cast zap [] (Just (AtPermanent 1))
+    choose' (state [onField 0 (creature "bear" 2 2)]) `shouldBe` Cast zap [] [AtPermanent 1]
     choose' (state []) `shouldBe` Pass
 
   it "finishes clearing a blocker after tapping its only attacker for mana" $ do
     let source = (creature "source" 1 1) {abilities = [manaAbility Red]}
         zap = instantCard "zap" [Red] (Damage 2)
         state = (board [zap] [onField 0 source] [onField 1 (creature "bear" 2 2)]) {phase = FirstMain}
-    take 2 (turnMoves state) `shouldBe` [tap 0 Red, Cast zap [Red] (Just (AtPermanent 1))]
+    take 2 (turnMoves state) `shouldBe` [tap 0 Red, Cast zap [Red] [AtPermanent 1]]
 
   it "4: plays a land for a creature or instant of its deck that could not be paid for" $ do
     intentOf [twoRed] (board [mountain] [onField 0 mountain] []) `shouldBe` PlayLand mountain
@@ -737,15 +770,15 @@ strategy = do
         bear = creature "bear" 2 2
         own = [onField 0 bear, attacker (onField 1 bear), (onField 2 bear) {combat = Blocking 3 0}]
         state side = (board [growth] own [onField 3 bear]) {phase = DeclareBlockers, window = Priority side False}
-    choose' (state A) `shouldBe` Cast growth [] (Just (AtPermanent 1))
+    choose' (state A) `shouldBe` Cast growth [] [AtPermanent 1]
     choose' (state A) {activeSide = B, active = inactive (state A), inactive = active (state A)}
-      `shouldBe` Cast growth [] (Just (AtPermanent 2))
+      `shouldBe` Cast growth [] [AtPermanent 2]
 
   it "grants lifelink to an attacker for this turn only" $ do
     let gift = instantCard "gift" [] (Grant Lifelink)
         bear = creature "bear" 2 2
         state = (board [gift] [attacker (onField 0 bear)] []) {phase = DeclareBlockers, attacked = True}
-        cast = Cast gift [] (Just (AtPermanent 0))
+        cast = Cast gift [] [AtPermanent 0]
     choose' state `shouldBe` cast
     dealt <- after [cast, Pass, Pass, Pass, Pass] state
     life (active dealt) `shouldBe` 22
@@ -760,27 +793,27 @@ strategy = do
           {phase = DeclareBlockers, attacked = True}
     early <- after [Pass, Pass] state
     life (inactive early) `shouldBe` 18
-    late <- after [Cast gift [] (Just (AtPermanent 1)), Pass, Pass, Pass, Pass] early
+    late <- after [Cast gift [] [AtPermanent 1], Pass, Pass, Pass, Pass] early
     life (inactive late) `shouldBe` 16
 
   it "uses the source's last known traits for an ability already on the stack" $ do
-    let ping = Ability [TapSelf] (Damage 1)
+    let ping = Ability [TapSelf] [Damage 1]
         asp = (creature "asp" 1 1) {abilities = [ping, fling]}
         gift = instantCard "gift" [] (Grant Deathtouch)
         bear = creature "bear" 2 2
         state = board [gift] [onField 0 asp, onField 2 asp] [onField 1 bear, onField 3 bear]
-    boosted <- after [Activate 2 ping [] (Just (AtPermanent 3)), Activate 0 ping [] (Just (AtPermanent 1)),
-                      Cast gift [] (Just (AtPermanent 0)), Pass, Pass] state
+    boosted <- after [Activate 2 ping [] [AtPermanent 3], Activate 0 ping [] [AtPermanent 1],
+                      Cast gift [] [AtPermanent 0], Pass, Pass] state
     map thing (stack boosted) `shouldBe`
-      [Activated 0 asp (Damage 1) (Set.singleton Deathtouch), Activated 2 asp (Damage 1) Set.empty]
-    gone <- after [Activate 0 fling [] (Just (AtPlayer B)), Pass, Pass, Pass, Pass] boosted
+      [Activated 0 asp [Damage 1] (Set.singleton Deathtouch), Activated 2 asp [Damage 1] Set.empty]
+    gone <- after [Activate 0 fling [] [AtPlayer B], Pass, Pass, Pass, Pass] boosted
     other <- after [Pass, Pass] gone
     map number (battlefield (inactive other)) `shouldBe` [3]
 
   it "saves a mana spell for the turn on which it can cast the creature" $ do
     let ritual = instantCard "ritual" [] (AddMana [Red, Red])
         state = board [ritual, twoRed] [] []
-    choose' state `shouldBe` Cast ritual [] Nothing
+    choose' state `shouldBe` Cast ritual [] []
     choose' state {activeSide = B, active = inactive state, inactive = active state} `shouldBe` Pass
 
   it "6: casts the highest power, then the lowest total cost, then the earliest card, one at a time" $ do
@@ -797,7 +830,7 @@ strategy = do
         second = creature' "second" (ManaCost 0 [Red]) 2
         small = creature' "small" (ManaCost 1 []) 1
     turnMoves (board [small, second, big] [onField 0 mountain, onField 1 forest] [])
-      `shouldBe` [tap 0 Red, Cast big [Red] Nothing, Pass, Pass, tap 1 Green, Cast small [Green] Nothing, Pass, Pass, Pass]
+      `shouldBe` [tap 0 Red, Cast big [Red] [], Pass, Pass, tap 1 Green, Cast small [Green] [], Pass, Pass, Pass]
 
   it "makes mana so that no creature chosen is left without its own" $ do
     let one = creature' "one" (ManaCost 1 []) 2
@@ -807,23 +840,23 @@ strategy = do
   it "makes letters in the order of the colours, then any, from the earlier of two lands" $ do
     let card = creature' "c" (ManaCost 1 [Red, Green]) 1
     take 4 (turnMoves (board [card] [onField n taiga | n <- [0 .. 2]] []))
-      `shouldBe` [tap 0 Red, tap 1 Green, tap 2 Red, Cast card [Red, Red, Green] Nothing]
+      `shouldBe` [tap 0 Red, tap 1 Green, tap 2 Red, Cast card [Red, Red, Green] []]
 
   it "spends from two mana at once what leaves the other creature payable" $ do
-    let both = (landCard "both" []) {abilities = [Ability [TapSelf] (AddMana [Red, Green])]}
+    let both = (landCard "both" []) {abilities = [Ability [TapSelf] [AddMana [Red, Green]]]}
         first' = creature' "first" (ManaCost 1 []) 3
         second = creature' "second" (ManaCost 0 [Red]) 2
     take 2 (turnMoves (board [first', second] [onField 0 both] []))
-      `shouldBe` [Activate 0 (Ability [TapSelf] (AddMana [Red, Green])) [] Nothing, Cast first' [Green] Nothing]
+      `shouldBe` [Activate 0 (Ability [TapSelf] [AddMana [Red, Green]]) [] [], Cast first' [Green] []]
 
   it "7: burns in the second main phase the strongest creature it can kill, else the opponent" $ do
     let zap = instantCard "zap" [] (Damage 2)
-    intentOf [] (board [zap] [] [onField 1 (creature "bear" 2 2)]) `shouldBe` Cast zap [] (Just (AtPermanent 1))
-    intentOf [] (board [zap] [] [onField 1 (creature "huge" 9 9)]) `shouldBe` Cast zap [] (Just (AtPlayer B))
+    intentOf [] (board [zap] [] [onField 1 (creature "bear" 2 2)]) `shouldBe` Cast zap [] [AtPermanent 1]
+    intentOf [] (board [zap] [] [onField 1 (creature "huge" 9 9)]) `shouldBe` Cast zap [] [AtPlayer B]
 
   it "passes while its own spell is on top of the stack" $ do
     let zap = instantCard "zap" [] (Damage 2)
-    intentOf [] ((board [zap] [] []) {stack = [Object A (Spell zap) (Just (AtPlayer B))]}) `shouldBe` Pass
+    intentOf [] ((board [zap] [] []) {stack = [Object A (Spell zap) [AtPlayer B]]}) `shouldBe` Pass
 
   it "keeps a held cost payable" $ do
     let state = board [oneRed] [onField 0 mountain] []
@@ -837,7 +870,7 @@ strategy = do
         murder = instantCard "murder" [] (Destroy False False Nothing)
         zap = instantCard "zap" [] (Damage 2)
         start = board [murder, zap] [] [onField 0 (protected 1), onField 1 (protected 0)]
-        cast spell = Cast spell [] (Just (AtPermanent 0))
+        cast spell = Cast spell [] [AtPermanent 0]
     choose' start `shouldNotBe` cast murder
     hurtGuard <- after [cast zap, Pass, Pass] start
     map damage (battlefield (inactive hurtGuard)) `shouldBe` [2]
@@ -850,7 +883,7 @@ strategy = do
     let guard = (creature "guard" 1 1) {keywords = Set.singleton Hexproof}
         murder = instantCard "murder" [] (Destroy False False Nothing)
         start = board [murder] [onField 0 guard] [onField 1 guard]
-        cast = Cast murder [] (Just (AtPermanent 0))
+        cast = Cast murder [] [AtPermanent 0]
     moves start `shouldBe` [cast, Pass]
     choose' start `shouldBe` Pass
     gone <- after [cast, Pass, Pass] start
@@ -871,11 +904,11 @@ strategy = do
   it "KEY-1.10 keeps one legend per player and skips a duplicate cast" $ do
     let hero = (creature "hero" 2 2) {supertypes = Set.singleton Legendary, keywords = Set.singleton Indestructible}
         start = board [hero] [onField 0 hero] [onField 1 hero]
-    intentOf [] (board [hero, hero] [] []) `shouldBe` Cast hero [] Nothing
+    intentOf [] (board [hero, hero] [] []) `shouldBe` Cast hero [] []
     let shrine = (landCard "shrine" [Red]) {supertypes = Set.singleton Legendary}
     intentOf [instantCard "rr" [Red, Red] (Damage 1)] (board [shrine] [onField 0 shrine] []) `shouldBe` Pass
     choose' start `shouldBe` Pass
-    next <- after [Cast hero [] Nothing, Pass, Pass] start
+    next <- after [Cast hero [] [], Pass, Pass] start
     map number (battlefield (active next)) `shouldBe` [0]
     map number (battlefield (inactive next)) `shouldBe` [1]
     graveyard (active next) `shouldBe` [hero]
@@ -936,11 +969,11 @@ mountain :: Card
 mountain = landCard "Mountain" [Red]
 
 manaAbility :: Colour -> Ability
-manaAbility colour = Ability [TapSelf] (AddMana [colour])
+manaAbility colour = Ability [TapSelf] [AddMana [colour]]
 
 -- | Tapping the land of that number for a mana of that colour.
 tap :: Natural -> Colour -> Move
-tap source colour = Activate source (manaAbility colour) [] Nothing
+tap source colour = Activate source (manaAbility colour) [] []
 
 landCard :: String -> [Colour] -> Card
 landCard name made = Card (Text.pack name) Land (ManaCost 0 []) (map manaAbility made) 0 0 Set.empty Set.empty Set.empty 0
@@ -953,7 +986,7 @@ creature :: String -> Natural -> Natural -> Card
 creature name strong tough = Card (Text.pack name) Creature (ManaCost 0 []) [] strong tough Set.empty Set.empty Set.empty 0
 
 instantCard :: String -> [Colour] -> Effect -> Card
-instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty Set.empty 0
+instantCard name letters effect = Card (Text.pack name) (Instant [effect]) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty Set.empty 0
 
 onField :: Natural -> Card -> Permanent
 onField n card = Permanent n card False True 0 (0, 0) Set.empty False Out
@@ -970,7 +1003,7 @@ attacking own theirs =
     }
 
 fling :: Ability
-fling = Ability [SacrificeSelf] (Damage 1)
+fling = Ability [SacrificeSelf] [Damage 1]
 
 combats :: [Combat]
 combats = [Out, Attacking False, Attacking True, Blocking 0 0, Blocking 0 1]

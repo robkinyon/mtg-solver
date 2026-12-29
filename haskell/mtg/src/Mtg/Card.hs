@@ -15,11 +15,14 @@ module Mtg.Card
   , Component (..)
   , Cost
   , Effect (..)
+  , targeted
+  , manaOnly
   , Ability (..)
   , Card (..)
   , manaIn
   , isCreature
   , makes
+  , tapAbilities
   , tapMana
 
     -- * The card file
@@ -103,10 +106,10 @@ data Effect
   deriving (Eq, Ord)
 
 -- | A cost, and the effect paying it has.
-data Ability = Ability Cost Effect
+data Ability = Ability Cost [Effect]
   deriving (Eq, Ord)
 
-data Kind = Land | Creature | ArtifactCreature | Instant Effect
+data Kind = Land | Creature | ArtifactCreature | Instant [Effect]
   deriving (Eq, Ord)
 
 data Supertype = Basic | Legendary
@@ -135,17 +138,30 @@ data Card = Card
 isCreature :: Card -> Bool
 isCreature card = kind card `elem` [Creature, ArtifactCreature]
 
--- | The colours of mana its mana abilities add, or it adds as an instant.
+-- | Each targeted instruction chooses independently, in written order.
+targeted :: Effect -> Bool
+targeted (AddMana _) = False
+targeted _ = True
+
+manaOnly :: [Effect] -> Maybe [Colour]
+manaOnly effects
+  | any targeted effects = Nothing
+  | otherwise = Just (concat [made | AddMana made <- effects])
+
+-- | All colours the card can produce, even as part of a longer spell.
 makes :: Card -> Set Colour
-makes card = Set.fromList (concat ([made | Ability _ (AddMana made) <- abilities card] <> spelled))
+makes card = Set.fromList [colour | AddMana made <- effects, colour <- made]
   where
-    spelled = case kind card of
-      Instant (AddMana made) -> [made]
+    effects = concat [items | Ability _ items <- abilities card] <> case kind card of
+      Instant items -> items
       _ -> []
 
--- | What each ability adds whose one cost is tapping.
+-- | What each mana ability adds whose one cost is tapping.
+tapAbilities :: Card -> [(Ability, [Colour])]
+tapAbilities card = [(used, made) | used@(Ability [TapSelf] items) <- abilities card, Just made <- [manaOnly items]]
+
 tapMana :: Card -> [[Colour]]
-tapMana card = [made | Ability [TapSelf] (AddMana made) <- abilities card]
+tapMana = map snd . tapAbilities
 
 -- | Card order.
 instance Ord Card where
@@ -222,7 +238,7 @@ readCard entry = do
       (\had -> card (if ty == "Creature" then Creature else ArtifactCreature) had strength endurance traits) <$> written
     "Instant" -> do
       onlyKeys ("discount" : "effect" : common) entry
-      effect <- required "effect" oneEffect entry
+      effect <- required "effect" readEffects entry
       reduction <- case Map.lookup "discount" entry of
         Nothing -> Right 0
         Just value -> do
@@ -269,7 +285,7 @@ readAbility value = do
   price <- sort <$> (traverse readComponent =<< required "cost" list entry)
   unless (TapSelf `elem` price || SacrificeSelf `elem` price) $
     Left "an ability that neither taps nor sacrifices"
-  Ability price <$> required "effect" oneEffect entry
+  Ability price <$> required "effect" readEffects entry
 
 readComponent :: Reader Component
 readComponent value =
@@ -279,12 +295,10 @@ readComponent value =
     [("sacrifice", yes)] -> SacrificeSelf <$ true yes
     _ -> Left "not a cost"
 
--- | A list of exactly one effect.
-oneEffect :: Reader Effect
-oneEffect value =
-  list value >>= \case
-    [single] -> readEffect =<< table single
-    _ -> Left "not exactly one effect"
+readEffects :: Reader [Effect]
+readEffects value = list value >>= \case
+  [] -> Left "empty effect list"
+  items -> traverse (\item -> table item >>= readEffect) items
 
 readEffect :: Table -> Either String Effect
 readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "grant", "destroy"] of

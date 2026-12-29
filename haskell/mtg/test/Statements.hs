@@ -368,7 +368,7 @@ mana_1_3 own state = not (null (pool (active state))) || follows state
           Pass | null (stack from) -> ([], Nothing)
           move@(Cast card _ _)
             | isCreature card -> let (more, after) = continue move in (card : more, after)
-            | Instant (AddMana _) <- kind card -> ([], either (const Nothing) (Just . settle) (apply creatureGame move from))
+            | Instant effects <- kind card, not (any targeted effects) -> ([], either (const Nothing) (Just . settle) (apply creatureGame move from))
           move -> continue move
       where
         continue move = either (const ([], Nothing)) casts (apply creatureGame move from)
@@ -425,8 +425,8 @@ mana_4_1 state =
               sick = isCreature (permanentCard own) && not (ready own)
               paid = own {tapped = tapped own || times TapSelf > 0}
               gone = times SacrificeSelf > 0
-              (mana', put) = case effect of
-                AddMana made -> (sort (made <> left), [])
+              (mana', put) = case manaOnly effect of
+                Just made -> (sort (made <> left), [])
                 _ -> (left, [Object me (Activated (number own) (permanentCard own) effect (granted own)) aim])
               payer =
                 player
@@ -544,7 +544,7 @@ turn_6_1 state =
 turn_6_2 :: State -> Bool
 turn_6_2 state =
   and
-    [ sort [sort spent | Cast c spent Nothing <- moves state, c == card]
+    [ sort [sort spent | Cast c spent [] <- moves state, c == card]
         == sort [spent | sorceryTime state, spent <- paying (manaCost card) (pool player)]
     | card <- nub (knownCards (hand player))
     , isCreature card
@@ -667,8 +667,8 @@ key_1_8 dealt state = map damage (battlefield (inactive state)) == [dealt]
 -- | The same hexproof card is present on both sides.
 key_1_9 :: Card -> State -> Bool
 key_1_9 spell state =
-  Cast spell [] (Just (AtPermanent 0)) `elem` moves state
-    && Cast spell [] (Just (AtPermanent 1)) `notElem` moves state
+  Cast spell [] [AtPermanent 0] `elem` moves state
+    && Cast spell [] [AtPermanent 1] `notElem` moves state
 
 key_1_10 :: State -> Bool
 key_1_10 state = all unique [active state, inactive state]
@@ -731,14 +731,14 @@ spell_1_1 state =
 -- | SPELL-2.1: A legal cast or activation with a target names a player or a
 -- permanent on the battlefield.
 spell_2_1 :: State -> Bool
-spell_2_1 state = all (there . aimOf) (moves state)
+spell_2_1 state = all (all there . aimOf) (moves state)
   where
     aimOf = \case
       Cast _ _ aim -> aim
       Activate _ _ _ aim -> aim
-      _ -> Nothing
+      _ -> []
     there = \case
-      Just (AtPermanent wanted) -> wanted `elem` map number (battlefields state)
+      AtPermanent wanted -> wanted `elem` map number (battlefields state)
       _ -> True
 
 -- | SPELL-3.1: The object that resolves is the last one put on the stack. (A move
@@ -783,8 +783,8 @@ spell_3_2 steps = and (zipWith resolves (Nothing : map Just steps) steps)
 spell_4_1 :: State -> Bool
 spell_4_1 state = case (window state, stack state) of
   (Priority _ True, top : rest)
-    | Just aim <- target top
-    , not (legalAim (caster top) (effectOf (thing top)) aim) ->
+    | not (null (target top))
+    , not (or (zipWith (legalAim (caster top)) (filter targeted (effectOf (thing top))) (target top))) ->
         let expected = state {stack = rest, window = Priority (activeSide state) False}
             spent player = player {graveyard = [card | Spell card <- [thing top]] <> graveyard player}
          in apply creatureGame Pass state
@@ -796,16 +796,15 @@ spell_4_1 state = case (window state, stack state) of
   _ -> True
   where
     effectOf = \case
-      Activated _ _ effect _ -> Just effect
-      Spell card | Instant effect <- kind card -> Just effect
-      Spell _ -> Nothing
+      Activated _ _ effect _ -> effect
+      Spell card | Instant effect <- kind card -> effect
+      Spell _ -> []
     -- A player for damage; a creature still there, and not black if it must not
     -- be. A creature spell has no target to be illegal.
-    legalAim _ Nothing _ = True
-    legalAim _ (Just effect) (AtPlayer _) = case effect of
+    legalAim _ effect (AtPlayer _) = case effect of
       Damage _ -> True
       _ -> False
-    legalAim controller (Just effect) (AtPermanent wanted) =
+    legalAim controller effect (AtPermanent wanted) =
       any
         ( \own ->
             number own == wanted

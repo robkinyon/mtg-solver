@@ -378,7 +378,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     forAll (sublistOf [Indestructible, Hexproof]) $ \traits -> ioProperty $ do
       let hero = (permanentCard (combatant 0 traits 1 1)) {supertypes = Set.singleton Legendary}
           start = Example.board [hero] [Example.onField 0 hero] [Example.onField 1 hero]
-      key_1_10 <$> Example.after [Cast hero [] Nothing, Pass, Pass] start
+      key_1_10 <$> Example.after [Cast hero [] [], Pass, Pass] start
 
   -- Spec: "A creature that requires a companion neither attacks nor blocks alone."
   -- Why: a second eligible attacker allows the first declaration.
@@ -417,8 +417,8 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Why: SPELL-2; a chosen target is on the battlefield or is a player.
   prop "SPELL-2.1: a target is a player or on the battlefield" $
     checkCoverage . forAll states $ \state ->
-      cover 15 (any (permanentAimed . aimOf) (moves state)) "a permanent can be targeted" $
-        cover 5 (any (playerAimed . aimOf) (moves state)) "a player can be targeted" (spell_2_1 state)
+      cover 15 (any (any permanentAimed . aimOf) (moves state)) "a permanent can be targeted" $
+        cover 5 (any (any playerAimed . aimOf) (moves state)) "a player can be targeted" (spell_2_1 state)
 
   -- Spec: "The object that resolves is the last one put on the stack."
   -- Why: SPELL-3; the stack resolves last in, first out.
@@ -468,7 +468,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     spending = oneof [states, pooled]
     canPlay = (> 1) . length . moves
     moves = toList . legalMoves creatureGame
-    casts' state = [(card, spent) | Cast card spent Nothing <- moves state]
+    casts' state = [(card, spent) | Cast card spent [] <- moves state]
     holdsPlay state = canPlayLand state || any isCast (moves state)
     couldPlay state = holdsPlay state {phase = FirstMain, stack = [], window = Priority (activeSide state) False}
     sorceryTime' state = window state == Priority (activeSide state) (passedIn state) && mainPhase (phase state) && null (stack state)
@@ -528,7 +528,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       Activate {} -> True
       _ -> False
     isManaMove = \case
-      Activate _ (Ability _ (AddMana _)) _ _ -> True
+      Activate _ (Ability _ effects) _ _ -> not (any targeted effects)
       _ -> False
     costs part = \case
       Activate _ (Ability price _) _ _ -> part `elem` price
@@ -555,17 +555,17 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     aimOf = \case
       Cast _ _ aim -> aim
       Activate _ _ _ aim -> aim
-      _ -> Nothing
+      _ -> []
     permanentAimed = \case
-      Just (AtPermanent _) -> True
+      AtPermanent _ -> True
       _ -> False
     playerAimed = \case
-      Just (AtPlayer _) -> True
+      AtPlayer _ -> True
       _ -> False
     -- Whether the top object has a target that is not legal: nothing but the
     -- stack and a graveyard changes.
     fizzles state = case (stack state, apply creatureGame Pass state) of
-      (Object _ _ (Just _) : rest, Right next) ->
+      (Object _ _ (_ : _) : rest, Right next) ->
         stack next == rest && map (map bare . battlefield) [active next, inactive next] == map (map bare . battlefield) [active state, inactive state] && map life [active next, inactive next] == map life [active state, inactive state]
       _ -> False
     bare own = (number own, damage own, bonus own)
@@ -610,7 +610,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           where
             continue move = either (const []) follow (apply creatureGame move from)
     isRitual card = case kind card of
-      Instant (AddMana _) -> True
+      Instant effects -> not (any targeted effects)
       _ -> False
     -- Whether tapping for each the first source that makes each mana fails.
     strands own state =

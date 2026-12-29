@@ -78,12 +78,27 @@ intent held own seen = case seenWindow seen of
       , mayPay price source
       ]
 
+    -- Choose a complete set of targets before pricing the spell. A missing
+    -- creature for any instruction rules the whole plan out.
+    aimed traits lethal recipients = traverse pick . filter targeted
+      where
+        pick (Damage _) | lethal = Just (AtPlayer them)
+        pick effect@(Damage _) = Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims traits effect)))
+        pick effect@Destroy {} = AtPermanent . number <$> listToMaybe (victims traits effect)
+        pick _ = AtPermanent . number <$> listToMaybe recipients
+    allies = filter (isCreature . permanentCard) mine
+    damageTotal effects = sum [points | Damage points <- effects]
     -- 1. Damage that takes the opponent's life to 0.
     finish =
-      [spell card (Just (AtPlayer them)) | (card, Damage points) <- instants, points >= theirLife seen]
-        <> [ ability source used (Just (AtPlayer them))
-           | (source, used, Damage points) <- abilitiesOf mine
-           , points >= theirLife seen
+      [ spell card aim
+      | (card, effects) <- instants
+      , damageTotal effects >= theirLife seen
+      , Just aim <- [aimed (keywords card) True allies effects]
+      ]
+        <> [ ability source used aim
+           | (source, used, effects) <- abilitiesOf mine
+           , damageTotal effects >= theirLife seen
+           , Just aim <- [aimed (effective source) True allies effects]
            ]
 
     -- 2. Destroy or kill a creature, with an instant or else by sacrificing.
@@ -105,16 +120,20 @@ intent held own seen = case seenWindow seen of
         then remove
         else []
     remove =
-      [ spell card (Just (AtPermanent (number victim)))
-      | (card, effect) <- instants
-      , victim <- take 1 (victims (keywords card) effect)
+      [ spell card aim
+      | (card, effects) <- instants
+      , Just aim <- [removal (keywords card) effects]
       ]
-        <> [ ability source used (Just (AtPermanent (number victim)))
-           | (source, used@(Ability price _), effect@(Damage _)) <- abilitiesOf mine
+        <> [ ability source used aim
+           | (source, used@(Ability price _), effects) <- abilitiesOf mine
            , SacrificeSelf `elem` price
            , isCreature (permanentCard source)
-           , victim <- take 1 (victims (effective source) effect)
+           , damageTotal effects > 0
+           , Just aim <- [removal (effective source) effects]
            ]
+    removal traits effects
+      | any (not . null . victims traits) effects = aimed traits False allies effects
+      | otherwise = Nothing
     -- The opponent's creatures the effect gets rid of, the strongest first.
     victims traits effect =
       [ there
@@ -128,14 +147,15 @@ intent held own seen = case seenWindow seen of
       ]
 
     -- 4. The lands for a pump, before attacking.
-    pumps = [card | (card, effect) <- instants, case effect of
-              Pump {} -> True
-              Grant _ -> True
-              _ -> False]
+    pumps = [(card, effects) | (card, effects) <- instants, any boosts effects]
+    boosts = \case
+      Pump {} -> True
+      Grant _ -> True
+      _ -> False
     readyPump =
       [ PlayLand card
       | myTurn seen && now == FirstMain && preparingAttack
-      , cost <- take 1 [manaCost card | card <- pumps, counts (manaCost card)]
+      , cost <- take 1 [manaCost card | (card, _) <- pumps, counts (manaCost card)]
       , lands <- maybeToList (landsFor held seen Nothing [] cost cost)
       , card <- take 1 lands
       ]
@@ -143,18 +163,19 @@ intent held own seen = case seenWindow seen of
     pump =
       if now == DeclareBlockers && quiet
         then
-          [ spell card (Just (AtPermanent (number aimed)))
-          | aimed <- take 1 (filter (if myTurn seen then attacking else blocking) mine)
-          , card <- pumps
+          [ spell card aim
+          | (card, effects) <- pumps
+          , Just aim <- [aimed (keywords card) False (filter (if myTurn seen then attacking else blocking) mine) effects]
           ]
         else []
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
     -- it is paid with must leave so.
     manaSpells =
-      [ (spell card Nothing) {later = rest}
+      [ (spell card []) {later = rest}
       | now == SecondMain && quiet && myTurn seen
-      , (card, AddMana made) <- instants
+      , (card, effects) <- instants
+      , Just made <- [manaOnly effects]
       , rest <-
           take
             1
@@ -169,7 +190,7 @@ intent held own seen = case seenWindow seen of
     -- 7. Creatures in the second main, one at a time: the first of those chosen,
     -- keeping the others payable, the lands for all of them first.
     creatures =
-      [ (spell first Nothing) {later = rest, together = combined [manaCost first, rest], chosen = picked}
+      [ (spell first []) {later = rest, together = combined [manaCost first, rest], chosen = picked}
       | now == SecondMain && quiet && myTurn seen
       , picked@(first : others) <- [foldl' choose [] creatureOrder]
       , let rest = combined (map manaCost others)
@@ -186,8 +207,10 @@ intent held own seen = case seenWindow seen of
     burn =
       if now == SecondMain && quiet
         then
-          [ spell card (Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims (keywords card) effect))))
-          | (card, effect@(Damage _)) <- instants
+          [ spell card aim
+          | (card, effects) <- instants
+          , damageTotal effects > 0
+          , Just aim <- [aimed (keywords card) False allies effects]
           ]
         else []
 
@@ -265,9 +288,9 @@ perform held seen plan =
       where
         tap wanted =
           listToMaybe
-            [ Activate (number there) (Ability [TapSelf] (AddMana made)) [] Nothing
-            | (there, options) <- lands
-            , made <- options
+            [ Activate (number there) used [] []
+            | (there, _) <- lands
+            , (used, made) <- tapAbilities (permanentCard there)
             , colour <- wanted
             , colour `elem` made
             , payable

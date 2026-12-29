@@ -186,13 +186,13 @@ data Thing
   = -- | A card that has been cast and has not yet resolved.
     Spell Card
   | -- | An ability of the card, with its effect.
-    Activated Natural Card Effect (Set.Set Keyword)
+    Activated Natural Card [Effect] (Set.Set Keyword)
   deriving (Eq)
 
 data Object = Object
   { caster :: Side
   , thing :: Thing
-  , target :: Maybe Target
+  , target :: [Target]
   }
   deriving (Eq)
 
@@ -221,9 +221,9 @@ data Move
     PlayLand Card
   | -- | Use an ability of the permanent of that number, paying this mana from
     -- the pool as part of its cost.
-    Activate Natural Ability [Colour] (Maybe Target)
+    Activate Natural Ability [Colour] [Target]
   | -- | Cast the card in hand as a spell, paying this mana from the pool.
-    Cast Card [Colour] (Maybe Target)
+    Cast Card [Colour] [Target]
   | -- | Give priority to the other player.
     Pass
   | Attack Natural
@@ -549,41 +549,50 @@ targets controller effect state = case effect of
 resolve :: Object -> State -> Either Side State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
-    Instant (AddMana made) -> finish (onPlayer side (discarded card . gain made) state)
-    Instant effect -> affect (keywords card) effect (onPlayer side (discarded card) state)
-    _ -> finish (arrive side card state)
-  Activated _ card effect extra -> affect (Set.union extra (keywords card)) effect state
+    Instant effects -> run Nothing (keywords card) effects (onPlayer side (discarded card) state)
+    _ -> priority (activeSide state) (arrive side card state)
+  Activated source card effects extra -> run (Just source) (Set.union extra (keywords card)) effects state
   where
-    finish = priority (activeSide state)
-    affect traits effect current = case aim of
-      Just at | at `elem` targets side effect state -> case effect of
-        Damage points ->
-          let has keyword = Set.member keyword traits
-              linked = if has Lifelink
-                then onPlayer side (\player -> player {life = life player + points}) current
-                else current
-           in case at of
-                AtPlayer victim -> finish (onPlayer victim (\player -> player {life = less (life player) points}) linked)
-                AtPermanent wanted ->
-                  let touched = if has Deathtouch then Set.singleton wanted else Set.empty
-                   in grant touched (Priority (activeSide state) False) (onBoth (onNumber wanted (hurt points)) linked)
-        Grant trait ->
-          let give own = if at == AtPermanent (number own)
-                then own {granted = Set.insert trait (granted own)}
-                else own
-              -- Keep the source's last known abilities if it leaves before resolution.
-              update object = case thing object of
-                Activated n card ability extra | at == AtPermanent n ->
-                  object {thing = Activated n card ability (Set.insert trait extra)}
-                _ -> object
-           in finish (onBoth (onPermanents give) current {stack = map update (stack current)})
-        Pump more tougher ->
-          let boost own = if AtPermanent (number own) == at
-                then own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
-                else own
-           in finish (onBoth (onPermanents boost) current)
-        _ -> finish (onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) current)
-      _ -> finish current
+    -- Recheck all targets once. State-based actions wait until the whole object resolves.
+    run source traits effects initial =
+      let valid = zipWith (\effect at -> at `elem` targets side effect state) (filter targeted effects) aim
+          finish touched = grant touched (Priority (activeSide state) False)
+          go held touched (AddMana made : rest) choices current =
+            go held touched rest choices (onPlayer side (gain made) current)
+          go held touched (effect : rest) ((at, legal) : choices) current
+            | not legal || gone current at = go held touched rest choices current
+            | otherwise =
+                let (next, hit, grantedNow) = affect held effect at current
+                 in go (Set.union held grantedNow) (Set.union touched hit) rest choices next
+          go _ touched _ _ current = finish touched current
+          gone current (AtPermanent wanted) =
+            all ((/= wanted) . number) (battlefield (active current) <> battlefield (inactive current))
+          gone _ _ = False
+          affect held (Damage points) at current =
+            let linked = if Set.member Lifelink held
+                  then onPlayer side (\player -> player {life = life player + points}) current
+                  else current
+             in case at of
+                  AtPlayer victim -> (onPlayer victim (\player -> player {life = less (life player) points}) linked, Set.empty, Set.empty)
+                  AtPermanent wanted ->
+                    let touched = if Set.member Deathtouch held then Set.singleton wanted else Set.empty
+                     in (onBoth (onNumber wanted (hurt points)) linked, touched, Set.empty)
+          affect _ (Grant trait) (AtPermanent wanted) current =
+            let give own = own {granted = Set.insert trait (granted own)}
+                update object = case thing object of
+                  Activated n card ability extra | wanted == n ->
+                    object {thing = Activated n card ability (Set.insert trait extra)}
+                  _ -> object
+                added = if source == Just wanted then Set.singleton trait else Set.empty
+             in (onBoth (onNumber wanted give) current {stack = map update (stack current)}, Set.empty, added)
+          affect _ (Pump more tougher) (AtPermanent wanted) current =
+            let boost own = own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
+             in (onBoth (onNumber wanted boost) current, Set.empty, Set.empty)
+          affect _ _ at current =
+            (onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) current, Set.empty, Set.empty)
+       in if not (null aim) && not (or valid)
+            then finish Set.empty initial
+            else go traits Set.empty effects (zip aim valid) initial
 
 -- | Adds mana to the player's pool.
 gain :: [Colour] -> Player -> Player
@@ -676,14 +685,14 @@ declarations state = case phase state of
   _ -> []
 
 -- | Reduce only the generic cost, using the target at casting time.
-castingCost :: [Permanent] -> Card -> Maybe Target -> ManaCost
+castingCost :: [Permanent] -> Card -> [Target] -> ManaCost
 castingCost field card aim =
   if discount card > 0 && any discounted field
     then cost {generic = generic cost `less` discount card}
     else cost
   where
     cost = manaCost card
-    discounted own = tapped own && aim == Just (AtPermanent (number own))
+    discounted own = tapped own && AtPermanent (number own) `elem` aim
 
 -- | What the player with priority may do besides passing.
 plays :: Side -> State -> [Move]
@@ -715,13 +724,10 @@ plays side state = lands <> activations <> casts
       , aim <- case kind card of
           Land -> []
           Instant effect -> aims effect
-          _ -> [Nothing | sorcery]
+          _ -> [[] | sorcery]
       , spent <- payments (castingCost field card aim) (pool player)
       ]
-    -- What an effect may be aimed at; adding mana takes no target.
-    aims = \case
-      AddMana _ -> [Nothing]
-      effect -> map Just (targets side effect state)
+    aims = traverse (\effect -> targets side effect state) . filter targeted
 
 -- | Makes a legal move.
 make :: Move -> State -> Either Side State
@@ -738,8 +744,8 @@ make move state = case move of
     let pay own = if TapSelf `elem` price then own {tapped = True} else own
         gone = bury (\own -> SacrificeSelf `elem` price && number own == source)
         paid = onPlayer mine (gone . onNumber source pay . spend spent) state
-     in keep $ case effect of
-          AddMana made -> onPlayer mine (gain made) paid
+     in keep $ case manaOnly effect of
+          Just made -> onPlayer mine (gain made) paid
           -- The source was on the battlefield when the ability was activated.
           _ ->
             foldr
