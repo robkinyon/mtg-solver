@@ -899,7 +899,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     lemma_keeps_playable(t, Move::Pass);
     lemma_move_counts(t, Move::Pass);
     let raw = effect_of_move(u, Move::Pass)->Next_0;
-    assert(u.stack.last() == StackItem::<nat> { controller: side, card, ability: None, target: None });
+    assert(u.stack.last() == StackItem::<nat> { controller: side, card, ability: None, source: 0, target: None });
     assert(raw.stack =~= Seq::empty());
     assert(raw.priority == Some(side));
     let x = arriving(u.next, card);
