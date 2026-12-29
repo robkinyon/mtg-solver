@@ -36,6 +36,24 @@ fn cards_read_from_a_document() {
     assert_eq!(read(&text).map(|cards| cards.len()), Some(2));
 }
 
+/// CARDS-1: a discount must name tapped targets and a bounded generic reduction.
+#[test]
+fn tapped_discount() {
+    let read = |discount: &str| {
+        let text = format!(r#"[[card]]
+name = "Kill"
+type = "Instant"
+mana_cost = "2B"
+effect = [{{destroy=true, target="creature"}}]
+discount = {discount}
+"#);
+        read_catalog(&parse(text.as_bytes()).unwrap()).map(|cards| cards[0].discount)
+    };
+    assert_eq!(read("{target=\"tapped\", generic=3}"), Some(3));
+    assert_eq!(read("{target=\"untapped\", generic=1}"), None);
+    assert_eq!(read("{target=\"tapped\", generic=21}"), None);
+}
+
 /// CARDS-2: restrictions distinguish otherwise identical activated abilities.
 #[test]
 fn removal_order() {

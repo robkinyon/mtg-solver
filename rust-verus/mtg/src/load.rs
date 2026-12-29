@@ -145,6 +145,7 @@ impl View for Skill {
 pub struct Card {
     pub name: Vec<char>,
     pub kind: Kind,
+    pub discount: usize,
     pub artifact: bool,
     pub supertypes: Supertypes,
     pub keywords: Keywords,
@@ -167,6 +168,7 @@ impl View for Card {
         Face {
             name: self.name@,
             kind: self.kind,
+            discount: self.discount as nat,
             artifact: self.artifact,
             supertypes: self.supertypes,
             keywords: self.keywords,
@@ -959,7 +961,7 @@ fn kind_table(node: &Node, kind: Kind) -> (entries: Option<&Vec<(Vec<char>, Node
             table(node, allowed.as_slice())
         },
         Kind::Instant => {
-            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "effect"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "effect", "discount"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
@@ -1085,6 +1087,25 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
     result
 }
 
+fn read_discount(value: Option<&Node>) -> (result: Option<usize>)
+    ensures
+        discount_of(match value { Some(node) => Some(tree(*node)), None => None })
+            == match result { Some(n) => Some(n as nat), None => None },
+{
+    let node = match value {
+        None => return Some(0),
+        Some(node) => node,
+    };
+    let allowed = ["target", "generic"];
+    assert(allowed@.map_values(|word: &str| word@) =~= seq!["target"@, "generic"@]);
+    let entries = table(node, allowed.as_slice())?.as_slice();
+    if aimed_at(entries, "tapped") {
+        number(find_field(entries, "generic"), 0, 20)
+    } else {
+        None
+    }
+}
+
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
 fn read_card(node: &Node) -> (card: Option<Card>)
@@ -1133,7 +1154,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                             kind,
                             cost,
                             colors,
-                            artifact, supertypes, keywords: NO_KEYWORDS,
+                            artifact, supertypes, keywords: NO_KEYWORDS, discount: 0,
                             power: 0,
                             toughness: 0,
                             abilities,
@@ -1153,7 +1174,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
             read_abilities(find_field(entries, "ability")),
         ) {
             (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
-                Card { name, kind, cost, colors, power, toughness, artifact, supertypes, keywords, abilities, effect: None },
+                Card { name, kind, cost, colors, power, toughness, discount: 0, artifact, supertypes, keywords, abilities, effect: None },
             ),
             _ => None,
         },
@@ -1168,6 +1189,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                         cost,
                         colors,
                         artifact, supertypes, keywords: NO_KEYWORDS,
+                        discount: read_discount(find_field(entries, "discount"))?,
                         power: 0,
                         toughness: 0,
                         abilities,

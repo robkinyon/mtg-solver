@@ -388,6 +388,7 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         reveal_strlit("toughness");
         reveal_strlit("keywords");
         reveal_strlit("supertypes");
+        reveal_strlit("discount");
         reveal_strlit("effect");
         // Which type a card is does not depend on the order, and with a key
         // twice it is refused either way.
@@ -419,6 +420,9 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         assert("keywords"@ != "ability"@ && "keywords"@ != "effect"@) by {
             assert("keywords"@.len() != "ability"@.len() && "keywords"@.len() != "effect"@.len());
         }
+        assert("discount"@ != "ability"@ && "discount"@ != "effect"@) by {
+            assert("discount"@.len() != "ability"@.len() && "discount"@.len() != "effect"@.len());
+        }
         assert("supertypes"@ != "ability"@ && "supertypes"@ != "effect"@) by {
             assert("supertypes"@.len() != "ability"@.len() && "supertypes"@.len() != "effect"@.len());
         }
@@ -445,6 +449,7 @@ proof fn lemma_typed_moved(
         forall|a: Toml, b: Toml| #[trigger] alike("power"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("toughness"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("keywords"@, a, b) ==> a == b,
+        forall|a: Toml, b: Toml| #[trigger] alike("discount"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("supertypes"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger]
             alike("ability"@, a, b) ==> any_order(a, b, ability_moved()),
@@ -472,6 +477,7 @@ proof fn lemma_typed_moved(
         assert(field(x, "power"@) is Some <==> field(y, "power"@) is Some);
         assert(field(x, "toughness"@) is Some <==> field(y, "toughness"@) is Some);
         assert(field(x, "keywords"@) is Some <==> field(y, "keywords"@) is Some);
+        assert(field(x, "discount"@) is Some <==> field(y, "discount"@) is Some);
         assert(field(x, "supertypes"@) is Some <==> field(y, "supertypes"@) is Some);
         assert(field(x, "ability"@) is Some <==> field(y, "ability"@) is Some);
         assert(field(x, "effect"@) is Some <==> field(y, "effect"@) is Some);
@@ -482,6 +488,7 @@ proof fn lemma_typed_moved(
         assert(field(x, "power"@) == field(y, "power"@));
         assert(field(x, "toughness"@) == field(y, "toughness"@));
         assert(field(x, "keywords"@) == field(y, "keywords"@));
+        assert(field(x, "discount"@) == field(y, "discount"@));
         assert(field(x, "supertypes"@) == field(y, "supertypes"@));
         lemma_effect_moved(field(x, "effect"@), field(y, "effect"@));
         lemma_abilities_moved(field(x, "ability"@), field(y, "ability"@));

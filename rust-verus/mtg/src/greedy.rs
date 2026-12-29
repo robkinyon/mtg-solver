@@ -4057,6 +4057,7 @@ proof fn lemma_count_bound(counts: Seq<nat>, hand: Seq<HandCard<nat>>)
     let n = counts.len();
     let order = Seq::new(n, |c: int| c as nat);
     let blank = Face {
+        discount: 0,
         artifact: false,
         supertypes: NO_SUPERTYPES,
         keywords: NO_KEYWORDS,

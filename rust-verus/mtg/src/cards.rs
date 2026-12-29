@@ -145,6 +145,7 @@ pub struct Face {
     /// Card order's last word is the name, by character code.
     pub name: Seq<char>,
     pub kind: Kind,
+    pub discount: nat,
     pub artifact: bool,
     pub supertypes: Supertypes,
     pub keywords: Keywords,
@@ -570,7 +571,7 @@ pub open spec fn keys_of(kind: Kind) -> Seq<Seq<char>> {
     match kind {
         Kind::Land => every + seq!["ability"@],
         Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@, "keywords"@],
-        Kind::Instant => every + seq!["effect"@],
+        Kind::Instant => every + seq!["effect"@, "discount"@],
     }
 }
 
@@ -665,6 +666,17 @@ pub open spec fn keywords_of(value: Option<Toml>) -> Option<Keywords> {
     }
 }
 
+/// Only instants can reduce their generic cost for a tapped target.
+pub open spec fn discount_of(value: Option<Toml>) -> Option<nat> {
+    match value {
+        None => Some(0),
+        Some(v) => match table_of(v, seq!["target"@, "generic"@]) {
+            Some(t) if aimed(t, "tapped"@) => number_of(field(t, "generic"@), 0, 20),
+            _ => None,
+        },
+    }
+}
+
 /// What a card of each type states beyond the keys every card has.
 pub open spec fn typed(
     t: Seq<(Seq<char>, Toml)>,
@@ -678,6 +690,7 @@ pub open spec fn typed(
         None
     } else {
         let bare = Face {
+            discount: 0,
             artifact: text_of(field(t, "type"@)) == Some("Artifact Creature"@),
             supertypes: types->0,
             keywords: NO_KEYWORDS,
@@ -710,9 +723,9 @@ pub open spec fn typed(
                 ),
                 _ => None,
             },
-            Kind::Instant => match one_effect(field(t, "effect"@)) {
-                Some(effect) => Some(Face { effect: Some(effect), ..bare }),
-                None => None,
+            Kind::Instant => match (one_effect(field(t, "effect"@)), discount_of(field(t, "discount"@))) {
+                (Some(effect), Some(discount)) => Some(Face { effect: Some(effect), discount, ..bare }),
+                _ => None,
             },
         }
     }
