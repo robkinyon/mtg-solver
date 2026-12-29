@@ -222,6 +222,8 @@ proof fn lemma_toward_holds(
 
 // Spec: PLAY-1, HOLD-1.1
 // Why: an instant with a legal target is cast only after reserving the held mana.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
     requires
         playable(s),

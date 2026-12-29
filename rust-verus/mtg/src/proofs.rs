@@ -1328,6 +1328,8 @@ pub proof fn turn_1_1()
 
 // Spec: TURN-7.1
 // Why: a turn's end untaps the next player's permanents.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_new_turn(s: State, m: Move)
     requires
         playable(s),
@@ -1358,6 +1360,8 @@ proof fn lemma_new_turn(s: State, m: Move)
 
 // Spec: TURN-7.1
 // Why: a pass goes to the next step, and nothing is done in untap or cleanup.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub proof fn turn_7_1()
     ensures TURN_7_1(),
 {

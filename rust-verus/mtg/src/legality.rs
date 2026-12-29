@@ -849,7 +849,9 @@ proof fn lemma_finish_pair(s: State)
         assert(in_combat(field, j));
         if s.phase is DeclareBlockers {
             let holds = |k: int| can_intercept(v.game.cards, field[j], attackers[k]);
-            let target = choose|k: int| 0 <= k < attackers.len() && #[trigger] holds(k);
+            assert(can_join(v.game, field[j]));
+            let target = choose|k: int| 0 <= k < attackers.len() &&
+                can_intercept(v.game.cards, field[j], #[trigger] attackers[k]);
             lemma_first_some(attackers.len(), holds, target);
             lemma_first(attackers.len(), holds);
             lemma_found(s, s.active, first(attackers.len(), holds)->0);

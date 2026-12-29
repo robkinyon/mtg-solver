@@ -4889,7 +4889,8 @@ fn partner_target(seen: &Seen, p: Permanent<usize>) -> (target: Option<usize>)
         let holds = |i: int| can_intercept(s.cards, permanent(p), field[i]);
         match target {
             Some(i) => first(field.len(), holds) == Some(i as int) && i < field.len() && holds(i as int),
-            None => first(field.len(), holds) is None && forall|i: int| 0 <= i < field.len() ==> !#[trigger] holds(i),
+            None => first(field.len(), holds) is None && !(exists|i: int| 0 <= i < field.len() &&
+                can_intercept(s.cards, permanent(p), #[trigger] field[i])),
         }
     }),
 {
@@ -4922,7 +4923,19 @@ fn partner_target(seen: &Seen, p: Permanent<usize>) -> (target: Option<usize>)
             (!seen.game.catalog.cards[q.card].keywords.flying || kw.reach || kw.flying));
     }
     proof { lemma_marked(marks@, all.len(), holds); }
-    first_of(marks.as_slice())
+    let result = first_of(marks.as_slice());
+    proof {
+        if let Some(i) = result {
+            assert(marks@[i as int]);
+            assert(holds(i as int));
+        } else {
+            assert forall|i: int| 0 <= i < all.len() implies
+                !can_intercept(s.cards, permanent(p), #[trigger] all[i]) by {
+                assert(!marks@[i]);
+            }
+        }
+    }
+    result
 }
 
 /// Look for another eligible creature only when a declaration needs a partner.
@@ -4970,12 +4983,32 @@ fn partner_of(seen: &Seen, except: usize) -> (other: Option<usize>)
         } else if matches!(seen.game.phase, Phase::DeclareAttackers) {
             p.since_turn_began && !card.keywords.defender
         } else {
-            partner_target(seen, p).is_some()
+            let target = partner_target(seen, p);
+            proof {
+                let attackers = v.game.player(v.game.active).battlefield;
+                if let Some(a) = target {
+                    assert(can_intercept(v.game.cards, permanent(p), attackers[a as int]));
+                    assert(can_join(v.game, permanent(p)));
+                }
+            }
+            target.is_some()
         };
         marks.push(eligible);
     }
     proof { lemma_marked(marks@, all.len(), holds); }
-    first_of(marks.as_slice())
+    let result = first_of(marks.as_slice());
+    proof {
+        if let Some(i) = result {
+            assert(marks@[i as int]);
+            assert(holds(i as int));
+            assert(partner_available(v.game, all, except as int));
+        } else if partner_available(v.game, all, except as int) {
+            let i = choose|i: int| 0 <= i < all.len() && i != except &&
+                can_join(v.game, #[trigger] all[i]);
+            assert(!marks@[i]);
+        }
+    }
+    result
 }
 
 /// Keep the ordinary choice unless a creature would be left alone.
@@ -5024,7 +5057,15 @@ fn paired_of(seen: &Seen, proposed: Action) -> (m: Action)
     let dependent = seen.game.catalog.cards[p.card].keywords.needs_companion;
     marks.set(i, false);
     let already = any_marked(marks.as_slice());
-    assert(already == in_combat(all, i as int));
+    proof {
+        if already {
+            let j = choose|j: int| 0 <= j < marks@.len() && #[trigger] marks@[j];
+            assert(j != i && !(all[j].combat is Idle));
+        } else if in_combat(all, i as int) {
+            let j = choose|j: int| 0 <= j < all.len() && j != i && !((#[trigger] all[j]).combat is Idle);
+            assert(!marks@[j]);
+        }
+    }
     if !dependent || already {
         return if number.is_some() { proposed } else { Action::Done };
     }
@@ -5210,6 +5251,7 @@ proof fn lemma_seen(seen: Seen)
     assert(shaped(seen.game));
     assert(tame(g.cards));
     assert(g.turn <= 2 * MOST_CARDS + 2);
+    assert(combat_limit(g) <= 2 * STEP_DAMAGE);
     assert(life_limit(g) <= MOST_LIFE);
     assert(g.a.life == seen.game.seats@[0].life && g.b.life == seen.game.seats@[1].life);
     assert(seen.game.fit_to_add());
