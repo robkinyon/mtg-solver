@@ -493,13 +493,12 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
 void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
 
 // Does what a spell or ability does to a target that is legal.
-void affect(const Catalog& catalog, State& state, const StackObject& object, const Effect& effect,
-            std::vector<std::size_t>& touched) {
-    const Target& target = *object.target;
+void affect(const Catalog& catalog, State& state, const StackObject& object, const Target& target,
+            const Effect& effect, std::vector<std::size_t>& touched) {
     if (const auto* damage = std::get_if<Damage>(&effect)) {
         const auto* creature = std::get_if<std::size_t>(&target);
         deal(catalog.at(object.card), side_of(state, object.controller), damage->amount,
-             creature ? find(state, *creature) : nullptr, touched);
+             creature != nullptr ? find(state, *creature) : nullptr, touched);
         if (const auto* player = std::get_if<Player>(&target)) {
             auto& life = side_of(state, *player).life;
             life -= std::min(life, damage->amount);
@@ -543,7 +542,7 @@ void resolve(const Catalog& catalog, State& state, std::vector<std::size_t>& tou
     } else if (effect && object.target) {
         if (std::ranges::contains(targets(catalog, state, object.controller, effect),
                                   object.target)) {
-            affect(catalog, state, object, *effect, touched);
+            affect(catalog, state, object, *object.target, *effect, touched);
         }
     }
     if (!object.ability) {
