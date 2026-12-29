@@ -242,6 +242,31 @@ def ritualTiming : Bool :=
   !(manaSpells .nothing state.view).isEmpty &&
     (manaSpells .nothing { state.view with active := .b }).isEmpty
 
+/-- A mana spell is paid for so that its creature can follow: the mana of the land the creature
+needs is left alone, though that land comes first. -/
+def ritualKeeps : Bool :=
+  let taps (colors : List Color) : Ability := ⟨[.tap], .addMana colors, rfl⟩
+  let first : Card := ⟨"First", .land, .nothing, 0, 0, [], [taps [.red, .red], taps [.green]], none⟩
+  let second : Card :=
+    ⟨"Second", .land, .nothing, 0, 0, [], [taps [.green], taps [.white], taps [.blue]], none⟩
+  let ritual : Card :=
+    ⟨"Ritual", .instant, ⟨0, [.green]⟩, 0, 0, [], [], some (.addMana [.green, .green])⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨2, [.red, .red]⟩, 2, 2, [], [], none⟩
+  let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
+  let view := { state.view with
+    battlefield := [⟨0, first, false, true, 0, 0, 0⟩, ⟨1, second, false, true, 0, 0, 0⟩] }
+  match priorityAim [] .nothing view [] with
+  | .make (.activate 1 ..) => true
+  | _ => false
+
+/-- A damage spell may be aimed at either player, the one casting it included. -/
+def aimsAtEither : Bool :=
+  let taps : Ability := ⟨[.tap], .addMana [.red], rfl⟩
+  let land : Card := ⟨"Land", .land, .nothing, 0, 0, [], [taps], none⟩
+  let bolt : Card := ⟨"Bolt", .instant, .nothing, 0, 0, [], [], some (.damage 3)⟩
+  let state := { State.start .a [bolt, land] [] with phase := .secondMain }
+  [Side.a, .b].all fun side => state.moves.contains (.cast bolt [] (some (.player side)))
+
 /-- Whether declare blockers and combat damage still come when the only attacker is destroyed
 after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
@@ -324,6 +349,8 @@ def main (args : List String) : IO UInt32 := do
     describe "mana timing" do
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap
       itBool "waits for the creature's controller to be active" ritualTiming
+      itBool "keeps what the creature needs when paying for a mana spell" ritualKeeps
+      itBool "lets a player aim damage at either player" aimsAtEither
     describe "a combat whose only attacker is gone" do
       itBool "still has declare blockers and combat damage" emptiedCombat
     describe "a deck of 10000 cards" do
