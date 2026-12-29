@@ -512,12 +512,12 @@ TEST_CASE("KEY_1_11") {
     state.awaits = mtg::Awaits::blockers;
     state.sides.back().battlefield.push_back({.number = 2, .card = 0});
     state.next_number = 3;
-    CHECK_FALSE(statements::is_legal(rules, state, mtg::Block{2, 0}));
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Block{.blocker = 2, .attacker = 0}));
     state.sides.back().battlefield.push_back({.number = 3, .card = 0});
     state.next_number = 4;
-    state = statements::following(rules, state, mtg::Block{2, 0});
+    state = statements::following(rules, state, mtg::Block{.blocker = 2, .attacker = 0});
     CHECK_FALSE(statements::is_legal(rules, state, mtg::Done{}));
-    CHECK(statements::is_legal(rules, state, mtg::Block{3, 0}));
+    CHECK(statements::is_legal(rules, state, mtg::Block{.blocker = 3, .attacker = 0}));
 }
 
 // Spec: KEY-1.2 "A creature with defender is never a legal attacker."

@@ -212,8 +212,8 @@ void add_blocks(const Catalog& catalog, const State& state, std::vector<Move>& m
 // A declaration cannot strand a creature that must attack or block with another.
 void offer_done(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
     const auto& field = side_of(state, Rules::to_move(state)).battlefield;
-    auto declared = field | std::views::filter([](const Permanent& p) {
-                        return p.attacking || p.blocking.has_value();
+    auto declared = field | std::views::filter([](const Permanent& permanent) {
+                        return permanent.attacking || permanent.blocking.has_value();
                     });
     if (!declared.empty()) {
         if (catalog.at(declared.front().card).needs_companion &&
