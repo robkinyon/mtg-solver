@@ -238,6 +238,14 @@ def clearingAfterTap : Bool :=
     theirBattlefield := [⟨1, source, false, true, 0, 0, 0, false⟩] }
   !clearing tapped && clearing { tapped with pool := [.red] }
 
+/-- Ordinary creatures keep every copy. A legend is planned only once per controller. -/
+def legendPlan : Bool :=
+  let hero : Card := ⟨"Hero", .creature, .nothing, 2, 2, [], [], none, [], false, true⟩
+  let bear := { hero with name := "Bear", legendary := false }
+  let view := { (State.start .a [hero, bear, hero, bear] []).view with phase := .secondMain }
+  chosen .nothing view == [bear, bear, hero] &&
+    chosen .nothing { view with battlefield := [.entering 0 hero] } == [bear, bear]
+
 /-- A mana spell for a creature needs a main phase in which the player can cast it. -/
 def ritualTiming : Bool :=
   let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red]), [], false, false⟩
@@ -328,6 +336,7 @@ def main (args : List String) : IO UInt32 := do
         for (input, expected, output) in checks do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
     describe "mana timing" do
+      itBool "plans at most one legendary copy" legendPlan
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap
       itBool "waits for the creature's controller to be active" ritualTiming
     describe "a pack of vigilant tramplers" do

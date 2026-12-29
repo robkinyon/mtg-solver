@@ -8,6 +8,67 @@ namespace Mtg
 
 open TurnGame
 
+/-- Spec: MANA-1.3.
+Why: Only cards in hand can be chosen. -/
+theorem available_mem {card : Card} {seen hand : List Card}
+    (h : card ∈ available seen hand) : card ∈ hand ∧ ¬(card.legendary ∧ card ∈ seen) := by
+  induction hand generalizing seen with
+  | nil => simp [available] at h
+  | cons x xs ih =>
+    simp only [available] at h
+    split at h
+    · obtain ⟨held, fresh⟩ := ih h
+      exact ⟨List.mem_cons_of_mem _ held, fun p => fresh ⟨p.1, List.mem_cons_of_mem _ p.2⟩⟩
+    · rename_i fresh
+      rcases List.mem_cons.mp h with rfl | later
+      · exact ⟨List.mem_cons_self, fresh⟩
+      obtain ⟨held, free⟩ := ih later
+      exact ⟨List.mem_cons_of_mem _ held, fun p => free ⟨p.1, List.mem_cons_of_mem _ p.2⟩⟩
+
+/-- Spec: MANA-1.3.
+Why: The order of the battlefield does not affect availability. -/
+theorem available_perm {a b : List Card} (perm : a.Perm b) (hand : List Card) :
+    available a hand = available b hand := by
+  induction hand generalizing a b with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [available, perm.mem_iff, ih (perm.cons x)]
+
+/-- Spec: MANA-1.3.
+Why: Moving a chosen card to the battlefield consumes one planned copy. -/
+theorem available_erase {card : Card} {hand seen : List Card}
+    (held : card ∈ available seen hand) :
+    available (card :: seen) (hand.erase card) = (available seen hand).erase card := by
+  induction hand generalizing seen with
+  | nil => simp [available] at held
+  | cons x xs ih =>
+    by_cases same : x = card
+    · subst x
+      have fresh := (available_mem held).2
+      simp [available, fresh]
+    have later : card ∈ available (x :: seen) xs := by
+      simp only [available] at held
+      split at held
+      · exact held
+      · exact (List.mem_cons.mp held).resolve_left (Ne.symm same)
+    rw [List.erase_cons_tail (by simp [same] : (x == card) = false)]
+    simp only [available, List.mem_cons, same, false_or,
+      available_perm (List.Perm.swap card x seen) (xs.erase card), ih later]
+    split
+    · rfl
+    · simp [same]
+
+/-- Spec: MANA-1.3.
+Why: An entering permanent goes at the end of the battlefield. -/
+theorem candidates_enter {v w : View} {card : Card} {n : Nat} (held : card ∈ v.candidates)
+    (hand : w.hand = v.hand.erase card)
+    (field : w.battlefield = v.battlefield ++ [.entering n card]) :
+    w.candidates = v.candidates.erase card := by
+  unfold View.candidates
+  rw [hand, field, List.map_append, List.map_cons, List.map_nil,
+    available_perm (List.perm_append_singleton ..)]
+  exact available_erase held
+
 /-! ## The order creatures are chosen in -/
 
 /-- Spec: chapter 5, "highest power first; among equals, lowest total cost first; among those, in
@@ -621,11 +682,13 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   have picked : pick (counts state.view (sources state.view.battlefield)) []
       ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
     ready.chosen_eq.symm.trans first
-  have held : card ∈ (state.player state.acting).hand ∧ card.isCreature = true := by
+  have eligible : card ∈ state.view.candidates ∧ card.isCreature = true := by
     obtain ⟨before, after, sorted, _⟩ := pick_cons picked
     have member : card ∈ (creatureCards state.view).mergeSort castsFirst := by
       simp [sorted]
     exact List.mem_filter.mp (List.mem_mergeSort.mp member)
+  have held : card ∈ (state.player state.acting).hand ∧ card.isCreature = true :=
+    ⟨(available_mem eligible.1).1, eligible.2⟩
   have notLand : card.isLand = false := by
     have creature := held.2
     unfold Card.isCreature at creature
@@ -824,6 +887,8 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
       done.view.hand = (state.player state.acting).hand.erase card :=
     ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
       (congrArg Player.hand mine :)⟩
+  have options : done.view.candidates = state.view.candidates.erase card :=
+    candidates_enter (n := state.number) eligible.1 views.2.2 views.1
   -- The sources are as they were: the creature that has joined them is not yet one.
   have same_sources : sources arrived.battlefield
       = sources (state.player state.acting).battlefield := by
@@ -845,9 +910,9 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         have shown : done.view.side = state.view.side ∧ done.view.active = state.view.active ∧
             done.view.phase = state.view.phase ∧ done.view.stack = state.view.stack :=
           ⟨doneActing.trans ready.own.symm, doneActive, donePhase, doneStack⟩
-        have kept : (done.view.hand.filter fun card => card.isLand && !card.yields.isEmpty)
-            = state.view.hand.filter fun card => card.isLand && !card.yields.isEmpty := by
-          rw [views.2.2, ← List.erase_filter, List.erase_of_not_mem]
+        have kept : (done.view.candidates.filter fun card => card.isLand && !card.yields.isEmpty)
+            = state.view.candidates.filter fun card => card.isLand && !card.yields.isEmpty := by
+          rw [options, ← List.erase_filter, List.erase_of_not_mem]
           · rfl
           · simp [notLand]
         unfold playable
@@ -904,13 +969,10 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         rw [List.cons_append, pick, List.nil_append,
           ite_eq_right (by simp [no other (by simp)])]
         exact ih fun x member => no x (List.mem_cons_of_mem _ member)
-    have cards : creatureCards done.view
-        = ((state.player state.acting).hand.erase card).filter Card.isCreature := by
-      unfold creatureCards
-      rw [views.2.2]
-    rw [ready'.chosen_eq, cards, sorted_erase held.1 held.2 ready.names,
-      show (state.player state.acting).hand.filter Card.isCreature
-        = creatureCards state.view from rfl, order,
+    have names : ∀ a ∈ state.view.candidates, ∀ b ∈ state.view.candidates, a.name = b.name → a = b :=
+      fun a ha b hb => ready.names a (available_mem ha).1 b (available_mem hb).1
+    rw [ready'.chosen_eq, creatureCards, options, sorted_erase eligible.1 eligible.2 names,
+      show state.view.candidates.filter Card.isCreature = creatureCards state.view from rfl, order,
       List.erase_append_right _ absent, List.erase_cons_head, skipped before still_not, kept]
     refine pick_same [card] weaker prefixes after [] ?_
     rw [List.nil_append, List.append_nil, ← kept]
@@ -1240,15 +1302,18 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     have picked : pick (counts state.view (sources state.view.battlefield)) []
         ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
       ready.chosen_eq.symm.trans first
-    have cards : creatureCards next.view = creatureCards state.view := by
-      unfold creatureCards
-      rw [views.2.2]
+    have options : next.view.candidates = state.view.candidates := by
+      unfold View.candidates
+      rw [views.1, views.2.2]
+      exact congrArg (fun xs => available xs state.view.hand) cards
+    have creatures : creatureCards next.view = creatureCards state.view := by
+      rw [creatureCards, options]; rfl
     have lands_same : playable next.view = playable state.view := by
       have shown : next.view.side = state.view.side ∧ next.view.active = state.view.active ∧
           next.view.phase = state.view.phase ∧ next.view.stack = state.view.stack :=
         ⟨acting, activated, phased, stacked⟩
       unfold playable
-      rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, views.2.2]
+      rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, options]
     have played : next.view.allowance - next.view.landsPlayed
         = state.view.allowance - state.view.landsPlayed := by
       show (next.player next.acting).allowance - (next.player next.acting).landsPlayed = _
@@ -1271,7 +1336,7 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
       refine ⟨other, moved, ?_⟩
       exact (pooled.append_right _).trans
         ((List.append_assoc ..).symm ▸ again.symm.append_left _)
-    rw [ready'.chosen_eq, cards]
+    rw [ready'.chosen_eq, creatures]
     refine (pick_same [] weaker (fun _ _ => counts_prefix) _ [] ?_).trans picked
     rw [show pick (counts state.view (sources state.view.battlefield)) ([] ++ [])
       ((creatureCards state.view).mergeSort castsFirst) = card :: rest from picked]
@@ -1386,13 +1451,14 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         rfl
       · rw [show state.view.stack = [] from ready.stack]
         rfl
-    have inHand : land ∈ (state.player state.acting).hand ∧ land.isLand = true ∧
+    have inHand : land ∈ state.view.candidates ∧ land.isLand = true ∧
         land.yields.isEmpty = false := by
       unfold playable at among
       rw [ite_eq_left shown, List.mem_mergeSort, List.mem_filter, Bool.and_eq_true,
         Bool.not_eq_true'] at among
       exact ⟨among.1, among.2⟩
-    obtain ⟨held, isLand, gives⟩ := inHand
+    obtain ⟨eligible, isLand, gives⟩ := inHand
+    have held : land ∈ (state.player state.acting).hand := (available_mem eligible).1
     have notCreature : land.isCreature = false := by
       unfold Card.isLand at isLand
       unfold Card.isCreature
@@ -1507,6 +1573,8 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         next.view.pool = (state.player state.acting).pool ∧ next.view.hand = me.hand :=
       ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
         (congrArg Player.hand mine :)⟩
+    have options : next.view.candidates = state.view.candidates.erase land :=
+      candidates_enter (n := state.number) eligible views.2.2 views.1
     have listed : (playable state.view).Perm (land :: playable next.view) := by
       have shownNext : next.view.active = next.view.side ∧ next.view.phase.isMain = true ∧
           next.view.stack.isEmpty = true := by
@@ -1516,9 +1584,9 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         rw [same.1, same.2.1, same.2.2.1, same.2.2.2]
         exact shown
       unfold playable
-      rw [ite_eq_left shown, ite_eq_left shownNext, views.2.2]
+      rw [ite_eq_left shown, ite_eq_left shownNext, options]
       refine (List.mergeSort_perm ..).trans (.trans ?_ ((List.mergeSort_perm ..).symm.cons land))
-      have split := (List.perm_cons_erase held).filter
+      have split := (List.perm_cons_erase eligible).filter
         fun card => card.isLand && !card.yields.isEmpty
       rwa [List.filter_cons_of_pos (by simp [isLand, gives])] at split
     have played : next.view.allowance - next.view.landsPlayed + 1
@@ -1568,10 +1636,7 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         ready.chosen_eq.symm.trans first
       have creatures : creatureCards next.view = creatureCards state.view := by
         unfold creatureCards
-        rw [views.2.2]
-        show ((state.player state.acting).hand.erase land).filter Card.isCreature
-          = (state.player state.acting).hand.filter Card.isCreature
-        rw [← List.erase_filter, List.erase_of_not_mem]
+        rw [options, ← List.erase_filter, List.erase_of_not_mem]
         simp [notCreature]
       rw [ready'.chosen_eq, creatures]
       refine (pick_same [] weaker (fun _ _ => counts_prefix) _ [] ?_).trans picked

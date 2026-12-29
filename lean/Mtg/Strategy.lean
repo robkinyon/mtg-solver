@@ -73,7 +73,16 @@ def abilitiesOf (permanents : List Permanent) : List (Permanent × Ability) :=
   (inCardOrder permanents).flatMap fun permanent =>
     permanent.card.abilities.map (permanent, ·)
 
-def creatureCards (view : View) : List Card := view.hand.filter Card.isCreature
+/-- Skip legends already controlled or already included in this plan. -/
+def available (seen : List Card) : List Card → List Card
+  | [] => []
+  | card :: rest =>
+    let later := available (card :: seen) rest
+    if card.legendary ∧ card ∈ seen then later else card :: later
+
+def View.candidates (view : View) := available (view.battlefield.map (·.card)) view.hand
+
+def creatureCards (view : View) : List Card := view.candidates.filter Card.isCreature
 
 /-- The creatures and instants held: every card but a land. -/
 def spellCards (view : View) : List Card := view.hand.filter (!·.isLand)
@@ -84,7 +93,7 @@ def spellCards (view : View) : List Card := view.hand.filter (!·.isLand)
 the stack empty, those with a mana ability whose one cost is tapping. -/
 def playable (view : View) : List Card :=
   if view.active = view.side ∧ view.phase.isMain ∧ view.stack.isEmpty then
-    (view.hand.filter fun card => card.isLand && !card.yields.isEmpty).mergeSort Card.le
+    (view.candidates.filter fun card => card.isLand && !card.yields.isEmpty).mergeSort Card.le
   else []
 
 /-- The choices of `n` of these, in order: those with the first before those without. -/
@@ -396,8 +405,8 @@ def betterLand (held : List Card) (untapped : List (List (List Color))) (first s
 
 /-- Whether the move plays a land with a mana ability whose one cost is tapping; no other land is
 played. -/
-def Move.playsSource : Move → Bool
-  | .land card => !card.yields.isEmpty
+def Move.playsSource (view : View) : Move → Bool
+  | .land card => !card.yields.isEmpty && !(card.legendary && (view.battlefield.map (·.card)).contains card)
   | _ => false
 
 /-- 9. The land play to make, if one is to be made, in the player's own second main with the stack
@@ -405,7 +414,7 @@ empty. A legal land play says a land play is left. -/
 def landMove (own : List Card) (view : View) (moves : List Move) : Option Move :=
   if view.phase matches .secondMain ∧ view.active = view.side ∧ view.stack.isEmpty ∧
       wanted own view then
-    ((moves.filter Move.playsSource).mergeSort
+    ((moves.filter (Move.playsSource view)).mergeSort
       (betterLand (spellCards view) (offers (sources view.battlefield)))).head?
   else none
 
