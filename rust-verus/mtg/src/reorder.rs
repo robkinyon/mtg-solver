@@ -463,6 +463,7 @@ proof fn lemma_typed_moved(
         assert(field(x, "power"@) is Some <==> field(y, "power"@) is Some);
         assert(field(x, "toughness"@) is Some <==> field(y, "toughness"@) is Some);
         assert(field(x, "keywords"@) is Some <==> field(y, "keywords"@) is Some);
+        assert(field(x, "supertypes"@) is Some <==> field(y, "supertypes"@) is Some);
         assert(field(x, "ability"@) is Some <==> field(y, "ability"@) is Some);
         assert(field(x, "effect"@) is Some <==> field(y, "effect"@) is Some);
         assert(field(x, "type"@) == field(y, "type"@));
@@ -472,6 +473,7 @@ proof fn lemma_typed_moved(
         assert(field(x, "power"@) == field(y, "power"@));
         assert(field(x, "toughness"@) == field(y, "toughness"@));
         assert(field(x, "keywords"@) == field(y, "keywords"@));
+        assert(field(x, "supertypes"@) == field(y, "supertypes"@));
         lemma_effect_moved(field(x, "effect"@), field(y, "effect"@));
         lemma_abilities_moved(field(x, "ability"@), field(y, "ability"@));
     }

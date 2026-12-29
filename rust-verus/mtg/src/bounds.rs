@@ -560,6 +560,8 @@ pub open spec fn but_order(p: Player, q: Player) -> bool {
 
 // Spec: SPELL-4, a spell that resolves goes to the graveyard.
 // Why: the bounds ask how many cards are there, not their order.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         legal_target(u, effect, target),

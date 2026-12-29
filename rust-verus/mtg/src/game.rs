@@ -1271,6 +1271,10 @@ impl Table {
         while i < field.len()
             invariant
                 i <= field@.len(),
+                shaped(*self),
+                k < 2,
+                field@ == self.seats@[k as int].battlefield@,
+                state_of(*self).cards[card as int].supertypes.legendary,
                 ps == field_of(field@),
                 forall|j: int| 0 <= j < i ==> (#[trigger] ps[j]).card != card,
             decreases field@.len() - i,

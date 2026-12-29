@@ -939,6 +939,8 @@ proof fn lemma_cost_key_push(cost: Seq<Part>, part: Part)
     }
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub fn ability_key_of(skill: &Skill) -> (key: Vec<i128>)
     requires
         crate::load::skill_limited(*skill),
