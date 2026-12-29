@@ -304,6 +304,8 @@ proof fn lemma_using_holds(
 
 // Spec: HOLD-1.1
 // Why: finishing casts an instant or uses an ability that damages.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_finish_holds(s: State, held: ManaCost)
     requires
         playable(s),

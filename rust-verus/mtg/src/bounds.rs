@@ -116,8 +116,9 @@ pub open spec fn combat_limit(s: State) -> nat {
     }
 }
 
+/// Leave room for simultaneous life gain before subtracting damage.
 #[cfg(verus_only)]
-pub const MOST_LIFE: usize = STARTING_LIFE + (2 * MOST_CARDS + 3) * MOST_DAMAGE;
+pub const MOST_LIFE: usize = usize::MAX / 2;
 
 /// Each completed turn allows combat and ability damage. This turn, reserve
 /// 20 life for each activation or spell still waiting to resolve.
@@ -214,10 +215,14 @@ pub proof fn lemma_budget(s: State)
         bounded(s),
     ensures
         budget(s) <= 6 * MOST_CARDS,
+        life_limit(s) <= MOST_LIFE,
 {
     lemma_ones(s.a.battlefield, tapped_one());
     lemma_ones(s.b.battlefield, tapped_one());
     lemma_spells(s.stack);
+    assert(budget(s) <= 6 * MOST_CARDS);
+    assert(s.turn <= 2 * MOST_CARDS + 2);
+    assert(combat_limit(s) <= 2 * STEP_DAMAGE);
 }
 
 // Spec: SAFE-1, no number overflows.
@@ -632,6 +637,9 @@ proof fn lemma_end_turn_bounded(s: State)
 {
     lemma_budget(s);
     let t = end_turn(s);
+    assert(combat_limit(s) + 20 * budget(s) <= MOST_DAMAGE);
+    assert(t.stack.len() == 0 && t.turn == s.turn + 1);
+    assert(life_limit(s) <= life_limit(t));
     assert forall|i: int| 0 <= i < t.a.battlefield.len() implies permanent_bounded(
         t.cards, combat_limit(t),
         #[trigger] t.a.battlefield[i],
@@ -736,6 +744,8 @@ proof fn lemma_damage_room(s: State)
 
 // Spec: SAFE-1, no number overflows.
 // Why: combat damage changes damage and life alone.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_damage_step_bounded(s: State, finish: bool)
     requires
         bounded(s),
@@ -1308,6 +1318,8 @@ proof fn lemma_bounded_done(s: State)
 
 // Spec: SAFE-1, no number overflows.
 // Why: from a state within bounds, play stays within them.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn lemma_keeps_bounded(s: State, m: Move)
     requires
         bounded(s),

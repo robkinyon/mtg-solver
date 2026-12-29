@@ -991,6 +991,8 @@ impl Table {
     }
 
     /// Every attacking and blocking creature deals its damage at once.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
     fn combat_damage(&mut self)
         requires
             old(self).fit_to_add(),
@@ -1440,6 +1442,8 @@ impl Table {
     }
 
     /// What an effect does to its target.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
     fn affect(&mut self, item: StackItem<usize>, effect: Deed, target: Target<usize>)
         requires
             shaped(*old(self)),

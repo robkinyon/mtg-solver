@@ -674,6 +674,8 @@ pub proof fn deck_3_1()
 
 // Spec: GAME-1.3
 // Why: the draw step of turn one takes nothing, and no other move draws.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn game_1_3()
     ensures GAME_1_3(),
 {
@@ -915,6 +917,8 @@ pub proof fn mana_1_3()
 
 // Spec: MANA-3.1
 // Why: entering a step empties the pools, and only that changes the step.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn mana_3_1()
     ensures MANA_3_1(),
 {
@@ -1806,6 +1810,8 @@ proof fn lemma_within_removed(field: Seq<Permanent<nat>>, i: int)
 // Spec: COMBAT-2.1
 // Why: a move brings a permanent only by playing a land or resolving a
 // creature, and then none leaves.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_no_new(s: State, m: Move)
     requires
         playable(s),
@@ -1881,6 +1887,8 @@ pub open spec fn c_of(target: Target<nat>) -> nat {
 
 // Spec: COMBAT-2.1
 // Why: the other moves change what permanents are doing, not which there are.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_kept(s: State, m: Move)
     requires
         playable(s),

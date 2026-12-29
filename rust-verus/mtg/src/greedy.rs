@@ -3120,6 +3120,7 @@ fn usable_of(
             field == mine(v).battlefield,
             faces == state_of(seen.game).cards,
             i < field.len(),
+            field[i as int] == permanent(p),
             p.card < faces.len(),
             faces[p.card as int] == card@,
             abilities == card@.abilities,
@@ -3150,6 +3151,7 @@ fn usable_of(
                 Deed::Damage(_)
             ) && victim_of(seen, skill.effect, card.keywords.deathtouch || p.granted.deathtouch).is_some(),
         };
+        assert(wanted == suits(i as int, abilities[a as int]));
         let mark = wanted && gives_it(seen, skill.cost.as_slice(), i) && counts_of(
             held,
             seen,
@@ -5203,9 +5205,7 @@ proof fn lemma_seen(seen: Seen)
     assert(g.b.battlefield.len() <= zones(g, turn_game::Side::B));
     assert(shaped(seen.game));
     assert(tame(g.cards));
-    assert(g.turn <= 2 * MOST_CARDS + 2);
-    assert(combat_limit(g) <= 2 * STEP_DAMAGE);
-    assert(life_limit(g) <= MOST_LIFE);
+    assert(life_limit(g) == life_limit(s));
     assert(g.a.life == seen.game.seats@[0].life && g.b.life == seen.game.seats@[1].life);
     assert(seen.game.fit_to_add());
     assert(cards_known(g.cards.len(), g.player(seen.me))) by {
