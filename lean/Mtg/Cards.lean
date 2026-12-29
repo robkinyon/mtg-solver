@@ -189,6 +189,8 @@ structure Card where
   /-- What an instant does. -/
   effect : Option Effect
   keywords : List Keyword
+  basic : Bool
+  legendary : Bool
 deriving DecidableEq
 
 def Card.isLand (card : Card) : Bool := card.kind matches .land
@@ -351,7 +353,7 @@ def Keyword.ofData? (data : Data) : Option Keyword := do
   | _ => none
 
 /-- The keys every card may have. -/
-def cardKeys : List String := ["name", "type", "mana_cost", "colors"]
+def cardKeys : List String := ["name", "type", "mana_cost", "colors", "supertypes"]
 
 /-- One `[[card]]` table, if it keeps every rule. -/
 def Card.ofData? (data : Data) : Option Card := do
@@ -367,7 +369,10 @@ def Card.ofData? (data : Data) : Option Card := do
     | none => some (Color.set cost.colored)
   let items ← (fieldOr entries "ability" (.list [])).list?
   let abilities ← items.mapM Ability.ofData?
-  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none, []⟩
+  let types ← (fieldOr entries "supertypes" (.list [])).list? >>= List.mapM Data.text?
+  guard (types.Nodup ∧ ∀ t ∈ types, t = "Basic" ∨ t = "Legendary")
+  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none, [],
+    types.contains "Basic", types.contains "Legendary"⟩
   match kind with
   | .land => return card
   | .creature =>
