@@ -969,24 +969,25 @@ TEST_CASE("Discounts apply to tapped targets only") {
         guard("[]") +
         "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='2B'\n"
         "discount={target='tapped',generic=3}\neffect=[{destroy=true,target='creature'}]\n");
+    REQUIRE(catalog.front().name == "Kill");
     const Rules rules{catalog};
     mtg::State state;
     state.phase = mtg::Phase::declare_attackers;
     state.active = mtg::Player::b;
     state.attacked = true;
     auto& own = state.sides.front();
-    own.hand = {Card{1}};
-    state.sides.back().battlefield = {{.number = 0, .card = 0, .tapped = true, .attacking = true},
-                                      {.number = 1, .card = 0}};
+    own.hand = {Card{0}};
+    state.sides.back().battlefield = {{.number = 0, .card = 1, .tapped = true, .attacking = true},
+                                      {.number = 1, .card = 1}};
     state.next_number = 2;
-    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 1, .target = std::size_t{0}}));
-    own.pool = catalog.back().cost.coloured;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 0, .target = std::size_t{0}}));
+    own.pool = catalog.front().cost.coloured;
     CHECK_FALSE(statements::is_legal(
-        rules, state, mtg::Cast{.card = 1, .mana = own.pool, .target = std::size_t{1}}));
-    const mtg::Cards deck{1};
+        rules, state, mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{1}}));
+    const mtg::Cards deck{0};
     const mtg::Program player{catalog, deck};
     const auto moves = rules.legal_moves(state);
     const auto& choice = moves.at(player(rules.view(state), moves));
-    REQUIRE(choice == mtg::Move{mtg::Cast{.card = 1, .mana = own.pool, .target = std::size_t{0}}});
+    REQUIRE(choice == mtg::Move{mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{0}}});
     CHECK(statements::MANA_1_1(rules, state, choice));
 }
