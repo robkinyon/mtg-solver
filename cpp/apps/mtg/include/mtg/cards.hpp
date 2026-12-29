@@ -106,15 +106,15 @@ struct Traits {
     friend auto operator<=>(const Traits&, const Traits&) = default;
 };
 
-inline Traits operator|(const Traits& a, const Traits& b) {
+inline Traits operator|(const Traits& left, const Traits& right) {
     return {
-        .vigilance = a.vigilance || b.vigilance,
-        .hexproof = a.hexproof || b.hexproof,
-        .indestructible = a.indestructible || b.indestructible,
-        .deathtouch = a.deathtouch || b.deathtouch,
-        .first_strike = a.first_strike || b.first_strike,
-        .lifelink = a.lifelink || b.lifelink,
-        .trample = a.trample || b.trample,
+        .vigilance = left.vigilance || right.vigilance,
+        .hexproof = left.hexproof || right.hexproof,
+        .indestructible = left.indestructible || right.indestructible,
+        .deathtouch = left.deathtouch || right.deathtouch,
+        .first_strike = left.first_strike || right.first_strike,
+        .lifelink = left.lifelink || right.lifelink,
+        .trample = left.trample || right.trample,
     };
 }
 

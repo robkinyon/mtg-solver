@@ -62,8 +62,8 @@ Mana casting_cost(const CardInfo& card, const std::optional<Target>& target, con
                   const Battlefield& theirs) {
     Mana cost = card.cost;
     if (card.discount != 0 && target) {
-        const auto tapped = [&](const Permanent& p) {
-            return p.tapped && *target == Target{p.number};
+        const auto tapped = [&](const Permanent& permanent) {
+            return permanent.tapped && *target == Target{permanent.number};
         };
         if (std::ranges::any_of(own, tapped) || std::ranges::any_of(theirs, tapped)) {
             cost.generic -= std::min(cost.generic, card.discount);
