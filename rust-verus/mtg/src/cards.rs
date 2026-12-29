@@ -113,6 +113,14 @@ pub enum Kind {
 }
 
 #[derive(Clone, Copy)]
+pub struct Supertypes {
+    pub basic: bool,
+    pub legendary: bool,
+}
+
+pub const NO_SUPERTYPES: Supertypes = Supertypes { basic: false, legendary: false };
+
+#[derive(Clone, Copy)]
 pub struct Keywords {
     pub flying: bool,
     pub reach: bool,
@@ -137,6 +145,7 @@ pub struct Face {
     /// Card order's last word is the name, by character code.
     pub name: Seq<char>,
     pub kind: Kind,
+    pub supertypes: Supertypes,
     pub keywords: Keywords,
     /// The mana that casting it costs.
     pub cost: ManaCost,
@@ -554,7 +563,7 @@ pub open spec fn kind_of(v: Option<Toml>) -> Option<Kind> {
 
 /// The keys a card of each type may have.
 pub open spec fn keys_of(kind: Kind) -> Seq<Seq<char>> {
-    let every = seq!["name"@, "type"@, "mana_cost"@, "colors"@];
+    let every = seq!["name"@, "type"@, "mana_cost"@, "colors"@, "supertypes"@];
     match kind {
         Kind::Land => every + seq!["ability"@],
         Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@, "keywords"@],
@@ -573,6 +582,35 @@ pub open spec fn colors_of(v: Option<Toml>, cost: ManaCost) -> Option<Five<bool>
 
 pub open spec fn well_named(name: Seq<char>) -> bool {
     name.len() > 0 && !name.contains(',') && !name.contains('=')
+}
+
+/// Read each supertype once. A bad entry invalidates the whole list.
+pub open spec fn supertype_prefix(items: Seq<Toml>, n: nat) -> Option<Supertypes>
+    recommends n <= items.len(),
+    decreases n,
+{
+    if n == 0 {
+        Some(NO_SUPERTYPES)
+    } else {
+        match (supertype_prefix(items, (n - 1) as nat), items[n - 1]) {
+            (Some(k), Toml::Text(name)) => if name == "Basic"@ && !k.basic {
+                Some(Supertypes { basic: true, ..k })
+            } else if name == "Legendary"@ && !k.legendary {
+                Some(Supertypes { legendary: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+pub open spec fn supertypes_of(value: Option<Toml>) -> Option<Supertypes> {
+    match value {
+        None => Some(NO_SUPERTYPES),
+        Some(Toml::List(items)) => supertype_prefix(items, items.len()),
+        _ => None,
+    }
 }
 
 /// Read each keyword once. A bad entry invalidates the whole list.
@@ -632,41 +670,47 @@ pub open spec fn typed(
     cost: ManaCost,
     colors: Five<bool>,
 ) -> Option<Face> {
-    let bare = Face {
-        keywords: NO_KEYWORDS,
-        name,
-        kind,
-        cost,
-        colors,
-        power: 0,
-        toughness: 0,
-        abilities: Seq::empty(),
-        effect: None,
-    };
-    match kind {
-        Kind::Land => match abilities_of(field(t, "ability"@)) {
-            Some(abilities) => if cost.total() == 0 {
-                Some(Face { abilities, ..bare })
-            } else {
-                None
+    let types = supertypes_of(field(t, "supertypes"@));
+    if types is None {
+        None
+    } else {
+        let bare = Face {
+            supertypes: types->0,
+            keywords: NO_KEYWORDS,
+            name,
+            kind,
+            cost,
+            colors,
+            power: 0,
+            toughness: 0,
+            abilities: Seq::empty(),
+            effect: None,
+        };
+        match kind {
+            Kind::Land => match abilities_of(field(t, "ability"@)) {
+                Some(abilities) => if cost.total() == 0 {
+                    Some(Face { abilities, ..bare })
+                } else {
+                    None
+                },
+                None => None,
             },
-            None => None,
-        },
-        Kind::Creature => match (
-            number_of(field(t, "power"@), 0, 20),
-            number_of(field(t, "toughness"@), 0, 20),
-            keywords_of(field(t, "keywords"@)),
-            abilities_of(field(t, "ability"@)),
-        ) {
-            (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
-                Face { power, toughness, keywords, abilities, ..bare },
-            ),
-            _ => None,
-        },
-        Kind::Instant => match one_effect(field(t, "effect"@)) {
-            Some(effect) => Some(Face { effect: Some(effect), ..bare }),
-            None => None,
-        },
+            Kind::Creature => match (
+                number_of(field(t, "power"@), 0, 20),
+                number_of(field(t, "toughness"@), 0, 20),
+                keywords_of(field(t, "keywords"@)),
+                abilities_of(field(t, "ability"@)),
+            ) {
+                (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
+                    Face { power, toughness, keywords, abilities, ..bare },
+                ),
+                _ => None,
+            },
+            Kind::Instant => match one_effect(field(t, "effect"@)) {
+                Some(effect) => Some(Face { effect: Some(effect), ..bare }),
+                None => None,
+            },
+        }
     }
 }
 

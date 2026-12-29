@@ -47,3 +47,20 @@ fn invalid_keywords_are_refused() {
         assert!(read_keywords(Some(&value)).is_none());
     }
 }
+
+/// CARDS-1: supertypes are independent of creature keywords and cannot repeat.
+#[test]
+fn card_supertypes() {
+    let word = |name: &str| Node::Text(name.chars().collect());
+    let both = Node::List(vec![word("Legendary"), word("Basic")]);
+    let types = read_supertypes(Some(&both)).unwrap();
+    assert!(types.basic && types.legendary);
+    for value in [
+        word("Basic"),
+        Node::List(vec![Node::Flag(true)]),
+        Node::List(vec![word("flying")]),
+        Node::List(vec![word("Legendary"), word("Legendary")]),
+    ] {
+        assert!(read_supertypes(Some(&value)).is_none());
+    }
+}

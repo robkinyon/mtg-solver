@@ -144,6 +144,7 @@ impl View for Skill {
 pub struct Card {
     pub name: Vec<char>,
     pub kind: Kind,
+    pub supertypes: Supertypes,
     pub keywords: Keywords,
     pub cost: Cost,
     pub colors: Five<bool>,
@@ -164,6 +165,7 @@ impl View for Card {
         Face {
             name: self.name@,
             kind: self.kind,
+            supertypes: self.supertypes,
             keywords: self.keywords,
             cost: self.cost@,
             colors: self.colors,
@@ -934,17 +936,17 @@ fn kind_table(node: &Node, kind: Kind) -> (entries: Option<&Vec<(Vec<char>, Node
 {
     match kind {
         Kind::Land => {
-            let allowed = ["name", "type", "mana_cost", "colors", "ability"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "ability"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
         Kind::Creature => {
-            let allowed = ["name", "type", "mana_cost", "colors", "ability", "power", "toughness", "keywords"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "ability", "power", "toughness", "keywords"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
         Kind::Instant => {
-            let allowed = ["name", "type", "mana_cost", "colors", "effect"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "effect"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
@@ -969,6 +971,45 @@ fn read_name(text: &[char]) -> (name: Option<Vec<char>>)
         return None;
     }
     Some(vstd::slice::slice_to_vec(text))
+}
+
+fn read_supertypes(value: Option<&Node>) -> (result: Option<Supertypes>)
+    ensures
+        result == supertypes_of(match value {
+            Some(node) => Some(tree(*node)),
+            None => None,
+        }),
+{
+    let list = match value {
+        None => return Some(NO_SUPERTYPES),
+        Some(Node::List(items)) => items,
+        _ => return None,
+    };
+    let ghost items = tree(*value->0)->List_0;
+    assert(items =~= trees(list@));
+    let mut result = Some(NO_SUPERTYPES);
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            items == trees(list@),
+            result == supertype_prefix(items, i as nat),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        result = match (result, &list[i]) {
+            (Some(k), Node::Text(name)) => if is_word(name.as_slice(), "Basic") && !k.basic {
+                Some(Supertypes { basic: true, ..k })
+            } else if is_word(name.as_slice(), "Legendary") && !k.legendary {
+                Some(Supertypes { legendary: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        };
+        i += 1;
+    }
+    result
 }
 
 fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
@@ -1066,6 +1107,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
         _ => return None,
     };
     let name = read_name(name.as_slice())?;
+    let supertypes = read_supertypes(find_field(entries, "supertypes"))?;
     match kind {
         Kind::Land => match read_abilities(find_field(entries, "ability")) {
             Some(abilities) => {
@@ -1077,7 +1119,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                             kind,
                             cost,
                             colors,
-                            keywords: NO_KEYWORDS,
+                            supertypes, keywords: NO_KEYWORDS,
                             power: 0,
                             toughness: 0,
                             abilities,
@@ -1097,7 +1139,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
             read_abilities(find_field(entries, "ability")),
         ) {
             (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
-                Card { name, kind, cost, colors, power, toughness, keywords, abilities, effect: None },
+                Card { name, kind, cost, colors, power, toughness, supertypes, keywords, abilities, effect: None },
             ),
             _ => None,
         },
@@ -1111,7 +1153,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                         kind,
                         cost,
                         colors,
-                        keywords: NO_KEYWORDS,
+                        supertypes, keywords: NO_KEYWORDS,
                         power: 0,
                         toughness: 0,
                         abilities,
