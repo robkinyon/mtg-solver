@@ -317,6 +317,7 @@ theorem Card.named {data : Data} {card : Card} (read : Card.ofData? data = some 
       exact both.1
     · cases guarded
   have same : card.name = name := by
+    obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
     obtain ⟨kind, _, read⟩ := Option.bind_eq_some_iff.mp read
     iterate 3 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
     split at read
