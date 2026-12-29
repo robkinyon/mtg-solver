@@ -209,10 +209,7 @@ pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>
             let c = chosen[0];
             assert(list.contains(c));
             assert(own_main(v.game, v.me));
-            let runs = Seq::new(cards.len(), |i: int| (i as nat,
-                if cards[i].kind is Land && yields(cards[i]).len() > 0 {
-                    copies_in(mine(v).hand, i as nat)
-                } else { 0 }));
+            let runs = land_runs(v);
             let holds = |x: nat| is_land(cards, x) && copies_in(mine(v).hand, x) > 0;
             lemma_listed(runs, holds);
             let i = choose|i: int| 0 <= i < list.len() && list[i] == c;

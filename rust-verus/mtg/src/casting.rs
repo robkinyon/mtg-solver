@@ -583,6 +583,28 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
 
 
 // Spec: MANA-1.3
+// Why: only the incoming card can change which legends are available.
+proof fn lemma_legend_entry(cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>)
+    ensures
+        forall|c: nat| #[trigger] duplicate_legend(cards, field.push(p), c) ==
+            (duplicate_legend(cards, field, c) || (c == p.card && cards[c as int].supertypes.legendary)),
+{
+    let after = field.push(p);
+    assert forall|c: nat| #[trigger] duplicate_legend(cards, after, c) ==
+        (duplicate_legend(cards, field, c) || (c == p.card && cards[c as int].supertypes.legendary)) by {
+        if duplicate_legend(cards, after, c) {
+            let i = choose|i: int| 0 <= i < after.len() && (#[trigger] after[i]).card == c;
+            if i < field.len() { assert(field[i].card == c); }
+        } else if duplicate_legend(cards, field, c) {
+            let i = choose|i: int| 0 <= i < field.len() && (#[trigger] field[i]).card == c;
+            assert(after[i].card == c);
+        } else {
+            assert(after[field.len() as int] == p);
+        }
+    }
+}
+
+// Spec: MANA-1.3
 // Why: playing a land consumes exactly one copy of it and leaves the
 // creature list intact. Casting a creature does not use a land play.
 #[verifier::spinoff_prover]
@@ -595,6 +617,12 @@ proof fn lemma_hand(v: Sight, w: Sight, card: nat)
         card < v.game.cards.len(),
         copies_in(mine(v).hand, card) > 0,
         mine(w).hand == without(mine(v).hand, card),
+        is_land(v.game.cards, card) ==> land_copies(v, card) > 0,
+        if is_land(v.game.cards, card) {
+            mine(w).battlefield == mine(v).battlefield.push(arriving(v.game.next, card))
+        } else {
+            mine(w).battlefield == mine(v).battlefield
+        },
     ensures
         if is_land(v.game.cards, card) && yields(v.game.cards[card as int]).len() > 0 {
             let list = playable_lands(v);
@@ -611,13 +639,12 @@ proof fn lemma_hand(v: Sight, w: Sight, card: nat)
     let hand = mine(v).hand;
     let after = mine(w).hand;
     lemma_without(hand, card);
-    let lands = |h: Seq<HandCard<nat>>| Seq::new(cards.len(), |c: int| (c as nat,
-        if cards[c].kind is Land && yields(cards[c]).len() > 0 { copies_in(h, c as nat) } else { 0 }));
-    let before = lands(hand);
-    let updated = lands(after);
-    if is_land(cards, card) && yields(cards[card as int]).len() > 0 {
+    let before = land_runs(v);
+    let updated = land_runs(w);
+    if is_land(cards, card) {
         let i = card as int;
-        let copies = copies_in(hand, card);
+        let copies = land_copies(v, card);
+        lemma_legend_entry(cards, mine(v).battlefield, arriving(v.game.next, card));
         assert(updated =~= before.update(i, (card, (copies - 1) as nat))) by {
             assert forall|j: int| 0 <= j < updated.len() implies #[trigger] updated[j]
                 == before.update(i, (card, (copies - 1) as nat))[j] by {
@@ -740,6 +767,7 @@ proof fn lemma_cast_continues(held: ManaCost, v: Sight, w: Sight, spend: Five<na
         own_main(v.game, v.me) && own_main(w.game, w.me),
         v.game.priority is Some && w.game.priority is Some,
         plan(held, v).len() > 0,
+        mine(w).battlefield == mine(v).battlefield,
         sources(v, None) == sources(w, None),
         plays_left(mine(v)) == plays_left(mine(w)),
         mine(w).hand == without(mine(v).hand, plan(held, v)[0]),
@@ -843,6 +871,8 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
             &&& t.phase is SecondMain && t.stack.len() == 0
             &&& t.player(side).hand == without(s.player(side).hand, card)
             &&& t.player(side).pool == five(|i: int| (s.player(side).pool.at(i) - spend.at(i)) as nat)
+            &&& (t.player(side).battlefield == s.player(side).battlefield
+                || t.player(side).battlefield == s.player(side).battlefield.push(arriving(s.next, card)))
             &&& plays_left(t.player(side)) == plays_left(s.player(side))
             &&& (sources(view(t), None) == sources(view(s), None)
                 || sources(view(t), None) == sources(view(s), None).push(Seq::empty()))
@@ -964,13 +994,17 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
         lemma_skip(more, due(held, w, later), from.len() as int);
         assert(more.remove(from.len() as int) =~= from);
     }
-    lemma_hand(v, w, p[0]);
+
     let new = mine(w);
     // Treat the empty offer as absent for the affordability comparison.
     let old = mine(v);
     let same = Sight { me: w.me, game: w.game.with(w.me, Player { battlefield: old.battlefield, ..new }) };
     assert(mine(same).battlefield == old.battlefield);
     assert(sources(same, None) == from);
+    if mine(w).battlefield != old.battlefield {
+        lemma_legend_entry(s.cards, old.battlefield, arriving(s.next, p[0]));
+        assert(land_runs(same) =~= land_runs(w));
+    }
     assert(playable_lands(same) == playable_lands(w));
     assert(plays_left(mine(same)) == plays_left(new));
     assert(mine(same).pool == new.pool);
@@ -1146,6 +1180,18 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     let t = apply(s, m)->Next_0;
     let w = view(t);
     lemma_view(t);
+    let after = mine(w).battlefield;
+    assert forall|c: nat| #[trigger] duplicate_legend(s.cards, after, c) ==
+        duplicate_legend(s.cards, field, c) by {
+        if duplicate_legend(s.cards, after, c) {
+            let k = choose|k: int| 0 <= k < after.len() && (#[trigger] after[k]).card == c;
+            assert(field[k].card == c);
+        } else if duplicate_legend(s.cards, field, c) {
+            let k = choose|k: int| 0 <= k < field.len() && (#[trigger] field[k]).card == c;
+            assert(after[k].card == c);
+        }
+    }
+    assert(land_runs(v) =~= land_runs(w));
     let remaining = from.update(i, Seq::empty());
     let filled = plus_mana(mine(v).pool, mana);
     assert(sources(w, None) == sources(v, Some(i))) by {
@@ -1417,6 +1463,7 @@ proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
     let m = Move::PlayLand(land);
     let raw = effect_of_move(s, m)->Next_0;
     let field = mine(v).battlefield;
+    lemma_land_in_hand(v, land);
     let x = arriving(s.next, land);
     assert(raw.player(s.active).battlefield == field.push(x));
     assert(all_alive(s.cards, field.push(x))) by {
@@ -1435,7 +1482,6 @@ proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
     let offers = from + land_yields(s.cards, lands);
     let other = sources(w, None) + land_yields(s.cards, lands.drop_first());
     assert(offers =~= other);
-    lemma_land_in_hand(v, land);
     lemma_hand(v, w, land);
     lemma_possible(held, w, cost, lands.drop_first());
     assert forall|c: ManaCost| #[trigger] counts(held, w, c, None) implies counts(held, v, c, None) by {
@@ -1450,13 +1496,9 @@ proof fn lemma_land_in_hand(v: Sight, land: nat)
     requires
         playable_lands(v).contains(land),
     ensures
-        yields(v.game.cards[land as int]).len() > 0,
+        land_copies(v, land) > 0,
 {
-    let cards = v.game.cards;
-    let runs = Seq::new(cards.len(), |i: int| (i as nat,
-        if cards[i].kind is Land && yields(cards[i]).len() > 0 {
-            copies_in(mine(v).hand, i as nat)
-        } else { 0 }));
+    let runs = land_runs(v);
     let list = playable_lands(v);
     let j = choose|j: int| 0 <= j < list.len() && list[j] == land;
     lemma_listing_from(runs, j);

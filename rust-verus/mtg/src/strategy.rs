@@ -154,24 +154,31 @@ pub open spec fn is_spell(c: Face) -> bool {
     !(c.kind is Land)
 }
 
-/// Every land held that could be played for mana now, each copy, in card order.
+/// How many copies can stay on the battlefield together.
+pub open spec fn available(v: Sight, c: nat) -> nat {
+    let held = copies_in(mine(v).hand, c);
+    if duplicate_legend(v.game.cards, mine(v).battlefield, c) {
+        0
+    } else if v.game.cards[c as int].supertypes.legendary && held > 0 {
+        1
+    } else {
+        held
+    }
+}
+
+pub open spec fn land_copies(v: Sight, c: nat) -> nat {
+    let card = v.game.cards[c as int];
+    if card.kind is Land && yields(card).len() > 0 { available(v, c) } else { 0 }
+}
+
+pub open spec fn land_runs(v: Sight) -> Seq<(nat, nat)> {
+    Seq::new(v.game.cards.len(), |i: int| (i as nat, land_copies(v, i as nat)))
+}
+
+/// Every usable land held in card order, at most one of a legendary name.
 pub open spec fn playable_lands(v: Sight) -> Seq<nat> {
-    let cards = v.game.cards;
     if own_main(v.game, v.me) && v.game.priority is Some {
-        listing(
-            Seq::new(
-                cards.len(),
-                |c: int|
-                    (
-                        c as nat,
-                        if cards[c].kind is Land && yields(cards[c]).len() > 0 {
-                            copies_in(mine(v).hand, c as nat)
-                        } else {
-                            0
-                        },
-                    ),
-            ),
-        )
+        listing(land_runs(v))
     } else {
         Seq::empty()
     }
@@ -832,10 +839,7 @@ pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
     } else {
         let c = (upto - 1) as nat;
         let best = best_land(v, c);
-        if is_land(v.game.cards, c) && yields(v.game.cards[c as int]).len() > 0 && copies_in(
-            mine(v).hand,
-            c,
-        ) > 0 && (best is None || worth(v, c) > worth(v, best->0)) {
+        if land_copies(v, c) > 0 && (best is None || worth(v, c) > worth(v, best->0)) {
             Some(c)
         } else {
             best

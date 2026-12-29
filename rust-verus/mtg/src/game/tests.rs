@@ -512,6 +512,26 @@ fn two_land_plays_can_fund_a_creature() {
     assert!(matches!(chosen(&next), Action::PlayLand(card) if card == forest.max(mountain)));
 }
 
+// Spec: KEY-1.10, MANA-1.3
+// Why: even with two land plays the second legend cannot fund the creature.
+#[test]
+fn two_legendary_lands_make_only_one_source() {
+    let text = vector("cards.toml").replace(
+        "name = \"Forest\"",
+        "name = \"Forest\"\nsupertypes = [\"Legendary\"]",
+    );
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let bear = named(&catalog, "Grizzly Bears");
+    let forest = named(&catalog, "Forest");
+    let mut first = seat(&[bear, forest, forest], Vec::new());
+    first.land_allowance = 2;
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::PlayLand(card) if card == forest));
+    let next = after(state, Action::PlayLand(forest));
+    assert!(matches!(chosen(&next), Action::Pass));
+}
+
 // Spec: a pump in first main calls for a land only when one is needed.
 // Why: an existing source suffices, so the player waits for combat.
 #[test]

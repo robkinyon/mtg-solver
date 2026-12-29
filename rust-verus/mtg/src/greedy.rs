@@ -1328,30 +1328,21 @@ fn due_of(held: Cost, seen: &Seen, cost: Cost) -> (due: Cost)
     left_over(add_costs(cost, held), seen.game.seats[k].pool)
 }
 
-/// The cards held that are `wanted`, each copy, in card order.
-fn held_of(wanted: &[bool], hand: &[HandCard<usize>]) -> (list: Vec<usize>)
+/// Expand the requested counts in card order, bounded by the hand.
+fn held_of(wanted: &[usize], Ghost(hand): Ghost<Seq<HandCard<nat>>>) -> (list: Vec<usize>)
     requires
-        hand@.len() <= MOST_CARDS,
+        forall|c: int| 0 <= c < wanted@.len() ==> #[trigger] wanted@[c] <= copies_in(hand, c as nat),
     ensures
-        cards_of(list@) == listing(marked_copies(wanted@, hand_of(hand@))),
-        list@.len() <= hand@.len(),
+        cards_of(list@) == listing(marked_copies(wanted@)),
+        list@.len() <= hand.len(),
         forall|i: int| 0 <= i < list@.len() ==> #[trigger] list@[i] < wanted@.len(),
 {
-    let ghost held = hand_of(hand@);
-    let ghost all = marked_copies(wanted@, held);
+    let ghost all = marked_copies(wanted@);
     proof {
-        let good = |c: int| wanted@[c];
         lemma_listing_len(all);
-        lemma_count_bound(wanted@.len(), held, good);
-        assert(all.map_values(|run: (nat, nat)| run.1) =~= Seq::new(
-            wanted@.len(),
-            |c: int|
-                if good(c) {
-                    copies_in(held, c as nat)
-                } else {
-                    0
-                },
-        ));
+        lemma_count_bound(wanted@.len(), hand, |_: int| true);
+        lemma_total_le(all.map_values(|run: (nat, nat)| run.1),
+            Seq::new(wanted@.len(), |c: int| copies_in(hand, c as nat)));
     }
     let mut list: Vec<usize> = Vec::new();
     let mut card = 0;
@@ -1359,18 +1350,12 @@ fn held_of(wanted: &[bool], hand: &[HandCard<usize>]) -> (list: Vec<usize>)
     while card < wanted.len()
         invariant
             card <= wanted@.len(),
-            hand@.len() <= MOST_CARDS,
-            held == hand_of(hand@),
-            all == marked_copies(wanted@, held),
+            all == marked_copies(wanted@),
             cards_of(list@) == listing(all.take(card as int)),
             forall|j: int| 0 <= j < list@.len() ==> #[trigger] list@[j] < wanted@.len(),
         decreases wanted@.len() - card,
     {
-        let count = if wanted[card] {
-            copies_held(hand, card)
-        } else {
-            0
-        };
+        let count = wanted[card];
         assert(all[card as int] == (card as nat, count as nat));
         let mut copy = 0;
         while copy < count
@@ -1403,19 +1388,27 @@ fn held_of(wanted: &[bool], hand: &[HandCard<usize>]) -> (list: Vec<usize>)
     list
 }
 
-pub open spec fn marked_copies(wanted: Seq<bool>, hand: Seq<HandCard<nat>>) -> Seq<(nat, nat)> {
-    Seq::new(
-        wanted.len(),
-        |c: int|
-            (
-                c as nat,
-                if wanted[c] {
-                    copies_in(hand, c as nat)
-                } else {
-                    0
-                },
-            ),
-    )
+pub open spec fn marked_copies(wanted: Seq<usize>) -> Seq<(nat, nat)> {
+    Seq::new(wanted.len(), |c: int| (c as nat, wanted[c] as nat))
+}
+
+/// Count a new legend once, and one already controlled zero times.
+fn available_of(seen: &Seen, c: usize) -> (n: usize)
+    requires ready(*seen), c < seen.game.catalog.cards@.len(),
+    ensures n == available(seen.sight(), c as nat),
+{
+    proof { lemma_mine(*seen); }
+    let (k, _) = seen.seats();
+    let held = copies_held(seen.game.seats[k].hand.as_slice(), c);
+    let card = &seen.game.catalog.cards[c];
+    assert(seen.sight().game.cards[c as int] == card@);
+    if !card.supertypes.legendary || held == 0 {
+        held
+    } else if seen.game.duplicate_legend_of(k, c) {
+        0
+    } else {
+        1
+    }
 }
 
 /// The lands held that could be played for mana now.
@@ -1445,35 +1438,28 @@ fn playable_of(seen: &Seen) -> (lands: Vec<usize>)
         return lands;
     }
     let cards = seen.game.catalog.cards.as_slice();
-    let ghost good = |c: int| faces[c].kind is Land && yields(faces[c]).len() > 0;
-    let mut wanted: Vec<bool> = Vec::new();
+    let mut wanted: Vec<usize> = Vec::new();
     while wanted.len() < cards.len()
         invariant
+            ready(*seen),
+            v == seen.sight(),
             faces == faces_of(cards@),
-            good == (|c: int| faces[c].kind is Land && yields(faces[c]).len() > 0),
+            faces == v.game.cards,
+            cards@ == seen.game.catalog.cards@,
             wanted@.len() <= cards@.len(),
-            forall|c: int| 0 <= c < wanted@.len() ==> #[trigger] wanted@[c] == good(c),
+            forall|c: int| 0 <= c < wanted@.len() ==> #[trigger] wanted@[c] == land_copies(v, c as nat),
         decreases cards@.len() - wanted@.len(),
     {
         let c = wanted.len();
         assert(faces[c as int] == cards@[c as int]@);
         let made = yields_of(&cards[c]);
         assert(wides(made@).len() == made@.len());
-        wanted.push(matches!(cards[c].kind, Kind::Land) && !made.is_empty());
+        wanted.push(if matches!(cards[c].kind, Kind::Land) && !made.is_empty() {
+            available_of(seen, c)
+        } else { 0 });
     }
-    let lands = held_of(wanted.as_slice(), seen.game.seats[k].hand.as_slice());
-    assert(marked_copies(wanted@, mine(v).hand) =~= Seq::new(
-        faces.len(),
-        |c: int|
-            (
-                c as nat,
-                if faces[c].kind is Land && yields(faces[c]).len() > 0 {
-                    copies_in(mine(v).hand, c as nat)
-                } else {
-                    0
-                },
-            ),
-    ));
+    let lands = held_of(wanted.as_slice(), Ghost(mine(v).hand));
+    assert(marked_copies(wanted@) =~= land_runs(v));
     lands
 }
 
@@ -3794,31 +3780,22 @@ fn spells_of(cards: &[Card], hand: &[HandCard<usize>]) -> (queue: Vec<usize>)
         forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
 {
     let ghost faces = faces_of(cards@);
-    let mut wanted: Vec<bool> = Vec::new();
+    let mut wanted: Vec<usize> = Vec::new();
     while wanted.len() < cards.len()
         invariant
             faces == faces_of(cards@),
             wanted@.len() <= cards@.len(),
-            forall|c: int| 0 <= c < wanted@.len() ==> #[trigger] wanted@[c] == is_spell(faces[c]),
+            forall|c: int| 0 <= c < wanted@.len() ==> #[trigger] wanted@[c] ==
+                if is_spell(faces[c]) { copies_in(hand_of(hand@), c as nat) } else { 0 },
         decreases cards@.len() - wanted@.len(),
     {
         let c = wanted.len();
         assert(faces[c as int] == cards@[c as int]@);
-        wanted.push(!matches!(cards[c].kind, Kind::Land));
+        wanted.push(if matches!(cards[c].kind, Kind::Land) { 0 } else { copies_held(hand, c) });
     }
-    let queue = held_of(wanted.as_slice(), hand);
-    assert(marked_copies(wanted@, hand_of(hand@)) =~= Seq::new(
-        faces.len(),
-        |c: int|
-            (
-                c as nat,
-                if is_spell(faces[c]) {
-                    copies_in(hand_of(hand@), c as nat)
-                } else {
-                    0
-                },
-            ),
-    ));
+    let queue = held_of(wanted.as_slice(), Ghost(hand_of(hand@)));
+    assert(marked_copies(wanted@) =~= Seq::new(faces.len(), |c: int|
+        (c as nat, if is_spell(faces[c]) { copies_in(hand_of(hand@), c as nat) } else { 0 })));
     queue
 }
 
@@ -4146,9 +4123,7 @@ fn best_land_of(seen: &Seen) -> (best: Option<usize>)
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
-    let hand = seen.game.seats[k].hand.as_slice();
     let mut best: Option<(usize, usize)> = None;
     let mut c = 0;
     while c < cards.len()
@@ -4158,7 +4133,6 @@ fn best_land_of(seen: &Seen) -> (best: Option<usize>)
             faces == faces_of(cards@),
             faces == state_of(seen.game).cards,
             cards@ == seen.game.catalog.cards@,
-            hand_of(hand@) == mine(v).hand,
             c <= cards@.len(),
             match best {
                 Some((b, w)) => best_land(v, c as nat) == Some(b as nat) && b < c && w == worth(
@@ -4173,7 +4147,7 @@ fn best_land_of(seen: &Seen) -> (best: Option<usize>)
         assert(faces[c as int] == card@);
         let made = yields_of(card);
         assert(wides(made@).len() == made@.len());
-        if matches!(card.kind, Kind::Land) && !made.is_empty() && copies_held(hand, c) > 0 {
+        if matches!(card.kind, Kind::Land) && !made.is_empty() && available_of(seen, c) > 0 {
             let w = worth_of(seen, c);
             let better = match best {
                 None => true,
