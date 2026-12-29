@@ -106,7 +106,7 @@ pub enum Deed {
     AddMana(Five<usize>),
     Damage(usize),
     Pump(usize, usize),
-    Destroy(bool),
+    Destroy(bool, bool, Option<usize>),
 }
 
 impl View for Deed {
@@ -117,7 +117,8 @@ impl View for Deed {
             Deed::AddMana(mana) => Effect::AddMana(widen(mana)),
             Deed::Damage(n) => Effect::Damage(n as nat),
             Deed::Pump(p, t) => Effect::Pump(p as nat, t as nat),
-            Deed::Destroy(nonblack) => Effect::Destroy(nonblack),
+            Deed::Destroy(nonblack, nonartifact, limit) => Effect::Destroy(nonblack, nonartifact,
+                match limit { Some(n) => Some(n as nat), None => None }),
         }
     }
 }
@@ -144,6 +145,7 @@ impl View for Skill {
 pub struct Card {
     pub name: Vec<char>,
     pub kind: Kind,
+    pub artifact: bool,
     pub supertypes: Supertypes,
     pub keywords: Keywords,
     pub cost: Cost,
@@ -165,6 +167,7 @@ impl View for Card {
         Face {
             name: self.name@,
             kind: self.kind,
+            artifact: self.artifact,
             supertypes: self.supertypes,
             keywords: self.keywords,
             cost: self.cost@,
@@ -629,7 +632,7 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
             None => effect_of(tree(*node)) is None,
         },
 {
-    let allowed = ["add_mana", "damage", "pump", "destroy", "target", "nonblack"];
+    let allowed = ["add_mana", "damage", "pump", "destroy", "target", "nonblack", "nonartifact", "max_toughness"];
     assert(allowed@.map_values(|word: &str| word@) =~= seq![
         "add_mana"@,
         "damage"@,
@@ -637,6 +640,8 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
         "destroy"@,
         "target"@,
         "nonblack"@,
+        "nonartifact"@,
+        "max_toughness"@,
     ]);
     let entries = table(node, allowed.as_slice())?;
     let entries = entries.as_slice();
@@ -686,11 +691,19 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
     }
     let destroy = matches!(find_field(entries, "destroy"), Some(Node::Flag(true)));
     if destroy && aimed_at(entries, "creature") {
-        match find_field(entries, "nonblack") {
-            None => if entries.len() == 2 { Some(Deed::Destroy(false)) } else { None },
-            Some(Node::Flag(nonblack)) => if entries.len() == 3 { Some(Deed::Destroy(*nonblack)) } else { None },
-            _ => None,
-        }
+        let nonblack = match find_field(entries, "nonblack") {
+            None => false,
+            Some(Node::Flag(value)) => *value,
+            _ => return None,
+        };
+        let nonartifact = match find_field(entries, "nonartifact") {
+            None => false,
+            Some(Node::Flag(true)) => true,
+            _ => return None,
+        };
+        let limit = find_field(entries, "max_toughness");
+        let bound = if limit.is_some() { Some(number(limit, 0, 20)?) } else { None };
+        Some(Deed::Destroy(nonblack, nonartifact, bound))
     } else {
         None
     }
@@ -704,7 +717,7 @@ impl Deed {
                 && m.w + m.u + m.b + m.r + m.g <= 20,
             Deed::Damage(n) => n <= 20,
             Deed::Pump(p, t) => p <= 20 && t <= 20,
-            Deed::Destroy(_) => true,
+            Deed::Destroy(..) => true,
         }
     }
 }
@@ -916,7 +929,7 @@ fn read_kind(entries: &[(Vec<char>, Node)]) -> (kind: Option<Kind>)
     match text_field(entries, "type") {
         Some(text) => if is_word(text.as_slice(), "Land") {
             Some(Kind::Land)
-        } else if is_word(text.as_slice(), "Creature") {
+        } else if is_word(text.as_slice(), "Creature") || is_word(text.as_slice(), "Artifact Creature") {
             Some(Kind::Creature)
         } else if is_word(text.as_slice(), "Instant") {
             Some(Kind::Instant)
@@ -1107,6 +1120,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
         _ => return None,
     };
     let name = read_name(name.as_slice())?;
+    let artifact = is_word(text_field(entries, "type")?.as_slice(), "Artifact Creature");
     let supertypes = read_supertypes(find_field(entries, "supertypes"))?;
     match kind {
         Kind::Land => match read_abilities(find_field(entries, "ability")) {
@@ -1119,7 +1133,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                             kind,
                             cost,
                             colors,
-                            supertypes, keywords: NO_KEYWORDS,
+                            artifact, supertypes, keywords: NO_KEYWORDS,
                             power: 0,
                             toughness: 0,
                             abilities,
@@ -1139,7 +1153,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
             read_abilities(find_field(entries, "ability")),
         ) {
             (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
-                Card { name, kind, cost, colors, power, toughness, supertypes, keywords, abilities, effect: None },
+                Card { name, kind, cost, colors, power, toughness, artifact, supertypes, keywords, abilities, effect: None },
             ),
             _ => None,
         },
@@ -1153,7 +1167,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                         kind,
                         cost,
                         colors,
-                        supertypes, keywords: NO_KEYWORDS,
+                        artifact, supertypes, keywords: NO_KEYWORDS,
                         power: 0,
                         toughness: 0,
                         abilities,

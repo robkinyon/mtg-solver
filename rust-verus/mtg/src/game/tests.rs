@@ -280,7 +280,7 @@ fn indestructible_keeps_damage() {
     let mut state = table(Phase::DeclareAttackers, cards, a, seat(&[], vec![]));
     state.affect(Deed::Damage(2), Target::Creature(0));
     state.bury(0);
-    state.affect(Deed::Destroy(false), Target::Creature(0));
+    state.affect(Deed::Destroy(false, false, None), Target::Creature(0));
     assert_eq!(state.seats[0].battlefield[0].damage, 2);
 }
 
@@ -403,7 +403,7 @@ fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
     let catalog = catalog();
     let mut black = creature(&catalog, 0, "Test Kite");
     let cards = parse(
-        b"[[card]]\nname = \"Shade\"\ntype = \"Creature\"\nmana_cost = \"B\"\npower = 1\ntoughness = 1\n",
+        b"[[card]]\nname = \"Shade\"\ntype = \"Artifact Creature\"\nmana_cost = \"B\"\npower = 1\ntoughness = 1\n",
     );
     let shade = Rc::new(Catalog::new(read_catalog(&cards.unwrap()).unwrap()));
     black.card = 0;
@@ -412,10 +412,15 @@ fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
     let a = seat(&[], vec![black]);
     let b = seat(&[], vec![other]);
     let table = table(Phase::DeclareAttackers, shade, a, b);
-    assert!(!table.still_legal(Side::A, Deed::Destroy(false), Target::Player(Side::A)));
+    assert!(!table.targets(Deed::Destroy(false, true, None), black));
+    let small = Deed::Destroy(false, false, Some(1));
+    assert!(table.targets(small, black));
+    assert!(!table.targets(small, Permanent { bonus_toughness: 1, ..black }));
+    assert!(!table.targets(Deed::Destroy(false, false, Some(0)), black));
+    assert!(!table.still_legal(Side::A, Deed::Destroy(false, false, None), Target::Player(Side::A)));
     for number in 0..2 {
-        assert!(!table.still_legal(Side::A, Deed::Destroy(true), Target::Creature(number)));
-        assert!(table.still_legal(Side::A, Deed::Destroy(false), Target::Creature(number)));
+        assert!(!table.still_legal(Side::A, Deed::Destroy(true, false, None), Target::Creature(number)));
+        assert!(table.still_legal(Side::A, Deed::Destroy(false, false, None), Target::Creature(number)));
     }
 }
 

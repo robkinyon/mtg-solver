@@ -1820,7 +1820,7 @@ proof fn lemma_no_new(s: State, m: Move)
                     assert(t.a.battlefield == u.a.battlefield && t.b.battlefield
                         == u.b.battlefield);
                     match (effect, target) {
-                        (Effect::Destroy(_), Target::Creature(c)) => {
+                        (Effect::Destroy(..), Target::Creature(c)) => {
                             lemma_find(s.a.battlefield, c);
                             lemma_find(s.b.battlefield, c);
                             if on_field(s.a.battlefield, c) {

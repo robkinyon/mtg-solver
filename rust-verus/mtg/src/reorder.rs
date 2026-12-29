@@ -275,6 +275,8 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
                 "destroy"@,
                 "target"@,
                 "nonblack"@,
+                "nonartifact"@,
+                "max_toughness"@,
             ];
             lemma_tables(x, y, equal, part_keys);
             lemma_tables(x, y, equal, effect_keys);
@@ -284,6 +286,8 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
                 assert(field(x, "pump"@) == field(y, "pump"@));
                 assert(field(x, "destroy"@) == field(y, "destroy"@));
                 assert(field(x, "target"@) == field(y, "target"@));
+                assert(field(x, "nonartifact"@) == field(y, "nonartifact"@));
+                assert(field(x, "max_toughness"@) == field(y, "max_toughness"@));
                 assert(field(x, "nonblack"@) == field(y, "nonblack"@));
             }
             if table_of(a, part_keys) is Some && x.len() == 1 {

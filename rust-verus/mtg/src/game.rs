@@ -1445,7 +1445,7 @@ impl Table {
                         );
                     },
                     // Mana has no target, so this destroys.
-                    Deed::Destroy(_) | Deed::AddMana(_) => {
+                    Deed::Destroy(..) | Deed::AddMana(_) => {
                         assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
                         if !self.catalog.cards[p.card].keywords.indestructible {
                             self.bury_one(k, i);
@@ -1590,7 +1590,7 @@ impl Table {
     }
 
     /// Whether a permanent may be the target of an effect.
-    fn targets(&self, effect: Deed, p: Permanent<usize>) -> (may: bool)
+    pub(crate) fn targets(&self, effect: Deed, p: Permanent<usize>) -> (may: bool)
         requires
             shaped(*self),
             p.card < self.catalog.cards@.len(),
@@ -1600,7 +1600,11 @@ impl Table {
         let card = &self.catalog.cards[p.card];
         assert(faces_of(self.catalog.cards@)[p.card as int] == card@);
         matches!(card.kind, Kind::Creature) && match effect {
-            Deed::Destroy(nonblack) => !(nonblack && card.colors.b),
+            Deed::Destroy(nonblack, nonartifact, limit) =>
+                !(nonblack && card.colors.b) && !(nonartifact && card.artifact) && match limit {
+                    None => true,
+                    Some(n) => card.toughness <= n && p.bonus_toughness <= n - card.toughness,
+                },
             _ => !matches!(effect, Deed::AddMana(_)),
         }
     }

@@ -262,7 +262,7 @@ proof fn lemma_affect_counts(s: State, effect: Effect, target: Target<nat>)
             };
             let i = find(field, c);
             match effect {
-                Effect::Destroy(_) => {
+                Effect::Destroy(..) => {
                     lemma_sum_remove(field, i, weights());
                 },
                 Effect::AddMana(_) => {},

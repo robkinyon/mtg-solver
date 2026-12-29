@@ -452,7 +452,13 @@ pub open spec fn pay(p: Player, cost: Seq<Part>, i: int, spend: Five<nat>) -> Pl
 pub open spec fn can_target(cards: Seq<Face>, effect: Effect, p: Permanent<nat>) -> bool {
     &&& is_creature(cards, p)
     &&& !(effect is AddMana)
-    &&& effect == Effect::Destroy(true) ==> !cards[p.card as int].colors.b
+    &&& match effect {
+        Effect::Destroy(nonblack, nonartifact, limit) =>
+            !(nonblack && cards[p.card as int].colors.b)
+            && !(nonartifact && cards[p.card as int].artifact)
+            && (limit is Some ==> toughness(cards, p) <= limit->0),
+        _ => true,
+    }
 }
 
 pub open spec fn legal_target(s: State, effect: Effect, target: Target<nat>) -> bool {
@@ -761,7 +767,7 @@ pub open spec fn affect(s: State, effect: Effect, target: Target<nat>) -> State 
                 ..x
             },
         ),
-        (Effect::Destroy(_), Target::Creature(c)) => {
+        (Effect::Destroy(..), Target::Creature(c)) => {
             let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
             let field = s.player(side).battlefield;
             if s.cards[field[find(field, c)].card as int].keywords.indestructible {

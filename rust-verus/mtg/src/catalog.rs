@@ -990,9 +990,13 @@ pub fn ability_key_of(skill: &Skill) -> (key: Vec<i128>)
             push(&mut key, p as i128);
             push(&mut key, t as i128);
         },
-        crate::load::Deed::Destroy(nonblack) => {
+        crate::load::Deed::Destroy(nonblack, nonartifact, limit) => {
             push(&mut key, 3);
             push(&mut key, if nonblack { 1 } else { 0 });
+            push(&mut key, if nonartifact { 1 } else { 0 });
+            if let Some(n) = limit {
+                push(&mut key, n as i128);
+            }
         },
     }
     assert(ints(key@) =~= ability_key(skill@));

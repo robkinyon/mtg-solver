@@ -15,8 +15,7 @@ fn a_repeated_key_is_refused() {
 }
 
 /// CARDS-1: an effect that is not a table, and a key no effect has, are
-/// refused, and both ways of writing a destroy effect are read, in the same
-/// build as the test above.
+/// refused. Destruction filters are optional but must be well typed.
 #[test]
 fn cards_read_from_a_document() {
     let instant = |name: &str, effect: &str| {
@@ -29,9 +28,23 @@ fn cards_read_from_a_document() {
     assert!(read(&instant("Zap", "1")).is_none());
     assert!(read(&instant("Zap", "{ flying = true }")).is_none());
     let destroy = "destroy = true, target = \"creature\"";
+    for filter in ["nonblack = 1", "nonartifact = false", "max_toughness = 21"] {
+        assert!(read(&instant("Kill", &format!("{{ {destroy}, {filter} }}"))).is_none());
+    }
     let text = instant("Murder", &format!("{{ {destroy} }}"))
-        + &instant("Terror", &format!("{{ {destroy}, nonblack = true }}"));
+        + &instant("Terror", &format!("{{ {destroy}, nonblack = true, nonartifact = true, max_toughness = 2 }}"));
     assert_eq!(read(&text).map(|cards| cards.len()), Some(2));
+}
+
+/// CARDS-2: restrictions distinguish otherwise identical activated abilities.
+#[test]
+fn removal_order() {
+    let key = |limit| crate::catalog::ability_key_of(&Skill {
+        cost: vec![Item::Tap],
+        effect: Deed::Destroy(false, true, limit),
+    });
+    assert!(key(None) < key(Some(0)));
+    assert!(key(Some(0)) < key(Some(1)));
 }
 
 /// CARDS-1: malformed and repeated keywords invalidate the entire list.

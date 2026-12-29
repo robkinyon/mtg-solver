@@ -642,7 +642,7 @@ pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>) -> bo
     let keywords = cards[p.card as int].keywords;
     !keywords.hexproof && !keywords.indestructible && can_target(cards, effect, p) && match effect {
         Effect::Damage(n) => p.damage + n >= toughness(cards, p),
-        Effect::Destroy(_) => true,
+        Effect::Destroy(..) => true,
         _ => false,
     }
 }

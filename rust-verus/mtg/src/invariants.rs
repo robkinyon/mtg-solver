@@ -504,7 +504,7 @@ proof fn lemma_affect_formed(s: State, effect: Effect, target: Target<nat>)
             lemma_find(s.b.battlefield, c);
             lemma_rearranged(s, t);
         },
-        (Effect::Destroy(_), Target::Creature(c)) => {
+        (Effect::Destroy(..), Target::Creature(c)) => {
             lemma_find(s.a.battlefield, c);
             lemma_find(s.b.battlefield, c);
             if on_field(s.a.battlefield, c) {

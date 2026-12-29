@@ -27,7 +27,7 @@ pub open spec fn small(e: Effect) -> bool {
         Effect::AddMana(m) => mana_total(m) <= 20,
         Effect::Damage(n) => n <= 20,
         Effect::Pump(p, t) => p <= 20 && t <= 20,
-        Effect::Destroy(_) => true,
+        Effect::Destroy(..) => true,
     }
 }
 
@@ -426,7 +426,7 @@ proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
                 lemma_on_one_side(s, c, Side::B);
             }
             match effect {
-                Effect::Destroy(_) => {
+                Effect::Destroy(..) => {
                     let p = if in_a {
                         s.a
                     } else {

@@ -96,8 +96,8 @@ pub enum Effect {
     Damage(nat),
     /// To a creature's power and toughness, until end of turn.
     Pump(nat, nat),
-    /// A creature; with `true`, not a black one.
-    Destroy(bool),
+    /// Restrictions on color, artifact type and current toughness.
+    Destroy(bool, bool, Option<nat>),
 }
 
 pub struct Ability {
@@ -145,6 +145,7 @@ pub struct Face {
     /// Card order's last word is the name, by character code.
     pub name: Seq<char>,
     pub kind: Kind,
+    pub artifact: bool,
     pub supertypes: Supertypes,
     pub keywords: Keywords,
     /// The mana that casting it costs.
@@ -199,7 +200,11 @@ pub open spec fn effect_key(e: Effect) -> Seq<int> {
         Effect::AddMana(m) => seq![0int] + letters(m),
         Effect::Damage(n) => seq![1int, n as int],
         Effect::Pump(p, t) => seq![2int, p as int, t as int],
-        Effect::Destroy(nonblack) => seq![3int, flag(nonblack)],
+        Effect::Destroy(nonblack, nonartifact, limit) =>
+            seq![3int, flag(nonblack), flag(nonartifact)] + match limit {
+                Some(n) => seq![n as int],
+                None => seq![],
+            },
     }
 }
 
@@ -446,7 +451,7 @@ pub open spec fn aimed(t: Seq<(Seq<char>, Toml)>, word: Seq<char>) -> bool {
 }
 
 pub open spec fn effect_of(v: Toml) -> Option<Effect> {
-    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "destroy"@, "target"@, "nonblack"@]) {
+    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "destroy"@, "target"@, "nonblack"@, "nonartifact"@, "max_toughness"@]) {
         Some(t) => if field(t, "add_mana"@) is Some {
             // 1 to 20 letters, and no other key.
             match text_of(field(t, "add_mana"@)) {
@@ -482,18 +487,16 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
                 _ => None,
             }
         } else if field(t, "destroy"@) == Some(Toml::Flag(true)) && aimed(t, "creature"@) {
-            match field(t, "nonblack"@) {
-                None => if t.len() == 2 {
-                    Some(Effect::Destroy(false))
-                } else {
-                    None
-                },
-                Some(Toml::Flag(nonblack)) => if t.len() == 3 {
-                    Some(Effect::Destroy(nonblack))
-                } else {
-                    None
-                },
-                _ => None,
+            let black = field(t, "nonblack"@);
+            let artifact = field(t, "nonartifact"@);
+            let limit = field(t, "max_toughness"@);
+            let bound = number_of(limit, 0, 20);
+            if (black is None || black->0 is Flag)
+                && (artifact is None || artifact == Some(Toml::Flag(true)))
+                && (limit is None || bound is Some) {
+                Some(Effect::Destroy(black == Some(Toml::Flag(true)), artifact is Some, bound))
+            } else {
+                None
             }
         } else {
             None
@@ -552,7 +555,7 @@ pub open spec fn abilities_of(v: Option<Toml>) -> Option<Seq<Ability>> {
 pub open spec fn kind_of(v: Option<Toml>) -> Option<Kind> {
     if text_of(v) == Some("Land"@) {
         Some(Kind::Land)
-    } else if text_of(v) == Some("Creature"@) {
+    } else if text_of(v) == Some("Creature"@) || text_of(v) == Some("Artifact Creature"@) {
         Some(Kind::Creature)
     } else if text_of(v) == Some("Instant"@) {
         Some(Kind::Instant)
@@ -675,6 +678,7 @@ pub open spec fn typed(
         None
     } else {
         let bare = Face {
+            artifact: text_of(field(t, "type"@)) == Some("Artifact Creature"@),
             supertypes: types->0,
             keywords: NO_KEYWORDS,
             name,

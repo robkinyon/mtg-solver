@@ -2777,13 +2777,10 @@ fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>) -> (does: bool)
     let card = &cards[p.card];
     assert(faces_of(cards@)[p.card as int] == card@);
     let may = !card.keywords.hexproof && !card.keywords.indestructible &&
-        matches!(card.kind, Kind::Creature) && match effect {
-        Deed::Destroy(nonblack) => !(nonblack && card.colors.b),
-        _ => !matches!(effect, Deed::AddMana(_)),
-    };
+        seen.game.targets(effect, p);
     may && match effect {
         Deed::Damage(n) => p.damage + n >= card.toughness + p.bonus_toughness,
-        Deed::Destroy(_) => true,
+        Deed::Destroy(..) => true,
         _ => false,
     }
 }
@@ -4087,6 +4084,7 @@ proof fn lemma_count_bound(n: nat, hand: Seq<HandCard<nat>>, good: spec_fn(int) 
 {
     let order = Seq::new(n, |c: int| c as nat);
     let blank = Face {
+        artifact: false,
         supertypes: NO_SUPERTYPES,
         keywords: NO_KEYWORDS,
         name: Seq::empty(),
