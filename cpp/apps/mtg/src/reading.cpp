@@ -169,6 +169,31 @@ void require_target(const toml::table& table, std::string_view target) {
     }
 }
 
+bool& grantable(Traits& card, std::string_view name) {
+    if (name == "vigilance") {
+        return card.vigilance;
+    }
+    if (name == "hexproof") {
+        return card.hexproof;
+    }
+    if (name == "indestructible") {
+        return card.indestructible;
+    }
+    if (name == "deathtouch") {
+        return card.deathtouch;
+    }
+    if (name == "first_strike") {
+        return card.first_strike;
+    }
+    if (name == "lifelink") {
+        return card.lifelink;
+    }
+    if (name == "trample") {
+        return card.trample;
+    }
+    throw std::invalid_argument{"unknown keyword"};
+}
+
 Effect read_effect(const toml::table& table) {
     if (const toml::node* mana = table.get("add_mana")) {
         allow(table, {"add_mana"});
@@ -187,6 +212,13 @@ Effect read_effect(const toml::table& table) {
         allow(table, {"damage", "target"});
         require_target(table, "any");
         return Damage{number_of(*damage, 1)};
+    }
+    if (const toml::node* grant = table.get("grant")) {
+        allow(table, {"grant", "target"});
+        require_target(table, "creature");
+        Pump pump;
+        grantable(pump.traits, text_of(*grant)) = true;
+        return pump;
     }
     if (const toml::node* pump = table.get("pump")) {
         allow(table, {"pump", "target"});
@@ -268,34 +300,13 @@ bool& keyword(CardInfo& card, std::string_view name) {
     if (name == "defender") {
         return card.defender;
     }
-    if (name == "vigilance") {
-        return card.vigilance;
-    }
-    if (name == "hexproof") {
-        return card.hexproof;
-    }
-    if (name == "indestructible") {
-        return card.indestructible;
-    }
-    if (name == "deathtouch") {
-        return card.deathtouch;
-    }
-    if (name == "first_strike") {
-        return card.first_strike;
-    }
     if (name == "double_strike") {
         return card.double_strike;
-    }
-    if (name == "lifelink") {
-        return card.lifelink;
-    }
-    if (name == "trample") {
-        return card.trample;
     }
     if (name == "needs_companion") {
         return card.needs_companion;
     }
-    throw std::invalid_argument{"unknown keyword"};
+    return grantable(card.traits, name);
 }
 
 bool& supertype(CardInfo& card, std::string_view name) {

@@ -465,7 +465,8 @@ void check_mana_added(const Rules& rules, const State& state, const mtg::AddMana
 
 bool dies_after_effect(const mtg::CardInfo& card, const mtg::Permanent& permanent, bool destroys) {
     const auto toughness = card.toughness + permanent.toughness_bonus;
-    return toughness == 0 || (!card.indestructible && (destroys || permanent.damage >= toughness));
+    return toughness == 0 || (!(card.traits | permanent.granted).indestructible &&
+                              (destroys || permanent.damage >= toughness));
 }
 
 }  // namespace

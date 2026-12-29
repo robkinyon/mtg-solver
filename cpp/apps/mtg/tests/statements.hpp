@@ -151,7 +151,7 @@ inline bool legal_target(const Catalog& catalog, const State& state, const mtg::
         return std::ranges::any_of(permanents(state), [&](const auto& both) {
             const Permanent& permanent = both.second;
             if (permanent.number != *number || !creature(catalog, permanent) ||
-                (both.first != controller && catalog.at(permanent.card).hexproof)) {
+                (both.first != controller && mtg::traits_of(catalog, permanent).hexproof)) {
                 return false;
             }
             const auto* destroy = std::get_if<mtg::Destroy>(&effect);
@@ -889,6 +889,7 @@ inline State activated(const Catalog& catalog, const State& state, const Activat
     std::ranges::transform(own.pool, activation.mana, own.pool.begin(), std::minus{});
     const auto source = std::ranges::find(own.battlefield, activation.number, &Permanent::number);
     const Card card = source->card;
+    const auto granted = source->granted;
     const mtg::Ability& ability = catalog.at(card).abilities.at(activation.ability);
     source->tapped =
         source->tapped || std::ranges::contains(ability.cost, mtg::CostPart{mtg::TapThis{}});
@@ -906,6 +907,8 @@ inline State activated(const Catalog& catalog, const State& state, const Activat
             .card = card,
             .ability = activation.ability,
             .target = activation.target,
+            .source = activation.number,
+            .granted = granted,
         });
     }
     return expected;
@@ -1032,7 +1035,7 @@ inline bool TURN_5_1(const Rules& rules, const State& state, const Move& move) {
         const Permanent* left = on_battlefield(now, permanent.number);
         return left == nullptr || (!permanent.tapped && left->tapped) ||
                (!permanent.attacking && left->attacking &&
-                rules.catalog().at(permanent.card).vigilance) ||
+                mtg::traits_of(rules.catalog(), permanent).vigilance) ||
                (!permanent.blocking && left->blocking);
     });
     return took || used;
@@ -1136,7 +1139,8 @@ inline bool TURN_7_1(const Rules& rules, const State& state) {
                 const auto& permanent = both.second;
                 const auto& card = rules.catalog().at(permanent.card);
                 return (permanent.attacking || permanent.blocking) &&
-                       (card.first_strike || card.double_strike);
+                       (mtg::traits_of(rules.catalog(), permanent).first_strike ||
+                        card.double_strike);
             })) {
             there = std::next(there);
         }
@@ -1228,7 +1232,7 @@ inline bool KEY_1_3(const Rules& rules, const State& state) {
         const State after = following(rules, state, move);
         const auto* attacker = on_battlefield(side_of(after, state.active), attack->number);
         return attacker != nullptr &&
-               attacker->tapped != rules.catalog().at(attacker->card).vigilance;
+               attacker->tapped != mtg::traits_of(rules.catalog(), *attacker).vigilance;
     });
 }
 
@@ -1279,7 +1283,8 @@ inline bool COMBAT_3_1(const Catalog& catalog, const State& state) {
                const auto& card = catalog.at(permanent.card);
                const auto toughness = card.toughness + permanent.toughness_bonus;
                return !creature(catalog, permanent) ||
-                      (toughness > 0 && (card.indestructible || toughness > permanent.damage));
+                      (toughness > 0 && (mtg::traits_of(catalog, permanent).indestructible ||
+                                         toughness > permanent.damage));
            });
 }
 
@@ -1322,9 +1327,15 @@ inline bool SPELL_3_1(const Rules& rules, const State& state, const Move& move) 
     std::vector<StackObject> expected = state.stack;
     if (resolves(state, move)) {
         expected.pop_back();
-        return after->stack == expected;
-    }
-    if (after->stack.size() > expected.size()) {
+        for (auto& pending : expected) {
+            if (pending.source) {
+                const auto& side = side_of(*after, pending.controller);
+                if (const auto* source = on_battlefield(side, *pending.source)) {
+                    pending.granted = source->granted;
+                }
+            }
+        }
+    } else if (after->stack.size() > expected.size()) {
         expected.push_back(after->stack.back());
     }
     return after->stack == expected;

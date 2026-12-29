@@ -50,8 +50,14 @@ struct Permanent {
     std::optional<std::size_t> blocking = std::nullopt;  // the number of the attacker
     std::size_t assigned = 0;                            // combat damage its attacker has given it
 
+    Traits granted{};
+    bool struck_early = false;
     friend bool operator==(const Permanent&, const Permanent&) = default;
 };
+
+inline Traits traits_of(const Catalog& catalog, const Permanent& permanent) {
+    return catalog.at(permanent.card).traits | permanent.granted;
+}
 
 inline std::size_t power_of(const Catalog& catalog, const Permanent& permanent) {
     return catalog.at(permanent.card).power + permanent.power_bonus;
@@ -118,6 +124,8 @@ struct StackObject {
     std::optional<std::size_t> ability = std::nullopt;  // among its card's; none for a spell
     std::optional<Target> target = std::nullopt;
 
+    std::optional<std::size_t> source = std::nullopt;
+    Traits granted{};  // Last known grants, even if the source leaves play.
     friend bool operator==(const StackObject&, const StackObject&) = default;
 };
 

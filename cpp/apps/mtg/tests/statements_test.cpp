@@ -534,7 +534,7 @@ TEST_CASE("KEY_1_2") {
 TEST_CASE("KEY_1_3") {
     const bool vigilant = GENERATE(false, true);
     const auto catalog = mtg::read_catalog(guard(vigilant ? "['vigilance']" : "[]"));
-    REQUIRE(catalog.front().vigilance == vigilant);
+    REQUIRE(catalog.front().traits.vigilance == vigilant);
     const Rules rules{catalog};
     const auto state = declaring_attack();
     REQUIRE(statements::TURN_7_3(rules, state));
@@ -591,6 +591,50 @@ TEST_CASE("KEY_1_4") {
     CHECK(state.phase == mtg::Phase::combat_damage);
     CHECK(state.sides.back().life == 19U - static_cast<unsigned>(twice));
     CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
+}
+
+// Spec: chapter 7, "until end of turn".
+// Why: gaining first strike after early damage must not skip regular damage.
+TEST_CASE("A late first strike grant expires at cleanup") {
+    const auto catalog = mtg::read_catalog(guard("[]", "Asp") + guard("['first_strike']", "Bear") +
+                                           "[[card]]\nname='Quick'\ntype='Instant'\nmana_cost='0'\n"
+                                           "effect=[{grant='first_strike',target='creature'}]\n");
+    const Rules rules{catalog};
+    auto state = one_blocked_attacker(1);
+    state.sides.front().hand = {Card{2}};
+    pass_twice(rules, state);
+    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
+    state = statements::following(rules, state, mtg::Cast{.card = 2, .target = std::size_t{1}});
+    pass_twice(rules, state);
+    REQUIRE(state.sides.front().battlefield.front().granted.first_strike);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().life == 19);
+    state.phase = mtg::Phase::end;
+    pass_twice(rules, state);
+    CHECK_FALSE(state.sides.front().battlefield.front().granted.first_strike);
+}
+
+// Spec: KEY-1.5 "Any damage from it is lethal."
+// Why: the source can gain deathtouch while its ability is pending.
+TEST_CASE("Pending damage uses the source's granted keyword") {
+    auto catalog = mtg::read_catalog(
+        guard("[]", "Asp") + "ability=[{cost=[{tap=true}],effect=[{damage=1,target='any'}]}]\n" +
+        guard("[]", "Bear") +
+        "[[card]]\nname='Venom'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{grant='deathtouch',target='creature'}]\n");
+    catalog.at(1).toughness = 4;
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{2}};
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
+    state.sides.back().battlefield = {{.number = 1, .card = 1}};
+    state.next_number = 2;
+    state =
+        statements::following(rules, state, mtg::Activate{.number = 0, .target = std::size_t{1}});
+    state = statements::following(rules, state, mtg::Cast{.card = 2, .target = std::size_t{0}});
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.empty());
 }
 
 // Spec: KEY-1.6 "A trampling attacker deals the player damage only when every

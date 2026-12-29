@@ -141,7 +141,7 @@ class Choice {
         if (auto move = first_spell(last)) {
             return move;
         }
-        return first_ability(all_permanents(), [&](const Ability& ability, const CardInfo&) {
+        return first_ability(all_permanents(), [&](const Ability& ability, const Traits&) {
             return last(ability.effect);
         });
     }
@@ -159,7 +159,7 @@ class Choice {
         std::erase_if(creatures, [this](const Permanent& permanent) {
             return !is_creature(catalog_.at(permanent.card));
         });
-        return first_ability(creatures, [&](const Ability& ability, const CardInfo& source) {
+        return first_ability(creatures, [&](const Ability& ability, const Traits& source) {
             return std::holds_alternative<Damage>(ability.effect) &&
                            std::ranges::contains(ability.cost, CostPart{SacrificeThis{}})
                        ? strongest_prey(ability.effect, source.deathtouch)
@@ -309,8 +309,8 @@ class Choice {
             const bool dies =
                 deathtouch || damage == nullptr ||
                 damage->amount + permanent.damage >= toughness_of(catalog_, permanent);
-            const CardInfo& card = catalog_.at(permanent.card);
-            if (!card.indestructible && may_target(catalog_, permanent, effect, true) && dies &&
+            if (!traits_of(catalog_, permanent).indestructible &&
+                may_target(catalog_, permanent, effect, true) && dies &&
                 (best == nullptr || rank(permanent) < rank(*best))) {
                 best = &permanent;
             }
@@ -364,7 +364,8 @@ class Choice {
                 if (is_mana_ability(ability) || !can_use(info, permanent, ability.cost)) {
                     continue;
                 }
-                if (const std::optional<Target> target = aim(ability, info)) {
+                if (const std::optional<Target> target =
+                        aim(ability, traits_of(catalog_, permanent))) {
                     if (auto move = towards({
                             .use =
                                 Activate{

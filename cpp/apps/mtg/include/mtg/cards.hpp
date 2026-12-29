@@ -94,11 +94,36 @@ struct Damage {
     friend auto operator<=>(const Damage&, const Damage&) = default;
 };
 
+struct Traits {
+    bool vigilance = false;
+    bool hexproof = false;
+    bool indestructible = false;
+    bool deathtouch = false;
+    bool first_strike = false;
+    bool lifelink = false;
+    bool trample = false;
+
+    friend auto operator<=>(const Traits&, const Traits&) = default;
+};
+
+inline Traits operator|(const Traits& a, const Traits& b) {
+    return {
+        .vigilance = a.vigilance || b.vigilance,
+        .hexproof = a.hexproof || b.hexproof,
+        .indestructible = a.indestructible || b.indestructible,
+        .deathtouch = a.deathtouch || b.deathtouch,
+        .first_strike = a.first_strike || b.first_strike,
+        .lifelink = a.lifelink || b.lifelink,
+        .trample = a.trample || b.trample,
+    };
+}
+
 // A bonus to a creature until end of turn.
 struct Pump {
     std::size_t power = 0;
     std::size_t toughness = 0;
 
+    Traits traits{};
     friend auto operator<=>(const Pump&, const Pump&) = default;
 };
 
@@ -143,14 +168,8 @@ struct CardInfo {
     bool flying = false;
     bool reach = false;
     bool defender = false;
-    bool vigilance = false;
-    bool hexproof = false;
-    bool indestructible = false;
-    bool deathtouch = false;
-    bool first_strike = false;
+    Traits traits{};
     bool double_strike = false;
-    bool lifelink = false;
-    bool trample = false;
     bool needs_companion = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
