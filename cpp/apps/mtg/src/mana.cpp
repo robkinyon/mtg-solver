@@ -304,23 +304,4 @@ std::variant<Activation, ManaPool> next_payment(const Means& means, const Mana& 
     return aside;
 }
 
-Means after_casting(const Means& means, std::span<const Card> lands, const Mana& cost,
-                    const Mana& also, const AddMana& added) {
-    Means then = played(means, lands);
-    for (;;) {
-        const auto next = next_payment(then, cost, also);
-        if (const auto* made = std::get_if<ManaPool>(&next)) {
-            std::ranges::transform(then.pool, *made, then.pool.begin(), std::minus{});
-            break;
-        }
-        const auto& activation = std::get<Activation>(next);
-        then.pool = plus(then.pool, activation.tap.adds);
-        then.sources.erase(then.sources.begin() + static_cast<std::ptrdiff_t>(activation.source));
-    }
-    for (const std::size_t index : added.colours) {
-        ++then.pool.at(index);
-    }
-    return then;
-}
-
 }  // namespace mtg

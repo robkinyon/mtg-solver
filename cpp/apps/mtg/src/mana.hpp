@@ -71,11 +71,6 @@ struct Activation {
 std::variant<Activation, ManaPool> next_payment(const Means& means, const Mana& cost,
                                                 const Mana& also);
 
-// What is left after playing the lands, paying the cost and adding what the
-// spell that costs it adds.
-Means after_casting(const Means& means, std::span<const Card> lands, const Mana& cost,
-                    const Mana& also, const AddMana& added);
-
 }  // namespace mtg
 
 #endif

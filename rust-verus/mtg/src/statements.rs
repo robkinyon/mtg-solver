@@ -901,15 +901,21 @@ pub open spec fn TURN_7_2() -> bool {
 }
 
 /// TURN-7.3: a creature attacks only if it is untapped and its player has had it
-/// since the turn began.
+/// since the turn began, and each such creature may be declared.
 pub open spec fn TURN_7_3() -> bool {
-    forall|s: State, number: nat|
+    &&& forall|s: State, number: nat|
         #[trigger] legal(s, Move::Attack(number)) ==> {
             let field = s.player(s.actor()).battlefield;
             let p = field[find(field, number)];
             &&& on_field(field, number)
             &&& is_creature(s.cards, p) && !p.tapped && p.since_turn_began
         }
+    &&& forall|s: State, number: nat| {
+        let field = s.player(s.actor()).battlefield;
+        let p = field[find(field, number)];
+        &&& s.priority is None && s.phase is DeclareAttackers && on_field(field, number)
+        &&& is_creature(s.cards, p) && !p.tapped && p.since_turn_began && p.combat is Idle
+    } ==> #[trigger] legal(s, Move::Attack(number))
 }
 
 /// KEY-1.11: a dependent creature needs a partner available to start,

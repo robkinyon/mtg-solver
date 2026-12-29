@@ -485,16 +485,12 @@ theorem Ready.aim {own : List Card} {state : State} {card : Card} {rest : List C
   have early : pumps state.view = [] := by simp [pumps, phase]
   have unready : readying .nothing state.view = none := by simp [readying, phase]
   have quiet : manaSpells .nothing state.view = [] := by
-    unfold manaSpells
-    have none : ∀ pays : Card → Bool,
-        (instants state.view).filter (fun spell => !spell.spellMana.isEmpty && pays spell)
-          = [] := by
-      intro pays
+    have none : (instants state.view).filter (fun spell => !spell.spellMana.isEmpty) = [] := by
       refine List.filter_eq_nil_iff.mpr fun spell member => ?_
       simp only [instants, List.mem_mergeSort, List.mem_filter] at member
       have : spell.spellMana = [] := ready.inert spell member.1
       simp [this]
-    simp [none]
+    simp [manaSpells, none]
   simp [Mtg.aim, stage, priorityAim, idle, ready.urgent, attempt, unready, early, quiet, first]
 
 /-- Spec: chapter 6, "7. Creatures".

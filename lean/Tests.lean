@@ -314,6 +314,42 @@ def ritualTiming : Bool :=
   !(manaSpells .nothing state.view).isEmpty &&
     (manaSpells .nothing { state.view with active := .b }).isEmpty
 
+/-- A mana spell is paid for so that its creature can follow: the mana of the land the creature
+needs is left alone, though that land comes first. -/
+def ritualKeeps : Bool :=
+  let taps (colors : List Color) : Ability := ⟨[.tap], .addMana colors, rfl⟩
+  let first : Card := ⟨"First", .land, .nothing, 0, 0, [], [taps [.red, .red], taps [.green]], none, [], false, false, false, 0⟩
+  let second : Card :=
+    ⟨"Second", .land, .nothing, 0, 0, [], [taps [.green], taps [.white], taps [.blue]], none, [], false, false, false, 0⟩
+  let ritual : Card :=
+    ⟨"Ritual", .instant, ⟨0, [.green]⟩, 0, 0, [], [], some (.addMana [.green, .green]), [], false, false, false, 0⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨2, [.red, .red]⟩, 2, 2, [], [], none, [], false, false, false, 0⟩
+  let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
+  let view := { state.view with
+    battlefield := [⟨0, first, false, true, 0, 0, 0, false, [], false⟩, ⟨1, second, false, true, 0, 0, 0, false, [], false⟩] }
+  match priorityAim [] .nothing view [] with
+  | .make (.activate 1 ..) => true
+  | _ => false
+
+/-- A damage spell may be aimed at either player, the one casting it included. -/
+def aimsAtEither : Bool :=
+  let taps : Ability := ⟨[.tap], .addMana [.red], rfl⟩
+  let land : Card := ⟨"Land", .land, .nothing, 0, 0, [], [taps], none, [], false, false, false, 0⟩
+  let bolt : Card := ⟨"Bolt", .instant, .nothing, 0, 0, [], [], some (.damage 3), [], false, false, false, 0⟩
+  let state := { State.start .a [bolt, land] [] with phase := .secondMain }
+  [Side.a, .b].all fun side => state.moves.contains (.cast bolt [] (some (.player side)))
+
+/-- A creature about to be sacrificed still makes mana for its own ability, unless the ability
+taps it. -/
+def sacrificePaysOwn : Bool :=
+  let makes : Ability := ⟨[.tap], .addMana [.red], rfl⟩
+  let thrown : Ability := ⟨[.mana ⟨0, [.red]⟩, .sacrifice], .damage 3, rfl⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [thrown, makes], none, [], false, false, false, 0⟩
+  let state := { State.start .a [] [] with phase := .secondMain }
+  let view := { state.view with battlefield := [⟨0, source, false, true, 0, 0, 0, false, [], false⟩] }
+  counts view ((Use.ability 0 thrown (.player .b)).sources .nothing view) thrown.cost.mana &&
+    !counts view ((Use.ability 0 makes (.player .b)).sources .nothing view) thrown.cost.mana
+
 /-- Whether declare blockers and combat damage still come when the only attacker is destroyed
 after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
@@ -407,6 +443,9 @@ def main (args : List String) : IO UInt32 := do
     describe "a pack of vigilant tramplers" do
       itBool "finishes combat with paired attackers and blockers"
         (pack.exitCode == 0 && pack.stdout.length == 41)
+      itBool "keeps what the creature needs when paying for a mana spell" ritualKeeps
+      itBool "lets a player aim damage at either player" aimsAtEither
+      itBool "taps a creature for mana before sacrificing it" sacrificePaysOwn
     describe "a combat whose only attacker is gone" do
       itBool "still has declare blockers and combat damage" emptiedCombat
     describe "a deck of 10000 cards" do

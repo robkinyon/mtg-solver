@@ -56,12 +56,11 @@ intent held own seen = case seenWindow seen of
     performFirst = listToMaybe . mapMaybe (perform held seen)
     spell card aim =
       let cost = castingCost (myBattlefield seen <> theirBattlefield seen) card aim
-       in Plan cost (ManaCost 0 []) cost [card] Nothing (\spent -> Cast card spent aim)
+       in Plan cost (ManaCost 0 []) [card] Nothing (\spent -> Cast card spent aim)
     ability source used@(Ability price _) aim =
       Plan
         (manaIn price)
         (ManaCost 0 [])
-        (manaIn price)
         []
         -- It makes no mana for itself if it has to tap, nor keeps what is held
         -- payable if it is about to be gone.
@@ -70,7 +69,7 @@ intent held own seen = case seenWindow seen of
             else Nothing
         )
         (\spent -> Activate (number source) used spent aim)
-    counts cost = isJust (landsFor held seen Nothing [] cost cost)
+    counts cost = isJust (landsFor held seen Nothing [] cost)
     abilitiesOf from =
       [ (source, used, effect)
       | source <- from
@@ -156,7 +155,7 @@ intent held own seen = case seenWindow seen of
       [ PlayLand card
       | myTurn seen && now == FirstMain && preparingAttack
       , cost <- take 1 [manaCost card | (card, _) <- pumps, counts (manaCost card)]
-      , lands <- maybeToList (landsFor held seen Nothing [] cost cost)
+      , lands <- maybeToList (landsFor held seen Nothing [] cost)
       , card <- take 1 lands
       ]
     -- 5. A pump in the declare blockers step.
@@ -170,7 +169,7 @@ intent held own seen = case seenWindow seen of
         else []
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
-    -- it is paid with must leave so.
+    -- it is paid with must leave so. The lands for both are played first.
     manaSpells =
       [ (spell card []) {later = rest}
       | now == SecondMain && quiet && myTurn seen
@@ -183,14 +182,14 @@ intent held own seen = case seenWindow seen of
             | creature <- creatureOrder
             , not (counts (manaCost creature))
             , let rest = foldl' pay (manaCost creature) made
-            , isJust (landsFor held seen Nothing [card] (manaCost card) (combined [manaCost card, rest]))
+            , counts (combined [manaCost card, rest])
             ]
       ]
 
     -- 7. Creatures in the second main, one at a time: the first of those chosen,
     -- keeping the others payable, the lands for all of them first.
     creatures =
-      [ (spell first []) {later = rest, together = combined [manaCost first, rest], chosen = picked}
+      [ (spell first []) {later = rest, chosen = picked}
       | now == SecondMain && quiet && myTurn seen
       , picked@(first : others) <- [foldl' choose [] creatureOrder]
       , let rest = combined (map manaCost others)
@@ -246,8 +245,6 @@ data Plan = Plan
   { due :: ManaCost
   , later :: ManaCost
   -- ^ What is to be paid after it, which must stay payable.
-  , together :: ManaCost
-  -- ^ What the lands played for it are to pay.
   , chosen :: [Card]
   -- ^ The cards held that it is for.
   , source :: Maybe Natural
@@ -259,7 +256,7 @@ data Plan = Plan
 -- then the cast or activation.
 perform :: ManaCost -> View -> Plan -> Maybe Move
 perform held seen plan =
-  landsFor held seen (source plan) (chosen plan) (together plan) (combined [due plan, later plan])
+  landsFor held seen (source plan) (chosen plan) (combined [due plan, later plan])
     >>= \case
       first : _ -> Just (PlayLand first)
       [] -> make (due plan) (myPool seen) []
@@ -306,14 +303,13 @@ perform held seen plan =
 
 -- | The lands to play first so that the cost can be paid, if it counts: as few
 -- as will, then those with which the most other spells held are payable, then
--- the earliest. They pay what is to be paid together, and leave the total
--- payable with the land plays then left.
-landsFor :: ManaCost -> View -> Maybe Natural -> [Card] -> ManaCost -> ManaCost -> Maybe [Card]
-landsFor held seen but own together' total =
+-- the earliest.
+landsFor :: ManaCost -> View -> Maybe Natural -> [Card] -> ManaCost -> Maybe [Card]
+landsFor held seen but own cost =
   listToMaybe
     [ best
     | n <- [0 .. plays]
-    , best <- take 1 (sortOn (Down . others) (nubOrd (filter (fits (plays - n)) (ofSize n usable))))
+    , best <- take 1 (sortOn (Down . others) (nubOrd (filter (paid cost) (ofSize n usable))))
     ]
   where
     plays = fromIntegral (myAllowance seen) - fromIntegral (myLandsPlayed seen) :: Int
@@ -324,9 +320,6 @@ landsFor held seen but own together' total =
         else []
     standing = map snd (sourcesBut but seen)
     paid owed extra = payable held owed (standing <> map tapMana extra) (myPool seen)
-    fits spare set =
-      paid together' set
-        && any (any (paid total . (set <>)) . (`ofSize` (usable \\ set))) [0 .. spare]
     others set =
       length (filter (\card -> kind card /= Land && paid (manaCost card) set) (knownCards (myHand seen) \\ own))
 

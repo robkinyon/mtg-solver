@@ -1113,10 +1113,14 @@ theorem turn_7_2 : Spec.TURN_7_2 := by
 began".
 Why: a creature that could attack as it arrived would be another game. -/
 theorem turn_7_3 : Spec.TURN_7_3 := by
-  refine ⟨fun state number legal => ?_, fun state stage permanent member attacks companion => ?_, fun _ _ => rfl⟩
+  refine ⟨fun state number legal => ?_,
+    fun state stage permanent member creature defender untapped since fresh companion => ?_,
+    fun _ _ => rfl⟩
   obtain ⟨_, permanent, has, named, attacks, _⟩ := State.attack_mem legal
   simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
   exact ⟨permanent, has, named, attacks.1.1.1, attacks.2, attacks.1.2⟩
+  have attacks : permanent.mayDeclare state.attackers = true := by
+    simp [Permanent.mayDeclare, Permanent.attacks, creature, defender, untapped, since, fresh]
   have option : Move.attack permanent.number ∈ state.attackOptions :=
     List.mem_map.mpr ⟨permanent, List.mem_filter.mpr ⟨member, attacks⟩, rfl⟩
   simp only [State.moves, stage]

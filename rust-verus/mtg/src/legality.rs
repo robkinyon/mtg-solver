@@ -9,7 +9,7 @@ use crate::deck::listing;
 #[cfg(verus_only)]
 use crate::greedy::{lemma_first, lemma_instant, lemma_least};
 #[cfg(verus_only)]
-use crate::holding::{keeps, lemma_paid_instant};
+use crate::holding::{keeps, lemma_paid_instant, lemma_paid_ritual};
 #[cfg(verus_only)]
 use crate::invariants::*;
 #[cfg(verus_only)]
@@ -425,7 +425,13 @@ pub proof fn lemma_planned(held: ManaCost, v: Sight)
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: an instant held may be cast at any time its target stands.
-pub proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Target<nat>>)
+pub proof fn lemma_casting(
+    s: State,
+    held: ManaCost,
+    c: int,
+    later: ManaCost,
+    target: Option<Target<nat>>,
+)
     requires
         playable(s),
         s.priority is Some,
@@ -435,10 +441,10 @@ pub proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Targ
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
         target_fits(s, s.cards[c].effect->0, target),
     ensures
-        legal(s, casting(held, view(s), c, target)),
+        legal(s, toward(held, view(s), s.cards[c].cost, later, seq![c as nat], None, Use::Cast(c as nat, target))),
 {
     lemma_view(s);
-    lemma_toward(s, held, cast_price(s, c, target), ManaCost::zero(), seq![c as nat], None, Use::Cast(c as nat, target));
+    lemma_toward(s, held, cast_price(s, c, target), later, seq![c as nat], None, Use::Cast(c as nat, target));
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -476,7 +482,7 @@ pub proof fn lemma_using(
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     );
     lemma_found(s, s.actor(), i);
@@ -486,7 +492,15 @@ pub proof fn lemma_using(
         s,
         #[trigger] made(deed, spend),
     ) by {}
-    lemma_toward(s, held, cost, ManaCost::zero(), Seq::empty(), Some(i), deed);
+    lemma_toward(
+        s,
+        held,
+        cost,
+        ManaCost::zero(),
+        Seq::empty(),
+        own_source(held, abilities[a].cost, i),
+        deed,
+    );
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -552,7 +566,7 @@ proof fn lemma_finish(s: State, held: ManaCost)
     lemma_instant(held, v, Wish::Kills);
     match instant(held, v, Wish::Kills) {
         Some(c) => {
-            lemma_casting(s, held, c, Some(face));
+            lemma_casting(s, held, c, ManaCost::zero(), Some(face));
         },
         None => {
             let suits = |_: int, a: Ability| kills(a.effect);
@@ -596,7 +610,7 @@ pub proof fn lemma_usable(held: ManaCost, v: Sight, i: int, suits: spec_fn(int, 
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     );
 }
@@ -622,6 +636,7 @@ proof fn lemma_remove(s: State, held: ManaCost)
                 s,
                 held,
                 c,
+                ManaCost::zero(),
                 Some(creature_at(theirs(v).battlefield, victim(v, effect, false)->0)),
             );
         },
@@ -722,10 +737,15 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
         if ritual(held, v) is Some {
             let wants = |c: int| cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0
                 && (cards[c].effect matches Some(Effect::AddMana(mana))
-                    && enables(held, v, cards[c].cost, mana))
+                    && unlocked(held, v, cards[c].cost, mana) is Some)
                 && counts(held, v, cards[c].cost, None);
             lemma_first(cards.len(), wants);
-            lemma_paid_instant(s, held, first(cards.len(), wants)->0, None);
+            let c = first(cards.len(), wants)->0;
+            let mana = cards[c].effect->0->AddMana_0;
+            let order = candidates(cards, mine(v).hand);
+            lemma_first(order.len(), |i: int| unlocks(held, v, cards[c].cost, mana, i));
+            let creature = order[unlocked(held, v, cards[c].cost, mana)->0];
+            lemma_paid_ritual(s, held, c, rest(cards[creature as int].cost, mana));
         }
     }
     assert(pump(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {

@@ -530,7 +530,9 @@ def TURN_7_3 : Prop :=
     ∃ permanent ∈ (state.player state.acting).battlefield, permanent.number = number ∧
       permanent.card.isCreature = true ∧ permanent.tapped = false ∧ permanent.since = true) ∧
   (∀ state : State, state.stage = .attacking →
-    ∀ permanent ∈ (state.player state.acting).battlefield, permanent.mayDeclare state.attackers = true →
+    ∀ permanent ∈ (state.player state.acting).battlefield, permanent.card.isCreature = true →
+      .defender ∉ permanent.card.keywords → permanent.tapped = false → permanent.since = true →
+      permanent.number ∉ state.attackers →
       (state.attackers = [] → state.canStart state.attackOptions permanent.number = true) →
       .attack permanent.number ∈ state.moves) ∧
   ∀ (number : Nat) (card : Card), (Permanent.entering number card).since = false

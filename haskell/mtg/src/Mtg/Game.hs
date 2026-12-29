@@ -559,8 +559,8 @@ resolve (Object side what aim) state = case what of
           finish touched = grant touched (Priority (activeSide state) False)
           go held touched (AddMana made : rest) choices current =
             go held touched rest choices (onPlayer side (gain made) current)
-          go held touched (effect : rest) ((at, legal) : choices) current
-            | not legal || gone current at = go held touched rest choices current
+          go held touched (effect : rest) ((at, still) : choices) current
+            | not still || gone current at = go held touched rest choices current
             | otherwise =
                 let (next, hit, grantedNow) = affect held effect at current
                  in go (Set.union held grantedNow) (Set.union touched hit) rest choices next
