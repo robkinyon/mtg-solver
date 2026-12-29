@@ -106,31 +106,35 @@ intent held own seen = case seenWindow seen of
     remove =
       [ spell card (Just (AtPermanent (number victim)))
       | (card, effect) <- instants
-      , victim <- take 1 (victims card effect)
+      , victim <- take 1 (victims (keywords card) effect)
       ]
         <> [ ability source used (Just (AtPermanent (number victim)))
            | (source, used@(Ability price _), effect@(Damage _)) <- abilitiesOf mine
            , SacrificeSelf `elem` price
            , isCreature (permanentCard source)
-           , victim <- take 1 (victims (permanentCard source) effect)
+           , victim <- take 1 (victims (effective source) effect)
            ]
     -- The opponent's creatures the effect gets rid of, the strongest first.
-    victims card effect =
+    victims traits effect =
       [ there
       | there <- strongest (theirBattlefield seen)
       , destructible there
       , mayAffect True effect there
       , case effect of
           Destroy {} -> True
-          Damage points -> Set.member Deathtouch (keywords card) || points + damage there >= endurance there
+          Damage points -> Set.member Deathtouch traits || points + damage there >= endurance there
           _ -> False
       ]
 
     -- 4. The lands for a pump, before attacking.
+    pumps = [card | (card, effect) <- instants, case effect of
+              Pump {} -> True
+              Grant _ -> True
+              _ -> False]
     readyPump =
       [ PlayLand card
       | myTurn seen && now == FirstMain && preparingAttack
-      , cost <- take 1 [manaCost card | (card, Pump _ _) <- instants, counts (manaCost card)]
+      , cost <- take 1 [manaCost card | card <- pumps, counts (manaCost card)]
       , lands <- maybeToList (landsFor held seen Nothing [] cost cost)
       , card <- take 1 lands
       ]
@@ -140,7 +144,7 @@ intent held own seen = case seenWindow seen of
         then
           [ spell card (Just (AtPermanent (number aimed)))
           | aimed <- take 1 (filter (if myTurn seen then attacking else blocking) mine)
-          , (card, Pump _ _) <- instants
+          , card <- pumps
           ]
         else []
 
@@ -181,7 +185,7 @@ intent held own seen = case seenWindow seen of
     burn =
       if now == SecondMain && quiet
         then
-          [ spell card (Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims card effect))))
+          [ spell card (Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims (keywords card) effect))))
           | (card, effect@(Damage _)) <- instants
           ]
         else []

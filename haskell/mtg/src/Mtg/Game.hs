@@ -7,6 +7,7 @@ module Mtg.Game
   , Combat (..)
   , Permanent (..)
   , strength
+  , effective
   , endurance
   , Player (..)
   , Phase (..)
@@ -71,9 +72,15 @@ data Permanent = Permanent
   , damage :: Natural
   , bonus :: (Natural, Natural)
   -- ^ Added to power and toughness until end of turn.
+  , granted :: Set.Set Keyword
+  , struckEarly :: Bool
   , combat :: Combat
   }
   deriving (Eq)
+
+-- | Printed and temporary abilities. The underlying card stays unmodified.
+effective :: Permanent -> Set.Set Keyword
+effective own = Set.union (keywords (permanentCard own)) (granted own)
 
 strength, endurance :: Permanent -> Natural
 strength own = power (permanentCard own) + fst (bonus own)
@@ -178,7 +185,7 @@ data Thing
   = -- | A card that has been cast and has not yet resolved.
     Spell Card
   | -- | An ability of the card, with its effect.
-    Activated Card Effect
+    Activated Natural Card Effect (Set.Set Keyword)
   deriving (Eq)
 
 data Object = Object
@@ -352,7 +359,7 @@ endTurn state =
       , attacked = False
       }
   where
-    worn = onBoth (onPermanents (\own -> own {damage = 0, bonus = (0, 0), combat = Out})) state
+    worn = onBoth (onPermanents (\own -> own {damage = 0, bonus = (0, 0), granted = Set.empty, struckEarly = False, combat = Out})) state
 
 untapStep :: State -> State
 untapStep state =
@@ -378,7 +385,7 @@ drawStep state =
 
 -- | Destruction and lethal damage leave an indestructible permanent in place.
 destructible :: Permanent -> Bool
-destructible = Set.notMember Indestructible . keywords . permanentCard
+destructible = Set.notMember Indestructible . effective
 
 -- | Catalog names are unique. The default choice keeps the older permanent.
 duplicateLegend :: [Permanent] -> Card -> Bool
@@ -417,21 +424,22 @@ bury picked player =
 -- | Double strike participates twice, first strike only in the earlier step.
 strikes :: Phase -> Permanent -> Bool
 strikes damagePhase own =
-  let traits = keywords (permanentCard own)
-   in Set.member DoubleStrike traits || Set.member FirstStrike traits == (damagePhase == EarlyDamage)
+  let traits = effective own
+   in Set.member DoubleStrike traits ||
+        if damagePhase == EarlyDamage then Set.member FirstStrike traits else not (struckEarly own)
 
 blockersOf :: Natural -> [Permanent] -> [Permanent]
 blockersOf attacker defenders =
   [own | own <- defenders, Blocking blocked _ <- [combat own], blocked == attacker]
 
 tramples :: Permanent -> Bool
-tramples = Set.member Trample . keywords . permanentCard
+tramples = Set.member Trample . effective
 
 -- | Marked damage counts toward lethal even on an indestructible blocker.
 needsDamage :: Permanent -> Permanent -> Bool
 needsDamage attacker blocker =
   damage blocker + given blocker < endurance blocker
-    && (given blocker == 0 || Set.notMember Deathtouch (keywords (permanentCard attacker)))
+    && (given blocker == 0 || Set.notMember Deathtouch (effective attacker))
 
 -- | Put the strategy's preferred moves first. Once every remaining point
 -- can trample over, Done sends the excess to the defending player.
@@ -492,11 +500,13 @@ combatDamage state =
     lifelinkGain attackingSide = sum
       [ amount | (source, amount) <- openHits <> [(own, points) | (own, _, points) <- hits]
       , isAttacking source == attackingSide
-      , Set.member Lifelink (keywords (permanentCard source)) ]
+      , Set.member Lifelink (effective source) ]
     touched = Set.fromList
       [ victim | (source, victim, amount) <- hits, amount > 0
-      , Set.member Deathtouch (keywords (permanentCard source)) ]
-    struck own = hurt (sum [amount | (_, victim, amount) <- hits, victim == number own]) own
+      , Set.member Deathtouch (effective source) ]
+    -- First strike gained after this step cannot take away the regular strike.
+    struck own = (hurt (sum [amount | (_, victim, amount) <- hits, victim == number own]) own)
+      {struckEarly = phase state == EarlyDamage && strikes EarlyDamage own}
 
 hurt :: Natural -> Permanent -> Permanent
 hurt points own = own {damage = damage own + points}
@@ -511,7 +521,7 @@ less a b = if a > b then a - b else 0
 mayAffect :: Bool -> Effect -> Permanent -> Bool
 mayAffect opposing effect own =
   isCreature card
-    && (not opposing || Set.notMember Hexproof (keywords card))
+    && (not opposing || Set.notMember Hexproof (effective own))
     && case effect of
       Destroy nonblack nonartifact limit ->
         (not nonblack || Set.notMember Black (colours card))
@@ -539,15 +549,15 @@ resolve :: Object -> State -> Either Side State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
     Instant (AddMana made) -> finish (onPlayer side (discarded card . gain made) state)
-    Instant effect -> affect card effect (onPlayer side (discarded card) state)
+    Instant effect -> affect (keywords card) effect (onPlayer side (discarded card) state)
     _ -> finish (arrive side card state)
-  Activated card effect -> affect card effect state
+  Activated _ card effect extra -> affect (Set.union extra (keywords card)) effect state
   where
     finish = priority (activeSide state)
-    affect source effect current = case aim of
+    affect traits effect current = case aim of
       Just at | at `elem` targets side effect state -> case effect of
         Damage points ->
-          let has keyword = Set.member keyword (keywords source)
+          let has keyword = Set.member keyword traits
               linked = if has Lifelink
                 then onPlayer side (\player -> player {life = life player + points}) current
                 else current
@@ -556,6 +566,16 @@ resolve (Object side what aim) state = case what of
                 AtPermanent wanted ->
                   let touched = if has Deathtouch then Set.singleton wanted else Set.empty
                    in grant touched (Priority (activeSide state) False) (onBoth (onNumber wanted (hurt points)) linked)
+        Grant trait ->
+          let give own = if at == AtPermanent (number own)
+                then own {granted = Set.insert trait (granted own)}
+                else own
+              -- Keep the source's last known abilities if it leaves before resolution.
+              update object = case thing object of
+                Activated n card ability extra | at == AtPermanent n ->
+                  object {thing = Activated n card ability (Set.insert trait extra)}
+                _ -> object
+           in finish (onBoth (onPermanents give) current {stack = map update (stack current)})
         Pump more tougher ->
           let boost own = if AtPermanent (number own) == at
                 then own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
@@ -579,7 +599,7 @@ arrive side card state =
   where
     with player =
       player
-        { battlefield = battlefield player <> [Permanent (entered state) card False False 0 (0, 0) Out]
+        { battlefield = battlefield player <> [Permanent (entered state) card False False 0 (0, 0) Set.empty False Out]
         }
 
 leaveHand :: Card -> Player -> Player
@@ -711,7 +731,7 @@ make move state = case move of
           -- The source was on the battlefield when the ability was activated.
           _ ->
             foldr
-              (\own -> push (Activated (permanentCard own) effect) aim)
+              (\own -> push (Activated source (permanentCard own) effect (granted own)) aim)
               paid
               (filter ((== source) . number) (battlefield (playerOf mine state)))
   Pass -> case (window state, stack state) of
@@ -719,7 +739,7 @@ make move state = case move of
     (Priority _ True, top : rest) -> resolve top state {stack = rest}
     _ -> grant Set.empty (Priority (other mine) True) state
   Attack attacker ->
-    let declare own = own {tapped = Set.notMember Vigilance (keywords (permanentCard own)), combat = Attacking False}
+    let declare own = own {tapped = Set.notMember Vigilance (effective own), combat = Attacking False}
      in Right (onPlayer mine (onNumber attacker declare) state {attacked = True})
   Block blocker attacker ->
     Right $
@@ -769,7 +789,7 @@ measure state = ((drawsLeft * genericLength phases + stepsLeft) * above + unused
     stepsLeft = genericLength (filter (> phase state) phases)
     unused =
       6 * total hand
-        + sum [case what of Spell _ -> 5; Activated _ _ -> 1 | Object _ what _ <- stack state]
+        + sum [case what of Spell _ -> 5; Activated {} -> 1 | Object _ what _ <- stack state]
         + sum (map worth (concatMap battlefield players))
         + points
     -- A declaration spends a choice even without tapping. Outside declarations

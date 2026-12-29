@@ -467,7 +467,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       _ -> False
     isSpell object = case thing object of
       Spell _ -> True
-      Activated _ _ -> False
+      Activated {} -> False
     isSpellTop = any isSpell . take 1 . stack
     aimOf = \case
       Cast _ _ aim -> aim

@@ -97,6 +97,7 @@ data Effect
     Damage Natural
   | -- | +power/+toughness to a creature until end of turn.
     Pump Natural Natural
+  | Grant Keyword
   | -- | Destroy with nonblack, nonartifact and maximum toughness filters.
     Destroy Bool Bool (Maybe Natural)
   deriving (Eq, Ord)
@@ -277,7 +278,7 @@ oneEffect value =
     _ -> Left "not exactly one effect"
 
 readEffect :: Table -> Either String Effect
-readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "destroy"] of
+readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "grant", "destroy"] of
   "add_mana" : _ -> do
       onlyKeys ["add_mana"] entry
       made <- required "add_mana" coloured entry
@@ -293,6 +294,13 @@ readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump
       required "pump" list entry >>= \case
         [first, second] -> Pump <$> number 0 20 first <*> number 0 20 second
         _ -> Left "not a power and a toughness"
+  "grant" : _ -> do
+      onlyKeys ["grant", "target"] entry
+      required "target" (word "creature") entry
+      trait <- required "grant" readKeyword entry
+      unless (trait `elem` [FirstStrike, Trample, Indestructible, Hexproof, Deathtouch, Lifelink, Vigilance]) $
+        Left "keyword cannot be granted"
+      pure (Grant trait)
   "destroy" : _ -> do
       onlyKeys ["destroy", "target", "nonblack", "nonartifact", "max_toughness"] entry
       required "destroy" true entry

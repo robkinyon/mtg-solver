@@ -29,7 +29,7 @@ module Generators
   ) where
 
 import Data.Bifunctor (bimap)
-import Data.Char (ord)
+import Data.Char (isUpper, ord, toLower)
 import Data.List (mapAccumL, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -192,7 +192,7 @@ player pool'@(Pool someLands someCreatures _) =
         if isCreature card && toughest > 1
           then frequency [(2, pure 0), (1, upTo 1 (fromIntegral toughest - 1))]
           else pure 0
-      pure (Permanent 0 card isTapped isReady marked more Out)
+      pure (Permanent 0 card isTapped isReady marked more Set.empty False Out)
 
 mana :: Int -> Int -> Gen [Colour]
 mana low high = sort <$> between low high colour
@@ -299,7 +299,7 @@ objects pool'@(Pool _ creatures instants) there =
           <> [ do
                  card <- anyOf pool'
                  effect <- harm
-                 Object caster' (Activated card effect) . Just <$> aim effect
+                 Object caster' (Activated 0 card effect Set.empty) . Just <$> aim effect
              ]
     aim effect =
       frequency $
@@ -431,7 +431,7 @@ casting = do
           20
           (map Known (creatures <> rituals <> inHand))
           []
-          [Permanent n card False had 0 (0, 0) Out | (n, (card, had)) <- zip [0 ..] standing]
+          [Permanent n card False had 0 (0, 0) Set.empty False Out | (n, (card, had)) <- zip [0 ..] standing]
           []
           []
           1
@@ -583,10 +583,12 @@ cardTable card =
       Mana due -> T [("mana", S (costText due))]
       TapSelf -> T [("tap", Flag True)]
       SacrificeSelf -> T [("sacrifice", Flag True)]
+    snake c = ['_' | isUpper c] <> [toLower c]
     effectKeys = \case
       AddMana colourings -> [("add_mana", S (quoted colourings))]
       Damage points -> [("damage", I (toInteger points)), ("target", S "any")]
       Pump more tougher -> [("pump", L [I (toInteger more), I (toInteger tougher)]), ("target", S "creature")]
+      Grant trait -> [("grant", S (drop 1 (concatMap snake (show trait)))), ("target", S "creature")]
       Destroy spare metal limit ->
         [("destroy", Flag True), ("target", S "creature")]
           <> [("nonblack", Flag True) | spare]

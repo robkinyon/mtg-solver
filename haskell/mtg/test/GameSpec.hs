@@ -135,6 +135,12 @@ cardFile = do
     parse "['flying','flying']" `shouldBe` Left "card 1: repeated keyword"
     parse "['unknown']" `shouldBe` Left "card 1: unknown keyword"
 
+  it "reads only the grantable keyword names" $ do
+    let parse name = map kind . catalogCards <$> read'
+          ("[[card]]\nname='Gift'\ntype='Instant'\nmana_cost='0'\neffect=[{grant='" <> name <> "',target='creature'}]")
+    parse "first_strike" `shouldBe` Right [Instant (Grant FirstStrike)]
+    parse "flying" `shouldBe` Left "card 1: keyword cannot be granted"
+
   it "refuses a file that is not TOML, or has a key no file has" $ do
     let problem = fromLeft "accepted" . read'
     problem "name\tx" `shouldBe` "the file is not TOML"
@@ -722,6 +728,38 @@ strategy = do
     choose' (state A) {activeSide = B, active = inactive (state A), inactive = active (state A)}
       `shouldBe` Cast growth [] (Just (AtPermanent 2))
 
+  it "grants lifelink to an attacker for this turn only" $ do
+    let gift = instantCard "gift" [] (Grant Lifelink)
+        bear = creature "bear" 2 2
+        state = (board [gift] [attacker (onField 0 bear)] []) {phase = DeclareBlockers, attacked = True}
+        cast = Cast gift [] (Just (AtPermanent 0))
+    choose' state `shouldBe` cast
+    dealt <- after [cast, Pass, Pass, Pass, Pass] state
+    life (active dealt) `shouldBe` 22
+    ended <- after [Pass, Pass] (dealt {phase = End})
+    map effective (battlefield (inactive ended)) `shouldBe` [Set.empty]
+
+  it "keeps a regular strike when first strike was granted after early damage" $ do
+    let gift = instantCard "gift" [] (Grant FirstStrike)
+        bear = creature "bear" 2 2
+        quick = bear {keywords = Set.singleton FirstStrike}
+        state = (board [gift] [attacker (onField 0 quick), attacker (onField 1 bear)] [])
+          {phase = DeclareBlockers, attacked = True}
+    early <- after [Pass, Pass] state
+    life (inactive early) `shouldBe` 18
+    late <- after [Cast gift [] (Just (AtPermanent 1)), Pass, Pass, Pass, Pass] early
+    life (inactive late) `shouldBe` 16
+
+  it "uses the source's last known traits for an ability already on the stack" $ do
+    let ping = Ability [TapSelf] (Damage 1)
+        asp = (creature "asp" 1 1) {abilities = [ping, fling]}
+        gift = instantCard "gift" [] (Grant Deathtouch)
+        bear = creature "bear" 2 2
+        state = board [gift] [onField 0 asp] [onField 1 bear]
+    boosted <- after [Activate 0 ping [] (Just (AtPermanent 1)), Cast gift [] (Just (AtPermanent 0)), Pass, Pass] state
+    gone <- after [Activate 0 fling [] (Just (AtPlayer B)), Pass, Pass, Pass, Pass] boosted
+    battlefield (inactive gone) `shouldBe` []
+
   it "saves a mana spell for the turn on which it can cast the creature" $ do
     let ritual = instantCard "ritual" [] (AddMana [Red, Red])
         state = board [ritual, twoRed] [] []
@@ -899,7 +937,7 @@ instantCard :: String -> [Colour] -> Effect -> Card
 instantCard name letters effect = Card (Text.pack name) (Instant effect) (ManaCost 0 letters) [] 0 0 Set.empty Set.empty Set.empty
 
 onField :: Natural -> Card -> Permanent
-onField n card = Permanent n card False True 0 (0, 0) Out
+onField n card = Permanent n card False True 0 (0, 0) Set.empty False Out
 
 -- | A's declare attackers step, A to declare.
 attacking :: [Permanent] -> [Permanent] -> State

@@ -415,7 +415,7 @@ mana_4_1 state =
               gone = times SacrificeSelf > 0
               (mana', put) = case effect of
                 AddMana made -> (sort (made <> left), [])
-                _ -> (left, [Object me (Activated (permanentCard own) effect) aim])
+                _ -> (left, [Object me (Activated (number own) (permanentCard own) effect (granted own)) aim])
               payer =
                 player
                   { battlefield = before <> [paid | not gone] <> after
@@ -505,7 +505,7 @@ turn_5_1 catalog state =
             Just after ->
               (not (tapped before) && tapped after)
                 || (not (isBlocking before) && isBlocking after)
-                || (not (isAttacking before) && isAttacking after && Set.member Vigilance (keywords (permanentCard before)))
+                || (not (isAttacking before) && isAttacking after && Set.member Vigilance (effective before))
         | before <- battlefield (mine state)
         ]
     -- The point is on the blocker, unless the damage it completed killed it.
@@ -574,7 +574,7 @@ turn_7_1 state =
         | not (attacked state) -> new == EndCombat
       EarlyDamage : _ ->
         let early own = combat own /= Out &&
-              any (`Set.member` keywords (permanentCard own)) [FirstStrike, DoubleStrike]
+              any (`Set.member` effective own) [FirstStrike, DoubleStrike]
          in new == (if any early (battlefields state) then EarlyDamage else CombatDamage)
       due : _ -> new == due
       [] -> False
@@ -604,7 +604,7 @@ turn_7_3 state =
       | phase state == DeclareAttackers, window state == Declaring
       , own <- battlefield (active state)
       , isCreature (permanentCard own), ready own, not (tapped own), combat own == Out
-      , Set.notMember Defender (keywords (permanentCard own))
+      , Set.notMember Defender (effective own)
       ]
     && and
       [ move == Attack (number after)
@@ -644,7 +644,7 @@ combat_3_1 :: State -> Bool
 combat_3_1 state =
   window state == Declaring
     || and
-      [ endurance own > 0 && (endurance own > damage own || Set.member Indestructible (keywords (permanentCard own)))
+      [ endurance own > 0 && (endurance own > damage own || Set.member Indestructible (effective own))
       | own <- battlefields state
       , isCreature (permanentCard own)
       ]
@@ -680,10 +680,14 @@ spell_3_1 state =
   and
     [ stack next == stack state
         || drop 1 (stack next) == stack state
-        || (stack next == drop 1 (stack state) && arrivals next `isSubsequenceOf` topCard)
+        || (map identityOf (stack next) == map identityOf (drop 1 (stack state)) && arrivals next `isSubsequenceOf` topCard)
     | (_, next) <- afterMoves state
     ]
   where
+    -- Last-known abilities can change while the same activation waits.
+    identityOf object = case thing object of
+      Activated n card effect _ -> object {thing = Activated n card effect Set.empty}
+      _ -> object
     topCard = [card | Object _ (Spell card) _ <- take 1 (stack state)]
     arrivals next =
       [ permanentCard own
@@ -723,7 +727,7 @@ spell_4_1 state = case (window state, stack state) of
   _ -> True
   where
     effectOf = \case
-      Activated _ effect -> Just effect
+      Activated _ _ effect _ -> Just effect
       Spell card | Instant effect <- kind card -> Just effect
       Spell _ -> Nothing
     -- A player for damage; a creature still there, and not black if it must not
@@ -737,7 +741,7 @@ spell_4_1 state = case (window state, stack state) of
         ( \own ->
             number own == wanted
               && isCreature (permanentCard own)
-              && (Set.notMember Hexproof (keywords (permanentCard own)) || own `elem` battlefield (playerOf controller state))
+              && (Set.notMember Hexproof (effective own) || own `elem` battlefield (playerOf controller state))
               && case effect of
                 Destroy spare metal limit ->
                   (not spare || Set.notMember Black (colours (permanentCard own)))
