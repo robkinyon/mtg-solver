@@ -366,7 +366,7 @@ def main (args : List String) : IO UInt32 := do
     let (_, second) ← run "second" writtenTwice.2.toUTF8 deck
     let (_, accepted) ← run "rich" rich.toUTF8
       (copies [("Taiga", 8), ("Vent", 4), ("Fanatic", 8), ("Trainer", 8), ("Doom", 4),
-        ("Shock", 6)])
+        ("Shock", 6), ("Quick", 6), ("Golem", 6)])
     let (_, destroyed) ← run "doomed" doomed.toUTF8
       (copies [("Mountain", 16), ("Bear", 14), ("Doom", 10)])
     let (_, pack) ← run "pack" (creature "Pack" "0" "3" "2"
