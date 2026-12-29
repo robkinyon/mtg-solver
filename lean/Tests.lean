@@ -124,6 +124,7 @@ def rich : String :=
     card "Golem" "Artifact Creature" "2" ["power = 2", "toughness = 2"],
     instant "Doom" "2" "{ destroy = true, nonartifact = true, max_toughness = 2, target = \"creature\" }",
     "discount = {target = \"tapped\", generic = 1}\n",
+    instant "Quick" "R" "{ grant = \"first_strike\", target = \"creature\" }",
     instant "Shock" "R" "{ target = \"any\", damage = 2 }"]
 
 /-- A card file in which spells that destroy are cast. -/
@@ -170,6 +171,7 @@ def refusedFiles : List String :=
     instant "A" "R" "{ damage = 0, target = \"any\" }",
     instant "A" "R" "{ damage = 21, target = \"any\" }", instant "A" "R" "{ damage = 1 }",
     instant "A" "R" "{ damage = 1, target = \"creature\" }",
+    instant "A" "R" "{ grant = \"double_strike\", target = \"creature\" }",
     instant "A" "R" "{ pump = [1], target = \"creature\" }",
     instant "A" "R" "{ pump = [21, 1], target = \"creature\" }",
     instant "A" "R" "{ pump = [1, 1], target = \"any\" }",
@@ -236,8 +238,8 @@ def clearingAfterTap : Bool :=
   let view := (State.start .a [] []).view
   let tapped := { view with
     phase := .firstMain
-    battlefield := [⟨0, source, true, true, 0, 0, 0, false⟩]
-    theirBattlefield := [⟨1, source, false, true, 0, 0, 0, false⟩] }
+    battlefield := [⟨0, source, true, true, 0, 0, 0, false, [], false⟩]
+    theirBattlefield := [⟨1, source, false, true, 0, 0, 0, false, [], false⟩] }
   !clearing tapped && clearing { tapped with pool := [.red] }
 
 /-- A sacrificed source can still kill a larger creature and gain life. -/
@@ -253,6 +255,15 @@ def linkedDamage : Bool :=
   (answers before.view matches [.ability 1 _ (.permanent 0)]) &&
     after.a.life == state.a.life + 1 && after.b.sweep.battlefield.isEmpty &&
     (state.resolve (.ability .a source (.damage 1) (.permanent 1))).a.life == state.a.life
+
+/-- Granting first strike after early damage must not suppress normal damage. -/
+def lateGrant : Bool :=
+  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], none, [], false, false, false, 0⟩
+  let start := State.start .a [] []
+  let state := { start with a := { start.a with battlefield := [(Permanent.entering 0 bear).mark []] } }
+  let after := state.attempt .a [] (.grant .firstStrike) (.permanent 0)
+  (after.find 0).any (fun p => p.keywords.contains .firstStrike && p.combatPower (.damage false) == 2) &&
+    after.a.heal.battlefield.all (·.granted.isEmpty)
 
 /-- Recheck current toughness after pumping, even if the base card was legal. -/
 def removalFilters : Bool :=
@@ -298,7 +309,7 @@ after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
   let ability : Ability := ⟨[.sacrifice], .destroy false false none, rfl⟩
   let permanent (number : Nat) (kind : Kind) (abilities : List Ability) : Permanent :=
-    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, [], false, false, false, 0⟩, false, true, 0, 0, 0, false⟩
+    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, [], false, false, false, 0⟩, false, true, 0, 0, 0, false, [], false⟩
   let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
   let declaring : State :=
     ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,
@@ -376,6 +387,7 @@ def main (args : List String) : IO UInt32 := do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
     describe "removal" do
       itBool "resolves damage from a sacrificed source" linkedDamage
+      itBool "keeps normal damage after a late grant" lateGrant
       itBool "discounts only tapped targets" discountedCast
       itBool "checks artifacts and current toughness" removalFilters
     describe "mana timing" do

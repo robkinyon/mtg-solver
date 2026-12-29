@@ -33,11 +33,15 @@ structure Permanent where
   bonusPower : Nat
   bonusToughness : Nat
   touched : Bool
+  granted : List Keyword
+  struckEarly : Bool
 deriving DecidableEq
 
 /-- A card as it enters the battlefield. -/
 def Permanent.entering (number : Nat) (card : Card) : Permanent :=
-  ⟨number, card, false, false, 0, 0, 0, false⟩
+  ⟨number, card, false, false, 0, 0, 0, false, [], false⟩
+
+def Permanent.keywords (p : Permanent) : List Keyword := p.card.keywords ++ p.granted
 
 def Permanent.power (permanent : Permanent) : Nat := permanent.card.power + permanent.bonusPower
 
@@ -47,7 +51,7 @@ def Permanent.toughness (permanent : Permanent) : Nat :=
 /-- A creature that state-based actions put into the graveyard. -/
 def Permanent.dies (permanent : Permanent) : Bool :=
   permanent.card.isCreature && decide (permanent.toughness = 0 ∨
-    ((permanent.toughness ≤ permanent.damage ∨ permanent.touched = true) ∧ .indestructible ∉ permanent.card.keywords))
+    ((permanent.toughness ≤ permanent.damage ∨ permanent.touched = true) ∧ .indestructible ∉ permanent.keywords))
 
 /-- Whether it may be declared as an attacker: an untapped creature its controller has had since
 their turn began, without defender. -/
@@ -59,7 +63,7 @@ def Permanent.mayDeclare (declared : List Nat) (p : Permanent) : Bool :=
   p.attacks && decide (p.number ∉ declared)
 
 def Permanent.onAttack (p : Permanent) : Permanent :=
-  { p with tapped := p.tapped || decide (.vigilance ∉ p.card.keywords) }
+  { p with tapped := p.tapped || decide (.vigilance ∉ p.keywords) }
 
 /-- A ground creature needs reach to block a flyer. -/
 def Permanent.canReach (blocker attacker : Permanent) : Bool :=
@@ -203,7 +207,7 @@ def Player.untap (player : Player) : Player :=
 /-- Marked damage is removed and bonuses end. -/
 def Player.heal (player : Player) : Player :=
   { player with battlefield := player.battlefield.map fun permanent =>
-      { permanent with damage := 0, touched := false, bonusPower := 0, bonusToughness := 0 } }
+      { permanent with damage := 0, touched := false, granted := [], struckEarly := false, bonusPower := 0, bonusToughness := 0 } }
 
 /-- State-based actions: every creature that dies goes to the graveyard, all at once. -/
 def Player.sweep (player : Player) : Player :=
@@ -313,7 +317,7 @@ def Effect.reaches (effect : Effect) (permanent : Permanent) : Bool :=
   permanent.card.isCreature &&
     match effect with
     | .addMana _ => false
-    | .damage _ | .pump .. => true
+    | .damage _ | .pump .. | .grant _ => true
     | .destroy nonblack nonartifact limit =>
       !(nonblack && decide (.black ∈ permanent.card.colors)) &&
       !(nonartifact && permanent.card.artifact) &&
@@ -327,7 +331,7 @@ def State.legal (state : State) (controller : Side) (effect : Effect) : Target �
     | none => false
     | some permanent => effect.reaches permanent &&
         !(state.player controller.other).battlefield.any (fun p =>
-          p.number == number && decide (.hexproof ∈ p.card.keywords))
+          p.number == number && decide (.hexproof ∈ p.keywords))
 
 /-- Every legal target of the effect. -/
 def State.targets (state : State) (effect : Effect) : List Target :=
@@ -349,7 +353,7 @@ def State.blockersOf (state : State) (number : Nat) : List Permanent :=
 
 /-- Double strike deals damage in both steps, first strike only in the earlier one. -/
 def Permanent.strikes (p : Permanent) (early : Bool) : Bool :=
-  decide (.doubleStrike ∈ p.card.keywords) || (decide (.firstStrike ∈ p.card.keywords) == early)
+  decide (.doubleStrike ∈ p.card.keywords) || (if early then decide (.firstStrike ∈ p.keywords) else !p.struckEarly)
 
 def State.hasEarly (state : State) : Bool :=
   state.attacking.any (·.strikes true) ||
@@ -362,7 +366,7 @@ def Permanent.combatPower (p : Permanent) (phase : Phase) : Nat :=
 /-- The points of this attacker's damage still to be divided. -/
 def State.owed (state : State) (attacker : Permanent) : Nat :=
   let blockers := state.blockersOf attacker.number
-  if 2 ≤ blockers.length ∨ .trample ∈ attacker.card.keywords then
+  if 2 ≤ blockers.length ∨ .trample ∈ attacker.keywords then
     attacker.combatPower state.phase - state.assigned.countP (· ∈ blockers.map (·.number))
   else 0
 
@@ -375,12 +379,12 @@ def State.divisions (state : State) : List Nat :=
 def State.lethal (state : State) (attacker blocker : Permanent) : Bool :=
   let given := state.assigned.count blocker.number
   decide (blocker.toughness ≤ blocker.damage + given ∨
-    (.deathtouch ∈ attacker.card.keywords ∧ 0 < given))
+    (.deathtouch ∈ attacker.keywords ∧ 0 < given))
 
 def State.required (state : State) (number : Nat) : Bool :=
   state.attacking.any fun p =>
     (state.blockersOf p.number).any fun q =>
-      q.number == number && !(decide (.trample ∈ p.card.keywords) && state.lethal p q)
+      q.number == number && !(decide (.trample ∈ p.keywords) && state.lethal p q)
 
 /-- Each source and its share of the simultaneous combat damage to one permanent. -/
 abbrev Strikes := List (Permanent × Nat)
@@ -389,7 +393,7 @@ def State.toBlocker (state : State) (blocker : Permanent) : Strikes :=
   state.attacking.filterMap fun attacker =>
     let blockers := state.blockersOf attacker.number
     if attacker.strikes (decide (state.phase = .damage true)) && blockers.any (·.number = blocker.number) then
-      some (attacker, if blockers.length = 1 ∧ .trample ∉ attacker.card.keywords then attacker.power else state.assigned.count blocker.number)
+      some (attacker, if blockers.length = 1 ∧ .trample ∉ attacker.keywords then attacker.power else state.assigned.count blocker.number)
     else none
 
 def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
@@ -400,12 +404,13 @@ def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
 /-- Zero damage never triggers deathtouch. -/
 def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
   { p with damage := p.damage + (hits.map Prod.snd).sum
-           touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.card.keywords) }
+           struckEarly := p.strikes true
+           touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.keywords) }
 
 /-- A trampler may send the balance to the player once every blocker has lethal damage. -/
 def State.toPlayer (state : State) (p : Permanent) : Nat :=
   if state.blocks.any (·.2 = p.number) then
-    if .trample ∈ p.card.keywords ∧ (state.blockersOf p.number).all (state.lethal p) then
+    if .trample ∈ p.keywords ∧ (state.blockersOf p.number).all (state.lethal p) then
       state.owed p
     else 0
   else p.combatPower state.phase
@@ -414,7 +419,7 @@ def State.playerHits (state : State) : Strikes :=
   state.attacking.map fun p => (p, state.toPlayer p)
 
 def lifelinkGain (hits : Strikes) : Nat :=
-  ((hits.filter fun hit => .lifelink ∈ hit.1.card.keywords).map Prod.snd).sum
+  ((hits.filter fun hit => .lifelink ∈ hit.1.keywords).map Prod.snd).sum
 
 def State.attackerHits (state : State) : Strikes :=
   state.playerHits ++ (state.player state.active.other).battlefield.flatMap state.toBlocker
@@ -517,8 +522,10 @@ def State.affect (state : State) (traits : List Keyword) : Effect → Target →
       { permanent with
         bonusPower := permanent.bonusPower + power
         bonusToughness := permanent.bonusToughness + toughness })
+  | .grant trait, .permanent number =>
+    state.both (·.change number fun p => { p with granted := trait :: p.granted })
   | .destroy .., .permanent number =>
-    if (state.find number).any (fun p => decide (.indestructible ∈ p.card.keywords)) then state
+    if (state.find number).any (fun p => decide (.indestructible ∈ p.keywords)) then state
     else state.both (·.bury number)
   | _, _ => state
 

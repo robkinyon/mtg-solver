@@ -107,6 +107,21 @@ def Cost.mana : Cost → ManaCost
 /-- Whether paying the cost takes something from the permanent that has it. -/
 def Cost.uses (cost : Cost) : Bool := decide (.tap ∈ cost ∨ .sacrifice ∈ cost)
 
+inductive Keyword where
+  | flying
+  | reach
+  | defender
+  | vigilance
+  | hexproof
+  | indestructible
+  | deathtouch
+  | firstStrike
+  | doubleStrike
+  | lifelink
+  | trample
+  | needsCompanion
+deriving DecidableEq
+
 inductive Effect where
   | addMana (colors : List Color)
   /-- To a player or a creature. -/
@@ -115,6 +130,7 @@ inductive Effect where
   | pump (power toughness : Nat)
   /-- Destroy a creature meeting all the targeting restrictions. -/
   | destroy (nonblack nonartifact : Bool) (maxToughness : Option Nat)
+  | grant (trait : Keyword)
 deriving DecidableEq
 
 structure Ability where
@@ -146,6 +162,7 @@ def Effect.key : Effect → List Nat
   | .pump power toughness => [2, power, toughness]
   | .destroy nonblack nonartifact limit =>
     3 :: nonblack.toNat :: nonartifact.toNat :: limit.toList
+  | .grant trait => [4, trait.ctorIdx]
 
 def Component.le (first second : Component) : Bool := decide (first.key ≤ second.key)
 
@@ -160,21 +177,6 @@ inductive Kind where
   | land
   | creature
   | instant
-deriving DecidableEq
-
-inductive Keyword where
-  | flying
-  | reach
-  | defender
-  | vigilance
-  | hexproof
-  | indestructible
-  | deathtouch
-  | firstStrike
-  | doubleStrike
-  | lifelink
-  | trample
-  | needsCompanion
 deriving DecidableEq
 
 structure Card where
@@ -288,8 +290,25 @@ def Component.ofData? (data : Data) : Option Component := do
 def target? (entries : List (String × Data)) (target : String) : Option Unit :=
   guard (field? entries "target" >>= Data.text? = some target)
 
+/-- The keyword names accepted on creatures. -/
+def Keyword.ofData? (data : Data) : Option Keyword := do
+  match ← data.text? with
+  | "flying" => some .flying
+  | "reach" => some .reach
+  | "defender" => some .defender
+  | "vigilance" => some .vigilance
+  | "hexproof" => some .hexproof
+  | "indestructible" => some .indestructible
+  | "deathtouch" => some .deathtouch
+  | "first_strike" => some .firstStrike
+  | "double_strike" => some .doubleStrike
+  | "lifelink" => some .lifelink
+  | "trample" => some .trample
+  | "needs_companion" => some .needsCompanion
+  | _ => none
+
 def Effect.ofData? (data : Data) : Option Effect := do
-  let entries ← data.entries? ["add_mana", "damage", "pump", "destroy", "nonblack", "nonartifact", "max_toughness", "target"]
+  let entries ← data.entries? ["add_mana", "damage", "pump", "grant", "destroy", "nonblack", "nonartifact", "max_toughness", "target"]
   if let some added := field? entries "add_mana" then
     guard (only entries ["add_mana"])
     return .addMana (← added.text? >>= mana?)
@@ -305,6 +324,12 @@ def Effect.ofData? (data : Data) : Option Effect := do
     match ← bonus.list? with
     | [power, toughness] => return .pump (← power.amount?) (← toughness.amount?)
     | _ => none
+  else if let some given := field? entries "grant" then
+    guard (only entries ["grant", "target"])
+    target? entries "creature"
+    let trait ← Keyword.ofData? given
+    guard (trait ∈ [.firstStrike, .trample, .indestructible, .hexproof, .deathtouch, .lifelink, .vigilance])
+    return .grant trait
   else
     guard (only entries ["destroy", "nonblack", "nonartifact", "max_toughness", "target"])
     guard (field? entries "destroy" >>= Data.flag? = some true)
@@ -342,23 +367,6 @@ def Kind.ofText? : String → Option Kind
   | "Land" => some .land
   | "Creature" | "Artifact Creature" => some .creature
   | "Instant" => some .instant
-  | _ => none
-
-/-- The keyword names accepted on creatures. -/
-def Keyword.ofData? (data : Data) : Option Keyword := do
-  match ← data.text? with
-  | "flying" => some .flying
-  | "reach" => some .reach
-  | "defender" => some .defender
-  | "vigilance" => some .vigilance
-  | "hexproof" => some .hexproof
-  | "indestructible" => some .indestructible
-  | "deathtouch" => some .deathtouch
-  | "first_strike" => some .firstStrike
-  | "double_strike" => some .doubleStrike
-  | "lifelink" => some .lifelink
-  | "trample" => some .trample
-  | "needs_companion" => some .needsCompanion
   | _ => none
 
 /-- The keys every card may have. -/

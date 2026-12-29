@@ -566,6 +566,7 @@ theorem State.affect_kept (state : State) (traits : List Keyword) (effect : Effe
     · exact .refl _
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
   · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
+  · exact both _ (changed _ _ (fun _ => rfl) fun _ => rfl)
   · split
     · exact ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
     · exact both _ fun player => Kept.bury player _

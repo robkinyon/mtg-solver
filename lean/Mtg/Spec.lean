@@ -541,7 +541,7 @@ def KEY_1_3 : Prop :=
   ∀ (state next : State) (number : Nat), .attack number ∈ state.moves →
     state.apply (.attack number) = .next next →
     ∃ p ∈ (state.player state.acting).battlefield, p.number = number ∧
-      { p with tapped := decide (.vigilance ∉ p.card.keywords) } ∈
+      { p with tapped := decide (.vigilance ∉ p.keywords) } ∈
         (next.player state.acting).battlefield
 
 def KEY_1_1 : Prop :=
@@ -579,25 +579,25 @@ def COMBAT_3_1 : Prop :=
     Reachable (State.start first mine theirs) state → ∀ passed, state.stage = .priority passed →
       ∀ permanent ∈ permanents state, permanent.card.isCreature = true →
         0 < permanent.toughness ∧
-          (.indestructible ∉ permanent.card.keywords → permanent.damage < permanent.toughness)
+          (.indestructible ∉ permanent.keywords → permanent.damage < permanent.toughness)
 
 def KEY_1_4 : Prop :=
   ∀ p : Permanent,
-    (.firstStrike ∉ p.card.keywords → .doubleStrike ∉ p.card.keywords →
+    (.firstStrike ∉ p.keywords → .doubleStrike ∉ p.card.keywords →
       p.combatPower (.damage true) = 0) ∧
-    (.firstStrike ∈ p.card.keywords → .doubleStrike ∉ p.card.keywords →
-      p.combatPower (.damage false) = 0)
+    (.firstStrike ∈ p.keywords → .doubleStrike ∉ p.card.keywords →
+      ∀ hits, (p.mark hits).combatPower (.damage false) = 0)
 
 def KEY_1_5 : Prop :=
   ∀ (p source : Permanent) (amount : Nat) (hits : Strikes),
-    p.card.isCreature = true → .indestructible ∉ p.card.keywords →
-    (source, amount) ∈ hits → 0 < amount → .deathtouch ∈ source.card.keywords →
+    p.card.isCreature = true → .indestructible ∉ p.keywords →
+    (source, amount) ∈ hits → 0 < amount → .deathtouch ∈ source.keywords →
     (p.mark hits).dies = true
 
 def KEY_1_6 : Prop :=
   ∀ (state : State) (attacker blocker : Permanent),
     blocker ∈ state.blockersOf attacker.number → 0 < state.toPlayer attacker →
-    .trample ∈ attacker.card.keywords ∧ state.lethal attacker blocker = true
+    .trample ∈ attacker.keywords ∧ state.lethal attacker blocker = true
 
 def KEY_1_7 : Prop :=
   ∀ state : State,
@@ -609,7 +609,7 @@ def KEY_1_7 : Prop :=
 
 def KEY_1_8 : Prop :=
   ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →
-    .indestructible ∈ p.card.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield
+    .indestructible ∈ p.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield
 
 /-- A dependent creature can start only with a distinct partner available,
 and cannot finish a declaration while that partner remains to be declared. -/
@@ -638,7 +638,7 @@ def SPELL_2_1 : Prop :=
 
 def KEY_1_9 : Prop :=
   ∀ (state : State) (p : Permanent), p ∈ (state.player state.acting.other).battlefield →
-    .hexproof ∈ p.card.keywords → ¬ aimedAt state (.permanent p.number)
+    .hexproof ∈ p.keywords → ¬ aimedAt state (.permanent p.number)
 
 /-- The stack grows and shrinks at its front, and the object that resolves is the one there. -/
 def SPELL_3_1 : Prop :=

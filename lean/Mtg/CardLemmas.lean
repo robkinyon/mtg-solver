@@ -146,6 +146,8 @@ theorem Effect.key_injective {a b : Effect} (same : a.key = b.key) : a = b := by
       intro x y
       cases x <;> cases y <;> simp
     rw [flag _ _ same.1, flag _ _ same.2.1, bound _ _ same.2.2]
+  · rename_i x y
+    cases x <;> cases y <;> first | rfl | cases same
 
 /-- Spec: chapter 6, "the order of the items in a cost changes nothing".
 Why: sorting gives one result only for a total order with no ties between different things. -/
@@ -355,7 +357,7 @@ theorem Effect.ofData?_same {first second : Data} (same : Spec.SameItem first se
     Effect.ofData? first = Effect.ofData? second := by
   refine bind_rel (Spec.Keys.entries (fun _ _ => rfl) same _) fun x y fields => ?_
   simp only [fields.same (key := "add_mana") rfl, fields.same (key := "damage") rfl,
-    fields.same (key := "pump") rfl, fields.same (key := "destroy") rfl, target?, fieldOr,
+    fields.same (key := "pump") rfl, fields.same (key := "grant") rfl, fields.same (key := "destroy") rfl, target?, fieldOr,
     fields.same (key := "target") rfl, fields.same (key := "nonblack") rfl,
     fields.same (key := "nonartifact") rfl, fields.same (key := "max_toughness") rfl, fields.only]
 

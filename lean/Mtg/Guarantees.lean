@@ -1179,7 +1179,7 @@ theorem key_1_3 : Spec.KEY_1_3 := by
   have kept : permanent.onAttack ∈
       ((state.player state.acting).change number Permanent.onAttack).battlefield :=
     List.mem_map.mpr ⟨permanent, has, by simp [named]⟩
-  rw [show ({ permanent with tapped := decide (.vigilance ∉ permanent.card.keywords) } : Permanent)
+  rw [show ({ permanent with tapped := decide (.vigilance ∉ permanent.keywords) } : Permanent)
         = permanent.onAttack by simp [Permanent.onAttack, attacks.2]]
   cases side : state.acting <;> rw [side] at kept <;> exact kept
 
@@ -1415,7 +1415,7 @@ theorem combat_3_1 : Spec.COMBAT_3_1 := by
 Why: a creature outside its damage step contributes no power. -/
 theorem key_1_4 : Spec.KEY_1_4 := by
   intro p
-  constructor <;> intro first twice <;> simp [Permanent.combatPower, Permanent.strikes, first, twice]
+  constructor <;> intro first twice <;> simp [Permanent.combatPower, Permanent.mark, Permanent.strikes, first, twice]
 
 /-- Spec: KEY-1.5.
 Why: one positive strike is enough, even when several blockers deal damage together. -/
@@ -1424,7 +1424,8 @@ theorem key_1_5 : Spec.KEY_1_5 := by
   have touched : (p.mark hits).touched = true :=
     List.any_eq_true.mpr ⟨(source, amount), member, by simp [positive, deadly]⟩
   have same : (p.mark hits).card = p.card := rfl
-  simp [Permanent.dies, same, creature, vulnerable, touched]
+  have traits : (p.mark hits).keywords = p.keywords := rfl
+  simp [Permanent.dies, same, traits, creature, vulnerable, touched]
 
 /-- Spec: KEY-1.6.
 Why: every surviving blocker witnesses the block and must have a lethal assignment. -/
@@ -1506,7 +1507,7 @@ theorem key_1_9 : Spec.KEY_1_9 := by
   obtain ⟨effect, member⟩ := aimed_target aimed
   have legal := (List.mem_filter.mp member).2
   have blocked : (state.player state.acting.other).battlefield.any (fun q =>
-      q.number == p.number && decide (.hexproof ∈ q.card.keywords)) = true :=
+      q.number == p.number && decide (.hexproof ∈ q.keywords)) = true :=
     List.any_eq_true.mpr ⟨p, present, by simp [protectedCard]⟩
   simp only [State.legal] at legal
   split at legal <;> simp [blocked] at legal

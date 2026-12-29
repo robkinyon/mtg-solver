@@ -993,6 +993,9 @@ theorem State.affect_keeps (state : State) (traits : List Keyword) (effect : Eff
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
       value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).2 _ _),
       value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).2 _ _)⟩
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
+      value_change _ _ _ _ fun _ => Nat.le_refl _,
+      value_change _ _ _ _ fun _ => Nat.le_refl _⟩
   · have library : ∀ (p : Player) n, (p.bury n).library = p.library := by
       intro p n
       unfold Player.bury
@@ -1384,7 +1387,7 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
           attacker.number = state.blockersOf attacker.number := rfl
       rw [this]
       simp only [List.countP_cons, decide_eq_true among, ↓reduceIte]
-      by_cases many : 2 ≤ (state.blockersOf attacker.number).length ∨ .trample ∈ attacker.card.keywords
+      by_cases many : 2 ≤ (state.blockersOf attacker.number).length ∨ .trample ∈ attacker.keywords
       · simp only [many, ↓reduceIte] at owes ⊢
         omega
       · exact absurd (ite_eq_right many) owes
