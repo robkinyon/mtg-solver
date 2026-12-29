@@ -508,11 +508,18 @@ less a b = if a > b then a - b else 0
 -- * Spells and abilities
 
 -- | Whether the effect may be aimed at that permanent's card.
-mayAffect :: Bool -> Effect -> Card -> Bool
-mayAffect opposing effect card =
+mayAffect :: Bool -> Effect -> Permanent -> Bool
+mayAffect opposing effect own =
   isCreature card
     && (not opposing || Set.notMember Hexproof (keywords card))
-    && (effect /= Destroy True || Set.notMember Black (colours card))
+    && case effect of
+      Destroy nonblack nonartifact limit ->
+        (not nonblack || Set.notMember Black (colours card))
+          && (not nonartifact || kind card /= ArtifactCreature)
+          && maybe True (endurance own <=) limit
+      _ -> True
+  where
+    card = permanentCard own
 
 -- | What an effect that goes on the stack may be aimed at.
 targets :: Side -> Effect -> State -> [Target]
@@ -524,7 +531,7 @@ targets controller effect state = case effect of
       [ AtPermanent (number own)
       | side <- [activeSide state, other (activeSide state)]
       , own <- battlefield (playerOf side state)
-      , mayAffect (side /= controller) effect (permanentCard own)
+      , mayAffect (side /= controller) effect own
       ]
 
 -- | Resolve with the source's abilities even if it was sacrificed to pay the cost.
@@ -675,8 +682,8 @@ plays side state = lands <> activations <> casts
       | card <- held
       , aim <- case kind card of
           Land -> []
-          Creature -> [Nothing | sorcery]
           Instant effect -> aims effect
+          _ -> [Nothing | sorcery]
       , spent <- payments (manaCost card) (pool player)
       ]
     -- What an effect may be aimed at; adding mana takes no target.

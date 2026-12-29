@@ -97,15 +97,15 @@ data Effect
     Damage Natural
   | -- | +power/+toughness to a creature until end of turn.
     Pump Natural Natural
-  | -- | Destroy a creature; if 'True', not a black one.
-    Destroy Bool
+  | -- | Destroy with nonblack, nonartifact and maximum toughness filters.
+    Destroy Bool Bool (Maybe Natural)
   deriving (Eq, Ord)
 
 -- | A cost, and the effect paying it has.
 data Ability = Ability Cost Effect
   deriving (Eq, Ord)
 
-data Kind = Land | Creature | Instant Effect
+data Kind = Land | Creature | ArtifactCreature | Instant Effect
   deriving (Eq, Ord)
 
 data Supertype = Basic | Legendary
@@ -130,7 +130,7 @@ data Card = Card
   deriving (Eq)
 
 isCreature :: Card -> Bool
-isCreature card = kind card == Creature
+isCreature card = kind card `elem` [Creature, ArtifactCreature]
 
 -- | The colours of mana its mana abilities add, or it adds as an instant.
 makes :: Card -> Set Colour
@@ -162,6 +162,7 @@ instance Ord Card where
       rank = \case
         Land -> 0
         Creature -> 1
+        ArtifactCreature -> 1
         Instant _ -> 2
 
 -- | The cards of a card file, in card order.
@@ -210,12 +211,12 @@ readCard entry = do
       onlyKeys ("ability" : common) entry
       unless (cost == ManaCost 0 []) $ Left "a land with a mana cost"
       (\had -> card Land had 0 0 Set.empty) <$> written
-    "Creature" -> do
+    ty | ty `elem` ["Creature", "Artifact Creature"] -> do
       onlyKeys ("keywords" : "ability" : "power" : "toughness" : common) entry
       strength <- required "power" (number 0 20) entry
       endurance <- required "toughness" (number 0 20) entry
       traits <- distinct "keyword" readKeyword (Map.lookup "keywords" entry)
-      (\had -> card Creature had strength endurance traits) <$> written
+      (\had -> card (if ty == "Creature" then Creature else ArtifactCreature) had strength endurance traits) <$> written
     "Instant" -> do
       onlyKeys ("effect" : common) entry
       effect <- required "effect" oneEffect entry
@@ -293,10 +294,12 @@ readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump
         [first, second] -> Pump <$> number 0 20 first <*> number 0 20 second
         _ -> Left "not a power and a toughness"
   "destroy" : _ -> do
-      onlyKeys ["destroy", "target", "nonblack"] entry
+      onlyKeys ["destroy", "target", "nonblack", "nonartifact", "max_toughness"] entry
       required "destroy" true entry
       required "target" (word "creature") entry
-      Destroy <$> maybe (Right False) boolean (Map.lookup "nonblack" entry)
+      nonblack <- maybe (Right False) boolean (Map.lookup "nonblack" entry)
+      nonartifact <- traverse true (Map.lookup "nonartifact" entry)
+      Destroy nonblack (nonartifact == Just ()) <$> traverse (number 0 20) (Map.lookup "max_toughness" entry)
   _ -> Left "not an effect"
 
 onlyKeys :: [Text] -> Table -> Either String ()

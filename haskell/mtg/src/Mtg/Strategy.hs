@@ -119,9 +119,9 @@ intent held own seen = case seenWindow seen of
       [ there
       | there <- strongest (theirBattlefield seen)
       , destructible there
-      , mayAffect True effect (permanentCard there)
+      , mayAffect True effect there
       , case effect of
-          Destroy _ -> True
+          Destroy {} -> True
           Damage points -> Set.member Deathtouch (keywords card) || points + damage there >= endurance there
           _ -> False
       ]

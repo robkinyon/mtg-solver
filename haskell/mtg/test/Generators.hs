@@ -74,7 +74,7 @@ harm =
   frequency
     [ (5, Damage <$> frequency [(4, upTo 1 3), (1, upTo 4 20)])
     , (2, Pump <$> upTo 0 3 <*> upTo 0 3)
-    , (2, Destroy <$> arbitrary)
+    , (2, Destroy <$> arbitrary <*> arbitrary <*> oneof [pure Nothing, Just <$> upTo 0 4])
     ]
 
 -- | The cost of an ability a card file can give: it taps or sacrifices.
@@ -121,7 +121,7 @@ creature :: Gen Card
 creature =
   Card
     <$> elements cardNames
-    <*> pure Creature
+    <*> elements [Creature, ArtifactCreature]
     <*> manaCosts 2 2
     <*> frequency [(3, pure []), (1, sort <$> between 1 2 ability)]
     <*> oneof [upTo 0 3, upTo 0 20]
@@ -575,6 +575,7 @@ cardTable card =
     typeName = case kind card of
       Land -> "Land"
       Creature -> "Creature"
+      ArtifactCreature -> "Artifact Creature"
       Instant _ -> "Instant"
     abilityTable (Ability price effect) =
       T [("cost", L (map componentTable price)), ("effect", L [T (effectKeys effect)])]
@@ -586,7 +587,11 @@ cardTable card =
       AddMana colourings -> [("add_mana", S (quoted colourings))]
       Damage points -> [("damage", I (toInteger points)), ("target", S "any")]
       Pump more tougher -> [("pump", L [I (toInteger more), I (toInteger tougher)]), ("target", S "creature")]
-      Destroy spare -> [("destroy", Flag True), ("target", S "creature")] <> [("nonblack", Flag True) | spare]
+      Destroy spare metal limit ->
+        [("destroy", Flag True), ("target", S "creature")]
+          <> [("nonblack", Flag True) | spare]
+          <> [("nonartifact", Flag True) | metal]
+          <> [("max_toughness", I (toInteger n)) | Just n <- [limit]]
 
 -- | The cards of a file, no two with a name.
 validFile :: Gen [Toml]

@@ -114,7 +114,7 @@ cardFile = do
           \[[card.ability]]\ncost = [{tap = true}]\neffect = [{add_mana = 'GR'}]\n"
     fmap (map abilities . catalogCards) (read' file)
       `shouldBe` Right
-        [ [ Ability [Mana (ManaCost 1 [Red, Green]), TapSelf, SacrificeSelf] (Destroy False)
+        [ [ Ability [Mana (ManaCost 1 [Red, Green]), TapSelf, SacrificeSelf] (Destroy False False Nothing)
           , Ability [TapSelf] (AddMana [Red, Green])
           , Ability [TapSelf] (Pump 0 20)
           , Ability [SacrificeSelf] (Damage 20)
@@ -522,8 +522,8 @@ rules = do
 
   it "destroys, but not a black creature when it must not" $ do
     let black = (creature "black" 1 1) {colours = Set.singleton Black}
-        terror = instantCard "terror" [] (Destroy True)
-        murder = instantCard "murder" [] (Destroy False)
+        terror = instantCard "terror" [] (Destroy True False Nothing)
+        murder = instantCard "murder" [] (Destroy False False Nothing)
         start =
           (deal A [] [])
             { active = emptyPlayer {hand = [Known terror, Known murder]}
@@ -646,7 +646,7 @@ strategy = do
 
   it "2: answers with an instant, else a sacrifice, at the strongest creature it can kill" $ do
     let zap = instantCard "zap" [] (Damage 2)
-        dear = instantCard "dear" [Black, Black] (Destroy False)
+        dear = instantCard "dear" [Black, Black] (Destroy False False Nothing)
         fanatic = (creature "fanatic" 1 1) {abilities = [fling]}
         theirs = [attacker (onField 1 (creature "weak" 1 1)), attacker (onField 2 (creature "mid" 2 2)), onField 3 (creature "huge" 9 9)]
         state hand' = (board hand' [onField 0 fanatic] theirs) {window = Priority A False, phase = DeclareAttackers}
@@ -663,6 +663,19 @@ strategy = do
     result <- after [action, Pass, Pass] state
     battlefield (inactive result) `shouldBe` []
     life (active result) `shouldBe` 21
+
+  -- Spec: SPELL-4.1 "Resolving with an illegal target changes only the stack and, for a spell, its owner's graveyard."
+  -- Why: a creature can grow beyond the spell's limit in response.
+  it "checks artifact type and current toughness on cast and resolution" $ do
+    let kill = instantCard "kill" [] (Destroy False True (Just 2))
+        grow = instantCard "grow" [] (Pump 0 1)
+        bear = creature "bear" 2 2
+        golem = (creature "golem" 2 2) {kind = ArtifactCreature}
+        state = board [kill, grow] [] [onField 0 bear, onField 1 golem]
+        cast card n = Cast card [] (Just (AtPermanent n))
+    moves state `shouldNotContain` [cast kill 1]
+    result <- after [cast kill 0, cast grow 0, Pass, Pass, Pass, Pass] state
+    map endurance (battlefield (inactive result)) `shouldBe` [3, 2]
 
   it "3: clears a blocker in its first main phase only if it has an attacker" $ do
     let zap = instantCard "zap" [] (Damage 2)
@@ -766,7 +779,7 @@ strategy = do
   -- Why: Damage remains marked, but zero toughness still puts the creature in the graveyard.
   it "KEY-1.8 retains lethal damage, ignores destruction and still dies at zero toughness" $ do
     let protected tough = (creature "guard" 1 tough) {keywords = Set.singleton Indestructible}
-        murder = instantCard "murder" [] (Destroy False)
+        murder = instantCard "murder" [] (Destroy False False Nothing)
         zap = instantCard "zap" [] (Damage 2)
         start = board [murder, zap] [] [onField 0 (protected 1), onField 1 (protected 0)]
         cast spell = Cast spell [] (Just (AtPermanent 0))
@@ -780,7 +793,7 @@ strategy = do
   -- Why: Target legality depends on the controller even when both creatures have the same card.
   it "KEY-1.9 allows only the controller to target a hexproof creature" $ do
     let guard = (creature "guard" 1 1) {keywords = Set.singleton Hexproof}
-        murder = instantCard "murder" [] (Destroy False)
+        murder = instantCard "murder" [] (Destroy False False Nothing)
         start = board [murder] [onField 0 guard] [onField 1 guard]
         cast = Cast murder [] (Just (AtPermanent 0))
     moves start `shouldBe` [cast, Pass]

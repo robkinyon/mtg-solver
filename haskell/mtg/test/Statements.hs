@@ -738,7 +738,12 @@ spell_4_1 state = case (window state, stack state) of
             number own == wanted
               && isCreature (permanentCard own)
               && (Set.notMember Hexproof (keywords (permanentCard own)) || own `elem` battlefield (playerOf controller state))
-              && (effect /= Destroy True || Set.notMember Black (colours (permanentCard own)))
+              && case effect of
+                Destroy spare metal limit ->
+                  (not spare || Set.notMember Black (colours (permanentCard own)))
+                    && (not metal || kind (permanentCard own) /= ArtifactCreature)
+                    && maybe True (endurance own <=) limit
+                _ -> True
         )
         (battlefields state)
 
