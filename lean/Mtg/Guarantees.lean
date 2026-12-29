@@ -321,7 +321,7 @@ theorem Card.named {data : Data} {card : Card} (read : Card.ofData? data = some 
     iterate 3 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
     split at read
     all_goals
-      repeat obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
+      iterate 5 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
       cases kind <;> dsimp only at read
     all_goals
       first
