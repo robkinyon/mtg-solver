@@ -342,7 +342,8 @@ class Choice {
                                 .card = card,
                                 .target = target,
                             },
-                        .cost = info.cost,
+                        .cost = casting_cost(info, target, view_.own.battlefield,
+                                             view_.theirs.battlefield),
                         .also = held_,
                         .others = but(card),
                     })) {

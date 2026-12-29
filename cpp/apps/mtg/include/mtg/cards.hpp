@@ -162,6 +162,7 @@ struct CardInfo {
     std::size_t power = 0;
     std::size_t toughness = 0;
     Colours colours = 0;
+    std::size_t discount = 0;  // Generic mana saved for a tapped target.
     bool artifact = false;
     bool basic = false;
     bool legendary = false;

@@ -214,6 +214,10 @@ bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost)
 bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect& effect,
                 bool opposing);
 
+// Only generic mana can be discounted, using the target at casting time.
+Mana casting_cost(const CardInfo& card, const std::optional<Target>& target, const Battlefield& own,
+                  const Battlefield& theirs);
+
 // What the player to move sees of one side.
 struct Seen {
     std::size_t life;

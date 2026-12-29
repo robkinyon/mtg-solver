@@ -961,3 +961,32 @@ TEST_CASE("Destroy filters check artifact type and current toughness") {
     pass_twice(rules, state);
     CHECK(state.sides.back().battlefield.size() == 2);
 }
+
+// Spec: chapter 7, "lowers a spell's generic cost by N when its target is tapped".
+// Why: a discount larger than the generic cost still requires all colored mana.
+TEST_CASE("Discounts apply to tapped targets only") {
+    const auto catalog = mtg::read_catalog(
+        guard("[]") +
+        "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='2B'\n"
+        "discount={target='tapped',generic=3}\neffect=[{destroy=true,target='creature'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::declare_attackers;
+    state.active = mtg::Player::b;
+    state.attacked = true;
+    auto& own = state.sides.front();
+    own.hand = {Card{1}};
+    state.sides.back().battlefield = {{.number = 0, .card = 0, .tapped = true, .attacking = true},
+                                      {.number = 1, .card = 0}};
+    state.next_number = 2;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 1, .target = std::size_t{0}}));
+    own.pool = catalog.back().cost.coloured;
+    CHECK_FALSE(statements::is_legal(
+        rules, state, mtg::Cast{.card = 1, .mana = own.pool, .target = std::size_t{1}}));
+    const mtg::Cards deck{1};
+    const mtg::Program player{catalog, deck};
+    const auto moves = rules.legal_moves(state);
+    const auto& choice = moves.at(player(rules.view(state), moves));
+    REQUIRE(choice == mtg::Move{mtg::Cast{.card = 1, .mana = own.pool, .target = std::size_t{0}}});
+    CHECK(statements::MANA_1_1(rules, state, choice));
+}

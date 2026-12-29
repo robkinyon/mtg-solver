@@ -664,12 +664,23 @@ inline const Cast* legal_cast(const Rules& rules, const State& state, const Move
 inline std::optional<mtg::ManaPool> spent_by(const Rules& rules, const State& state,
                                              const Move& move) {
     const State after = std::get<State>(rules.apply(state, move));
-    mtg::ManaPool spent = mover(state).pool;
-    if (!std::ranges::equal(mover(after).pool, spent, std::less_equal{})) {
+    mtg::ManaPool spent = acting(state).pool;
+    if (!std::ranges::equal(acting(after).pool, spent, std::less_equal{})) {
         return std::nullopt;
     }
-    std::ranges::transform(spent, mover(after).pool, spent.begin(), std::minus{});
+    std::ranges::transform(spent, acting(after).pool, spent.begin(), std::minus{});
     return spent;
+}
+
+inline mtg::Mana required_cost(const State& state, const mtg::CardInfo& card,
+                               const std::optional<Target>& target) {
+    auto cost = card.cost;
+    for (const auto& [side, permanent] : permanents(state)) {
+        if (permanent.tapped && target == Target{permanent.number}) {
+            cost.generic = cost.generic > card.discount ? cost.generic - card.discount : 0;
+        }
+    }
+    return cost;
 }
 
 // A legal cast spends from the pool as much mana as the cost's total.
@@ -679,7 +690,8 @@ inline bool MANA_1_1(const Rules& rules, const State& state, const Move& move) {
         return true;
     }
     const auto spent = spent_by(rules, state, move);
-    return spent && mana_in(*spent) == mtg::total(rules.catalog().at(spell->card).cost);
+    return spent && mana_in(*spent) == mtg::total(required_cost(
+                                           state, rules.catalog().at(spell->card), spell->target));
 }
 
 // Each colour letter of the cost is paid with its own mana of that colour from the

@@ -58,6 +58,20 @@ bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect
               toughness_of(catalog, permanent) <= *destroy->max_toughness)));
 }
 
+Mana casting_cost(const CardInfo& card, const std::optional<Target>& target, const Battlefield& own,
+                  const Battlefield& theirs) {
+    Mana cost = card.cost;
+    if (card.discount != 0 && target) {
+        const auto tapped = [&](const Permanent& p) {
+            return p.tapped && *target == Target{p.number};
+        };
+        if (std::ranges::any_of(own, tapped) || std::ranges::any_of(theirs, tapped)) {
+            cost.generic -= std::min(cost.generic, card.discount);
+        }
+    }
+    return cost;
+}
+
 namespace {
 
 Side& side_of(State& state, Player player) { return state.sides.at(std::to_underlying(player)); }
@@ -170,13 +184,17 @@ void add_plays(const Catalog& catalog, const State& state, std::vector<Move>& mo
             continue;
         }
         const auto aims = targets(catalog, state, state.priority, info.effect);
-        for (const ManaPool& mana : payments(own.pool, info.cost)) {
-            for (const std::optional<Target>& target : aims) {
-                moves.emplace_back(Cast{
-                    .card = card,
-                    .mana = mana,
-                    .target = target,
-                });
+        const auto& theirs = side_of(state, opponent(state.priority)).battlefield;
+        const auto full = payments(own.pool, info.cost);
+        std::optional<std::vector<ManaPool>> reduced;
+        for (const auto& target : aims) {
+            const auto cost = casting_cost(info, target, own.battlefield, theirs);
+            const bool cheaper = cost.generic < info.cost.generic;
+            if (cheaper && !reduced) {
+                reduced = payments(own.pool, cost);
+            }
+            for (const auto& mana : cheaper ? *reduced : full) {
+                moves.emplace_back(Cast{.card = card, .mana = mana, .target = target});
             }
         }
     }

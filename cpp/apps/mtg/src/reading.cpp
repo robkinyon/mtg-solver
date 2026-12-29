@@ -371,7 +371,13 @@ CardInfo read_card(const toml::table& table) {
         card.power = number_of(required(table, "power"), 0);
         card.toughness = number_of(required(table, "toughness"), 0);
     } else {
-        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "effect"});
+        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "effect", "discount"});
+        if (const auto* entry = table.get("discount")) {
+            const auto& discount = table_of(*entry);
+            allow(discount, {"target", "generic"});
+            require_target(discount, "tapped");
+            card.discount = number_of(required(discount, "generic"), 0);
+        }
         card.effect = read_only_effect(required(table, "effect"));
     }
     if (const toml::node* abilities = table.get("ability")) {

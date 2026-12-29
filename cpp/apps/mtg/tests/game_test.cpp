@@ -264,7 +264,8 @@ void check_instant(const mtg::Catalog& catalog, const State& state, Card card,
     std::ptrdiff_t casts = 0;
     for (const mtg::ManaPool& amount : statements::amounts_within(own.pool)) {
         for (const auto& target : statements::aims(catalog, state, info.effect)) {
-            const bool legal = held && statements::pays(amount, info.cost);
+            const bool legal =
+                held && statements::pays(amount, statements::required_cost(state, info, target));
             RC_ASSERT(std::ranges::count(moves, Move{mtg::Cast{
                                                     .card = card,
                                                     .mana = amount,
