@@ -1047,16 +1047,16 @@ theorem State.resolve_keeps (state : State) (object : Object) :
     split
     · rename_i creature
       have entered : ∀ player : Player,
-          ({ player with battlefield := player.battlefield ++
-              [.entering state.number card] } : Player).value state.blocks
+          (player.enter state.number card : Player).value state.blocks
             ≤ player.value state.blocks + 5 := by
         intro player
         have : (Permanent.entering state.number card).value state.blocks ≤ 5 := by
           simp only [Permanent.value, Permanent.entering, Bool.false_eq_true, ↓reduceIte]
           split <;> omega
-        simp only [Player.value, List.map_append, List.sum_append_nat, List.map_cons,
-          List.map_nil, List.sum_cons, List.sum_nil]
-        omega
+        simp only [Player.value, Player.enter]
+        split <;> try omega
+        simp only [List.map_append, List.sum_append_nat, List.map_cons,
+          List.map_nil, List.sum_cons, List.sum_nil] <;> omega
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cases controller <;>
         first
         | rfl
@@ -1137,9 +1137,10 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
     all_goals
       rw [side] at length
       simp only [State.update, State.player] at length ⊢
-      simp only [Player.value, List.map_append, List.sum_append_nat, List.map_cons,
-        List.map_nil, List.sum_cons, List.sum_nil]
-      omega
+      simp only [Player.value, Player.enter]
+      split <;> try omega
+      simp only [List.map_append, List.sum_append_nat, List.map_cons,
+        List.map_nil, List.sum_cons, List.sum_nil] <;> omega
   | cast card spent target =>
     obtain ⟨_, held, _, _⟩ := State.cast_mem legal
     have length := (List.perm_cons_erase held).length_eq

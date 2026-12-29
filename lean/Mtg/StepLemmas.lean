@@ -14,6 +14,18 @@ open TurnGame
 noncomputable def Player.cards (player : Player) : List Card :=
   player.library.cards ++ player.hand ++ player.graveyard ++ player.battlefield.map (·.card)
 
+/-- Spec: DECK-3.1.
+Why: the arriving card is accounted for even when the legend rule puts it in the graveyard. -/
+theorem Player.enter_cards (p : Player) (n : Nat) (card : Card) :
+    (p.enter n card).cards.Perm (card :: p.cards) := by
+  simp only [Player.cards, Player.enter]
+  split
+  · rw [← List.append_assoc, List.append_assoc _ [card], List.singleton_append]
+    exact List.perm_middle
+  · simp only [List.map_append, List.map_cons, List.map_nil, Permanent.entering,
+      ← List.append_assoc]
+    exact List.perm_append_singleton _ _
+
 /-- The cards of one side that are on the stack. -/
 noncomputable def stackCards (stack : List Object) (side : Side) : List Card :=
   stack.filterMap fun
@@ -647,12 +659,8 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
     simp only
     split
     · have entered := moved { state with stack := rest } controller card target
-        (fun player => { player with battlefield := player.battlefield ++
-          [.entering state.number card] }) rfl under (fun s => same s ▸ .refl _)
-        (fun player => ⟨rfl, rfl, rfl, rfl, by
-          simp only [Player.cards, List.map_append, List.map_cons, List.map_nil,
-            Permanent.entering, ← List.append_assoc]
-          exact List.perm_append_singleton _ _⟩) rfl rfl rfl
+        (fun player => player.enter state.number card) rfl under (fun s => same s ▸ .refl _)
+        (fun player => ⟨rfl, rfl, rfl, rfl, player.enter_cards _ _⟩) rfl rfl rfl
       exact ⟨entered.turn, entered.phase, entered.active,
         fun s => by
           have this := entered.library s
@@ -760,14 +768,12 @@ theorem State.apply_step {state next : State} {move : Move}
   | land card =>
     refine .inl (Within.granted ?_ moved)
     obtain ⟨turn, phase, active, _, _, stack, _⟩ := State.update_rest state state.acting
-      fun player => { player with
+      fun player => { player.enter state.number card with
         hand := player.hand.erase card
-        battlefield := player.battlefield ++ [.entering state.number card]
         landsPlayed := player.landsPlayed + 1 }
     have each : ∀ s, ∀ after : State, (∀ s, after.player s = (state.update state.acting
-          fun player => { player with
+          fun player => { player.enter state.number card with
             hand := player.hand.erase card
-            battlefield := player.battlefield ++ [.entering state.number card]
             landsPlayed := player.landsPlayed + 1 }).player s) → after.stack = state.stack →
         (after.player s).library = (state.player s).library ∧
         (after.player s).allowance = (state.player s).allowance ∧
@@ -784,9 +790,11 @@ theorem State.apply_step {state next : State} {move : Move}
           fun legal => .append_right _ ?_⟩
         obtain ⟨_, _, _, _, _, held, _⟩ := State.land_mem legal
         have back := (List.perm_cons_erase held).symm
-        simp only [Player.cards, List.map_append, List.map_cons, List.map_nil,
-          Permanent.entering, ← List.append_assoc]
-        refine (List.perm_append_singleton _ _).trans ?_
+        have added := Player.enter_cards
+          { state.player state.acting with hand := (state.player state.acting).hand.erase card }
+          state.number card
+        refine added.trans ?_
+        simp only [Player.cards]
         simp only [List.append_assoc]
         refine .trans ?_ (.append_left _ (.append_right _ back))
         simp only [List.cons_append]
@@ -794,9 +802,8 @@ theorem State.apply_step {state next : State} {move : Move}
       · simp only [mine, ↓reduceIte]
         exact ⟨by trivial, by trivial, by trivial, .refl _, fun _ => .rfl⟩
     have all := fun s => each s
-      { state.update state.acting (fun player => { player with
+      { state.update state.acting (fun player => { player.enter state.number card with
           hand := player.hand.erase card
-          battlefield := player.battlefield ++ [.entering state.number card]
           landsPlayed := player.landsPlayed + 1 }) with number := state.number + 1 }
       (fun s => by cases s <;> rfl) stack
     exact ⟨turn, phase, active, fun s => (all s).1,

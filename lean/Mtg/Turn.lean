@@ -168,6 +168,13 @@ structure Player where
   /-- In the order the cards arrived. -/
   graveyard : List Card
 
+/-- The older legend stays. No player receives priority between entry and this action. -/
+def Player.enter (player : Player) (number : Nat) (card : Card) : Player :=
+  let duplicate := card.legendary ∧ card ∈ player.battlefield.map (·.card)
+  { player with
+    battlefield := if duplicate then player.battlefield else player.battlefield ++ [.entering number card]
+    graveyard := if duplicate then player.graveyard ++ [card] else player.graveyard }
+
 def startingLife : Nat := 20
 
 def handSize : Nat := 7
@@ -519,7 +526,7 @@ def State.resolve (state : State) : Object → State
   | .spell controller card target =>
     if card.isCreature then
       { state.update controller (fun player =>
-          { player with battlefield := player.battlefield ++ [.entering state.number card] }) with
+          player.enter state.number card) with
         number := state.number + 1 }
     else
       let after := match card.effect, target with
@@ -652,9 +659,8 @@ def State.pass (state : State) : Outcome State :=
 def State.apply (state : State) : Move → Outcome State
   | .land card =>
     ({ state.update state.acting (fun player =>
-        { player with
+        { player.enter state.number card with
           hand := player.hand.erase card
-          battlefield := player.battlefield ++ [.entering state.number card]
           landsPlayed := player.landsPlayed + 1 }) with
       number := state.number + 1 } : State).grant state.acting false
   | .cast card spent target =>

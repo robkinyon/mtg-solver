@@ -243,7 +243,10 @@ def legendPlan : Bool :=
   let hero : Card := ⟨"Hero", .creature, .nothing, 2, 2, [], [], none, [], false, true⟩
   let bear := { hero with name := "Bear", legendary := false }
   let view := { (State.start .a [hero, bear, hero, bear] []).view with phase := .secondMain }
-  chosen .nothing view == [bear, bear, hero] &&
+  let first := (Player.deal []).enter 0 hero
+  let second := first.enter 1 hero
+  second.battlefield == first.battlefield && second.graveyard == [hero] &&
+    chosen .nothing view == [bear, bear, hero] &&
     chosen .nothing { view with battlefield := [.entering 0 hero] } == [bear, bear]
 
 /-- A mana spell for a creature needs a main phase in which the player can cast it. -/

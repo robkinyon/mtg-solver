@@ -828,7 +828,10 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
           stage := .priority true } := by
     unfold State.resolve
     simp only [held.2, ↓reduceIte, entered, arrived, passed, put, cast, ← ready.stack]
-    cases side : state.acting <;> simp [State.update, ready.stack, side, me, State.player]
+    have unique : ¬(card.legendary ∧ card ∈ (state.player state.acting).battlefield.map (·.card)) :=
+      (available_mem eligible.1).2
+    cases side : state.acting <;> rw [side] at unique <;>
+      simp [State.update, ready.stack, side, me, State.player, Player.enter, unique]
   have second_pass : passed.apply .pass = .next done := by
     show (({ passed with stack := [] } : State).resolve (.spell state.acting card none)).grant
       passed.active false = _
@@ -1520,13 +1523,14 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
       have alive : (state.update state.acting fun _ => me).a.life ≠ 0 ∧
           (state.update state.acting fun _ => me).b.life ≠ 0 := quiet.2
       have settled : Spec.Settled (state.update state.acting fun _ => me) := quiet.1
-      have replaced : (state.update state.acting fun player => { player with
+      have replaced : (state.update state.acting fun player => { player.enter state.number land with
             hand := player.hand.erase land
-            battlefield := player.battlefield ++ [.entering state.number land]
             landsPlayed := player.landsPlayed + 1 })
           = state.update state.acting fun _ => me := by
-        simp only [me]
-        cases side : state.acting <;> rfl
+        have unique : ¬(land.legendary ∧ land ∈ (state.player state.acting).battlefield.map (·.card)) :=
+          (available_mem eligible).2
+        cases side : state.acting <;> rw [side] at unique <;>
+          simp [State.update, State.player, Player.enter, me, unique]
       have same : (state.update state.acting fun _ => me).acting = state.acting := acting
       simp only [State.apply]
       rw [replaced,

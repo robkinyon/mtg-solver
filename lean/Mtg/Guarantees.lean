@@ -603,8 +603,7 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
   | spell controller card target =>
     simp only
     split
-    · have := updated state controller (fun player => { player with
-        battlefield := player.battlefield ++ [.entering state.number card] })
+    · have := updated state controller (fun player => player.enter state.number card)
         (fun _ => rfl) rfl
       cases side <;> exact congrArg List.length this
     · have graveyard : ∀ after : State,
@@ -676,9 +675,8 @@ theorem State.pool_shrinks {state next : State} {move : Move}
   cases move with
   | land card =>
     refine stays ?_ moved
-    have := updated (fun player => { player with
+    have := updated (fun player => { player.enter state.number card with
       hand := player.hand.erase card
-      battlefield := player.battlefield ++ [.entering state.number card]
       landsPlayed := player.landsPlayed + 1 }) fun _ => Nat.le_refl _
     cases side <;> exact this
   | cast card spent target =>
