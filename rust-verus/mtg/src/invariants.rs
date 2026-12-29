@@ -477,16 +477,16 @@ proof fn lemma_settled(t: State)
 
 // Spec: PLAY-2, every game ends.
 // Why: what an effect does keeps a state well formed.
-proof fn lemma_affect_formed(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affect_formed(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         formed(s),
         legal_target(s, effect, target),
     ensures
-        formed(affect(s, effect, target)),
-        affect(s, effect, target).phase == s.phase,
-        affect(s, effect, target).priority == s.priority,
+        formed(affect(s, item, effect, target)),
+        affect(s, item, effect, target).phase == s.phase,
+        affect(s, item, effect, target).priority == s.priority,
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
     if t == s {
         return;
     }
@@ -610,12 +610,12 @@ proof fn lemma_resolve(s: State)
         lemma_arrives(u, item.controller, item.card);
     } else {
         let after = if has_legal_target(u, item) {
-            affect(u, effect_of_item(u.cards, item), item.target->0)
+            affect(u, item, effect_of_item(u.cards, item), item.target->0)
         } else {
             u
         };
         if has_legal_target(u, item) {
-            lemma_affect_formed(u, effect_of_item(u.cards, item), item.target->0);
+            lemma_affect_formed(u, item, effect_of_item(u.cards, item), item.target->0);
         }
         if item.ability is None {
             lemma_rearranged(after, spent(after, item));

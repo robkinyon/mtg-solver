@@ -145,6 +145,14 @@ power = 4
 toughness = 4
 keywords = ["trample", "deathtouch", "lifelink"]
 [[card]]
+name = "Asp"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["deathtouch", "lifelink"]
+ability = [{cost = [{sacrifice = true}], effect = [{damage = 1, target = "any"}]}]
+[[card]]
 name = "Pack"
 type = "Creature"
 mana_cost = "0"
@@ -272,15 +280,38 @@ fn lethal_blocker() {
     assert!(state.seats[0].battlefield.is_empty());
 }
 
+/// KEY-1.5 and KEY-1.7: a source need not remain on the battlefield.
+#[test]
+fn damage_from_a_departed_source() {
+    let cards = combat_catalog();
+    let mut victim = creature(&cards, 0, "Soldier");
+    victim.bonus_toughness = 3;
+    let item = StackItem {
+        controller: Side::A,
+        card: named(&cards, "Asp"),
+        ability: Some(0),
+        target: Some(Target::Creature(0)),
+    };
+    let mut state = table(Phase::FirstMain, cards, seat(&[], vec![]), seat(&[], vec![victim]));
+    let life = state.seats[0].life;
+    state.seats[0].graveyard.push(item.card);
+    state.stack.push(item);
+    state.resolve();
+    state.bury(1);
+    assert!(state.seats[1].battlefield.is_empty());
+    assert_eq!(state.seats[0].life, life + 1);
+}
+
 /// KEY-1.8: marking lethal damage and destroying do not remove an indestructible creature.
 #[test]
 fn indestructible_keeps_damage() {
     let cards = combat_catalog();
     let a = seat(&[], vec![creature(&cards, 0, "Wall")]);
     let mut state = table(Phase::DeclareAttackers, cards, a, seat(&[], vec![]));
-    state.affect(Deed::Damage(2), Target::Creature(0));
+    let item = StackItem { controller: Side::A, card: 0, ability: None, target: Some(Target::Creature(0)) };
+    state.affect(item, Deed::Damage(2), Target::Creature(0));
     state.bury(0);
-    state.affect(Deed::Destroy(false, false, None), Target::Creature(0));
+    state.affect(item, Deed::Destroy(false, false, None), Target::Creature(0));
     assert_eq!(state.seats[0].battlefield[0].damage, 2);
 }
 

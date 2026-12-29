@@ -117,11 +117,13 @@ pub open spec fn combat_limit(s: State) -> nat {
 }
 
 #[cfg(verus_only)]
-pub const MOST_LIFE: usize = STARTING_LIFE + (2 * MOST_CARDS + 3) * 2 * STEP_DAMAGE;
+pub const MOST_LIFE: usize = STARTING_LIFE + (2 * MOST_CARDS + 3) * MOST_DAMAGE;
 
-/// Each turn allows up to two combat steps of lifelink per player.
+/// Each completed turn allows combat and ability damage. This turn, reserve
+/// 20 life for each activation or spell still waiting to resolve.
 pub open spec fn life_limit(s: State) -> nat {
-    (STARTING_LIFE + s.turn * (2 * STEP_DAMAGE) + combat_limit(s)) as nat
+    (STARTING_LIFE + s.turn * MOST_DAMAGE + combat_limit(s)
+        + 20 * budget(s) - 20 * s.stack.len()) as nat
 }
 
 pub open spec fn permanent_bounded(cards: Seq<Face>, cap: nat, p: Permanent<nat>, b: nat, waiting: nat) -> bool {
@@ -376,12 +378,13 @@ proof fn lemma_without_one(
 // Why: an effect adds no more than a card file allows one to.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affect_bounded(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         bounded(s),
         legal_target(s, effect, target),
         apart(s),
         small(effect),
+        s.a.life + 20 <= life_limit(s) && s.b.life + 20 <= life_limit(s),
         // One effect fewer waits than the permanents have allowed for.
         s.stack.len() + 1 <= budget(s),
         forall|i: int|
@@ -399,10 +402,10 @@ proof fn lemma_affect_bounded(s: State, effect: Effect, target: Target<nat>)
                 s.stack.len() + 1,
             ),
     ensures
-        bounded(affect(s, effect, target)),
-        budget(affect(s, effect, target)) >= budget(s),
+        bounded(affect(s, item, effect, target)),
+        budget(affect(s, item, effect, target)) >= budget(s),
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
     if t == s {
         return;
     }
@@ -547,7 +550,7 @@ proof fn lemma_resolve_bounded(s: State)
             assert(legal_target(v, effect, item.target->0));
             lemma_parts(s);
             assert(apart(v));
-            lemma_affect_bounded(v, effect, item.target->0);
+            lemma_affect_bounded(v, item, effect, item.target->0);
             lemma_spent_order(u, item, effect, item.target->0);
         }
     }
@@ -565,12 +568,12 @@ pub open spec fn but_order(p: Player, q: Player) -> bool {
 proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         legal_target(u, effect, target),
-        bounded(affect(spent(u, item), effect, target)),
+        bounded(affect(spent(u, item), item, effect, target)),
     ensures
-        bounded(spent(affect(u, effect, target), item)),
+        bounded(spent(affect(u, item, effect, target), item)),
 {
-    let x = affect(spent(u, item), effect, target);
-    let y = spent(affect(u, effect, target), item);
+    let x = affect(spent(u, item), item, effect, target);
+    let y = spent(affect(u, item, effect, target), item);
     assert(but_order(x.a, y.a));
     assert(but_order(x.b, y.b));
     assert(y == (State { a: y.a, b: y.b, ..x }));
@@ -627,6 +630,7 @@ proof fn lemma_end_turn_bounded(s: State)
     ensures
         bounded(end_turn(s)),
 {
+    lemma_budget(s);
     let t = end_turn(s);
     assert forall|i: int| 0 <= i < t.a.battlefield.len() implies permanent_bounded(
         t.cards, combat_limit(t),

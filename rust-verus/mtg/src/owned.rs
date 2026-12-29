@@ -320,13 +320,13 @@ proof fn lemma_advanced(s: State)
 
 // Spec: DECK-3.1
 // Why: an effect marks a creature or moves it to the graveyard.
-proof fn lemma_affected(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affected(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         legal_target(s, effect, target),
     ensures
-        same_cards(s, affect(s, effect, target)),
+        same_cards(s, affect(s, item, effect, target)),
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
     if t == s {
         lemma_same_players(s, t);
         return;
@@ -375,12 +375,12 @@ proof fn lemma_resolved_cards(s: State)
     let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
     assert(s.stack =~= popped.stack.push(item));
     let after = if !creature_spell(s.cards, item) && has_legal_target(popped, item) {
-        affect(popped, effect_of_item(s.cards, item), item.target->0)
+        affect(popped, item, effect_of_item(s.cards, item), item.target->0)
     } else {
         popped
     };
     if !creature_spell(s.cards, item) && has_legal_target(popped, item) {
-        lemma_affected(popped, effect_of_item(s.cards, item), item.target->0);
+        lemma_affected(popped, item, effect_of_item(s.cards, item), item.target->0);
     }
     assert(same_cards(popped, after));
     assert(after.stack == popped.stack);

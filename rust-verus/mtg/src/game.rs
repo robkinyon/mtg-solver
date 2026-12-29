@@ -1392,9 +1392,10 @@ impl Table {
     }
 
     /// What an effect does to its target.
-    fn affect(&mut self, effect: Deed, target: Target<usize>)
+    fn affect(&mut self, item: StackItem<usize>, effect: Deed, target: Target<usize>)
         requires
             shaped(*old(self)),
+            item.card < old(self).catalog.cards@.len(),
             small(effect@),
             legal_target(state_of(*old(self)), effect@, target_in(Some(target))->0),
             old(self).fit_to_add(),
@@ -1402,11 +1403,20 @@ impl Table {
             shaped(*final(self)),
             state_of(*final(self)) == affect(
                 state_of(*old(self)),
+                item_in(item),
                 effect@,
                 target_in(Some(target))->0,
             ),
     {
         let ghost s = state_of(*self);
+        let traits = self.catalog.cards[item.card].keywords;
+        assert(s.cards[item.card as int] == self.catalog.cards@[item.card as int]@);
+        if let Deed::Damage(n) = effect {
+            if traits.lifelink {
+                let k = seat_of(item.controller);
+                self.seats[k].life += n;
+            }
+        }
         match target {
             Target::Player(side) => {
                 // Only damage may name a player.
@@ -1431,7 +1441,7 @@ impl Table {
                 assert(fine(faces_of(self.catalog.cards@), p));
                 match effect {
                     Deed::Damage(n) => {
-                        self.set_permanent(k, i, Permanent { damage: p.damage + n, ..p });
+                        self.set_permanent(k, i, Permanent { damage: p.damage + n, touched: n > 0 && traits.deathtouch, ..p });
                     },
                     Deed::Pump(power, toughness) => {
                         self.set_permanent(
@@ -1508,7 +1518,7 @@ impl Table {
             }
             self.add_mana(seat_of(item.controller), mana);
         } else if item.target.is_some() && self.still_legal(item.controller, effect, item.target.unwrap()) {
-            self.affect(effect, item.target.unwrap());
+            self.affect(item, effect, item.target.unwrap());
         }
         if item.ability.is_none() {
             let k = seat_of(item.controller);

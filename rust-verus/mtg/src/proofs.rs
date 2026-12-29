@@ -1816,7 +1816,7 @@ proof fn lemma_no_new(s: State, m: Move)
                 if has_legal_target(popped, item) {
                     let effect = effect_of_item(s.cards, item);
                     let target = item.target->0;
-                    let u = affect(popped, effect, target);
+                    let u = affect(popped, item, effect, target);
                     assert(t.a.battlefield == u.a.battlefield && t.b.battlefield
                         == u.b.battlefield);
                     match (effect, target) {

@@ -747,7 +747,15 @@ pub open spec fn destroyed(p: Player, number: nat) -> Player {
 }
 
 /// What an effect does to its target.
-pub open spec fn affect(s: State, effect: Effect, target: Target<nat>) -> State {
+pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>) -> State {
+    let traits = s.cards[item.card as int].keywords;
+    let s = match effect {
+        Effect::Damage(n) if traits.lifelink => {
+            let own = s.player(item.controller);
+            s.with(item.controller, Player { life: own.life + n, ..own })
+        },
+        _ => s,
+    };
     match (effect, target) {
         (Effect::Damage(n), Target::Player(side)) => {
             let p = s.player(side);
@@ -756,7 +764,7 @@ pub open spec fn affect(s: State, effect: Effect, target: Target<nat>) -> State 
         (Effect::Damage(n), Target::Creature(c)) => on_creature(
             s,
             c,
-            |x: Permanent<nat>| Permanent { damage: x.damage + n, ..x },
+            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: n > 0 && traits.deathtouch, ..x },
         ),
         (Effect::Pump(p, t), Target::Creature(c)) => on_creature(
             s,
@@ -826,7 +834,7 @@ pub open spec fn resolve(s: State) -> State {
             // A mana spell: the mana goes into its caster's pool.
             Effect::AddMana(mana) => add_mana(s, item.controller, mana),
             effect => if has_legal_target(s, item) {
-                affect(s, effect, item.target->0)
+                affect(s, item, effect, item.target->0)
             } else {
                 s
             },

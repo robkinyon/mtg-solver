@@ -232,21 +232,21 @@ proof fn lemma_filter_len<A>(v: Seq<A>, w: Seq<A>, holds: spec_fn(A) -> bool)
 
 // Spec: PLAY-2, every game ends.
 // Why: what an effect does adds nothing to what there is to use up.
-proof fn lemma_affect_counts(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affect_counts(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         legal_target(s, effect, target),
         s.priority is Some,
     ensures
-        resources(affect(s, effect, target)) <= resources(s),
-        affect(s, effect, target).phase == s.phase,
-        affect(s, effect, target).turn == s.turn,
-        affect(s, effect, target).priority == s.priority,
-        affect(s, effect, target).passed == s.passed,
-        affect(s, effect, target).stack == s.stack,
-        affect(s, effect, target).a.library == s.a.library,
-        affect(s, effect, target).b.library == s.b.library,
+        resources(affect(s, item, effect, target)) <= resources(s),
+        affect(s, item, effect, target).phase == s.phase,
+        affect(s, item, effect, target).turn == s.turn,
+        affect(s, item, effect, target).priority == s.priority,
+        affect(s, item, effect, target).passed == s.passed,
+        affect(s, item, effect, target).stack == s.stack,
+        affect(s, item, effect, target).a.library == s.a.library,
+        affect(s, item, effect, target).b.library == s.b.library,
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
     if t == s {
         return;
     }
@@ -303,12 +303,12 @@ proof fn lemma_resolve_counts(s: State)
         assert(resources(t) <= resources(u) + 5);
     } else {
         let after = if has_legal_target(u, item) {
-            affect(u, effect_of_item(u.cards, item), item.target->0)
+            affect(u, item, effect_of_item(u.cards, item), item.target->0)
         } else {
             u
         };
         if has_legal_target(u, item) {
-            lemma_affect_counts(u, effect_of_item(u.cards, item), item.target->0);
+            lemma_affect_counts(u, item, effect_of_item(u.cards, item), item.target->0);
         }
         assert(resources(t) == resources(after));
     }
