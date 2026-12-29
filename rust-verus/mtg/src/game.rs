@@ -1411,11 +1411,9 @@ impl Table {
         let ghost s = state_of(*self);
         let traits = self.catalog.cards[item.card].keywords;
         assert(s.cards[item.card as int] == self.catalog.cards@[item.card as int]@);
-        if let Deed::Damage(n) = effect {
-            if traits.lifelink {
-                let k = seat_of(item.controller);
-                self.seats[k].life += n;
-            }
+        if let (Deed::Damage(n), true) = (effect, traits.lifelink) {
+            let k = seat_of(item.controller);
+            self.seats[k].life += n;
         }
         match target {
             Target::Player(side) => {
