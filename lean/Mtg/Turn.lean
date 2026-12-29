@@ -509,7 +509,8 @@ def State.affect (state : State) (traits : List Keyword) : Effect → Target →
     state.update side fun player => { player with life := player.life - amount }
   | .damage amount, .permanent number =>
     state.both (·.change number fun permanent =>
-      { permanent with damage := permanent.damage + amount,
+      { permanent with
+        damage := permanent.damage + amount
         touched := decide (0 < amount ∧ .deathtouch ∈ traits) })
   | .pump power toughness, .permanent number =>
     state.both (·.change number fun permanent =>
