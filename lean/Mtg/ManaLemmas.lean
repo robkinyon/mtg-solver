@@ -51,7 +51,7 @@ theorem available_erase {card : Card} {hand seen : List Card}
       split at held
       · exact held
       · exact (List.mem_cons.mp held).resolve_left (Ne.symm same)
-    rw [List.erase_cons_tail (by simp [same] : (x == card) = false)]
+    rw [List.erase_cons_tail (by simp [same] : ¬(x == card) = true)]
     simp only [available, List.mem_cons, same, false_or,
       available_perm (List.Perm.swap card x seen) (xs.erase card), ih later]
     split
@@ -830,8 +830,8 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     simp only [held.2, ↓reduceIte, entered, arrived, passed, put, cast, ← ready.stack]
     have unique : ¬(card.legendary ∧ card ∈ (state.player state.acting).battlefield.map (·.card)) :=
       (available_mem eligible.1).2
-    cases side : state.acting <;> rw [side] at unique <;>
-      simp [State.update, ready.stack, side, me, State.player, Player.enter, unique]
+    cases side : state.acting <;> simp only [State.player, side] at unique <;>
+      simp [State.update, ready.stack, side, me, State.player, Player.enter, unique, -List.mem_map]
   have second_pass : passed.apply .pass = .next done := by
     show (({ passed with stack := [] } : State).resolve (.spell state.acting card none)).grant
       passed.active false = _
@@ -916,8 +916,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         have kept : (done.view.candidates.filter fun card => card.isLand && !card.yields.isEmpty)
             = state.view.candidates.filter fun card => card.isLand && !card.yields.isEmpty := by
           rw [options, ← List.erase_filter, List.erase_of_not_mem]
-          · rfl
-          · simp [notLand]
+          simp [notLand]
         unfold playable
         rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, kept]
       have played : done.view.allowance - done.view.landsPlayed
@@ -1529,8 +1528,8 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
           = state.update state.acting fun _ => me := by
         have unique : ¬(land.legendary ∧ land ∈ (state.player state.acting).battlefield.map (·.card)) :=
           (available_mem eligible).2
-        cases side : state.acting <;> rw [side] at unique <;>
-          simp [State.update, State.player, Player.enter, me, unique]
+        cases side : state.acting <;> simp only [State.player, side] at unique <;>
+          simp [State.update, State.player, Player.enter, me, side, unique, -List.mem_map]
       have same : (state.update state.acting fun _ => me).acting = state.acting := acting
       simp only [State.apply]
       rw [replaced,
