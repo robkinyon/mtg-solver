@@ -280,6 +280,38 @@ fn lethal_blocker() {
     assert!(state.seats[0].battlefield.is_empty());
 }
 
+/// MANA-1.1: price removal against its target before deciding whether it counts.
+#[test]
+fn discounted_removal() {
+    let text = br#"[[card]]
+name = "Kill"
+type = "Instant"
+mana_cost = "2B"
+discount = {target = "tapped", generic = 3}
+effect = [{destroy = true, target = "creature"}]
+[[card]]
+name = "Bear"
+type = "Creature"
+mana_cost = "0"
+power = 2
+toughness = 2
+"#;
+    let cards = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let kill = named(&cards, "Kill");
+    let mut bear = creature(&cards, 0, "Bear");
+    bear.combat = Combat::Attacking { blocked: false };
+    let mut state = table(Phase::DeclareAttackers, cards, seat(&[kill], vec![]), seat(&[], vec![bear]));
+    state.active = Side::B;
+    state.priority = Some(Side::A);
+    state.attacked = true;
+    state.seats[0].pool.b = 1;
+    assert!(matches!(chosen(&state), Action::Pass));
+    state.seats[1].battlefield[0].tapped = true;
+    let cast = chosen(&state);
+    assert!(matches!(cast, Action::Cast(c, paid, Some(Target::Creature(0))) if c == kill && paid.b == 1));
+    assert_eq!(after(state, cast).seats[0].pool.b, 0);
+}
+
 /// KEY-1.5 and KEY-1.7: a source need not remain on the battlefield.
 #[test]
 fn damage_from_a_departed_source() {

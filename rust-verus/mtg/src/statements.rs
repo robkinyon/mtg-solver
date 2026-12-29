@@ -541,7 +541,7 @@ pub open spec fn MANA_1_1() -> bool {
             s,
             Move::Cast(card, spend, target),
         ) matches Step::Next(t) && mana_total(t.player(s.actor()).pool)
-            + s.cards[card as int].cost.total() == mana_total(s.player(s.actor()).pool))
+            + cast_price(s, card as int, target).total() == mana_total(s.player(s.actor()).pool))
 }
 
 /// MANA-1.2: each colour letter of the cost is paid with its own mana of that

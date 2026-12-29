@@ -438,7 +438,7 @@ pub proof fn lemma_casting(s: State, held: ManaCost, c: int, target: Option<Targ
         legal(s, casting(held, view(s), c, target)),
 {
     lemma_view(s);
-    lemma_toward(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None, Use::Cast(c as nat, target));
+    lemma_toward(s, held, cast_price(s, c, target), ManaCost::zero(), seq![c as nat], None, Use::Cast(c as nat, target));
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -549,8 +549,8 @@ proof fn lemma_finish(s: State, held: ManaCost)
     let life = theirs(v).life;
     let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
-    lemma_instant(held, v, kills);
-    match instant(held, v, kills) {
+    lemma_instant(held, v, Wish::Kills);
+    match instant(held, v, Wish::Kills) {
         Some(c) => {
             lemma_casting(s, held, c, Some(face));
         },
@@ -613,9 +613,8 @@ proof fn lemma_remove(s: State, held: ManaCost)
     lemma_view(s);
     let v = view(s);
     let cards = v.game.cards;
-    let wished = |e: Effect| victim(v, e, false) is Some;
-    lemma_instant(held, v, wished);
-    match instant(held, v, wished) {
+    lemma_instant(held, v, Wish::Removes);
+    match instant(held, v, Wish::Removes) {
         Some(c) => {
             let effect = cards[c].effect->0;
             lemma_victim(s, effect, false);
@@ -730,7 +729,6 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
         }
     }
     assert(pump(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
-        let pumps = |e: Effect| e is Pump;
         let holds = |p: Permanent<nat>|
             is_creature(cards, p) && if v.game.active == v.me {
                 p.combat is Attacking
@@ -738,10 +736,10 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
                 p.combat is Blocking
             };
         lemma_picked(field, holds, by_card());
-        lemma_instant(held, v, pumps);
+        lemma_instant(held, v, Wish::Pumps);
         if let Some(m) = pump(held, v) {
             let i = pick(field, holds, by_card())->0;
-            let c = instant(held, v, pumps)->0;
+            let c = instant(held, v, Wish::Pumps)->0;
             lemma_found(s, s.actor(), i);
             lemma_parts(s);
             lemma_on_one_side(s, field[i].number, s.actor());
@@ -749,10 +747,9 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
         }
     }
     assert(burn(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
-        let damages = |e: Effect| e is Damage;
-        lemma_instant(held, v, damages);
+        lemma_instant(held, v, Wish::Damages);
         if burn(held, v) is Some {
-            let c = instant(held, v, damages)->0;
+            let c = instant(held, v, Wish::Damages)->0;
             let effect = cards[c].effect->0;
             if victim(v, effect, false) is Some {
                 lemma_victim(s, effect, false);
@@ -786,7 +783,7 @@ proof fn lemma_priority(s: State, held: ManaCost)
     assert(legal(s, Move::Pass));
     lemma_finish(s, held);
     assert(ready_pump(held, v) matches Some(m) ==> legal(s, m)) by {
-        if let Some(c) = instant(held, v, |e: Effect| e is Pump) {
+        if let Some(c) = instant(held, v, Wish::Prepare) {
             lemma_land_first(s, held, sources(v, None), cards[c].cost, seq![c as nat]);
         }
     }

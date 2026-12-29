@@ -237,39 +237,16 @@ pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option
         s.cards[c].effect is Some,
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
         target_fits(s, s.cards[c].effect->0, target),
-        counts(held, view(s), s.cards[c].cost, None),
+        counts(held, view(s), cast_price(s, c, target), None),
     ensures
         legal(s, casting(held, view(s), c, target)),
         keeps(s, held, casting(held, view(s), c, target)),
 {
     lemma_view(s);
     lemma_casting(s, held, c, target);
-    lemma_toward_holds(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None,
+    let price = cast_price(s, c, target);
+    lemma_toward_holds(s, held, price, ManaCost::zero(), seq![c as nat], None,
         Use::Cast(c as nat, target));
-}
-
-// Spec: HOLD-1.1
-// Why: an instant is wished for only if it can be paid with `held` left over.
-proof fn lemma_casting_holds(
-    s: State,
-    held: ManaCost,
-    suits: spec_fn(Effect) -> bool,
-    target: Option<Target<nat>>,
-)
-    requires
-        playable(s),
-        s.priority is Some,
-        can_hold(s, held),
-        instant(held, view(s), suits) is Some,
-        target_fits(s, s.cards[instant(held, view(s), suits)->0].effect->0, target),
-    ensures
-        keeps(s, held, casting(held, view(s), instant(held, view(s), suits)->0, target)),
-{
-    lemma_view(s);
-    let v = view(s);
-    let c = instant(held, v, suits)->0;
-    lemma_instant(held, v, suits);
-    lemma_paid_instant(s, held, c, target);
 }
 
 // Spec: HOLD-1.1
@@ -340,9 +317,9 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
     let life = theirs(v).life;
     let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
-    lemma_instant(held, v, kills);
-    if instant(held, v, kills) is Some {
-        lemma_casting_holds(s, held, kills, Some(face));
+    lemma_instant(held, v, Wish::Kills);
+    if instant(held, v, Wish::Kills) is Some {
+        lemma_paid_instant(s, held, instant(held, v, Wish::Kills)->0, Some(face));
     } else {
         let suits = |_: int, a: Ability| kills(a.effect);
         let field = mine(v).battlefield;
@@ -377,15 +354,14 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     lemma_view(s);
     let v = view(s);
     let cards = v.game.cards;
-    let wished = |e: Effect| victim(v, e, false) is Some;
-    lemma_instant(held, v, wished);
-    if instant(held, v, wished) is Some {
-        let c = instant(held, v, wished)->0;
+    lemma_instant(held, v, Wish::Removes);
+    if instant(held, v, Wish::Removes) is Some {
+        let c = instant(held, v, Wish::Removes)->0;
         lemma_victim(s, cards[c].effect->0, false);
-        lemma_casting_holds(
+        lemma_paid_instant(
             s,
             held,
-            wished,
+            c,
             Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0, false)->0)),
         );
     } else {

@@ -549,16 +549,60 @@ pub open spec fn toward(
 
 // ---- Which instant, which ability. ----
 
-/// An instant held, with an effect that `suits` and a cost that counts: the
-/// first in card order.
-pub open spec fn instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> bool) -> Option<int> {
-    let cards = v.game.cards;
-    first(
-        cards.len(),
-        |c: int|
-            cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-            cards[c].effect matches Some(e) && suits(e)) && counts(held, v, cards[c].cost, None),
-    )
+/// The purpose determines both the desired effect and its intended target.
+#[derive(Clone, Copy)]
+pub enum Wish {
+    Kills,
+    Removes,
+    Prepare,
+    Pumps,
+    Damages,
+}
+
+pub open spec fn fighter(v: Sight) -> Option<int> {
+    pick(mine(v).battlefield, |p: Permanent<nat>|
+        is_creature(v.game.cards, p) && if v.game.active == v.me {
+            p.combat is Attacking
+        } else {
+            p.combat is Blocking
+        }, by_card())
+}
+
+pub open spec fn wished(v: Sight, wish: Wish, effect: Effect) -> bool {
+    match wish {
+        Wish::Kills => effect matches Effect::Damage(n) && n >= theirs(v).life,
+        Wish::Removes => victim(v, effect, false) is Some,
+        Wish::Prepare | Wish::Pumps => effect is Pump,
+        Wish::Damages => effect is Damage,
+    }
+}
+
+/// Only a creature target can alter the price. No target is chosen while preparing.
+pub open spec fn price_target(v: Sight, wish: Wish, effect: Effect) -> Option<Target<nat>> {
+    match wish {
+        Wish::Pumps => match fighter(v) {
+            Some(i) => Some(creature_at(mine(v).battlefield, i)),
+            None => None,
+        },
+        Wish::Removes | Wish::Damages => match victim(v, effect, false) {
+            Some(i) => Some(creature_at(theirs(v).battlefield, i)),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+pub open spec fn wanted_instant(held: ManaCost, v: Sight, wish: Wish, c: int) -> bool {
+    let card = v.game.cards[c];
+    &&& card.kind is Instant
+    &&& copies_in(mine(v).hand, c as nat) > 0
+    &&& card.effect matches Some(e) && wished(v, wish, e)
+    &&& counts(held, v, cast_price(v.game, c, price_target(v, wish, card.effect->0)), None)
+}
+
+/// First suitable, affordable instant in card order.
+pub open spec fn instant(held: ManaCost, v: Sight, wish: Wish) -> Option<int> {
+    first(v.game.cards.len(), |c: int| wanted_instant(held, v, wish, c))
 }
 
 /// The first ability, of my permanent at `i`, that `suits` and can be used now.
@@ -627,7 +671,7 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
     toward(
         held,
         v,
-        v.game.cards[c].cost,
+        cast_price(v.game, c, target),
         ManaCost::zero(),
         seq![c as nat],
         None,
@@ -666,7 +710,7 @@ pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
     let life = theirs(v).life;
     let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
-    match instant(held, v, kills) {
+    match instant(held, v, Wish::Kills) {
         Some(c) => Some(casting(held, v, c, Some(face))),
         None => {
             let suits = |_: int, a: Ability| kills(a.effect);
@@ -692,7 +736,7 @@ pub open spec fn throws(v: Sight) -> spec_fn(int, Ability) -> bool {
 /// by sacrificing a creature.
 pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
-    match instant(held, v, |e: Effect| victim(v, e, false) is Some) {
+    match instant(held, v, Wish::Removes) {
         Some(c) => Some(
             casting(
                 held,
@@ -870,7 +914,7 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
     let field = mine(v).battlefield;
     if own_main(v.game, v.me) && v.game.phase is FirstMain && (exists|i: int|
         0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) {
-        match instant(held, v, |e: Effect| e is Pump) {
+        match instant(held, v, Wish::Prepare) {
             Some(c) => land_first(held, v, sources(v, None), cards[c].cost, seq![c as nat]),
             None => None,
         }
@@ -920,20 +964,9 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
 
 /// Pump my first attacker, or on the opponent's turn my first blocker.
 pub open spec fn pump(held: ManaCost, v: Sight) -> Option<Move> {
-    let cards = v.game.cards;
     let field = mine(v).battlefield;
-    let fighting = pick(
-        field,
-        |p: Permanent<nat>|
-            is_creature(cards, p) && if v.game.active == v.me {
-                p.combat is Attacking
-            } else {
-                p.combat is Blocking
-            },
-        by_card(),
-    );
     if v.game.phase is DeclareBlockers && v.game.stack.len() == 0 {
-        match (fighting, instant(held, v, |e: Effect| e is Pump)) {
+        match (fighter(v), instant(held, v, Wish::Pumps)) {
             (Some(i), Some(c)) => Some(casting(held, v, c, Some(creature_at(field, i)))),
             _ => None,
         }
@@ -965,7 +998,7 @@ pub open spec fn creatures(held: ManaCost, v: Sight) -> Option<Move> {
 /// In either player's second main, cast a damage spell.
 pub open spec fn burn(held: ManaCost, v: Sight) -> Option<Move> {
     if v.game.phase is SecondMain && v.game.stack.len() == 0 {
-        match instant(held, v, |e: Effect| e is Damage) {
+        match instant(held, v, Wish::Damages) {
             Some(c) => {
                 let target = match victim(v, v.game.cards[c].effect->0, false) {
                     Some(i) => creature_at(theirs(v).battlefield, i),

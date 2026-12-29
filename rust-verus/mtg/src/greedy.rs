@@ -35,7 +35,7 @@ use crate::choices::*;
 #[cfg(verus_only)]
 use crate::legality::{lemma_first_some, lemma_least_some, lemma_legal_choice};
 use crate::rules::*;
-use crate::strategy::{Greedy, Use};
+use crate::strategy::{Greedy, Use, Wish};
 #[cfg(verus_only)]
 use crate::strategy::Sight;
 #[cfg(verus_only)]
@@ -2709,32 +2709,12 @@ pub proof fn lemma_marked(marks: Seq<bool>, n: nat, holds: spec_fn(int) -> bool)
 
 // ---- Which instant, which ability. ----
 
-/// What an instant's effect is wanted for.
-#[derive(Clone, Copy)]
-pub enum Wish {
-    /// To deal the opponent's last damage.
-    Kills(usize),
-    /// To destroy or kill a creature.
-    Removes,
-    Pumps,
-    Damages,
-}
-
 /// What an ability is wanted for.
 #[derive(Clone, Copy)]
 pub enum Need {
     Kills(usize),
     /// To kill a creature, by sacrificing one.
     Throws,
-}
-
-pub open spec fn wished(v: Sight, wish: Wish, e: Effect) -> bool {
-    match wish {
-        Wish::Kills(life) => e matches Effect::Damage(n) && n >= life,
-        Wish::Removes => victim(v, e, false) is Some,
-        Wish::Pumps => e is Pump,
-        Wish::Damages => e is Damage,
-    }
 }
 
 pub open spec fn needed_by(v: Sight, need: Need, i: int, a: Ability) -> bool {
@@ -2879,22 +2859,22 @@ fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
     least_of(keys.as_slice())
 }
 
-fn suits_wish(seen: &Seen, wish: Wish, effect: Deed) -> (does: bool)
+/// Choose the permanent before checking whether the spell is affordable.
+fn price_target_of(seen: &Seen, wish: Wish, effect: Deed) -> (target: Option<Target<usize>>)
     requires
         ready(*seen),
         small(effect@),
     ensures
-        does == wished(seen.sight(), wish, effect@),
+        target_in(target) == price_target(seen.sight(), wish, effect@),
 {
-    match wish {
-        Wish::Kills(life) => match effect {
-            Deed::Damage(n) => n >= life,
-            _ => false,
-        },
-        Wish::Removes => victim_of(seen, effect, false).is_some(),
-        Wish::Pumps => matches!(effect, Deed::Pump(..)),
-        Wish::Damages => matches!(effect, Deed::Damage(_)),
-    }
+    proof { lemma_mine(*seen); }
+    let (mine, theirs) = seen.seats();
+    let (seat, i) = match wish {
+        Wish::Pumps => (mine, fighting_of(seen)?),
+        Wish::Removes | Wish::Damages => (theirs, victim_of(seen, effect, false)?),
+        _ => return None,
+    };
+    Some(creature_in(seen, seat, i))
 }
 
 /// An instant held that serves the wish and can be paid: the first in card
@@ -2903,17 +2883,15 @@ fn instant_of(
     held: Cost,
     seen: &Seen,
     wish: Wish,
-    Ghost(suits): Ghost<spec_fn(Effect) -> bool>,
 ) -> (found: Option<usize>)
     requires
         ready(*seen),
         held@.total() <= MOST_HELD,
-        forall|e: Effect| #[trigger] suits(e) == wished(seen.sight(), wish, e),
     ensures
         match found {
-            Some(c) => instant(held@, seen.sight(), suits) == Some(c as int) && c
+            Some(c) => instant(held@, seen.sight(), wish) == Some(c as int) && c
                 < seen.game.catalog.cards@.len(),
-            None => instant(held@, seen.sight(), suits) is None,
+            None => instant(held@, seen.sight(), wish) is None,
         },
 {
     proof {
@@ -2921,25 +2899,22 @@ fn instant_of(
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let (k, _) = seen.seats();
+    let (k, j) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
-    let ghost good = |c: int|
-        faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-        faces[c].effect matches Some(e) && suits(e)) && counts(held@, v, faces[c].cost, None);
+    let ghost good = |c: int| wanted_instant(held@, v, wish, c);
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < cards.len()
         invariant
             ready(*seen),
             held@.total() <= MOST_HELD,
-            forall|e: Effect| #[trigger] suits(e) == wished(seen.sight(), wish, e),
             v == seen.sight(),
             faces == faces_of(cards@),
             cards@ == seen.game.catalog.cards@,
             hand_of(hand@) == mine(v).hand,
-            good == (|c: int|
-                faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                faces[c].effect matches Some(e) && suits(e)) && counts(held@, v, faces[c].cost, None)),
+            good == (|c: int| wanted_instant(held@, v, wish, c)),
+            j < 2,
+            seen.game.seats@[j as int].life == theirs(v).life,
             marks@.len() <= cards@.len(),
             forall|c: int| 0 <= c < marks@.len() ==> #[trigger] marks@[c] == good(c),
         decreases cards@.len() - marks@.len(),
@@ -2949,8 +2924,23 @@ fn instant_of(
         assert(faces[c as int] == card@);
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
-        let mark = matches!(card.kind, Kind::Instant) && copies_held(hand, c) > 0 && card.effect.is_some()
-            && suits_wish(seen, wish, card.effect.unwrap()) && counts_of(held, seen, card.cost, None);
+        let mark = if matches!(card.kind, Kind::Instant) && copies_held(hand, c) > 0 && card.effect.is_some() {
+            let effect = card.effect.unwrap();
+            assert(small(effect@));
+            let target = price_target_of(seen, wish, effect);
+            let suitable = match wish {
+                Wish::Kills => match effect {
+                    Deed::Damage(n) => n >= seen.game.seats[j].life,
+                    _ => false,
+                },
+                Wish::Removes => target.is_some(),
+                Wish::Prepare | Wish::Pumps => matches!(effect, Deed::Pump(..)),
+                Wish::Damages => matches!(effect, Deed::Damage(_)),
+            };
+            suitable && counts_of(held, seen, price_of(seen, c, target), None)
+        } else {
+            false
+        };
         marks.push(mark);
     }
     proof {
@@ -3349,6 +3339,42 @@ fn using_of(held: Cost, seen: &Seen, i: usize, ability: usize, target: Target<us
     )
 }
 
+fn tapped_here(field: &[Permanent<usize>], number: usize) -> (yes: bool)
+    ensures
+        yes == tapped_on(field_of(field@), number as nat),
+{
+    let i = find_on(field, number);
+    if i == field.len() {
+        return false;
+    }
+    assert(field_of(field@)[i as int] == permanent(field@[i as int]));
+    field[i].tapped
+}
+
+fn price_of(seen: &Seen, c: usize, target: Option<Target<usize>>) -> (price: Cost)
+    requires
+        ready(*seen),
+        c < seen.game.catalog.cards@.len(),
+    ensures
+        price@ == cast_price(seen.sight().game, c as int, target_in(target)),
+        price@.total() <= MOST_COST,
+{
+    let card = &seen.game.catalog.cards[c];
+    let ghost faces = state_of(seen.game).cards;
+    assert(faces[c as int] == card@);
+    assert(tame(faces));
+    assert(faces[c as int].cost.total() <= MOST_COST);
+    let mut price = card.cost;
+    if let Some(Target::Creature(number)) = target {
+        let tapped = card.discount != 0 && (tapped_here(seen.game.seats[0].battlefield.as_slice(), number)
+            || tapped_here(seen.game.seats[1].battlefield.as_slice(), number));
+        if tapped {
+            price.generic = price.generic.saturating_sub(card.discount);
+        }
+    }
+    price
+}
+
 /// The move towards casting the instant `c`.
 fn casting_of(held: Cost, seen: &Seen, c: usize, target: Option<Target<usize>>) -> (m: Action)
     requires
@@ -3362,14 +3388,10 @@ fn casting_of(held: Cost, seen: &Seen, c: usize, target: Option<Target<usize>>) 
         lemma_mine(*seen);
         lemma_nothing();
     }
-    let card = &seen.game.catalog.cards[c];
-    let ghost faces = state_of(seen.game).cards;
-    assert(faces[c as int] == card@);
-    assert(tame(faces));
-    assert(faces[c as int].cost.total() <= MOST_COST);
+    let price = price_of(seen, c, target);
     let used = vec![c];
     assert(cards_of(used@) =~= seq![c as nat]);
-    toward_of(held, seen, card.cost, NOTHING, used.as_slice(), None, Deal::Cast(c, target))
+    toward_of(held, seen, price, NOTHING, used.as_slice(), None, Deal::Cast(c, target))
 }
 
 // ---- The steps with priority. ----
@@ -3410,7 +3432,7 @@ fn finish_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let ghost last = theirs(v).life;
     let ghost kills = |e: Effect| e matches Effect::Damage(n) && n >= last;
     let face: Target<usize> = Target::Player(seen.me.other());
-    match instant_of(held, seen, Wish::Kills(life), Ghost(kills)) {
+    match instant_of(held, seen, Wish::Kills) {
         Some(c) => Some(casting_of(held, seen, c, Some(face))),
         None => {
             let ghost suits = |_: int, a: Ability| kills(a.effect);
@@ -3458,14 +3480,13 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
     let (k, j) = seen.seats();
-    let ghost wished_for = |e: Effect| victim(v, e, false) is Some;
-    match instant_of(held, seen, Wish::Removes, Ghost(wished_for)) {
+    match instant_of(held, seen, Wish::Removes) {
         Some(c) => {
             let card = &seen.game.catalog.cards[c];
             assert(faces[c as int] == card@);
             assert(tame(faces));
             proof {
-                lemma_instant(held@, v, wished_for);
+                lemma_instant(held@, v, Wish::Removes);
             }
             let effect = card.effect.unwrap();
             let i = victim_of(seen, effect, false).unwrap();
@@ -3512,24 +3533,12 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
 
 // Spec: PLAY-1, only legal moves are made.
 // Why: the instant chosen is one the strategy wishes for.
-pub proof fn lemma_instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> bool)
+pub proof fn lemma_instant(held: ManaCost, v: Sight, wish: Wish)
     ensures
-        instant(held, v, suits) matches Some(c) ==> {
-            let cards = v.game.cards;
-            &&& 0 <= c < cards.len()
-            &&& cards[c].kind is Instant
-            &&& copies_in(mine(v).hand, c as nat) > 0
-            &&& cards[c].effect matches Some(e) && suits(e)
-            &&& counts(held, v, cards[c].cost, None)
-        },
+        instant(held, v, wish) matches Some(c) ==> 0 <= c < v.game.cards.len()
+            && wanted_instant(held, v, wish, c),
 {
-    let cards = v.game.cards;
-    lemma_first(
-        cards.len(),
-        |c: int|
-            cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-            cards[c].effect matches Some(e) && suits(e)) && counts(held, v, cards[c].cost, None),
-    );
+    lemma_first(v.game.cards.len(), |c: int| wanted_instant(held, v, wish, c));
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -4209,8 +4218,7 @@ fn ready_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     if !can {
         return None;
     }
-    let ghost suits = |e: Effect| e is Pump;
-    let c = instant_of(held, seen, Wish::Pumps, Ghost(suits))?;
+    let c = instant_of(held, seen, Wish::Prepare)?;
     let card = &seen.game.catalog.cards[c];
     assert(faces[c as int] == card@);
     assert(tame(faces));
@@ -4547,8 +4555,7 @@ fn pump_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     }
     let (k, _) = seen.seats();
     let fighting = fighting_of(seen);
-    let ghost suits = |e: Effect| e is Pump;
-    let instant = instant_of(held, seen, Wish::Pumps, Ghost(suits));
+    let instant = instant_of(held, seen, Wish::Pumps);
     match (fighting, instant) {
         (Some(i), Some(c)) => Some(casting_of(held, seen, c, Some(creature_in(seen, k, i)))),
         _ => None,
@@ -4626,14 +4633,13 @@ fn burn_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         return None;
     }
     let (_, j) = seen.seats();
-    let ghost suits = |e: Effect| e is Damage;
-    match instant_of(held, seen, Wish::Damages, Ghost(suits)) {
+    match instant_of(held, seen, Wish::Damages) {
         Some(c) => {
             let card = &seen.game.catalog.cards[c];
             assert(faces[c as int] == card@);
             assert(tame(faces));
             proof {
-                lemma_instant(held@, v, suits);
+                lemma_instant(held@, v, Wish::Damages);
             }
             let effect = card.effect.unwrap();
             let target = match victim_of(seen, effect, false) {

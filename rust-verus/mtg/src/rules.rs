@@ -543,6 +543,20 @@ pub open spec fn can_finish(s: State) -> bool {
     forall|i: int| 0 <= i < field.len() ==> !needs_point(s, #[trigger] field[i])
 }
 
+pub open spec fn tapped_on(field: Seq<Permanent<nat>>, number: nat) -> bool {
+    on_field(field, number) && field[find(field, number)].tapped
+}
+
+/// Discounts are applied at casting time, never to colored mana.
+pub open spec fn cast_price(s: State, card: int, target: Option<Target<nat>>) -> ManaCost {
+    let info = s.cards[card];
+    match target {
+        Some(Target::Creature(n)) if tapped_on(s.a.battlefield, n) || tapped_on(s.b.battlefield, n) =>
+            ManaCost { generic: less_by(info.cost.generic, info.discount), ..info.cost },
+        _ => info.cost,
+    }
+}
+
 pub open spec fn legal(s: State, m: Move) -> bool {
     let side = s.actor();
     let me = s.player(side);
@@ -556,7 +570,7 @@ pub open spec fn legal(s: State, m: Move) -> bool {
         Move::Cast(card, spend, target) => {
             &&& s.priority is Some
             &&& card < s.cards.len() && copies_in(me.hand, card) > 0
-            &&& pays_mana(me.pool, spend, s.cards[card as int].cost)
+            &&& pays_mana(me.pool, spend, cast_price(s, card as int, target))
             &&& match s.cards[card as int].kind {
                 Kind::Land => false,
                 Kind::Creature => own_main(s, side) && target is None,
