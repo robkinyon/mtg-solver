@@ -892,3 +892,28 @@ TEST_CASE("A sacrificed creature can kill a larger creature and gain life") {
     CHECK(state.sides.back().battlefield.empty());
     CHECK(state.sides.front().life == 21);
 }
+
+// Spec: SPELL-4.1 "Resolving with an illegal target changes only the stack and, for a spell, its
+// owner's graveyard." Why: a pump can put a legal target above the removal spell's limit.
+TEST_CASE("Destroy filters check artifact type and current toughness") {
+    const auto catalog = mtg::read_catalog(
+        guard("[]", "Bear") +
+        "[[card]]\nname='Golem'\ntype='Artifact Creature'\nmana_cost='0'\npower=1\ntoughness=1\n"
+        "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{destroy=true,target='creature',nonartifact=true,max_toughness=1}]\n"
+        "[[card]]\nname='Pump'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{pump=[0,1],target='creature'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{2}, Card{3}};
+    state.sides.back().battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 1}};
+    state.next_number = 2;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 2, .target = std::size_t{1}}));
+    const mtg::Cast kill{.card = 2, .target = std::size_t{0}};
+    REQUIRE(statements::is_legal(rules, state, kill));
+    state = statements::following(rules, state, kill);
+    state = statements::following(rules, state, mtg::Cast{.card = 3, .target = std::size_t{0}});
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.size() == 2);
+}

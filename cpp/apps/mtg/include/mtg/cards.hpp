@@ -104,7 +104,9 @@ struct Pump {
 
 // Destroying a creature.
 struct Destroy {
-    bool nonblack = false;  // black creatures are spared
+    bool nonblack = false;
+    bool nonartifact = false;
+    std::optional<std::size_t> max_toughness = std::nullopt;
 
     friend auto operator<=>(const Destroy&, const Destroy&) = default;
 };
@@ -135,6 +137,7 @@ struct CardInfo {
     std::size_t power = 0;
     std::size_t toughness = 0;
     Colours colours = 0;
+    bool artifact = false;
     bool basic = false;
     bool legendary = false;
     bool flying = false;

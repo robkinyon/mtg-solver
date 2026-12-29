@@ -310,7 +310,7 @@ class Choice {
                 deathtouch || damage == nullptr ||
                 damage->amount + permanent.damage >= toughness_of(catalog_, permanent);
             const CardInfo& card = catalog_.at(permanent.card);
-            if (!card.indestructible && may_target(card, effect, true) && dies &&
+            if (!card.indestructible && may_target(catalog_, permanent, effect, true) && dies &&
                 (best == nullptr || rank(permanent) < rank(*best))) {
                 best = &permanent;
             }

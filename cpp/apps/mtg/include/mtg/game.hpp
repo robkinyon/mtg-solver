@@ -203,7 +203,8 @@ bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost)
 
 // Whether the effect may aim at a permanent of the card. An effect that adds mana
 // aims at nothing; every other can aim at some creature.
-bool may_target(const CardInfo& card, const Effect& effect, bool opposing);
+bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect& effect,
+                bool opposing);
 
 // What the player to move sees of one side.
 struct Seen {

@@ -156,7 +156,11 @@ inline bool legal_target(const Catalog& catalog, const State& state, const mtg::
             }
             const auto* destroy = std::get_if<mtg::Destroy>(&effect);
             const bool black = (catalog.at(permanent.card).colours & mtg::colour(2)) != 0;
-            return destroy == nullptr || !destroy->nonblack || !black;
+            return destroy == nullptr ||
+                   ((!destroy->nonblack || !black) &&
+                    (!destroy->nonartifact || !catalog.at(permanent.card).artifact) &&
+                    (!destroy->max_toughness ||
+                     mtg::toughness_of(catalog, permanent) <= *destroy->max_toughness));
         });
     }
     return std::holds_alternative<mtg::Damage>(effect);

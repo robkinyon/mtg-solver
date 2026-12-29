@@ -45,11 +45,17 @@ bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost)
     return taps <= (ready ? 1 : 0) && sacrifices <= 1;
 }
 
-bool may_target(const CardInfo& card, const Effect& effect, bool opposing) {
+bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect& effect,
+                bool opposing) {
+    const auto& card = catalog.at(permanent.card);
     const auto* destroy = std::get_if<Destroy>(&effect);
     const bool black = (card.colours & colour(colour_letters.find('B'))) != 0;
     return !std::holds_alternative<AddMana>(effect) && is_creature(card) &&
-           !(opposing && card.hexproof) && (destroy == nullptr || !destroy->nonblack || !black);
+           !(opposing && card.hexproof) &&
+           (destroy == nullptr ||
+            ((!destroy->nonblack || !black) && (!destroy->nonartifact || !card.artifact) &&
+             (!destroy->max_toughness ||
+              toughness_of(catalog, permanent) <= *destroy->max_toughness)));
 }
 
 namespace {
@@ -126,7 +132,7 @@ std::vector<std::optional<Target>> targets(const Catalog& catalog, const State& 
     }
     for (const Player side : {Player::a, Player::b}) {
         for (const Permanent& permanent : side_of(state, side).battlefield) {
-            if (may_target(catalog.at(permanent.card), *effect, side != controller)) {
+            if (may_target(catalog, permanent, *effect, side != controller)) {
                 result.emplace_back(permanent.number);
             }
         }

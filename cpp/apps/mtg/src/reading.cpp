@@ -200,7 +200,7 @@ Effect read_effect(const toml::table& table) {
             .toughness = number_of(*bonus->get(1), 0),
         };
     }
-    allow(table, {"destroy", "target", "nonblack"});
+    allow(table, {"destroy", "target", "nonblack", "nonartifact", "max_toughness"});
     require_true(required(table, "destroy"));
     require_target(table, "creature");
     Destroy destroy;
@@ -210,6 +210,13 @@ Effect read_effect(const toml::table& table) {
             throw std::invalid_argument{"nonblack is true or false"};
         }
         destroy.nonblack = *value;
+    }
+    if (const toml::node* nonartifact = table.get("nonartifact")) {
+        require_true(*nonartifact);
+        destroy.nonartifact = true;
+    }
+    if (const toml::node* maximum = table.get("max_toughness")) {
+        destroy.max_toughness = number_of(*maximum, 0);
     }
     return destroy;
 }
@@ -242,13 +249,13 @@ CardType read_type(std::string_view text) {
     if (text == "Land") {
         return CardType::land;
     }
-    if (text == "Creature") {
+    if (text == "Creature" || text == "Artifact Creature") {
         return CardType::creature;
     }
     if (text == "Instant") {
         return CardType::instant;
     }
-    throw std::invalid_argument{"a type is Land, Creature or Instant"};
+    throw std::invalid_argument{"unknown card type"};
 }
 
 bool& keyword(CardInfo& card, std::string_view name) {
@@ -312,10 +319,12 @@ void read_flags(CardInfo& card, const toml::node* names, const auto& flag) {
 }
 
 CardInfo read_card(const toml::table& table) {
+    const auto type = text_of(required(table, "type"));
     CardInfo card{
         .name = std::string{text_of(required(table, "name"))},
-        .type = read_type(text_of(required(table, "type"))),
+        .type = read_type(type),
         .cost = read_mana(text_of(required(table, "mana_cost"))),
+        .artifact = type == "Artifact Creature",
     };
     if (card.name.empty() || card.name.find_first_of(",=") != std::string::npos) {
         throw std::invalid_argument{"a name is not empty and holds no ',' or '='"};
