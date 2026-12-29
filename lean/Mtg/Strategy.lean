@@ -242,12 +242,12 @@ def finishes (view : View) : List Use :=
       fun (permanent, ability) => .ability permanent.number ability opponent
 
 /-- The strongest creature of the opponent that the effect destroys or can kill. -/
-def victim (view : View) (effect : Effect) : Option Permanent :=
+def victim (view : View) (effect : Effect) (deathtouch : Bool := false) : Option Permanent :=
   strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
     decide (.hexproof ∉ creature.card.keywords ∧ .indestructible ∉ creature.card.keywords) &&
     match effect with
     | .destroy .. => effect.reaches creature
-    | .damage amount => killable amount creature
+    | .damage amount => (deathtouch && decide (amount > 0)) || killable amount creature
     | _ => false)
 
 /-- 2. An instant held that destroys or can kill a creature of theirs, or else a creature with a
@@ -259,7 +259,7 @@ def answers (view : View) : List Use :=
           .spell card (some (.permanent creature.number)))
     ++ (abilitiesOf (creaturesAmong view.battlefield)).filterMap fun (permanent, ability) =>
       if .sacrifice ∈ ability.cost ∧ ability.effect matches .damage _ then
-        (victim view ability.effect).map fun creature =>
+        (victim view ability.effect (permanent.card.keywords.contains .deathtouch)).map fun creature =>
           .ability permanent.number ability (.permanent creature.number)
       else none
 

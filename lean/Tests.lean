@@ -241,13 +241,16 @@ def clearingAfterTap : Bool :=
 
 /-- A sacrificed source can still kill a larger creature and gain life. -/
 def linkedDamage : Bool :=
-  let source : Card := ⟨"Asp", .creature, .nothing, 1, 1, [], [], none,
+  let ping : Ability := ⟨[.sacrifice], .damage 1, rfl⟩
+  let source : Card := ⟨"Asp", .creature, .nothing, 1, 1, [], [ping], none,
     [.lifelink, .deathtouch], false, false, false⟩
-  let bear := { source with name := "Bear", keywords := [], toughness := 2 }
+  let bear := { source with name := "Bear", keywords := [], abilities := [], toughness := 2 }
   let start := State.start .a [] []
   let state := { start with b := start.b.enter 0 bear }
   let after := state.resolve (.ability .a source (.damage 1) (.permanent 0))
-  after.a.life == state.a.life + 1 && after.b.sweep.battlefield.isEmpty &&
+  let before := { state with a := state.a.enter 1 source }
+  (answers before.view matches [.ability 1 _ (.permanent 0)]) &&
+    after.a.life == state.a.life + 1 && after.b.sweep.battlefield.isEmpty &&
     (state.resolve (.ability .a source (.damage 1) (.permanent 1))).a.life == state.a.life
 
 /-- Recheck current toughness after pumping, even if the base card was legal. -/
