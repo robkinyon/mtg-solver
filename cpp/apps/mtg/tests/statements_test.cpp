@@ -977,8 +977,10 @@ TEST_CASE("Discounts apply to tapped targets only") {
     state.attacked = true;
     auto& own = state.sides.front();
     own.hand = {Card{0}};
-    state.sides.back().battlefield = {{.number = 0, .card = 1, .tapped = true, .attacking = true},
-                                      {.number = 1, .card = 1}};
+    state.sides.back().battlefield = {
+        {.number = 0, .card = 1, .tapped = true, .attacking = true},
+        {.number = 1, .card = 1},
+    };
     state.next_number = 2;
     CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 0, .target = std::size_t{0}}));
     own.pool = catalog.front().cost.coloured;

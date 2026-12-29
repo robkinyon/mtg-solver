@@ -163,6 +163,25 @@ std::vector<bool> held(const Catalog& catalog, const Side& side) {
     return result;
 }
 
+void add_casts(const Catalog& catalog, const State& state, Card card, std::vector<Move>& moves) {
+    const auto& info = catalog.at(card);
+    const Side& own = side_of(state, state.priority);
+    const auto aims = targets(catalog, state, state.priority, info.effect);
+    const auto& theirs = side_of(state, opponent(state.priority)).battlefield;
+    const auto full = payments(own.pool, info.cost);
+    std::optional<std::vector<ManaPool>> reduced;
+    for (const auto& target : aims) {
+        const auto cost = casting_cost(info, target, own.battlefield, theirs);
+        const bool cheaper = cost.generic < info.cost.generic;
+        if (cheaper && !reduced) {
+            reduced = payments(own.pool, cost);
+        }
+        for (const auto& mana : cheaper ? *reduced : full) {
+            moves.emplace_back(Cast{.card = card, .mana = mana, .target = target});
+        }
+    }
+}
+
 void add_plays(const Catalog& catalog, const State& state, std::vector<Move>& moves) {
     const Side& own = side_of(state, state.priority);
     // When lands are played and creatures cast.
@@ -183,20 +202,7 @@ void add_plays(const Catalog& catalog, const State& state, std::vector<Move>& mo
         if (is_creature(info) && !own_time) {
             continue;
         }
-        const auto aims = targets(catalog, state, state.priority, info.effect);
-        const auto& theirs = side_of(state, opponent(state.priority)).battlefield;
-        const auto full = payments(own.pool, info.cost);
-        std::optional<std::vector<ManaPool>> reduced;
-        for (const auto& target : aims) {
-            const auto cost = casting_cost(info, target, own.battlefield, theirs);
-            const bool cheaper = cost.generic < info.cost.generic;
-            if (cheaper && !reduced) {
-                reduced = payments(own.pool, cost);
-            }
-            for (const auto& mana : cheaper ? *reduced : full) {
-                moves.emplace_back(Cast{.card = card, .mana = mana, .target = target});
-            }
-        }
+        add_casts(catalog, state, card, moves);
     }
 }
 
