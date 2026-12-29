@@ -677,9 +677,10 @@ declarations state = case phase state of
 
 -- | Reduce only the generic cost, using the target at casting time.
 castingCost :: [Permanent] -> Card -> Maybe Target -> ManaCost
-castingCost field card aim
-  | discount card > 0 && any discounted field = cost {generic = generic cost `less` discount card}
-  | otherwise = cost
+castingCost field card aim =
+  if discount card > 0 && any discounted field
+    then cost {generic = generic cost `less` discount card}
+    else cost
   where
     cost = manaCost card
     discounted own = tapped own && aim == Just (AtPermanent (number own))
