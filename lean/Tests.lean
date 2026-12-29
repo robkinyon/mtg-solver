@@ -250,11 +250,15 @@ def linkedDamage : Bool :=
   let bear := { source with name := "Bear", keywords := [], abilities := [], toughness := 2 }
   let start := State.start .a [] []
   let state := { start with b := start.b.enter 0 bear }
-  let after := state.resolve (.ability .a source (.damage 1) (.permanent 0))
+  let after := state.resolve (.ability .a (1, source.keywords) (.damage 1) (.permanent 0))
   let before := { state with a := state.a.enter 1 source }
-  (answers before.view matches [.ability 1 _ (.permanent 0)]) &&
+  let gifted := { state with a := state.a.enter 1 bear }
+  let granted := gifted.attempt .a [] (.grant .deathtouch) (.permanent 1)
+  let departed := { granted with a := granted.a.bury 1 }
+  (departed.resolve (.ability .a (1, []) (.damage 1) (.permanent 0))).b.sweep.battlefield.isEmpty &&
+    (answers before.view matches [.ability 1 _ (.permanent 0)]) &&
     after.a.life == state.a.life + 1 && after.b.sweep.battlefield.isEmpty &&
-    (state.resolve (.ability .a source (.damage 1) (.permanent 1))).a.life == state.a.life
+    (state.resolve (.ability .a (1, source.keywords) (.damage 1) (.permanent 1))).a.life == state.a.life
 
 /-- Granting first strike after early damage must not suppress normal damage. -/
 def lateGrant : Bool :=
@@ -313,7 +317,7 @@ def emptiedCombat : Bool :=
   let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
   let declaring : State :=
     ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,
-      player (permanent 1 .creature []), player (permanent 2 .land [ability])⟩
+      player (permanent 1 .creature []), player (permanent 2 .land [ability]), []⟩
   let blocking := after declaring [.attack 1, .done, .pass,
     .activate 2 ability [] (some (.permanent 1)), .pass, .pass, .pass, .pass]
   blocking.any (fun state => (state.phase matches .blockers) && state.attacking.isEmpty) &&

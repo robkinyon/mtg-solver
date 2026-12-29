@@ -1033,9 +1033,9 @@ theorem State.resolve_keeps (state : State) (object : Object) :
   intro after
   unfold after State.resolve
   cases object with
-  | ability controller card effect target =>
+  | ability controller source effect target =>
     obtain ⟨one, two, three, four, five, six, seven, eight⟩ :=
-      State.attempt_keeps state controller card.keywords effect target
+      State.attempt_keeps state controller (state.sourceTraits source) effect target
     refine ⟨one, two, three, four, five, six, ?_⟩
     simp only [Object.value]
     omega

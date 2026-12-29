@@ -435,7 +435,7 @@ def MANA_4_1 : Prop :=
         next.stack = (match target with
           | none => state.stack
           | some target =>
-            .ability state.acting permanent.card ability.effect target :: state.stack) ∧
+            .ability state.acting (permanent.number, permanent.card.keywords) ability.effect target :: state.stack) ∧
         (target = none ↔ ability.isMana = true) ∧
         -- Nothing else changes.
         (next.player state.acting).hand = me.hand ∧
@@ -663,9 +663,9 @@ def SPELL_3_2 : Prop :=
 
 /-- Resolving is done to the state with the object already off the stack. -/
 def SPELL_4_1 : Prop :=
-  ∀ (state : State) (controller : Side) (card : Card) (effect : Effect) (target : Target),
+  ∀ (state : State) (source : Nat × List Keyword) (controller : Side) (card : Card) (effect : Effect) (target : Target),
     state.legal controller effect target = false →
-      state.resolve (.ability controller card effect target) = state ∧
+      state.resolve (.ability controller source effect target) = state ∧
       (card.isCreature = false → card.effect = some effect →
         -- A mana spell has no target.
         (∀ colors, effect ≠ .addMana colors) →

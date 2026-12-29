@@ -239,7 +239,7 @@ deriving DecidableEq
 that was `card`. A creature is a spell while there. -/
 inductive Object where
   | spell (controller : Side) (card : Card) (target : Option Target)
-  | ability (controller : Side) (card : Card) (effect : Effect) (target : Target)
+  | ability (controller : Side) (source : Nat × List Keyword) (effect : Effect) (target : Target)
 
 /-- The steps and phases of a turn, in order. -/
 inductive Phase where
@@ -292,6 +292,11 @@ structure State where
   number : Nat
   a : Player
   b : Player
+  /-- Grants stay associated with a source number even after sacrifice or destruction. -/
+  grants : List (Nat × Keyword) := []
+
+def State.sourceTraits (state : State) (source : Nat × List Keyword) : List Keyword :=
+  source.2 ++ state.grants.filterMap fun (n, trait) => if n = source.1 then some trait else none
 
 def State.player (state : State) : Side → Player
   | .a => state.a
@@ -458,7 +463,7 @@ def State.await (state : State) (side : Side) (stage : Stage) : Outcome State :=
 upkeep. -/
 def State.finishTurn (state : State) : Outcome State :=
   let next := (state.both Player.heal).update state.active.other Player.untap
-  let next := { next with turn := state.turn + 1, active := state.active.other }
+  let next := { next with turn := state.turn + 1, active := state.active.other, grants := [] }
   (next.enter .upkeep).grant next.active false
 
 /-- The step or phase after this one. Declare blockers and combat damage are skipped when
@@ -523,7 +528,8 @@ def State.affect (state : State) (traits : List Keyword) : Effect → Target →
         bonusPower := permanent.bonusPower + power
         bonusToughness := permanent.bonusToughness + toughness })
   | .grant trait, .permanent number =>
-    state.both (·.change number fun p => { p with granted := trait :: p.granted })
+    let after := state.both (·.change number fun p => { p with granted := trait :: p.granted })
+    { after with grants := (number, trait) :: state.grants }
   | .destroy .., .permanent number =>
     if (state.find number).any (fun p => decide (.indestructible ∈ p.keywords)) then state
     else state.both (·.bury number)
@@ -556,7 +562,7 @@ def State.resolve (state : State) : Object → State
         | some effect, some target => state.attempt controller card.keywords effect target
         | _, _ => state
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
-  | .ability controller card effect target => state.attempt controller card.keywords effect target
+  | .ability controller source effect target => state.attempt controller (state.sourceTraits source) effect target
 
 /-! ## Moves -/
 
@@ -712,7 +718,7 @@ def State.apply (state : State) : Move → Outcome State
       let pushed := match target with
         | some target =>
           { paid with
-            stack := .ability state.acting permanent.card ability.effect target :: paid.stack }
+            stack := .ability state.acting (permanent.number, permanent.card.keywords) ability.effect target :: paid.stack }
         | none => paid
       pushed.grant state.acting false
     | _, _ => .next state

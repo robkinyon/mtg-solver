@@ -642,21 +642,21 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
     · simp only [mine, ↓reduceIte, stackCards, List.filterMap_cons]
       exact .rfl
   -- An ability leaves the stack and no card moves with it.
-  have gone : ∀ (after : State) (controller : Side) (card : Card) (effect : Effect)
-      (target : Target), top = .ability controller card effect target → after.stack = rest →
+  have gone : ∀ (after : State) (controller : Side) (source : Nat × List Keyword) (effect : Effect)
+      (target : Target), top = .ability controller source effect target → after.stack = rest →
       (∀ s, Kept (state.player s) (after.player s)) → after.turn = state.turn →
       after.phase = state.phase → after.active = state.active → Within state after 0 legal := by
-    intro after controller card effect target ability stacked kept turn phase active
+    intro after controller source effect target ability stacked kept turn phase active
     refine ⟨turn, phase, active, fun s => (kept s).library,
       fun s => (kept s).allowance, fun s => by simp [(kept s).landsPlayed],
       fun s => (kept s).hand ▸ .refl _, fun _ s => ?_⟩
     rw [held_eq, held_eq, stacked, stack, ability]
     exact (kept s).cards.append_right _
   cases top with
-  | ability controller card effect target =>
+  | ability controller source effect target =>
     obtain ⟨turn, phase, active, stacked, kept⟩ :=
-      State.attempt_kept { state with stack := rest } controller card.keywords effect target
-    exact gone _ controller card effect target rfl (stacked.trans under)
+      State.attempt_kept { state with stack := rest } controller (state.sourceTraits source) effect target
+    exact gone _ controller source effect target rfl (stacked.trans under)
       (fun s => same s ▸ kept s) turn phase active
   | spell controller card target =>
     unfold State.resolve
