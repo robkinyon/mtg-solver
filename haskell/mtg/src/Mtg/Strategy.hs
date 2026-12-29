@@ -132,7 +132,7 @@ intent held own seen = case seenWindow seen of
            , Just aim <- [removal (effective source) effects]
            ]
     removal traits effects
-      | any (not . null . victims traits) effects = aimed traits False allies effects
+      | not (all (null . victims traits) effects) = aimed traits False allies effects
       | otherwise = Nothing
     -- The opponent's creatures the effect gets rid of, the strongest first.
     victims traits effect =

@@ -298,7 +298,7 @@ readComponent value =
 readEffects :: Reader [Effect]
 readEffects value = list value >>= \case
   [] -> Left "empty effect list"
-  items -> traverse (\item -> table item >>= readEffect) items
+  items -> traverse (table >=> readEffect) items
 
 readEffect :: Table -> Either String Effect
 readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "grant", "destroy"] of
