@@ -2924,8 +2924,7 @@ fn instant_of(
         assert(faces[c as int] == card@);
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
-        let mark = if matches!(card.kind, Kind::Instant) && copies_held(hand, c) > 0 && card.effect.is_some() {
-            let effect = card.effect.unwrap();
+        let mark = if let (Kind::Instant, true, Some(effect)) = (card.kind, copies_held(hand, c) > 0, card.effect) {
             assert(small(effect@));
             let target = price_target_of(seen, wish, effect);
             let suitable = match wish {
