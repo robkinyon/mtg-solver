@@ -246,7 +246,7 @@ def victim (view : View) (effect : Effect) : Option Permanent :=
   strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
     decide (.hexproof ∉ creature.card.keywords ∧ .indestructible ∉ creature.card.keywords) &&
     match effect with
-    | .destroy _ => effect.reaches creature
+    | .destroy .. => effect.reaches creature
     | .damage amount => killable amount creature
     | _ => false)
 

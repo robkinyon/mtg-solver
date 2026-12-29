@@ -121,7 +121,8 @@ def rich : String :=
     creature "Trainer" "G" "0" "20" ["keywords = [\"reach\", \"defender\", \"deathtouch\", \"first_strike\", \"double_strike\"]", "colors = \"\"",
       ability "{ tap = true }, { sacrifice = true }" "{ pump = [20, 0], target = \"creature\" }",
       ability tap "{ add_mana = \"WUBRGWUBRGWUBRGWUBRG\" }"],
-    instant "Doom" "2" "{ destroy = true, target = \"creature\" }",
+    card "Golem" "Artifact Creature" "2" ["power = 2", "toughness = 2"],
+    instant "Doom" "2" "{ destroy = true, nonartifact = true, max_toughness = 2, target = \"creature\" }",
     instant "Shock" "R" "{ target = \"any\", damage = 2 }"]
 
 /-- A card file in which spells that destroy are cast. -/
@@ -230,7 +231,7 @@ def after (state : State) (moves : List Move) : Option State :=
 /-- Keep clearing a blocker while the only attacker's mana is available. -/
 def clearingAfterTap : Bool :=
   let ability : Ability := ⟨[.tap], .addMana [.red], rfl⟩
-  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], none, [], false, false⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], none, [], false, false, false⟩
   let view := (State.start .a [] []).view
   let tapped := { view with
     phase := .firstMain
@@ -238,9 +239,17 @@ def clearingAfterTap : Bool :=
     theirBattlefield := [⟨1, source, false, true, 0, 0, 0, false⟩] }
   !clearing tapped && clearing { tapped with pool := [.red] }
 
+/-- Recheck current toughness after pumping, even if the base card was legal. -/
+def removalFilters : Bool :=
+  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], none, [], false, false, false⟩
+  let removal := Effect.destroy false true (some 2)
+  let target := Permanent.entering 0 bear
+  removal.reaches target && !removal.reaches { target with bonusToughness := 1 } &&
+    !removal.reaches { target with card := { bear with artifact := true } }
+
 /-- Ordinary creatures keep every copy. A legend is planned only once per controller. -/
 def legendPlan : Bool :=
-  let hero : Card := ⟨"Hero", .creature, .nothing, 2, 2, [], [], none, [], false, true⟩
+  let hero : Card := ⟨"Hero", .creature, .nothing, 2, 2, [], [], none, [], false, true, false⟩
   let bear := { hero with name := "Bear", legendary := false }
   let view := { (State.start .a [hero, bear, hero, bear] []).view with phase := .secondMain }
   let first := (Player.deal []).enter 0 hero
@@ -251,8 +260,8 @@ def legendPlan : Bool :=
 
 /-- A mana spell for a creature needs a main phase in which the player can cast it. -/
 def ritualTiming : Bool :=
-  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red]), [], false, false⟩
-  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], none, [], false, false⟩
+  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red]), [], false, false, false⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], none, [], false, false, false⟩
   let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
   !(manaSpells .nothing state.view).isEmpty &&
     (manaSpells .nothing { state.view with active := .b }).isEmpty
@@ -260,9 +269,9 @@ def ritualTiming : Bool :=
 /-- Whether declare blockers and combat damage still come when the only attacker is destroyed
 after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
-  let ability : Ability := ⟨[.sacrifice], .destroy false, rfl⟩
+  let ability : Ability := ⟨[.sacrifice], .destroy false false none, rfl⟩
   let permanent (number : Nat) (kind : Kind) (abilities : List Ability) : Permanent :=
-    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, [], false, false⟩, false, true, 0, 0, 0, false⟩
+    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, [], false, false, false⟩, false, true, 0, 0, 0, false⟩
   let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
   let declaring : State :=
     ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,
@@ -338,6 +347,8 @@ def main (args : List String) : IO UInt32 := do
         itBool "are there" (!checks.isEmpty)
         for (input, expected, output) in checks do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
+    describe "removal" do
+      itBool "checks artifacts and current toughness" removalFilters
     describe "mana timing" do
       itBool "plans at most one legendary copy" legendPlan
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap

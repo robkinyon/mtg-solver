@@ -314,7 +314,10 @@ def Effect.reaches (effect : Effect) (permanent : Permanent) : Bool :=
     match effect with
     | .addMana _ => false
     | .damage _ | .pump .. => true
-    | .destroy nonblack => !(nonblack && decide (.black ∈ permanent.card.colors))
+    | .destroy nonblack nonartifact limit =>
+      !(nonblack && decide (.black ∈ permanent.card.colors)) &&
+      !(nonartifact && permanent.card.artifact) &&
+      limit.all (fun bound => decide (permanent.toughness ≤ bound))
 
 /-- Whether the effect may be aimed there. -/
 def State.legal (state : State) (controller : Side) (effect : Effect) : Target → Bool
@@ -512,7 +515,7 @@ def State.affect (state : State) : Effect → Target → State
       { permanent with
         bonusPower := permanent.bonusPower + power
         bonusToughness := permanent.bonusToughness + toughness })
-  | .destroy _, .permanent number =>
+  | .destroy .., .permanent number =>
     if (state.find number).any (fun p => decide (.indestructible ∈ p.card.keywords)) then state
     else state.both (·.bury number)
   | _, _ => state
