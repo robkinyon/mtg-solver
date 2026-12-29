@@ -4459,9 +4459,7 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     assert(faces[c as int].cost.total() <= MOST_COST);
     let Some(Deed::AddMana(mana)) = cards[c].effect else { return unreached() };
     assert(small(faces[c as int].effect->0));
-    let Some(later) = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice()) else {
-        return unreached();
-    };
+    let later = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice())?;
     let used = vec![c];
     assert(cards_of(used@) =~= seq![c as nat]);
     Some(toward_of(held, seen, cards[c].cost, later, used.as_slice(), None, Deal::Cast(c, None)))
