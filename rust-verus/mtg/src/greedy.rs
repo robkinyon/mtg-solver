@@ -3100,6 +3100,38 @@ fn asks_sacrifice(cost: &[Item]) -> (does: bool)
     false
 }
 
+/// [`own_source`] as the code finds it.
+fn own_source_of(held: Cost, cost: &[Item], i: usize) -> (source: Option<usize>)
+    requires
+        held@.total() <= MOST_HELD,
+    ensures
+        match source {
+            Some(j) => j == i && own_source(held@, parts(cost@), i as int) == Some(i as int),
+            None => own_source(held@, parts(cost@), i as int) is None,
+        },
+{
+    let pips = held.pips;
+    if held.generic + pips.w + pips.u + pips.b + pips.r + pips.g > 0 {
+        return Some(i);
+    }
+    let ghost all = parts(cost@);
+    let mut j = 0;
+    while j < cost.len()
+        invariant
+            j <= cost@.len(),
+            all == parts(cost@),
+            forall|k: int| 0 <= k < j ==> #[trigger] all[k] != Part::Tap,
+        decreases cost@.len() - j,
+    {
+        assert(all[j as int] == cost@[j as int]@);
+        if matches!(cost[j], Item::Tap) {
+            return Some(i);
+        }
+        j += 1;
+    }
+    None
+}
+
 /// The first ability of my permanent at `i` that serves the need and can be
 /// used now.
 fn usable_of(
@@ -3144,7 +3176,7 @@ fn usable_of(
             held@,
             v,
             mana_in(abilities[a].cost),
-            Some(i as int),
+            own_source(held@, abilities[a].cost, i as int),
         );
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < card.abilities.len()
@@ -3164,7 +3196,7 @@ fn usable_of(
                     held@,
                     v,
                     mana_in(abilities[a].cost),
-                    Some(i as int),
+                    own_source(held@, abilities[a].cost, i as int),
                 )),
             marks@.len() <= card.abilities@.len(),
             forall|a: int| 0 <= a < marks@.len() ==> #[trigger] marks@[a] == good(a),
@@ -3190,7 +3222,7 @@ fn usable_of(
             held,
             seen,
             mana_in_of(skill.cost.as_slice()),
-            Some(i),
+            own_source_of(held, skill.cost.as_slice(), i),
         );
         marks.push(mark);
     }
@@ -3363,13 +3395,14 @@ fn using_of(held: Cost, seen: &Seen, i: usize, ability: usize, target: Target<us
     let cost = mana_in_of(card.abilities[ability].cost.as_slice());
     let empty: Vec<usize> = Vec::new();
     assert(cards_of(empty@) =~= Seq::empty());
+    let source = own_source_of(held, card.abilities[ability].cost.as_slice(), i);
     toward_of(
         held,
         seen,
         cost,
         NOTHING,
         empty.as_slice(),
-        Some(i),
+        source,
         Deal::Activate(p.number, ability, Some(target)),
     )
 }

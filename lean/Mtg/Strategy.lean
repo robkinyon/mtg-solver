@@ -131,10 +131,13 @@ def Use.cost : Use → ManaCost
   | .spell card _ => card.cost
   | .ability _ used _ => used.cost.mana
 
-/-- The sources that can make mana for it: all but the permanent whose own ability it is. -/
-def Use.sources (view : View) : Use → List Permanent
+/-- The sources that can make mana for it. The permanent whose own ability it is makes none if the
+ability taps it, or if `hold` must stay payable after it may be gone. -/
+def Use.sources (hold : ManaCost) (view : View) : Use → List Permanent
   | .spell .. => Mtg.sources view.battlefield
-  | .ability number _ _ => (Mtg.sources view.battlefield).filter (·.number ≠ number)
+  | .ability number used _ =>
+    (Mtg.sources view.battlefield).filter fun source =>
+      source.number ≠ number || (!used.cost.contains .tap && hold.total = 0)
 
 /-- The other spells held. -/
 def Use.others (view : View) : Use → List Card
@@ -154,7 +157,7 @@ def Use.ready (view : View) : Use → Bool
 /-- The lands to play before it, leaving `hold` payable; `none` when it does not count. -/
 def Use.lands (hold : ManaCost) (view : View) (use : Use) : Option (List Card) :=
   if use.ready view then
-    landsFor view (use.sources view) (use.others view) (use.cost.add hold)
+    landsFor view (use.sources hold view) (use.others view) (use.cost.add hold)
   else none
 
 /-- What the strategy wants to do next: a particular move, or a use, spending this mana. -/
@@ -211,7 +214,7 @@ termination_by letters generic => (letters.length, generic)
 /-- Play the first of the lands, or with none to play make mana for the use, or use it. -/
 def toward (others : ManaCost) (view : View) (use : Use) : List Card → Aim
   | land :: _ => .make (.land land)
-  | [] => setAside others (use.sources view) use (Color.sorted use.cost.colored) use.cost.generic
+  | [] => setAside others (use.sources others view) use (Color.sorted use.cost.colored) use.cost.generic
       view.pool []
 
 /-- The first of these that counts, with the lands it needs. -/

@@ -558,6 +558,16 @@ pub open spec fn instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> boo
     )
 }
 
+/// The permanent that makes no mana for its own ability: one that has to tap, or
+/// that may be gone while something is still held.
+pub open spec fn own_source(held: ManaCost, cost: Seq<Part>, i: int) -> Option<int> {
+    if cost.contains(Part::Tap) || held.total() > 0 {
+        Some(i)
+    } else {
+        None
+    }
+}
+
 /// The first ability, of my permanent at `i`, that `suits` and can be used now.
 pub open spec fn usable(
     held: ManaCost,
@@ -575,7 +585,7 @@ pub open spec fn usable(
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     )
 }
@@ -607,14 +617,15 @@ pub open spec fn using(
     target: Target<nat>,
 ) -> Move {
     let p = mine(v).battlefield[i];
-    let cost = mana_in(v.game.cards[p.card as int].abilities[ability].cost);
+    let parts = v.game.cards[p.card as int].abilities[ability].cost;
+    let cost = mana_in(parts);
     toward(
         held,
         v,
         cost,
         ManaCost::zero(),
         Seq::empty(),
-        Some(i),
+        own_source(held, parts, i),
         Use::Activate(p.number, ability as nat, Some(target)),
     )
 }

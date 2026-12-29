@@ -495,7 +495,7 @@ pub proof fn lemma_using(
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     );
     lemma_found(s, s.actor(), i);
@@ -505,7 +505,15 @@ pub proof fn lemma_using(
         s,
         #[trigger] made(deed, spend),
     ) by {}
-    lemma_toward(s, held, cost, ManaCost::zero(), Seq::empty(), Some(i), deed);
+    lemma_toward(
+        s,
+        held,
+        cost,
+        ManaCost::zero(),
+        Seq::empty(),
+        own_source(held, abilities[a].cost, i),
+        deed,
+    );
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -615,7 +623,7 @@ pub proof fn lemma_usable(held: ManaCost, v: Sight, i: int, suits: spec_fn(Abili
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     );
 }

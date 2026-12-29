@@ -267,6 +267,17 @@ def aimsAtEither : Bool :=
   let state := { State.start .a [bolt, land] [] with phase := .secondMain }
   [Side.a, .b].all fun side => state.moves.contains (.cast bolt [] (some (.player side)))
 
+/-- A creature about to be sacrificed still makes mana for its own ability, unless the ability
+taps it. -/
+def sacrificePaysOwn : Bool :=
+  let makes : Ability := ⟨[.tap], .addMana [.red], rfl⟩
+  let thrown : Ability := ⟨[.mana ⟨0, [.red]⟩, .sacrifice], .damage 3, rfl⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [thrown, makes], none⟩
+  let state := { State.start .a [] [] with phase := .secondMain }
+  let view := { state.view with battlefield := [⟨0, source, false, true, 0, 0, 0⟩] }
+  counts view ((Use.ability 0 thrown (.player .b)).sources .nothing view) thrown.cost.mana &&
+    !counts view ((Use.ability 0 makes (.player .b)).sources .nothing view) thrown.cost.mana
+
 /-- Whether declare blockers and combat damage still come when the only attacker is destroyed
 after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
@@ -351,6 +362,7 @@ def main (args : List String) : IO UInt32 := do
       itBool "waits for the creature's controller to be active" ritualTiming
       itBool "keeps what the creature needs when paying for a mana spell" ritualKeeps
       itBool "lets a player aim damage at either player" aimsAtEither
+      itBool "taps a creature for mana before sacrificing it" sacrificePaysOwn
     describe "a combat whose only attacker is gone" do
       itBool "still has declare blockers and combat damage" emptiedCombat
     describe "a deck of 10000 cards" do

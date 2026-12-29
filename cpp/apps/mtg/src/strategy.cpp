@@ -138,7 +138,7 @@ struct Intent {
     Mana cost;                        // its own
     Mana also;                        // what must stay payable besides
     std::vector<std::size_t> others;  // the spells held besides
-    std::optional<std::size_t> source = std::nullopt;  // a permanent it taps or sacrifices
+    std::optional<std::size_t> source = std::nullopt;  // a permanent that makes no mana for it
 };
 
 // The strategy's choice with priority: each rule of the chapter gives the next
@@ -384,7 +384,12 @@ class Choice {
                             .cost = mana_of(ability.cost),
                             .also = held_,
                             .others = hand_,
-                            .source = permanent.number,
+                            // It makes no mana for itself if it has to tap, nor
+                            // keeps what is held payable if it is about to be gone.
+                            .source = std::ranges::contains(ability.cost, CostPart{TapThis{}}) ||
+                                              held_ != Mana{}
+                                          ? std::optional{permanent.number}
+                                          : std::nullopt,
                         })) {
                         return move;
                     }
