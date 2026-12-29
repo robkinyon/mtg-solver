@@ -279,7 +279,7 @@ proof fn lemma_using_holds(
     s: State,
     held: ManaCost,
     i: int,
-    suits: spec_fn(Ability) -> bool,
+    suits: spec_fn(int, Ability) -> bool,
     target: Target<nat>,
 )
     requires
@@ -304,7 +304,7 @@ proof fn lemma_using_holds(
     lemma_first(
         abilities.len(),
         |a: int|
-            suits(abilities[a]) && gives(s.cards, field, i, abilities[a].cost) && counts(
+            suits(i, abilities[a]) && gives(s.cards, field, i, abilities[a].cost) && counts(
                 held,
                 v,
                 mana_in(abilities[a].cost),
@@ -344,7 +344,7 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
     if instant(held, v, kills) is Some {
         lemma_casting_holds(s, held, kills, Some(face));
     } else {
-        let suits = |a: Ability| kills(a.effect);
+        let suits = |_: int, a: Ability| kills(a.effect);
         let field = mine(v).battlefield;
         lemma_least(
             Seq::new(
@@ -377,20 +377,19 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     lemma_view(s);
     let v = view(s);
     let cards = v.game.cards;
-    let wished = |e: Effect| victim(v, e) is Some;
+    let wished = |e: Effect| victim(v, e, false) is Some;
     lemma_instant(held, v, wished);
     if instant(held, v, wished) is Some {
         let c = instant(held, v, wished)->0;
-        lemma_victim(s, cards[c].effect->0);
+        lemma_victim(s, cards[c].effect->0, false);
         lemma_casting_holds(
             s,
             held,
             wished,
-            Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0)->0)),
+            Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0, false)->0)),
         );
     } else {
-        let suits = |a: Ability|
-            a.cost.contains(Part::Sacrifice) && a.effect is Damage && victim(v, a.effect) is Some;
+        let suits = throws(v);
         let field = mine(v).battlefield;
         let keys = Seq::new(
             field.len(),
@@ -406,13 +405,13 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
             let a = usable(held, v, i, suits)->0;
             let effect = cards[field[i].card as int].abilities[a].effect;
             lemma_usable(held, v, i, suits);
-            lemma_victim(s, effect);
+            lemma_victim(s, effect, deadly(v, i));
             lemma_using_holds(
                 s,
                 held,
                 i,
                 suits,
-                creature_at(theirs(v).battlefield, victim(v, effect)->0),
+                creature_at(theirs(v).battlefield, victim(v, effect, deadly(v, i))->0),
             );
         }
     }

@@ -2731,24 +2731,21 @@ pub enum Need {
 pub open spec fn wished(v: Sight, wish: Wish, e: Effect) -> bool {
     match wish {
         Wish::Kills(life) => e matches Effect::Damage(n) && n >= life,
-        Wish::Removes => victim(v, e) is Some,
+        Wish::Removes => victim(v, e, false) is Some,
         Wish::Pumps => e is Pump,
         Wish::Damages => e is Damage,
     }
 }
 
-pub open spec fn needed_by(v: Sight, need: Need, a: Ability) -> bool {
+pub open spec fn needed_by(v: Sight, need: Need, i: int, a: Ability) -> bool {
     match need {
         Need::Kills(life) => a.effect matches Effect::Damage(n) && n >= life,
-        Need::Throws => a.cost.contains(Part::Sacrifice) && a.effect is Damage && victim(
-            v,
-            a.effect,
-        ) is Some,
+        Need::Throws => throws(v)(i, a),
     }
 }
 
 /// Whether the effect destroys or can kill the permanent.
-fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>) -> (does: bool)
+fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>, touch: bool) -> (does: bool)
     requires
         ready(*seen),
         p.damage <= MOST_DAMAGE,
@@ -2756,7 +2753,7 @@ fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>) -> (does: bool)
         small(effect@),
         p.card < seen.game.catalog.cards@.len(),
     ensures
-        does == hits(state_of(seen.game).cards, effect@, permanent(p)),
+        does == hits(state_of(seen.game).cards, effect@, permanent(p), touch),
 {
     let cards = seen.game.catalog.cards.as_slice();
     let card = &cards[p.card];
@@ -2764,7 +2761,7 @@ fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>) -> (does: bool)
     let may = !card.keywords.hexproof && !card.keywords.indestructible &&
         seen.game.targets(effect, p);
     may && match effect {
-        Deed::Damage(n) => p.damage + n >= card.toughness + p.bonus_toughness,
+        Deed::Damage(n) => (touch && n > 0) || p.damage + n >= card.toughness + p.bonus_toughness,
         Deed::Destroy(..) => true,
         _ => false,
     }
@@ -2801,16 +2798,16 @@ proof fn lemma_pick(
 }
 
 /// The place of the strongest creature of the opponent that the effect hits.
-fn victim_of(seen: &Seen, effect: Deed) -> (found: Option<usize>)
+fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
     requires
         ready(*seen),
         small(effect@),
     ensures
         match found {
-            Some(i) => victim(seen.sight(), effect@) == Some(i as int) && i < theirs(
+            Some(i) => victim(seen.sight(), effect@, touch) == Some(i as int) && i < theirs(
                 seen.sight(),
             ).battlefield.len(),
-            None => victim(seen.sight(), effect@) is None,
+            None => victim(seen.sight(), effect@, touch) is None,
         },
 {
     proof {
@@ -2824,7 +2821,7 @@ fn victim_of(seen: &Seen, effect: Deed) -> (found: Option<usize>)
     let ghost wanted = Seq::new(
         other.len(),
         |i: int|
-            if hits(cards, effect@, other[i]) {
+            if hits(cards, effect@, other[i], touch) {
                 Some(strongest_first(cards)(other[i]))
             } else {
                 None
@@ -2842,7 +2839,7 @@ fn victim_of(seen: &Seen, effect: Deed) -> (found: Option<usize>)
             wanted == Seq::new(
                 other.len(),
                 |i: int|
-                    if hits(cards, effect@, other[i]) {
+                    if hits(cards, effect@, other[i], touch) {
                         Some(strongest_first(cards)(other[i]))
                     } else {
                         None
@@ -2857,7 +2854,7 @@ fn victim_of(seen: &Seen, effect: Deed) -> (found: Option<usize>)
         assert(other[i as int] == permanent(p));
         assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[i as int]));
         assert(seen.game.seats@[j as int].battlefield@[i as int].damage <= MOST_DAMAGE);
-        let key = if hits_it(seen, effect, p) {
+        let key = if hits_it(seen, effect, p, touch) {
             let power = seen.game.catalog.cards[p.card].power + p.bonus_power;
             assert(state_of(seen.game).cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
             let key = vec![-(power as i128), p.card as i128, p.number as i128];
@@ -2876,7 +2873,7 @@ fn victim_of(seen: &Seen, effect: Deed) -> (found: Option<usize>)
     proof {
         lemma_least(wanted);
         let effect = effect@;
-        let holds = |p: Permanent<nat>| hits(cards, effect, p);
+        let holds = |p: Permanent<nat>| hits(cards, effect, p, touch);
         lemma_pick(other, holds, strongest_first(cards), wanted);
     }
     least_of(keys.as_slice())
@@ -2894,7 +2891,7 @@ fn suits_wish(seen: &Seen, wish: Wish, effect: Deed) -> (does: bool)
             Deed::Damage(n) => n >= life,
             _ => false,
         },
-        Wish::Removes => victim_of(seen, effect).is_some(),
+        Wish::Removes => victim_of(seen, effect, false).is_some(),
         Wish::Pumps => matches!(effect, Deed::Pump(..)),
         Wish::Damages => matches!(effect, Deed::Damage(_)),
     }
@@ -3085,20 +3082,20 @@ fn usable_of(
     seen: &Seen,
     i: usize,
     need: Need,
-    Ghost(suits): Ghost<spec_fn(Ability) -> bool>,
+    Ghost(suits): Ghost<spec_fn(int, Ability) -> bool>,
 ) -> (found: Option<usize>)
     requires
         ready(*seen),
         held@.total() <= MOST_HELD,
         i < mine(seen.sight()).battlefield.len(),
-        forall|a: Ability| #[trigger] suits(a) == needed_by(seen.sight(), need, a),
+        forall|n: int, a: Ability| #[trigger] suits(n, a) == needed_by(seen.sight(), need, n, a),
     ensures
         ({
             let card = mine(seen.sight()).battlefield[i as int].card as int;
             match found {
                 Some(a) => usable(held@, seen.sight(), i as int, suits) == Some(a as int) && a
                     < state_of(seen.game).cards[card].abilities.len() && suits(
-                    state_of(seen.game).cards[card].abilities[a as int],
+                    i as int, state_of(seen.game).cards[card].abilities[a as int],
                 ),
                 None => usable(held@, seen.sight(), i as int, suits) is None,
             }
@@ -3118,7 +3115,7 @@ fn usable_of(
     assert(faces[p.card as int] == card@);
     let ghost abilities = card@.abilities;
     let ghost good = |a: int|
-        suits(abilities[a]) && gives(faces, field, i as int, abilities[a].cost) && counts(
+        suits(i as int, abilities[a]) && gives(faces, field, i as int, abilities[a].cost) && counts(
             held@,
             v,
             mana_in(abilities[a].cost),
@@ -3129,7 +3126,7 @@ fn usable_of(
         invariant
             ready(*seen),
             held@.total() <= MOST_HELD,
-            forall|a: Ability| #[trigger] suits(a) == needed_by(seen.sight(), need, a),
+            forall|n: int, a: Ability| #[trigger] suits(n, a) == needed_by(seen.sight(), need, n, a),
             v == seen.sight(),
             field == mine(v).battlefield,
             faces == state_of(seen.game).cards,
@@ -3138,7 +3135,7 @@ fn usable_of(
             faces[p.card as int] == card@,
             abilities == card@.abilities,
             good == (|a: int|
-                suits(abilities[a]) && gives(faces, field, i as int, abilities[a].cost) && counts(
+                suits(i as int, abilities[a]) && gives(faces, field, i as int, abilities[a].cost) && counts(
                     held@,
                     v,
                     mana_in(abilities[a].cost),
@@ -3162,7 +3159,7 @@ fn usable_of(
             Need::Throws => asks_sacrifice(skill.cost.as_slice()) && matches!(
                 skill.effect,
                 Deed::Damage(_)
-            ) && victim_of(seen, skill.effect).is_some(),
+            ) && victim_of(seen, skill.effect, card.keywords.deathtouch).is_some(),
         };
         let mark = wanted && gives_it(seen, skill.cost.as_slice(), i) && counts_of(
             held,
@@ -3184,7 +3181,7 @@ pub open spec fn source_keys(
     held: ManaCost,
     v: Sight,
     creatures: bool,
-    suits: spec_fn(Ability) -> bool,
+    suits: spec_fn(int, Ability) -> bool,
 ) -> Seq<Option<Seq<int>>> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
@@ -3210,12 +3207,12 @@ fn source_of(
     seen: &Seen,
     need: Need,
     creatures: bool,
-    Ghost(suits): Ghost<spec_fn(Ability) -> bool>,
+    Ghost(suits): Ghost<spec_fn(int, Ability) -> bool>,
 ) -> (found: Option<usize>)
     requires
         ready(*seen),
         held@.total() <= MOST_HELD,
-        forall|a: Ability| #[trigger] suits(a) == needed_by(seen.sight(), need, a),
+        forall|n: int, a: Ability| #[trigger] suits(n, a) == needed_by(seen.sight(), need, n, a),
     ensures
         ({
             let v = seen.sight();
@@ -3257,7 +3254,7 @@ fn source_of(
         invariant
             ready(*seen),
             held@.total() <= MOST_HELD,
-            forall|a: Ability| #[trigger] suits(a) == needed_by(seen.sight(), need, a),
+            forall|n: int, a: Ability| #[trigger] suits(n, a) == needed_by(seen.sight(), need, n, a),
             v == seen.sight(),
             field == mine(v).battlefield,
             field == field_of(mine_now@),
@@ -3416,7 +3413,7 @@ fn finish_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     match instant_of(held, seen, Wish::Kills(life), Ghost(kills)) {
         Some(c) => Some(casting_of(held, seen, c, Some(face))),
         None => {
-            let ghost suits = |a: Ability| kills(a.effect);
+            let ghost suits = |_: int, a: Ability| kills(a.effect);
             let found = source_of(held, seen, Need::Kills(life), false, Ghost(suits));
             proof {
                 let cards = v.game.cards;
@@ -3461,7 +3458,7 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
     let (k, j) = seen.seats();
-    let ghost wished_for = |e: Effect| victim(v, e) is Some;
+    let ghost wished_for = |e: Effect| victim(v, e, false) is Some;
     match instant_of(held, seen, Wish::Removes, Ghost(wished_for)) {
         Some(c) => {
             let card = &seen.game.catalog.cards[c];
@@ -3471,13 +3468,11 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                 lemma_instant(held@, v, wished_for);
             }
             let effect = card.effect.unwrap();
-            let i = victim_of(seen, effect).unwrap();
+            let i = victim_of(seen, effect, false).unwrap();
             Some(casting_of(held, seen, c, Some(creature_in(seen, j, i))))
         },
         None => {
-            let ghost suits = |a: Ability|
-                a.cost.contains(Part::Sacrifice) && a.effect is Damage && victim(v, a.effect)
-                    is Some;
+            let ghost suits = throws(v);
             let found = source_of(held, seen, Need::Throws, true, Ghost(suits));
             proof {
                 let field = mine(v).battlefield;
@@ -3506,7 +3501,7 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                     assert(tame(faces));
                     assert(small(faces[p.card as int].abilities[a as int].effect));
                     let effect = card.abilities[a].effect;
-                    let at = victim_of(seen, effect).unwrap();
+                    let at = victim_of(seen, effect, card.keywords.deathtouch).unwrap();
                     Some(using_of(held, seen, i, a, creature_in(seen, j, at)))
                 },
                 None => None,
@@ -4640,7 +4635,7 @@ fn burn_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                 lemma_instant(held@, v, suits);
             }
             let effect = card.effect.unwrap();
-            let target = match victim_of(seen, effect) {
+            let target = match victim_of(seen, effect, false) {
                 Some(i) => creature_in(seen, j, i),
                 None => Target::Player(seen.me.other()),
             };

@@ -566,7 +566,7 @@ pub open spec fn usable(
     held: ManaCost,
     v: Sight,
     i: int,
-    suits: spec_fn(Ability) -> bool,
+    suits: spec_fn(int, Ability) -> bool,
 ) -> Option<int> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
@@ -574,7 +574,7 @@ pub open spec fn usable(
     first(
         abilities.len(),
         |a: int|
-            suits(abilities[a]) && gives(cards, field, i, abilities[a].cost) && counts(
+            suits(i, abilities[a]) && gives(cards, field, i, abilities[a].cost) && counts(
                 held,
                 v,
                 mana_in(abilities[a].cost),
@@ -585,7 +585,7 @@ pub open spec fn usable(
 
 /// The first of my permanents, in card order, with an ability that `suits` and
 /// can be used now.
-pub open spec fn source(held: ManaCost, v: Sight, suits: spec_fn(Ability) -> bool) -> Option<int> {
+pub open spec fn source(held: ManaCost, v: Sight, suits: spec_fn(int, Ability) -> bool) -> Option<int> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
     least(
@@ -638,21 +638,21 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
 // ---- The steps with priority. ----
 
 /// Whether an effect destroys or can kill the creature.
-pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>) -> bool {
+pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>, touch: bool) -> bool {
     let keywords = cards[p.card as int].keywords;
     !keywords.hexproof && !keywords.indestructible && can_target(cards, effect, p) && match effect {
-        Effect::Damage(n) => p.damage + n >= toughness(cards, p),
+        Effect::Damage(n) => (touch && n > 0) || p.damage + n >= toughness(cards, p),
         Effect::Destroy(..) => true,
         _ => false,
     }
 }
 
 /// The place of the strongest creature of the opponent that the effect hits.
-pub open spec fn victim(v: Sight, effect: Effect) -> Option<int> {
+pub open spec fn victim(v: Sight, effect: Effect, touch: bool) -> Option<int> {
     let cards = v.game.cards;
     pick(
         theirs(v).battlefield,
-        |p: Permanent<nat>| hits(cards, effect, p),
+        |p: Permanent<nat>| hits(cards, effect, p, touch),
         strongest_first(cards),
     )
 }
@@ -669,7 +669,7 @@ pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
     match instant(held, v, kills) {
         Some(c) => Some(casting(held, v, c, Some(face))),
         None => {
-            let suits = |a: Ability| kills(a.effect);
+            let suits = |_: int, a: Ability| kills(a.effect);
             match source(held, v, suits) {
                 Some(i) => Some(using(held, v, i, usable(held, v, i, suits)->0, face)),
                 None => None,
@@ -678,23 +678,31 @@ pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
     }
 }
 
+pub open spec fn deadly(v: Sight, i: int) -> bool {
+    v.game.cards[mine(v).battlefield[i].card as int].keywords.deathtouch
+}
+
+/// Sacrifice only if this particular source can kill a legal target.
+pub open spec fn throws(v: Sight) -> spec_fn(int, Ability) -> bool {
+    |i: int, a: Ability| a.cost.contains(Part::Sacrifice) && a.effect is Damage
+        && victim(v, a.effect, deadly(v, i)) is Some
+}
+
 /// Destroy or kill the strongest creature that can be: with an instant, or else
 /// by sacrificing a creature.
 pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
-    match instant(held, v, |e: Effect| victim(v, e) is Some) {
+    match instant(held, v, |e: Effect| victim(v, e, false) is Some) {
         Some(c) => Some(
             casting(
                 held,
                 v,
                 c,
-                Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0)->0)),
+                Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0, false)->0)),
             ),
         ),
         None => {
-            let suits = |a: Ability|
-                a.cost.contains(Part::Sacrifice) && a.effect is Damage && victim(v, a.effect)
-                    is Some;
+            let suits = throws(v);
             let field = mine(v).battlefield;
             let creature = least(
                 Seq::new(
@@ -717,7 +725,7 @@ pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
                             v,
                             i,
                             a,
-                            creature_at(theirs(v).battlefield, victim(v, effect)->0),
+                            creature_at(theirs(v).battlefield, victim(v, effect, deadly(v, i))->0),
                         ),
                     )
                 },
@@ -959,7 +967,7 @@ pub open spec fn burn(held: ManaCost, v: Sight) -> Option<Move> {
     if v.game.phase is SecondMain && v.game.stack.len() == 0 {
         match instant(held, v, |e: Effect| e is Damage) {
             Some(c) => {
-                let target = match victim(v, v.game.cards[c].effect->0) {
+                let target = match victim(v, v.game.cards[c].effect->0, false) {
                     Some(i) => creature_at(theirs(v).battlefield, i),
                     None => Target::Player(v.me.spec_other()),
                 };

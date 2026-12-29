@@ -286,18 +286,15 @@ fn damage_from_a_departed_source() {
     let cards = combat_catalog();
     let mut victim = creature(&cards, 0, "Soldier");
     victim.bonus_toughness = 3;
-    let item = StackItem {
-        controller: Side::A,
-        card: named(&cards, "Asp"),
-        ability: Some(0),
-        target: Some(Target::Creature(0)),
-    };
-    let mut state = table(Phase::FirstMain, cards, seat(&[], vec![]), seat(&[], vec![victim]));
+    let asp = creature(&cards, 1, "Asp");
+    let mut state = table(Phase::FirstMain, cards, seat(&[], vec![asp]), seat(&[], vec![victim]));
+    state.priority = Some(Side::A);
     let life = state.seats[0].life;
-    state.seats[0].graveyard.push(item.card);
-    state.stack.push(item);
-    state.resolve();
-    state.bury(1);
+    let action = chosen(&state);
+    assert!(matches!(action, Action::Activate(1, 0, _, Some(Target::Creature(0)))));
+    let state = after(state, action);
+    assert!(state.seats[0].battlefield.is_empty());
+    let state = after(after(state, Action::Pass), Action::Pass);
     assert!(state.seats[1].battlefield.is_empty());
     assert_eq!(state.seats[0].life, life + 1);
 }
