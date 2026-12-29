@@ -1262,12 +1262,18 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       obtain ⟨_, _, _, _, _, _, _, players⟩ := State.deal_next before
       rw [← same side]
       exact (players side).numbers
+    have retained {player : Player} {p : Permanent} {number : Nat} {card : Card}
+        (h : p ∈ player.battlefield) : p ∈ (player.enter number card).battlefield := by
+      simp only [Player.enter]
+      split
+      · exact h
+      · exact List.mem_append_left _ h
     cases move with
     | land card =>
       refine .inr (stay moved fun side p member => ?_)
       cases side <;> cases acting : state.acting <;>
         simp [State.update, State.player, acting] at member ⊢ <;>
-        first | exact member | exact .inl member
+        first | exact member | exact retained member
     | cast card spent target =>
       refine .inl (fewer moved fun side => .of_eq ?_)
       cases side <;> cases acting : state.acting <;> simp [State.update, State.player, acting]
@@ -1317,7 +1323,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
             · refine .inr (stay moved fun side p member => ?_)
               cases side <;> cases controller <;>
                 simp [State.update, State.player] at member ⊢ <;>
-                first | exact member | exact .inl member
+                first | exact member | exact retained member
             · refine .inl (fewer moved fun side => ?_)
               have buried : ∀ after : State, ((after.player side).battlefield.map (·.number)).Sublist
                     ((state.player side).battlefield.map (·.number)) →
