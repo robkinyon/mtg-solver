@@ -653,6 +653,17 @@ strategy = do
     choose' (state [dear, zap]) `shouldBe` Cast zap [] (Just (AtPermanent 2))
     choose' (state []) `shouldBe` Activate 0 fling [] (Just (AtPermanent 1))
 
+  -- Spec: KEY-1.5 and KEY-1.7 "Any damage from it is lethal."
+  -- Why: the sacrificed source is gone before damage resolves.
+  it "uses deathtouch to clear a larger blocker and gains life from the ability" $ do
+    let asp = (creature "asp" 1 1) {abilities = [fling], keywords = Set.fromList [Lifelink, Deathtouch]}
+        state = (board [] [onField 0 asp] [onField 1 (creature "bear" 2 2)]) {phase = FirstMain}
+        action = Activate 0 fling [] (Just (AtPermanent 1))
+    choose' state `shouldBe` action
+    result <- after [action, Pass, Pass] state
+    battlefield (inactive result) `shouldBe` []
+    life (active result) `shouldBe` 21
+
   it "3: clears a blocker in its first main phase only if it has an attacker" $ do
     let zap = instantCard "zap" [] (Damage 2)
         theirs = [onField 1 (creature "bear" 2 2)]

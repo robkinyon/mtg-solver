@@ -106,23 +106,23 @@ intent held own seen = case seenWindow seen of
     remove =
       [ spell card (Just (AtPermanent (number victim)))
       | (card, effect) <- instants
-      , victim <- take 1 (victims effect)
+      , victim <- take 1 (victims card effect)
       ]
         <> [ ability source used (Just (AtPermanent (number victim)))
            | (source, used@(Ability price _), effect@(Damage _)) <- abilitiesOf mine
            , SacrificeSelf `elem` price
            , isCreature (permanentCard source)
-           , victim <- take 1 (victims effect)
+           , victim <- take 1 (victims (permanentCard source) effect)
            ]
     -- The opponent's creatures the effect gets rid of, the strongest first.
-    victims effect =
+    victims card effect =
       [ there
       | there <- strongest (theirBattlefield seen)
       , destructible there
       , mayAffect True effect (permanentCard there)
       , case effect of
           Destroy _ -> True
-          Damage points -> points + damage there >= endurance there
+          Damage points -> Set.member Deathtouch (keywords card) || points + damage there >= endurance there
           _ -> False
       ]
 
@@ -181,7 +181,7 @@ intent held own seen = case seenWindow seen of
     burn =
       if now == SecondMain && quiet
         then
-          [ spell card (Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims effect))))
+          [ spell card (Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims card effect))))
           | (card, effect@(Damage _)) <- instants
           ]
         else []

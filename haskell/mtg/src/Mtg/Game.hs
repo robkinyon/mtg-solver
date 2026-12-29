@@ -527,28 +527,35 @@ targets controller effect state = case effect of
       , mayAffect (side /= controller) effect (permanentCard own)
       ]
 
--- | Does the effect to its target, or nothing if that is no longer legal.
-affect :: Side -> Effect -> Maybe Target -> State -> State
-affect controller effect aim state = case aim of
-  Just at | at `elem` targets controller effect state -> case effect of
-    Damage points -> case at of
-      AtPlayer side -> onPlayer side (\player -> player {life = less (life player) points}) state
-      AtPermanent wanted -> onBoth (onNumber wanted (hurt points)) state
-    Pump more tougher ->
-      onBoth (onPermanents (aimedAt at (\own -> own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}))) state
-    _ -> onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) state
-  _ -> state
-  where
-    aimedAt at change own = if AtPermanent (number own) == at then change own else own
-
--- | Resolves the last object put on the stack.
-resolve :: Object -> State -> State
+-- | Resolve with the source's abilities even if it was sacrificed to pay the cost.
+resolve :: Object -> State -> Either Side State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
-    Instant (AddMana made) -> onPlayer side (discarded card . gain made) state
-    Instant effect -> onPlayer side (discarded card) (affect side effect aim state)
-    _ -> arrive side card state
-  Activated _ effect -> affect side effect aim state
+    Instant (AddMana made) -> finish (onPlayer side (discarded card . gain made) state)
+    Instant effect -> affect card effect (onPlayer side (discarded card) state)
+    _ -> finish (arrive side card state)
+  Activated card effect -> affect card effect state
+  where
+    finish = priority (activeSide state)
+    affect source effect current = case aim of
+      Just at | at `elem` targets side effect state -> case effect of
+        Damage points ->
+          let has keyword = Set.member keyword (keywords source)
+              linked = if has Lifelink
+                then onPlayer side (\player -> player {life = life player + points}) current
+                else current
+           in case at of
+                AtPlayer victim -> finish (onPlayer victim (\player -> player {life = less (life player) points}) linked)
+                AtPermanent wanted ->
+                  let touched = if has Deathtouch then Set.singleton wanted else Set.empty
+                   in grant touched (Priority (activeSide state) False) (onBoth (onNumber wanted (hurt points)) linked)
+        Pump more tougher ->
+          let boost own = if AtPermanent (number own) == at
+                then own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
+                else own
+           in finish (onBoth (onPermanents boost) current)
+        _ -> finish (onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) current)
+      _ -> finish current
 
 -- | Adds mana to the player's pool.
 gain :: [Colour] -> Player -> Player
@@ -702,7 +709,7 @@ make move state = case move of
               (filter ((== source) . number) (battlefield (playerOf mine state)))
   Pass -> case (window state, stack state) of
     (Priority _ True, []) -> advance state
-    (Priority _ True, top : rest) -> priority (activeSide state) (resolve top state {stack = rest})
+    (Priority _ True, top : rest) -> resolve top state {stack = rest}
     _ -> grant Set.empty (Priority (other mine) True) state
   Attack attacker ->
     let declare own = own {tapped = Set.notMember Vigilance (keywords (permanentCard own)), combat = Attacking False}
