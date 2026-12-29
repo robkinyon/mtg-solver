@@ -1346,9 +1346,7 @@ fn held_of(wanted: &[usize], Ghost(hand): Ghost<Seq<HandCard<nat>>>) -> (list: V
     let ghost all = marked_copies(wanted@);
     proof {
         lemma_listing_len(all);
-        lemma_count_bound(wanted@.len(), hand, |_: int| true);
-        lemma_total_le(all.map_values(|run: (nat, nat)| run.1),
-            Seq::new(wanted@.len(), |c: int| copies_in(hand, c as nat)));
+        lemma_count_bound(all.map_values(|run: (nat, nat)| run.1), hand);
     }
     let mut list: Vec<usize> = Vec::new();
     let mut card = 0;
@@ -1865,20 +1863,7 @@ fn others_of(held: Cost, seen: &Seen, from: &[Vec<Five<usize>>], used: &[usize],
             },
     );
     proof {
-        let good = |c: int| true;
-        lemma_count_bound(faces.len(), mine(v).hand, good);
-        lemma_total_le(
-            each,
-            Seq::new(
-                faces.len(),
-                |c: int|
-                    if good(c) {
-                        copies_in(mine(v).hand, c as nat)
-                    } else {
-                        0
-                    },
-            ),
-        );
+        lemma_count_bound(each, mine(v).hand);
         assert(each.take(0) =~= Seq::empty());
     }
     let mut n: usize = 0;
@@ -3981,7 +3966,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     let mut c = 0;
     proof {
         assert(each.take(0) =~= Seq::empty());
-        lemma_count_bound(faces.len(), mine(v).hand, good);
+        lemma_count_bound(each, mine(v).hand);
     }
     while c < cards.len()
         invariant
@@ -4068,20 +4053,13 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
 
 // Spec: SAFE-1, no number overflows.
 // Why: the copies of the different cards are no more than the hand.
-proof fn lemma_count_bound(n: nat, hand: Seq<HandCard<nat>>, good: spec_fn(int) -> bool)
+proof fn lemma_count_bound(counts: Seq<nat>, hand: Seq<HandCard<nat>>)
+    requires
+        forall|i: int| 0 <= i < counts.len() ==> #[trigger] counts[i] <= copies_in(hand, i as nat),
     ensures
-        total(
-            Seq::new(
-                n,
-                |c: int|
-                    if good(c) {
-                        copies_in(hand, c as nat)
-                    } else {
-                        0
-                    },
-            ),
-        ) <= hand.len(),
+        total(counts) <= hand.len(),
 {
+    let n = counts.len();
     let order = Seq::new(n, |c: int| c as nat);
     let blank = Face {
         artifact: false,
@@ -4099,15 +4077,7 @@ proof fn lemma_count_bound(n: nat, hand: Seq<HandCard<nat>>, good: spec_fn(int) 
     let every = Seq::new(n, |c: int| blank);
     lemma_copies_bound(every, hand, order);
     lemma_total_le(
-        Seq::new(
-            n,
-            |c: int|
-                if good(c) {
-                    copies_in(hand, c as nat)
-                } else {
-                    0
-                },
-        ),
+        counts,
         runs(every, hand, order).map_values(|run: (nat, nat)| run.1),
     );
 }
