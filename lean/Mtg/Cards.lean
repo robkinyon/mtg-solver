@@ -369,7 +369,7 @@ def Card.ofData? (data : Data) : Option Card := do
     | none => some (Color.set cost.colored)
   let items ← (fieldOr entries "ability" (.list [])).list?
   let abilities ← items.mapM Ability.ofData?
-  let types ← (fieldOr entries "supertypes" (.list [])).list? >>= List.mapM Data.text?
+  let types ← ((field? entries "supertypes").getD (.list [])).list? >>= List.mapM Data.text?
   guard (types.Nodup ∧ ∀ t ∈ types, t = "Basic" ∨ t = "Legendary")
   let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none, [],
     types.contains "Basic", types.contains "Legendary"⟩
