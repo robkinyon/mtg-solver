@@ -193,6 +193,7 @@ structure Card where
   basic : Bool
   legendary : Bool
   artifact : Bool
+  discount : Nat
 deriving DecidableEq
 
 def Card.isLand (card : Card) : Bool := card.kind matches .land
@@ -335,7 +336,7 @@ def Ability.ofData? (data : Data) : Option Ability := do
 def Kind.keys : Kind → List String
   | .land => ["ability"]
   | .creature => ["power", "toughness", "keywords", "ability"]
-  | .instant => ["effect"]
+  | .instant => ["effect", "discount"]
 
 def Kind.ofText? : String → Option Kind
   | "Land" => some .land
@@ -363,9 +364,17 @@ def Keyword.ofData? (data : Data) : Option Keyword := do
 /-- The keys every card may have. -/
 def cardKeys : List String := ["name", "type", "mana_cost", "colors", "supertypes"]
 
+/-- A tapped target can reduce the generic part of an instant's cost. -/
+def discount? : Option Data → Option Nat
+  | none => some 0
+  | some data => do
+    let entries ← data.entries? ["target", "generic"]
+    target? entries "tapped"
+    field? entries "generic" >>= Data.amount?
+
 /-- One `[[card]]` table, if it keeps every rule. -/
 def Card.ofData? (data : Data) : Option Card := do
-  let entries ← data.entries? (cardKeys ++ ["power", "toughness", "keywords", "ability", "effect"])
+  let entries ← data.entries? (cardKeys ++ ["power", "toughness", "keywords", "ability", "effect", "discount"])
   let name ← field? entries "name" >>= Data.text?
   guard (name ≠ "" ∧ ',' ∉ name.toList ∧ '=' ∉ name.toList)
   let typeName ← field? entries "type" >>= Data.text?
@@ -380,8 +389,9 @@ def Card.ofData? (data : Data) : Option Card := do
   let abilities ← items.mapM Ability.ofData?
   let types ← ((field? entries "supertypes").getD (.list [])).list? >>= List.mapM Data.text?
   guard (types.Nodup ∧ ∀ t ∈ types, t = "Basic" ∨ t = "Legendary")
+  let discount ← discount? (field? entries "discount")
   let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none, [],
-    types.contains "Basic", types.contains "Legendary", typeName == "Artifact Creature"⟩
+    types.contains "Basic", types.contains "Legendary", typeName == "Artifact Creature", discount⟩
   match kind with
   | .land => return card
   | .creature =>

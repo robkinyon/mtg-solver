@@ -705,11 +705,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     refine State.mem_priorityMoves.mpr (.inr (.inl ⟨card, held.1, notLand, ?_⟩))
     unfold State.casts
     simp only [held.2, sorcery, ↓reduceIte]
-    refine List.mem_map.mpr ⟨⟨none, listed.foldl List.erase (state.player state.acting).pool,
-      listed⟩, ?_, rfl⟩
-    simp only [pay, Card.castCost, payFrom, Component.pay, List.mem_flatMap, List.mem_map,
-      List.mem_singleton]
-    exact ⟨_, ⟨listed, among, rfl⟩, by simp⟩
+    exact List.mem_map.mpr ⟨listed, among, rfl⟩
   have next : ∀ move, (aim own .nothing state.view state.moves).is move = true →
       ∃ spent, move = .cast card spent none ∧ Color.sorted spent = Color.sorted paid := by
     intro move suits

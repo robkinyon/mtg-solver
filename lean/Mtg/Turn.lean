@@ -569,21 +569,30 @@ inductive Move where
   | discard (card : Card)
 deriving DecidableEq
 
-/-- What casting the card costs. -/
-def Card.castCost (card : Card) : Cost := [.mana card.cost]
+/-- Tapped targets save generic mana only. Both players' battlefields are visible. -/
+def Card.price (card : Card) (target : Option Target) (own theirs : List Permanent) : ManaCost :=
+  let reduction := match target with
+    | some (.permanent number) =>
+      if card.discount > 0 && ((lookup own number).or (lookup theirs number)).any (·.tapped)
+      then card.discount else 0
+    | _ => 0
+  { card.cost with generic := card.cost.generic - reduction }
 
-/-- The casts of a card held. A creature is cast only when a land could be played; an instant
-whenever it has a legal target, or adds mana. -/
+def State.castCost (state : State) (card : Card) (target : Option Target) : ManaCost :=
+  card.price target state.a.battlefield state.b.battlefield
+
+/-- A creature needs sorcery timing. For an instant, choose the target before paying. -/
 def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
-  let paid := pay card.castCost none (state.player state.acting).pool
+  let castsAt := fun target =>
+    (spends (state.castCost card target) (state.player state.acting).pool).map fun spent =>
+      Move.cast card spent target
   if card.isCreature then
-    if sorcery then paid.map fun paid => .cast card paid.spent none else []
+    if sorcery then castsAt none else []
   else
     match card.effect with
     | none => []
-    | some (.addMana _) => paid.map fun paid => .cast card paid.spent none
-    | some effect => paid.flatMap fun paid =>
-        (state.targets effect).map fun target => .cast card paid.spent (some target)
+    | some (.addMana _) => castsAt none
+    | some effect => (state.targets effect).flatMap fun target => castsAt (some target)
 
 /-- The uses of the abilities of the permanent with this number. -/
 def State.uses (state : State) (number : Nat) : List Move :=

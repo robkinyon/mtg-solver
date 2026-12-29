@@ -322,7 +322,7 @@ def DECK_3_1 : Prop :=
 def MANA_1_1 : Prop :=
   ∀ (state : State) (card : Card) (spent : List Color) (target : Option Target),
     .cast card spent target ∈ state.moves →
-      spent.length = card.cost.total ∧
+      spent.length = (state.castCost card target).total ∧
         ∃ left, (spent ++ left).Perm (state.player state.acting).pool
 
 def MANA_1_2 : Prop :=

@@ -136,8 +136,8 @@ inductive Use where
   | spell (card : Card) (target : Option Target)
   | ability (number : Nat) (ability : Ability) (target : Target)
 
-def Use.cost : Use → ManaCost
-  | .spell card _ => card.cost
+def Use.cost (view : View) : Use → ManaCost
+  | .spell card target => card.price target view.battlefield view.theirBattlefield
   | .ability _ used _ => used.cost.mana
 
 /-- The sources that can make mana for it: all but the permanent whose own ability it is. -/
@@ -163,7 +163,7 @@ def Use.ready (view : View) : Use → Bool
 /-- The lands to play before it, leaving `hold` payable; `none` when it does not count. -/
 def Use.lands (hold : ManaCost) (view : View) (use : Use) : Option (List Card) :=
   if use.ready view then
-    landsFor view (use.sources view) (use.others view) (use.cost.add hold)
+    landsFor view (use.sources view) (use.others view) ((use.cost view).add hold)
   else none
 
 /-- What the strategy wants to do next: a particular move, or a use, spending this mana. -/
@@ -220,7 +220,7 @@ termination_by letters generic => (letters.length, generic)
 /-- Play the first of the lands, or with none to play make mana for the use, or use it. -/
 def toward (others : ManaCost) (view : View) (use : Use) : List Card → Aim
   | land :: _ => .make (.land land)
-  | [] => setAside others (use.sources view) use (Color.sorted use.cost.colored) use.cost.generic
+  | [] => setAside others (use.sources view) use (Color.sorted (use.cost view).colored) (use.cost view).generic
       view.pool []
 
 /-- The first of these that counts, with the lands it needs. -/

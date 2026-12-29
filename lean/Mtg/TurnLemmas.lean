@@ -127,18 +127,11 @@ Why: the casts and uses among the moves with priority are never land plays. -/
 theorem State.casts_shape {state : State} {sorcery : Bool} {card : Card} {move : Move}
     (member : move ∈ state.casts sorcery card) :
     ∃ spent target, move = .cast card spent target ∧
-      spent ∈ spends card.cost (state.player state.acting).pool ∧
+      spent ∈ spends (state.castCost card target) (state.player state.acting).pool ∧
       (card.isCreature = true → sorcery = true ∧ target = none) ∧
       (card.isCreature = false → ∃ effect, card.effect = some effect ∧
         (((∃ colors, effect = .addMana colors) ∧ target = none) ∨
           ∃ aimed, target = some aimed ∧ aimed ∈ state.targets effect)) := by
-  have paid : ∀ paid ∈ pay card.castCost none (state.player state.acting).pool,
-      paid.spent ∈ spends card.cost (state.player state.acting).pool := by
-    intro paid member
-    simp only [pay, Card.castCost, payFrom, Component.pay, List.mem_flatMap, List.mem_map,
-      List.mem_singleton] at member
-    obtain ⟨_, ⟨spent, among, rfl⟩, rfl⟩ := member
-    simpa using among
   unfold State.casts at member
   simp only at member
   split at member
@@ -146,19 +139,19 @@ theorem State.casts_shape {state : State} {sorcery : Bool} {card : Card} {move :
     split at member
     · rename_i may
       obtain ⟨way, among, rfl⟩ := List.mem_map.mp member
-      exact ⟨_, _, rfl, paid way among, fun _ => ⟨may, rfl⟩, fun no => by simp [creature] at no⟩
+      exact ⟨_, _, rfl, among, fun _ => ⟨may, rfl⟩, fun no => by simp [creature] at no⟩
     · cases member
   · rename_i other
     split at member
     · cases member
     · rename_i colors has
       obtain ⟨way, among, rfl⟩ := List.mem_map.mp member
-      exact ⟨_, _, rfl, paid way among, fun yes => absurd yes other,
+      exact ⟨_, _, rfl, among, fun yes => absurd yes other,
         fun _ => ⟨_, has, .inl ⟨⟨colors, rfl⟩, rfl⟩⟩⟩
     · rename_i effect _ has
-      obtain ⟨way, among, member⟩ := List.mem_flatMap.mp member
-      obtain ⟨aimed, legal, rfl⟩ := List.mem_map.mp member
-      exact ⟨_, _, rfl, paid way among, fun yes => absurd yes other,
+      obtain ⟨aimed, legal, member⟩ := List.mem_flatMap.mp member
+      obtain ⟨way, among, rfl⟩ := List.mem_map.mp member
+      exact ⟨_, _, rfl, among, fun yes => absurd yes other,
         fun _ => ⟨effect, has, .inr ⟨aimed, rfl, legal⟩⟩⟩
 
 /-- Spec: chapter 6, "activate an ability of a permanent the player controls, if its cost can be

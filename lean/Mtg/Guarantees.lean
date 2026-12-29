@@ -322,7 +322,7 @@ theorem Card.named {data : Data} {card : Card} (read : Card.ofData? data = some 
     iterate 3 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
     split at read
     all_goals
-      iterate 5 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
+      iterate 6 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
       cases kind <;> dsimp only at read
     all_goals
       first
@@ -469,7 +469,7 @@ theorem deck_3_1 : Spec.DECK_3_1 := by
 Why: what a legal cast takes from the pool is one of the ways of paying its cost. -/
 theorem State.cast_spends {state : State} {card : Card} {spent : List Color}
     {target : Option Target} (legal : .cast card spent target ∈ state.moves) :
-    spent ∈ spends card.cost (state.player state.acting).pool := by
+    spent ∈ spends (state.castCost card target) (state.player state.acting).pool := by
   obtain ⟨_, _, _, casting⟩ := State.cast_mem legal
   obtain ⟨_, _, same, spending, _⟩ := State.casts_shape casting
   cases same
@@ -1074,11 +1074,7 @@ theorem turn_6_2 : Spec.TURN_6_2 := by
       simp [own, main, stack]
     unfold State.casts
     simp only [creature, sorcery, ↓reduceIte]
-    refine List.mem_map.mpr ⟨⟨none, listed.foldl List.erase (state.player state.acting).pool,
-      listed⟩, ?_, rfl⟩
-    simp only [pay, Card.castCost, payFrom, Component.pay, List.mem_flatMap, List.mem_map,
-      List.mem_singleton]
-    exact ⟨_, ⟨listed, among, rfl⟩, by simp⟩
+    exact List.mem_map.mpr ⟨listed, among, rfl⟩
 
 /-- Spec: TURN-7.1, "a turn goes through its steps and phases in order, skipping declare blockers
 and combat damage only when nothing attacks, and no player has priority in untap or cleanup".
