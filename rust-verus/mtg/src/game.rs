@@ -1250,9 +1250,44 @@ impl Table {
 
     // ---- The stack. ----
 
-    /// The card comes onto the battlefield of seat `k`.
+    /// Does this seat already control the legend?
+    pub fn duplicate_legend_of(&self, k: usize, card: usize) -> (duplicate: bool)
+        requires
+            shaped(*self),
+            k < 2,
+            card < self.catalog.cards@.len(),
+        ensures
+            duplicate == duplicate_legend(state_of(*self).cards,
+                field_of(self.seats@[k as int].battlefield@), card as nat),
+    {
+        let face = &self.catalog.cards[card];
+        assert(state_of(*self).cards[card as int] == face@);
+        if !face.supertypes.legendary {
+            return false;
+        }
+        let field = &self.seats[k].battlefield;
+        let ghost ps = field_of(field@);
+        let mut i = 0;
+        while i < field.len()
+            invariant
+                i <= field@.len(),
+                ps == field_of(field@),
+                forall|j: int| 0 <= j < i ==> (#[trigger] ps[j]).card != card,
+            decreases field@.len() - i,
+        {
+            assert(ps[i as int] == permanent(field@[i as int]));
+            if field[i].card == card {
+                assert(exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).card == card);
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     fn arrive(&mut self, k: usize, card: usize)
         requires
+            card < old(self).catalog.cards@.len(),
             shaped(*old(self)),
             k < 2,
             old(self).next <= 4 * MOST_CARDS,
@@ -1268,6 +1303,13 @@ impl Table {
                 card as nat,
             ),
     {
+        if self.duplicate_legend_of(k, card) {
+            let ghost yard = self.seats@[k as int].graveyard@;
+            self.seats[k].graveyard.push(card);
+            assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
+            self.next += 1;
+            return;
+        }
         let ghost field = self.seats@[k as int].battlefield@;
         let p = Permanent {
             number: self.next,

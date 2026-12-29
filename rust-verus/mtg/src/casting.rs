@@ -863,9 +863,8 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     assert(u.stack.last() == StackItem::<nat> { controller: side, card, ability: None, target: None });
     assert(raw.stack =~= Seq::empty());
     assert(raw.priority == Some(side));
-    let arrived = raw.player(side);
     let x = arriving(u.next, card);
-    assert(arrived.battlefield == me.battlefield.push(x));
+    let duplicate = duplicate_legend(s.cards, me.battlefield, card);
     lemma_keeps_playable(u, Move::Pass);
     lemma_move_counts(u, Move::Pass);
     let end = apply(u, Move::Pass)->Next_0;
@@ -875,7 +874,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     lemma_filter_kept(me.battlefield, lives, died);
     reveal(Seq::filter);
     assert(me.battlefield.push(x).drop_last() =~= me.battlefield);
-    if dies(s.cards, x) {
+    if duplicate || dies(s.cards, x) {
         assert(end.player(side).battlefield == me.battlefield);
     } else {
         assert(end.player(side).battlefield == me.battlefield.push(x));

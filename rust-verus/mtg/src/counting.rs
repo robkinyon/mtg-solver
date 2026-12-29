@@ -300,7 +300,7 @@ proof fn lemma_resolve_counts(s: State)
     if creature_spell(s.cards, item) {
         let p = u.player(item.controller);
         lemma_sum_push(p.battlefield, arriving(u.next, item.card), weights());
-        assert(resources(t) == resources(u) + 5);
+        assert(resources(t) <= resources(u) + 5);
     } else {
         let after = if has_legal_target(u, item) {
             affect(u, effect_of_item(u.cards, item), item.target->0)
@@ -351,7 +351,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
         Move::PlayLand(card) => {
             lemma_without(me.hand, card);
             lemma_sum_push(me.battlefield, arriving(s.next, card), weights());
-            assert(resources(t) + 2 == resources(s));
+            assert(resources(t) + 2 <= resources(s));
         },
         Move::Cast(card, spend, target) => {
             lemma_without(me.hand, card);

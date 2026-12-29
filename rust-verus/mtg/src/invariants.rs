@@ -369,7 +369,9 @@ proof fn lemma_arrives(s: State, side: Side, card: nat)
     lemma_parts(s);
     let p = s.player(side);
     let q = t.player(side);
-    assert(numbers(q.battlefield) =~= numbers(p.battlefield).push(s.next));
+    if q.battlefield != p.battlefield {
+        assert(numbers(q.battlefield) =~= numbers(p.battlefield).push(s.next));
+    }
     assert(apart(t));
     assert forall|i: int| 0 <= i < q.battlefield.len() implies (
     #[trigger] q.battlefield[i]).card < s.cards.len() by {

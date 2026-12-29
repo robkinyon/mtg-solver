@@ -495,11 +495,11 @@ proof fn lemma_resolve_bounded(s: State)
         let p = u.player(item.controller);
         let x = arriving(u.next, item.card);
         lemma_sum_push(p.battlefield, x, tapped_one());
-        assert(budget(t) == budget(s));
-        let had = budget(s);
+        assert(budget(t) >= budget(s));
+        let had = budget(t);
         let n = s.stack.len();
-        lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, had, n, had, (n - 1) as nat);
-        lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, had, n, had, (n - 1) as nat);
+        lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, budget(s), n, had, (n - 1) as nat);
+        lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, budget(s), n, had, (n - 1) as nat);
         let q = t.player(item.controller);
         assert forall|k: int| 0 <= k < q.battlefield.len() implies permanent_bounded(
             t.cards, combat_limit(t),
@@ -915,7 +915,7 @@ proof fn lemma_bounded_land(s: State, card: nat)
     lemma_without(me.hand, card);
     let x = arriving(s.next, card);
     lemma_sum_push(me.battlefield, x, tapped_one());
-    assert(budget(t) == b + 1);
+    assert(budget(t) >= b + 1);
     lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, b, n, budget(t), n);
     lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, b, n, budget(t), n);
     let mine = t.player(side).battlefield;

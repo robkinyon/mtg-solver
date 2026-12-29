@@ -588,3 +588,28 @@ fn the_vector_games_finish() {
         assert_eq!(winners.ok().map(|winners| winners.len()), Some(games as usize));
     }
 }
+
+/// KEY-1.10: an opposing copy is independent and indestructible does not save a duplicate.
+#[test]
+fn legend_entry() {
+    let text = r#"
+[[card]]
+name = "Hero"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["indestructible"]
+supertypes = ["Legendary"]
+"#;
+    let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let mut game = table(Phase::SecondMain, catalog, seat(&[], vec![]), seat(&[], vec![]));
+    game.arrive(0, 0);
+    game.arrive(1, 0);
+    game.arrive(0, 0);
+    assert_eq!(game.seats[0].battlefield.len(), 1);
+    assert_eq!(game.seats[0].battlefield[0].number, 0);
+    assert_eq!(game.seats[0].graveyard, vec![0]);
+    assert_eq!(game.seats[1].battlefield.len(), 1);
+}

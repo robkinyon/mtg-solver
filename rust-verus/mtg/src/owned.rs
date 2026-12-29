@@ -174,8 +174,8 @@ proof fn lemma_left(p: Player, i: int, q: Player)
 proof fn lemma_joined(p: Player, x: Permanent<nat>, q: Player)
     requires
         q.library == p.library,
-        q.graveyard == p.graveyard,
-        q.battlefield == p.battlefield.push(x),
+        (q.graveyard == p.graveyard && q.battlefield == p.battlefield.push(x))
+            || (q.graveyard == p.graveyard.push(x.card) && q.battlefield == p.battlefield),
     ensures
         forall|card: nat| #[trigger]
             kept_by(q, card) + copies_in(p.hand, card) == kept_by(p, card) + copies_in(q.hand, card)
@@ -187,7 +187,9 @@ proof fn lemma_joined(p: Player, x: Permanent<nat>, q: Player)
 {
     broadcast use group_to_multiset_ensures, vstd::multiset::group_multiset_axioms;
 
-    assert(cards_on(q.battlefield) =~= cards_on(p.battlefield).push(x.card));
+    if q.battlefield != p.battlefield {
+        assert(cards_on(q.battlefield) =~= cards_on(p.battlefield).push(x.card));
+    }
 }
 
 // Spec: DECK-3.1

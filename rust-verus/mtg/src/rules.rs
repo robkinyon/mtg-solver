@@ -652,12 +652,22 @@ pub open spec fn arriving(number: nat, card: nat) -> Permanent<nat> {
     }
 }
 
-/// `card` enters `side`'s battlefield.
+/// The catalog gives each name one index. The older legend stays.
+pub open spec fn duplicate_legend(cards: Seq<Face>, field: Seq<Permanent<nat>>, card: nat) -> bool {
+    cards[card as int].supertypes.legendary &&
+        exists|i: int| 0 <= i < field.len() && (#[trigger] field[i]).card == card
+}
+
+/// Combine entry with the legend action before priority. Both copies get a number.
 pub open spec fn arrive(s: State, side: Side, card: nat) -> State {
     let p = s.player(side);
     State { next: s.next + 1, ..s }.with(
         side,
-        Player { battlefield: p.battlefield.push(arriving(s.next, card)), ..p },
+        if duplicate_legend(s.cards, p.battlefield, card) {
+            Player { graveyard: p.graveyard.push(card), ..p }
+        } else {
+            Player { battlefield: p.battlefield.push(arriving(s.next, card)), ..p }
+        },
     )
 }
 
