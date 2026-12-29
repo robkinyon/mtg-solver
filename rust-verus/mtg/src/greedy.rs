@@ -5,7 +5,7 @@
 use crate::bounds::*;
 #[cfg(verus_only)]
 use crate::cards::*;
-use crate::cards::{Ability, Effect, Five, Kind};
+use crate::cards::{Ability, Five, Kind};
 #[cfg(verus_only)]
 use crate::cards::MOST_COST;
 use crate::catalog::no_later;
