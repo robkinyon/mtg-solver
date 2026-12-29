@@ -8,6 +8,7 @@ import Data.List (delete, sort, sortOn)
 import Data.List.NonEmpty (toList)
 import Data.Set qualified as Set
 import Document
+import GameSpec qualified as Example
 import Generators
 import Mtg.Card
 import Mtg.Game
@@ -309,6 +310,82 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
             cover 2 (any isAttack (moves from) && any idle (battlefield (active from))) "with a tapped creature there" $
               turn_7_3 from
 
+  -- Spec: "A block of a flying attacker is legal only for a blocker with flying or reach."
+  -- Why: vary both abilities independently on the blocker.
+  prop "KEY-1.1: only flying or reach can block a flyer" $
+    forAll (sublistOf [Flying, Reach]) $ \traits -> ioProperty $ do
+      let blocker = combatant 1 traits 1 2
+      state <- Example.after toBlocks (Example.attacking [combatant 0 [Flying] 1 1] [blocker])
+      pure (key_1_1 blocker state)
+
+  -- Spec: "A creature with defender is never a legal attacker."
+  -- Why: vigilance cannot override defender.
+  prop "KEY-1.2: a defender cannot attack" $
+    forAll (sublistOf [Defender, Vigilance]) $ \traits ->
+      key_1_2 (Example.attacking [combatant 0 traits 1 1] [])
+
+  -- Spec: "Attacking taps a creature exactly when it lacks vigilance."
+  -- Why: check the permanent immediately after the declaration.
+  prop "KEY-1.3: vigilance alone prevents tapping" $
+    forAll (sublistOf [Vigilance, Flying]) $ \traits -> ioProperty $
+      key_1_3 <$> Example.after [Attack 0] (Example.attacking [combatant 0 traits 1 1] [])
+
+  -- Spec: "Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike."
+  -- Why: vary the power and the number of hits.
+  prop "KEY-1.4: first strike and double strike schedule damage" $
+    forAll (elements [FirstStrike, DoubleStrike]) $ \trait ->
+      forAll hitSize $ \amount -> ioProperty $ do
+        let p = combatant 0 [trait] amount 1
+        early <- Example.after unblocked (Example.attacking [p] [])
+        late <- Example.after [Pass, Pass] early
+        pure (key_1_4 (permanentCard p) early late)
+
+  -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
+  -- Why: use a blocker larger than any generated hit.
+  prop "KEY-1.5: deathtouch requires positive damage" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_5 amount <$> Example.after blocked (Example.attacking [combatant 0 [Deathtouch] amount 2] [combatant 1 [] 1 10])
+
+  -- Spec: "A trampling attacker deals the player damage only when every blocker left has been given lethal damage."
+  -- Why: sample assignments both below and at lethal damage.
+  prop "KEY-1.6: trample requires lethal damage before stopping" $
+    forAll (chooseInt (0, 4)) $ \points -> ioProperty $
+      key_1_6 <$> Example.after (blocked <> replicate points (Assign 1))
+        (Example.attacking [combatant 0 [Trample] 5 2] [combatant 1 [] 1 4])
+
+  -- Spec: "A player's life rises by the damage their lifelink creatures deal."
+  -- Why: a creature deals its full power even to a small blocker.
+  prop "KEY-1.7: lifelink counts the full hit" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_7 amount <$> Example.after blocked (Example.attacking [combatant 0 [Lifelink] amount 2] [combatant 1 [] 1 1])
+
+  -- Spec: "Damage never takes an indestructible creature from the battlefield."
+  -- Why: vary damage across the toughness boundary.
+  prop "KEY-1.8: indestructible retains lethal damage" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_8 amount <$> Example.after blocked (Example.attacking [combatant 0 [] amount 2] [combatant 1 [Indestructible] 1 2])
+
+  -- Spec: "No target of a player's spell or ability is a hexproof creature of the opponent's."
+  -- Why: change the spell while keeping the two targets identical.
+  prop "KEY-1.9: hexproof protects only the opposing copy" $
+    forAll (elements [Damage 1, Destroy False False Nothing]) $ \effect ->
+      let spell = Example.instantCard "spell" [] effect
+       in key_1_9 spell (Example.board [spell] [combatant 0 [Hexproof] 1 2] [combatant 1 [Hexproof] 1 2])
+
+  -- Spec: "After state-based actions no player controls two legendary permanents of one name."
+  -- Why: a resolving copy competes only with its controller’s legend.
+  prop "KEY-1.10: the legend rule is per player" $
+    forAll (sublistOf [Indestructible, Hexproof]) $ \traits -> ioProperty $ do
+      let hero = (permanentCard (combatant 0 traits 1 1)) {supertypes = Set.singleton Legendary}
+          start = Example.board [hero] [Example.onField 0 hero] [Example.onField 1 hero]
+      key_1_10 <$> Example.after [Cast hero [] Nothing, Pass, Pass] start
+
+  -- Spec: "A creature that requires a companion neither attacks nor blocks alone."
+  -- Why: a second eligible attacker allows the first declaration.
+  prop "KEY-1.11: a companion cannot finish alone" $
+    forAll (sublistOf [NeedsCompanion, Vigilance]) $ \traits -> ioProperty $
+      key_1_11 <$> Example.after [Attack 0] (Example.attacking [combatant 0 traits 1 1, combatant 1 [] 1 1] [])
+
   -- Spec: "A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker."
   -- Why: COMBAT-1; a creature that has blocked is not available to block again.
   prop "COMBAT-1.1: only a free untapped creature blocks an attacker" $
@@ -375,6 +452,12 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
             cover 3 (chooses (holding held own) state /= chooses (greedy own) state) "holding changes the move" $
               hold_1_1 held own state
   where
+    combatant n traits strong tough =
+      Example.onField n ((Example.creature (show n) strong tough) {keywords = Set.fromList traits})
+    hitSize = fromIntegral <$> chooseInt (0, 9)
+    toBlocks = [Attack 0, Done, Pass, Pass]
+    unblocked = toBlocks <> [Done, Pass, Pass]
+    blocked = toBlocks <> [Block 1 0, Done, Pass, Pass]
     -- A card file and a state of its cards.
     fileGames made = do
       catalog <- catalogs `suchThat` (\c -> any ((== Land) . kind) (catalogCards c) && any fighter (catalogCards c))

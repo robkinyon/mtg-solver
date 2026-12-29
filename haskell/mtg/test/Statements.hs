@@ -37,6 +37,17 @@ module Statements
   , turn_7_1
   , turn_7_2
   , turn_7_3
+  , key_1_1
+  , key_1_2
+  , key_1_3
+  , key_1_4
+  , key_1_5
+  , key_1_6
+  , key_1_7
+  , key_1_8
+  , key_1_9
+  , key_1_10
+  , key_1_11
   , combat_1_1
   , combat_2_1
   , combat_3_1
@@ -614,6 +625,63 @@ turn_7_3 state =
       , isAttacking after
       , not (any (\before -> number before == number after && isAttacking before) (battlefields state))
       ]
+
+-- | One flying attacker and one otherwise eligible blocker.
+key_1_1 :: Permanent -> State -> Bool
+key_1_1 blocker state =
+  (Block 1 0 `elem` moves state) == any (`Set.member` effective blocker) [Flying, Reach]
+
+key_1_2 :: State -> Bool
+key_1_2 state =
+  and [Set.notMember Defender (effective p) | Attack n <- moves state, p <- battlefield (active state), number p == n]
+
+key_1_3 :: State -> Bool
+key_1_3 state =
+  and [tapped p == Set.notMember Vigilance (effective p) | p <- battlefield (active state), isAttacking p]
+
+-- | A single unblocked attacker, with a second step if it strikes early.
+key_1_4 :: Card -> State -> State -> Bool
+key_1_4 card early late =
+  phase early == EarlyDamage && phase late == CombatDamage
+    && life (inactive early) + power card == 20
+    && life (inactive late) + extra == life (inactive early)
+  where
+    extra = if DoubleStrike `Set.member` keywords card then power card else 0
+
+-- | A lone blocker hit by a deathtouch attacker.
+key_1_5 :: Natural -> State -> Bool
+key_1_5 amount state = null (battlefield (inactive state)) == (amount > 0)
+
+-- | A single trampler still has excess power to assign.
+key_1_6 :: State -> Bool
+key_1_6 state =
+  Done `notElem` moves state
+    || and [damage p + given >= endurance p | p <- battlefield (inactive state), Blocking _ given <- [combat p]]
+
+key_1_7 :: Natural -> State -> Bool
+key_1_7 dealt state = life (active state) == 20 + dealt
+
+key_1_8 :: Natural -> State -> Bool
+key_1_8 dealt state = map damage (battlefield (inactive state)) == [dealt]
+
+-- | The same hexproof card is present on both sides.
+key_1_9 :: Card -> State -> Bool
+key_1_9 spell state =
+  Cast spell [] (Just (AtPermanent 0)) `elem` moves state
+    && Cast spell [] (Just (AtPermanent 1)) `notElem` moves state
+
+key_1_10 :: State -> Bool
+key_1_10 state = all unique [active state, inactive state]
+  where
+    unique side =
+      let names = [cardName card | p <- battlefield side, let card = permanentCard p, Legendary `Set.member` supertypes card]
+       in nub names == names
+
+key_1_11 :: State -> Bool
+key_1_11 state =
+  case filter isAttacking (battlefield (active state)) of
+    [p] -> Set.notMember NeedsCompanion (effective p) || Done `notElem` moves state
+    _ -> True
 
 -- | COMBAT-1.1: A block is legal only for an untapped creature of the defending
 -- player that blocks nothing yet, against an attacker.

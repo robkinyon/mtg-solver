@@ -1,5 +1,5 @@
 -- | Tests of the parts of the game that no clause speaks of.
-module GameSpec (gameSpec) where
+module GameSpec (gameSpec, creature, instantCard, onField, attacking, board, after) where
 
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (fromLeft)
@@ -908,15 +908,6 @@ strategy = do
     forest = landCard "Forest" [Green]
     taiga = landCard "Taiga" [Red, Green]
     attacker own = own {tapped = True, combat = Attacking False}
-    -- A's second main phase, A with priority.
-    board held own theirs =
-      (deal A [] [])
-        { turnNumber = 3
-        , phase = SecondMain
-        , active = emptyPlayer {hand = map Known held, battlefield = own}
-        , inactive = emptyPlayer {battlefield = theirs}
-        , entered = 20
-        }
     intentOf known state = intent (ManaCost 0 []) known (view creatureGame state)
     -- The moves of A's strategy, B passing, until A passes with nothing on the stack.
     turnMoves state
@@ -926,6 +917,17 @@ strategy = do
           move -> move : follow move
       where
         follow move = either (const []) turnMoves (apply creatureGame move state)
+
+-- A's second main phase, A with priority.
+board :: [Card] -> [Permanent] -> [Permanent] -> State
+board held own theirs =
+  (deal A [] [])
+    { turnNumber = 3
+    , phase = SecondMain
+    , active = emptyPlayer {hand = map Known held, battlefield = own}
+    , inactive = emptyPlayer {battlefield = theirs}
+    , entered = 20
+    }
 
 emptyPlayer :: Player
 emptyPlayer = Player 20 [] [] [] [] [] 1 0
