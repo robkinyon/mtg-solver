@@ -17,9 +17,9 @@ use crate::counting::*;
 use crate::deck::*;
 #[cfg(verus_only)]
 use crate::deck_list::*;
-use crate::game::{Action, Magic, Seen};
+use crate::game::{Action, Magic, Seen, find_on};
 #[cfg(verus_only)]
-use crate::game::{Table, find_on};
+use crate::game::Table;
 #[cfg(verus_only)]
 use crate::game::*;
 #[cfg(verus_only)]
@@ -4877,6 +4877,174 @@ fn block_of(seen: &Seen) -> (m: Action)
     Action::Done
 }
 
+/// Find a legal target even if the only attacker is already blocked.
+fn partner_target(seen: &Seen, p: Permanent<usize>) -> (target: Option<usize>)
+    requires
+        ready(*seen),
+        p.card < seen.game.catalog.cards@.len(),
+    ensures ({
+        let s = state_of(seen.game);
+        let field = s.player(s.active).battlefield;
+        let holds = |i: int| can_intercept(s.cards, permanent(p), field[i]);
+        match target {
+            Some(i) => first(field.len(), holds) == Some(i as int) && i < field.len() && holds(i as int),
+            None => first(field.len(), holds) is None && forall|i: int| 0 <= i < field.len() ==> !#[trigger] holds(i),
+        }
+    }),
+{
+    let k = seat_index(seen.game.active);
+    let field = seen.game.seats[k].battlefield.as_slice();
+    let ghost s = state_of(seen.game);
+    let ghost all = s.player(s.active).battlefield;
+    let ghost holds = |i: int| can_intercept(s.cards, permanent(p), all[i]);
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            ready(*seen),
+            k < 2,
+            field@ == seen.game.seats@[k as int].battlefield@,
+            p.card < seen.game.catalog.cards@.len(),
+            s == state_of(seen.game),
+            all == field_of(field@),
+            holds == (|i: int| can_intercept(s.cards, permanent(p), all[i])),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(i),
+        decreases field@.len() - marks@.len(),
+    {
+        let q = field[marks.len()];
+        assert(all[marks@.len() as int] == permanent(q));
+        assert(fine(s.cards, q));
+        assert(s.cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+        assert(s.cards[q.card as int] == seen.game.catalog.cards@[q.card as int]@);
+        let kw = seen.game.catalog.cards[p.card].keywords;
+        marks.push(matches!(q.combat, Combat::Attacking { .. }) &&
+            (!seen.game.catalog.cards[q.card].keywords.flying || kw.reach || kw.flying));
+    }
+    proof { lemma_marked(marks@, all.len(), holds); }
+    first_of(marks.as_slice())
+}
+
+/// Look for another eligible creature only when a declaration needs a partner.
+fn partner_of(seen: &Seen, except: usize) -> (other: Option<usize>)
+    requires ready(*seen),
+    ensures ({
+        let v = seen.sight();
+        let field = mine(v).battlefield;
+        let holds = |j: int| j != except && can_join(v.game, field[j]);
+        &&& (other is Some) == partner_available(v.game, field, except as int)
+        &&& match other {
+            Some(i) => first(field.len(), holds) == Some(i as int) && i < field.len() && holds(i as int),
+            None => first(field.len(), holds) is None,
+        }
+    }),
+{
+    proof { lemma_mine(*seen); }
+    let (k, _) = seen.seats();
+    let field = seen.game.seats[k].battlefield.as_slice();
+    let ghost v = seen.sight();
+    let ghost all = mine(v).battlefield;
+    let ghost holds = |i: int| i != except && can_join(v.game, all[i]);
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            ready(*seen),
+            k < 2,
+            field@ == seen.game.seats@[k as int].battlefield@,
+            v == seen.sight(),
+            all == field_of(field@),
+            holds == (|i: int| i != except && can_join(v.game, all[i])),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(i),
+        decreases field@.len() - marks@.len(),
+    {
+        let i = marks.len();
+        let p = field[i];
+        assert(all[i as int] == permanent(p));
+        assert(fine(v.game.cards, p));
+        assert(v.game.cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+        let card = &seen.game.catalog.cards[p.card];
+        let free = i != except && matches!(card.kind, Kind::Creature) && !p.tapped && matches!(p.combat, Combat::Idle);
+        let eligible = if !free {
+            false
+        } else if matches!(seen.game.phase, Phase::DeclareAttackers) {
+            p.since_turn_began && !card.keywords.defender
+        } else {
+            partner_target(seen, p).is_some()
+        };
+        marks.push(eligible);
+    }
+    proof { lemma_marked(marks@, all.len(), holds); }
+    first_of(marks.as_slice())
+}
+
+/// Keep the ordinary choice unless a creature would be left alone.
+fn paired_of(seen: &Seen, proposed: Action) -> (m: Action)
+    requires ready(*seen),
+    ensures m@ == paired(seen.sight(), proposed@),
+{
+    proof { lemma_mine(*seen); }
+    let (k, _) = seen.seats();
+    let field = seen.game.seats[k].battlefield.as_slice();
+    let ghost v = seen.sight();
+    let ghost all = mine(v).battlefield;
+    let number = match proposed {
+        Action::Attack(n) | Action::Block(n, _) => Some(n),
+        _ => None,
+    };
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            all == field_of(field@),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == !(all[i].combat is Idle),
+        decreases field@.len() - marks@.len(),
+    {
+        let p = field[marks.len()];
+        assert(all[marks@.len() as int] == permanent(p));
+        marks.push(!matches!(p.combat, Combat::Idle));
+    }
+    proof { lemma_marked(marks@, all.len(), |i: int| !(all[i].combat is Idle)); }
+    let i = if let Some(n) = number {
+        let index = find_on(field, n);
+        if index == field.len() {
+            return Action::Done;
+        }
+        index
+    } else {
+        match first_of(marks.as_slice()) {
+            Some(index) => index,
+            None => return Action::Done,
+        }
+    };
+    let p = field[i];
+    assert(all[i as int] == permanent(p));
+    assert(fine(v.game.cards, p));
+    assert(v.game.cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+    let dependent = seen.game.catalog.cards[p.card].keywords.needs_companion;
+    marks.set(i, false);
+    let already = any_marked(marks.as_slice());
+    assert(already == in_combat(all, i as int));
+    if !dependent || already {
+        return if number.is_some() { proposed } else { Action::Done };
+    }
+    let Some(j) = partner_of(seen, i) else { return Action::Done; };
+    if number.is_some() {
+        return proposed;
+    }
+    let q = field[j];
+    assert(all[j as int] == permanent(q));
+    if matches!(seen.game.phase, Phase::DeclareAttackers) {
+        return Action::Attack(q.number);
+    }
+    assert(fine(v.game.cards, q));
+    let Some(a) = partner_target(seen, q) else { return unreached(); };
+    let active = seat_index(seen.game.active);
+    let attackers = seen.game.seats[active].battlefield.as_slice();
+    assert(v.game.player(v.game.active).battlefield == field_of(attackers@));
+    assert(field_of(attackers@)[a as int] == permanent(attackers[a as int]));
+    Action::Block(q.number, attackers[a].number)
+}
+
 fn assign_of(seen: &Seen) -> (m: Action)
     requires
         ready(*seen),
@@ -5077,8 +5245,8 @@ impl Strategy<Magic> for Greedy {
         match seen.game.priority {
             Some(_) => priority_move(held, seen),
             None => match seen.game.phase {
-                Phase::DeclareAttackers => attack_of(seen),
-                Phase::DeclareBlockers => block_of(seen),
+                Phase::DeclareAttackers => paired_of(seen, attack_of(seen)),
+                Phase::DeclareBlockers => paired_of(seen, block_of(seen)),
                 Phase::EarlyDamage | Phase::CombatDamage => assign_of(seen),
                 Phase::Cleanup => discard_of(seen),
                 _ => Action::Pass,

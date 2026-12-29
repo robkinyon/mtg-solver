@@ -948,6 +948,13 @@ pub proof fn turn_7_3()
 {
 }
 
+// Spec: KEY-1.11
+// Why: check distinct partners for both kinds of declaration.
+pub proof fn key_1_11()
+    ensures KEY_1_11(),
+{
+}
+
 // Spec: KEY-1.1
 // Why: legal blocks check the abilities of the specific blocker and attacker.
 pub proof fn key_1_1()

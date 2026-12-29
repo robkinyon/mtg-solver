@@ -812,6 +812,60 @@ proof fn lemma_priority(s: State, held: ManaCost)
     lemma_instant_choices(s, held);
 }
 
+// Spec: KEY-1.11, PLAY-1
+// Why: if Done would leave a dependent creature alone, pick a distinct
+// participant, including another blocker for an already blocked attacker.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_finish_pair(s: State)
+    requires
+        playable(s),
+        s.priority is None,
+        s.phase is DeclareAttackers || s.phase is DeclareBlockers,
+    ensures
+        legal(s, paired(view(s), Move::Done)),
+{
+    lemma_view(s);
+    let v = view(s);
+    let field = mine(v).battlefield;
+    let attackers = s.player(s.active).battlefield;
+    let declared = |i: int| !(field[i].combat is Idle);
+    lemma_first(field.len(), declared);
+    if !declaration_complete(s, field) {
+        let i = choose|i: int| 0 <= i < field.len() && #[trigger] solo(s.cards, field, i)
+            && partner_available(s, field, i);
+        lemma_first_some(field.len(), declared, i);
+        let a = first(field.len(), declared)->0;
+        if a != i {
+            assert(in_combat(field, i));
+        }
+        assert(a == i);
+        let eligible = |j: int| j != i && can_join(v.game, field[j]);
+        let witness = choose|j: int| 0 <= j < field.len() && j != i && can_join(s, #[trigger] field[j]);
+        lemma_first_some(field.len(), eligible, witness);
+        lemma_first(field.len(), eligible);
+        let j = first(field.len(), eligible)->0;
+        lemma_found(s, s.actor(), j);
+        assert(in_combat(field, j));
+        if s.phase is DeclareBlockers {
+            let holds = |k: int| can_intercept(v.game.cards, field[j], attackers[k]);
+            let target = choose|k: int| 0 <= k < attackers.len() && #[trigger] holds(k);
+            lemma_first_some(attackers.len(), holds, target);
+            lemma_first(attackers.len(), holds);
+            lemma_found(s, s.active, first(attackers.len(), holds)->0);
+        }
+    } else if let Some(i) = first(field.len(), declared) {
+        if solo(s.cards, field, i) {
+            assert(!partner_available(s, field, i));
+            let eligible = |j: int| j != i && can_join(v.game, field[j]);
+            lemma_first(field.len(), eligible);
+            if let Some(j) = first(field.len(), eligible) {
+                assert(partner_available(s, field, i));
+            }
+        }
+    }
+}
+
 // Spec: PLAY-1, only legal moves are made.
 // Why: declarations, division and discards are chosen among what the rules
 // allow, and one is there whenever one is owed.
@@ -829,13 +883,18 @@ proof fn lemma_declared(s: State, held: ManaCost)
     let side = s.actor();
     match s.phase {
         Phase::DeclareAttackers => {
+            lemma_finish_pair(s);
             let may = |i: int| may_attack(cards, field[i]);
             lemma_first(field.len(), may);
             if let Some(i) = first(field.len(), may) {
                 lemma_found(s, side, i);
+                if !supported(v.game, field, i) {
+                    assert(declaration_complete(s, field));
+                }
             }
         },
         Phase::DeclareBlockers => {
+            lemma_finish_pair(s);
             let attackers = v.game.player(v.game.active).battlefield;
             let air = pick(field, available_blocker(cards, true), by_card());
             let open = open_attacker(cards, air is Some);
@@ -846,6 +905,9 @@ proof fn lemma_declared(s: State, held: ManaCost)
                 if let Some(b) = pick(field, free, by_card()) {
                     lemma_found(s, side, b);
                     lemma_found(s, s.active, a);
+                    if !supported(v.game, field, b) {
+                        assert(declaration_complete(s, field));
+                    }
                 }
             }
         },

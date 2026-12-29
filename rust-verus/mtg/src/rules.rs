@@ -302,6 +302,45 @@ pub open spec fn intercepts(cards: Seq<Face>, p: Permanent<nat>) -> bool {
     p.card < cards.len() && (cards[p.card as int].keywords.flying || cards[p.card as int].keywords.reach)
 }
 
+/// A legal target for a second blocker may already be blocked.
+pub open spec fn can_intercept(cards: Seq<Face>, p: Permanent<nat>, target: Permanent<nat>) -> bool {
+    target.combat is Attacking && (!cards[target.card as int].keywords.flying || intercepts(cards, p))
+}
+
+pub open spec fn can_join(s: State, p: Permanent<nat>) -> bool {
+    let field = s.player(s.active).battlefield;
+    if s.phase is DeclareAttackers {
+        may_attack(s.cards, p)
+    } else {
+        may_block(s.cards, p) && exists|i: int| 0 <= i < field.len()
+            && can_intercept(s.cards, p, #[trigger] field[i])
+    }
+}
+
+pub open spec fn in_combat(field: Seq<Permanent<nat>>, except: int) -> bool {
+    exists|i: int| 0 <= i < field.len() && i != except && !((#[trigger] field[i]).combat is Idle)
+}
+
+pub open spec fn partner_available(s: State, field: Seq<Permanent<nat>>, except: int) -> bool {
+    exists|i: int| 0 <= i < field.len() && i != except && can_join(s, #[trigger] field[i])
+}
+
+/// Do not begin a declaration with a creature that would be stranded.
+pub open spec fn supported(s: State, field: Seq<Permanent<nat>>, i: int) -> bool {
+    !s.cards[field[i].card as int].keywords.needs_companion
+        || in_combat(field, i) || partner_available(s, field, i)
+}
+
+pub open spec fn solo(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int) -> bool {
+    !(field[i].combat is Idle) && cards[field[i].card as int].keywords.needs_companion
+        && !in_combat(field, i)
+}
+
+pub open spec fn declaration_complete(s: State, field: Seq<Permanent<nat>>) -> bool {
+    forall|i: int| 0 <= i < field.len() && #[trigger] solo(s.cards, field, i)
+        ==> !partner_available(s, field, i)
+}
+
 pub open spec fn blocks(p: Permanent<nat>, attacker: nat) -> bool {
     p.combat matches Combat::Blocking { attacker: a, .. } && a == attacker
 }
@@ -538,16 +577,17 @@ pub open spec fn legal(s: State, m: Move) -> bool {
             &&& s.priority is None && s.phase is DeclareAttackers
             &&& on_field(me.battlefield, number)
             &&& may_attack(s.cards, me.battlefield[find(me.battlefield, number)])
+            &&& supported(s, me.battlefield, find(me.battlefield, number))
         },
         Move::Block(blocker, attacker) => {
             let theirs = s.player(s.active).battlefield;
             &&& s.priority is None && s.phase is DeclareBlockers
             &&& on_field(me.battlefield, blocker)
             &&& may_block(s.cards, me.battlefield[find(me.battlefield, blocker)])
+            &&& supported(s, me.battlefield, find(me.battlefield, blocker))
             &&& on_field(theirs, attacker)
-            &&& theirs[find(theirs, attacker)].combat is Attacking
-            &&& s.cards[theirs[find(theirs, attacker)].card as int].keywords.flying ==>
-                intercepts(s.cards, me.battlefield[find(me.battlefield, blocker)])
+            &&& can_intercept(s.cards, me.battlefield[find(me.battlefield, blocker)],
+                theirs[find(theirs, attacker)])
         },
         Move::Assign(blocker) => {
             let theirs = s.player(side.spec_other()).battlefield;
@@ -561,8 +601,8 @@ pub open spec fn legal(s: State, m: Move) -> bool {
             &&& me.hand.len() > HAND_LIMIT && copies_in(me.hand, card) > 0
         },
         Move::Pass => s.priority is Some,
-        Move::Done => s.priority is None && (s.phase is DeclareAttackers
-            || s.phase is DeclareBlockers
+        Move::Done => s.priority is None && (((s.phase is DeclareAttackers
+            || s.phase is DeclareBlockers) && declaration_complete(s, me.battlefield))
             || ((s.phase is EarlyDamage || s.phase is CombatDamage) && can_finish(s))),
     }
 }

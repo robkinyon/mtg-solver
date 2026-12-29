@@ -912,6 +912,24 @@ pub open spec fn TURN_7_3() -> bool {
         }
 }
 
+/// KEY-1.11: a dependent creature needs a partner available to start,
+/// and a lone declaration must continue while it has a legal partner.
+pub open spec fn KEY_1_11() -> bool {
+    forall|s: State, m: Move| #[trigger] legal(s, m) ==> {
+        let field = s.player(s.actor()).battlefield;
+        match m {
+            Move::Attack(n) | Move::Block(n, _) => {
+                let i = find(field, n);
+                s.cards[field[i].card as int].keywords.needs_companion ==>
+                    in_combat(field, i) || partner_available(s, field, i)
+            },
+            Move::Done => s.phase is DeclareAttackers || s.phase is DeclareBlockers ==>
+                declaration_complete(s, field),
+            _ => true,
+        }
+    }
+}
+
 /// KEY-1.1: a flying attacker requires a blocker with flying or reach.
 pub open spec fn KEY_1_1() -> bool {
     forall|s: State, blocker: nat, attacker: nat|

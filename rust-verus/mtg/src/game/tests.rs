@@ -144,6 +144,13 @@ mana_cost = "0"
 power = 4
 toughness = 4
 keywords = ["trample", "deathtouch", "lifelink"]
+[[card]]
+name = "Pack"
+type = "Creature"
+mana_cost = "0"
+power = 3
+toughness = 3
+keywords = ["needs_companion"]
 "#;
     let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
     Rc::new(Catalog::new(cards))
@@ -174,6 +181,34 @@ fn strike_steps() {
         assert_eq!(state.seats[1].life, life);
         assert_eq!(state.seats[1].battlefield.len(), 1);
     }
+}
+
+/// KEY-1.11: a companion can attack with a second companion. Two targets
+/// for a lone blocker do not count, but two blockers can share a target.
+#[test]
+fn combat_companions() {
+    let cards = combat_catalog();
+    let pack = |n| creature(&cards, n, "Pack");
+    let mut state = table(Phase::DeclareAttackers, cards.clone(), seat(&[], vec![pack(0)]), seat(&[], vec![pack(1)]));
+    assert!(matches!(chosen(&state), Action::Done));
+    state.seats[0].battlefield.push(pack(2));
+    state.next = 3;
+    assert!(matches!(chosen(&state), Action::Attack(0)));
+    state = after(state, Action::Attack(0));
+    assert!(matches!(chosen(&state), Action::Attack(2)));
+    state = after(state, Action::Attack(2));
+    state = after(after(after(state, Action::Done), Action::Pass), Action::Pass);
+    assert!(matches!(chosen(&state), Action::Done));
+
+    let mut attacker = creature(&cards, 0, "Soldier");
+    attacker.combat = Combat::Attacking { blocked: false };
+    let mut state = table(Phase::DeclareBlockers, cards.clone(), seat(&[], vec![attacker]), seat(&[], vec![pack(1), pack(2)]));
+    state.attacked = true;
+    assert!(matches!(chosen(&state), Action::Block(1, 0)));
+    state = after(state, Action::Block(1, 0));
+    assert!(matches!(chosen(&state), Action::Block(2, 0)));
+    state = after(state, Action::Block(2, 0));
+    assert!(matches!(chosen(&state), Action::Done));
 }
 
 /// KEY-1.6: one deathtouch point per blocker, then trample the rest.

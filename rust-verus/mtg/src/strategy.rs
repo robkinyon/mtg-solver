@@ -1052,6 +1052,39 @@ pub open spec fn block(v: Sight) -> Move {
     }
 }
 
+/// Complete a declaration with a second participant if a lone creature needs one.
+pub open spec fn paired(v: Sight, proposed: Move) -> Move {
+    let field = mine(v).battlefield;
+    let attackers = v.game.player(v.game.active).battlefield;
+    let n = match proposed {
+        Move::Attack(n) | Move::Block(n, _) => Some(n),
+        _ => None,
+    };
+    if let Some(number) = n {
+        let i = find(field, number);
+        if i < field.len() && supported(v.game, field, i) { proposed } else { Move::Done }
+    } else if let Some(i) = first(field.len(), |i: int| !(field[i].combat is Idle)) {
+        if solo(v.game.cards, field, i) {
+            match first(field.len(), |j: int| j != i && can_join(v.game, field[j])) {
+                Some(j) => if v.game.phase is DeclareAttackers {
+                    Move::Attack(field[j].number)
+                } else {
+                    let holds = |k: int| can_intercept(v.game.cards, field[j], attackers[k]);
+                    match first(attackers.len(), holds) {
+                        Some(k) => Move::Block(field[j].number, attackers[k].number),
+                        None => Move::Done,
+                    }
+                },
+                None => Move::Done,
+            }
+        } else {
+            Move::Done
+        }
+    } else {
+        Move::Done
+    }
+}
+
 /// Prefer lethal assignments, then send any excess to the player.
 pub open spec fn assign(v: Sight) -> Move {
     let field = theirs(v).battlefield;
@@ -1084,8 +1117,8 @@ pub open spec fn choice(held: ManaCost, v: Sight) -> Move {
     match v.game.priority {
         Some(_) => with_priority(held, v),
         None => match v.game.phase {
-            Phase::DeclareAttackers => attack(v),
-            Phase::DeclareBlockers => block(v),
+            Phase::DeclareAttackers => paired(v, attack(v)),
+            Phase::DeclareBlockers => paired(v, block(v)),
             Phase::EarlyDamage | Phase::CombatDamage => assign(v),
             Phase::Cleanup => discard(v),
             _ => Move::Pass,

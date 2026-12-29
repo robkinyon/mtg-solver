@@ -1018,6 +1018,8 @@ fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
                 Some(Keywords { lifelink: true, ..k })
             } else if is_word(name.as_slice(), "trample") && !k.trample {
                 Some(Keywords { trample: true, ..k })
+            } else if is_word(name.as_slice(), "needs_companion") && !k.needs_companion {
+                Some(Keywords { needs_companion: true, ..k })
 
             } else {
                 None
