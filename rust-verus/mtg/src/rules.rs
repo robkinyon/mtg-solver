@@ -17,7 +17,7 @@ use seeded_shuffle::spec::shuffled;
 #[cfg(verus_only)]
 use turn_game::spec::Step;
 // Kept in the compiled program, unlike the specifications.
-use crate::cards::{Face, Five, Keywords};
+use crate::cards::{Face, Five, Grant, Keywords};
 use turn_game::Side;
 
 verus! {
