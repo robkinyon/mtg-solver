@@ -336,8 +336,17 @@ CardInfo read_card(const toml::table& table) {
             throw std::invalid_argument{"a land's cost is 0"};
         }
     } else if (is_creature(card)) {
-        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "ability", "power",
-                      "toughness", "keywords"});
+        allow(table, {
+                         "name",
+                         "type",
+                         "mana_cost",
+                         "colors",
+                         "supertypes",
+                         "ability",
+                         "power",
+                         "toughness",
+                         "keywords",
+                     });
         read_flags(card, table.get("keywords"), keyword);
         card.power = number_of(required(table, "power"), 0);
         card.toughness = number_of(required(table, "toughness"), 0);
