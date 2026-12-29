@@ -572,7 +572,7 @@ pub open spec fn wished(v: Sight, wish: Wish, effect: Effect) -> bool {
     match wish {
         Wish::Kills => effect matches Effect::Damage(n) && n >= theirs(v).life,
         Wish::Removes => victim(v, effect, false) is Some,
-        Wish::Prepare | Wish::Pumps => effect is Pump,
+        Wish::Prepare | Wish::Pumps => effect is Pump || effect is Grant,
         Wish::Damages => effect is Damage,
     }
 }
@@ -684,7 +684,7 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
 /// Whether an effect destroys or can kill the creature.
 pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>, touch: bool) -> bool {
     let keywords = cards[p.card as int].keywords;
-    !keywords.hexproof && !keywords.indestructible && can_target(cards, effect, p) && match effect {
+    !(keywords.hexproof || p.granted.hexproof) && !(keywords.indestructible || p.granted.indestructible) && can_target(cards, effect, p) && match effect {
         Effect::Damage(n) => (touch && n > 0) || p.damage + n >= toughness(cards, p),
         Effect::Destroy(..) => true,
         _ => false,
@@ -723,7 +723,7 @@ pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
 }
 
 pub open spec fn deadly(v: Sight, i: int) -> bool {
-    v.game.cards[mine(v).battlefield[i].card as int].keywords.deathtouch
+    (v.game.cards[mine(v).battlefield[i].card as int].keywords.deathtouch || mine(v).battlefield[i].granted.deathtouch)
 }
 
 /// Sacrifice only if this particular source can kill a legal target.

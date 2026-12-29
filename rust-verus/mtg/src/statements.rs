@@ -958,7 +958,7 @@ pub open spec fn KEY_1_3() -> bool {
             let field = s.player(s.actor()).battlefield;
             let i = find(field, number);
             effect_of_move(s, Move::Attack(number)) matches Step::Next(t)
-                && t.player(s.actor()).battlefield[i].tapped == !s.cards[field[i].card as int].keywords.vigilance
+                && t.player(s.actor()).battlefield[i].tapped == !(s.cards[field[i].card as int].keywords.vigilance || field[i].granted.vigilance)
         }
 }
 
@@ -998,7 +998,7 @@ pub open spec fn COMBAT_2_1() -> bool {
 /// COMBAT-3.1: a creature at priority has positive toughness and survives its damage.
 pub open spec fn survives_damage(cards: Seq<Face>, p: Permanent<nat>) -> bool {
     is_creature(cards, p) ==> toughness(cards, p) > 0 &&
-        (cards[p.card as int].keywords.indestructible || toughness(cards, p) > p.damage)
+        ((cards[p.card as int].keywords.indestructible || p.granted.indestructible) || toughness(cards, p) > p.damage)
 }
 
 pub open spec fn COMBAT_3_1() -> bool {
@@ -1011,7 +1011,9 @@ pub open spec fn COMBAT_3_1() -> bool {
 pub open spec fn KEY_1_4() -> bool {
     forall|cards: Seq<Face>, p: Permanent<nat>, phase: Phase| {
         let kw = cards[p.card as int].keywords;
-        !kw.double_strike && kw.first_strike != (phase is EarlyDamage) ==>
+        !kw.double_strike && (if phase is EarlyDamage {
+            !(kw.first_strike || p.granted.first_strike)
+        } else { p.struck_early }) ==>
             #[trigger] combat_power(cards, p, phase) == 0
     }
 }
@@ -1021,7 +1023,7 @@ pub open spec fn KEY_1_5() -> bool {
     forall|cards: Seq<Face>, p: Player, i: int|
         0 <= i < bury(cards, p).battlefield.len() ==> {
             let q = #[trigger] bury(cards, p).battlefield[i];
-            is_creature(cards, q) && q.touched ==> cards[q.card as int].keywords.indestructible
+            is_creature(cards, q) && q.touched ==> (cards[q.card as int].keywords.indestructible || q.granted.indestructible)
         }
 }
 
@@ -1037,7 +1039,7 @@ pub open spec fn KEY_1_6() -> bool {
         0 <= i < attackers.len() && 0 <= j < field.len()
             && find(attackers, p.number) == i && p.combat == (Combat::<nat>::Attacking { blocked: true })
             && blocks(q, p.number) && can_finish(s) && player_damage(s, p) > 0
-            ==> s.cards[p.card as int].keywords.trample && lethal(s.cards, p, q)
+            ==> (s.cards[p.card as int].keywords.trample || p.granted.trample) && lethal(s.cards, p, q)
     }
 }
 
@@ -1057,7 +1059,7 @@ pub open spec fn KEY_1_7() -> bool {
 pub open spec fn KEY_1_8() -> bool {
     forall|cards: Seq<Face>, p: Player, i: int|
         0 <= i < p.battlefield.len() && toughness(cards, p.battlefield[i]) > 0
-        && cards[p.battlefield[i].card as int].keywords.indestructible ==>
+        && (cards[p.battlefield[i].card as int].keywords.indestructible || p.battlefield[i].granted.indestructible) ==>
             #[trigger] bury(cards, p).battlefield.contains(p.battlefield[i])
 }
 
@@ -1098,7 +1100,7 @@ pub open spec fn KEY_1_9() -> bool {
     forall|s: State, m: Move, i: int|
         numbered(s) && legal(s, m) && 0 <= i < s.player(s.actor().spec_other()).battlefield.len()
         && #[trigger] aims_at(m, s.player(s.actor().spec_other()).battlefield[i])
-        ==> !s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof
+        ==> !(s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof || s.player(s.actor().spec_other()).battlefield[i].granted.hexproof)
 }
 
 /// SPELL-2.1: a legal cast or activation with a target names a player or a

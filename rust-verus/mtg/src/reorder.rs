@@ -272,6 +272,7 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
                 "add_mana"@,
                 "damage"@,
                 "pump"@,
+                "grant"@,
                 "destroy"@,
                 "target"@,
                 "nonblack"@,
@@ -284,6 +285,7 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
                 assert(field(x, "add_mana"@) == field(y, "add_mana"@));
                 assert(field(x, "damage"@) == field(y, "damage"@));
                 assert(field(x, "pump"@) == field(y, "pump"@));
+                assert(field(x, "grant"@) == field(y, "grant"@));
                 assert(field(x, "destroy"@) == field(y, "destroy"@));
                 assert(field(x, "target"@) == field(y, "target"@));
                 assert(field(x, "nonartifact"@) == field(y, "nonartifact"@));

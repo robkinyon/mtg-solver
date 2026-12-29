@@ -89,7 +89,31 @@ pub enum Part {
     Sacrifice,
 }
 
+#[derive(Clone, Copy)]
+pub enum Grant {
+    FirstStrike,
+    Trample,
+    Indestructible,
+    Hexproof,
+    Deathtouch,
+    Lifelink,
+    Vigilance,
+}
+
+pub open spec fn grant_rank(g: Grant) -> int {
+    match g {
+        Grant::FirstStrike => 0,
+        Grant::Trample => 1,
+        Grant::Indestructible => 2,
+        Grant::Hexproof => 3,
+        Grant::Deathtouch => 4,
+        Grant::Lifelink => 5,
+        Grant::Vigilance => 6,
+    }
+}
+
 pub enum Effect {
+    Grant(Grant),
     /// So much mana of each colour.
     AddMana(Five<nat>),
     /// To a player or a creature.
@@ -140,6 +164,18 @@ pub const NO_KEYWORDS: Keywords = Keywords {
     flying: false, reach: false, defender: false, vigilance: false, hexproof: false, indestructible: false, deathtouch: false,
     first_strike: false, double_strike: false, lifelink: false, trample: false, needs_companion: false,
 };
+
+pub open spec fn granted(k: Keywords, g: Grant) -> Keywords {
+    match g {
+        Grant::FirstStrike => Keywords { first_strike: true, ..k },
+        Grant::Trample => Keywords { trample: true, ..k },
+        Grant::Indestructible => Keywords { indestructible: true, ..k },
+        Grant::Hexproof => Keywords { hexproof: true, ..k },
+        Grant::Deathtouch => Keywords { deathtouch: true, ..k },
+        Grant::Lifelink => Keywords { lifelink: true, ..k },
+        Grant::Vigilance => Keywords { vigilance: true, ..k },
+    }
+}
 
 pub struct Face {
     /// Card order's last word is the name, by character code.
@@ -200,6 +236,7 @@ pub open spec fn effect_key(e: Effect) -> Seq<int> {
     match e {
         Effect::AddMana(m) => seq![0int] + letters(m),
         Effect::Damage(n) => seq![1int, n as int],
+        Effect::Grant(g) => seq![4int, grant_rank(g)],
         Effect::Pump(p, t) => seq![2int, p as int, t as int],
         Effect::Destroy(nonblack, nonartifact, limit) =>
             seq![3int, flag(nonblack), flag(nonartifact)] + match limit {
@@ -452,7 +489,7 @@ pub open spec fn aimed(t: Seq<(Seq<char>, Toml)>, word: Seq<char>) -> bool {
 }
 
 pub open spec fn effect_of(v: Toml) -> Option<Effect> {
-    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "destroy"@, "target"@, "nonblack"@, "nonartifact"@, "max_toughness"@]) {
+    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "grant"@, "destroy"@, "target"@, "nonblack"@, "nonartifact"@, "max_toughness"@]) {
         Some(t) => if field(t, "add_mana"@) is Some {
             // 1 to 20 letters, and no other key.
             match text_of(field(t, "add_mana"@)) {
@@ -487,6 +524,18 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
                 },
                 _ => None,
             }
+        } else if field(t, "grant"@) is Some {
+            if t.len() == 2 && aimed(t, "creature"@) {
+                let name = text_of(field(t, "grant"@));
+                if name == Some("first_strike"@) { Some(Effect::Grant(Grant::FirstStrike)) }
+                else if name == Some("trample"@) { Some(Effect::Grant(Grant::Trample)) }
+                else if name == Some("indestructible"@) { Some(Effect::Grant(Grant::Indestructible)) }
+                else if name == Some("hexproof"@) { Some(Effect::Grant(Grant::Hexproof)) }
+                else if name == Some("deathtouch"@) { Some(Effect::Grant(Grant::Deathtouch)) }
+                else if name == Some("lifelink"@) { Some(Effect::Grant(Grant::Lifelink)) }
+                else if name == Some("vigilance"@) { Some(Effect::Grant(Grant::Vigilance)) }
+                else { None }
+            } else { None }
         } else if field(t, "destroy"@) == Some(Toml::Flag(true)) && aimed(t, "creature"@) {
             let black = field(t, "nonblack"@);
             let artifact = field(t, "nonartifact"@);

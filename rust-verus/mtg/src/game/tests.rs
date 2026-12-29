@@ -29,6 +29,8 @@ fn creature(catalog: &Catalog, number: usize, name: &str) -> Permanent<usize> {
         since_turn_began: true,
         damage: 0,
         touched: false,
+        granted: NO_KEYWORDS,
+        struck_early: false,
         bonus_power: 0,
         bonus_toughness: 0,
         combat: Combat::Idle,
@@ -188,6 +190,51 @@ fn strike_steps() {
         assert!(matches!(state.phase, Phase::CombatDamage));
         assert_eq!(state.seats[1].life, life);
         assert_eq!(state.seats[1].battlefield.len(), 1);
+    }
+}
+
+/// KEY-1.4: a grant after early damage cannot cost a creature its regular hit.
+#[test]
+fn temporary_keywords() {
+    for name in ["first_strike", "trample", "indestructible", "hexproof", "deathtouch", "lifelink", "vigilance", "flying"] {
+        let text = format!(r#"
+[[card]]
+name = "Trainer"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+ability = [{{cost = [{{tap = true}}], effect = [{{grant = "{name}", target = "creature"}}]}}]
+"#);
+        let cards = read_catalog(&parse(text.as_bytes()).unwrap());
+        if name == "flying" {
+            assert!(cards.is_none());
+            continue;
+        }
+        let cards = Rc::new(Catalog::new(cards.unwrap()));
+        let a = seat(&[], vec![creature(&cards, 0, "Trainer")]);
+        let effect = cards.cards[0].abilities[0].effect;
+        let mut state = table(Phase::EarlyDamage, cards, a, seat(&[], vec![]));
+        let target = Target::Creature(0);
+        let item = StackItem { controller: Side::A, card: 0, ability: Some(0), target: Some(target) };
+        state.affect(item, effect, target);
+        let p = state.seats[0].battlefield[0];
+        let k = p.granted;
+        assert!(match name {
+            "first_strike" => k.first_strike,
+            "trample" => k.trample,
+            "indestructible" => k.indestructible,
+            "hexproof" => k.hexproof,
+            "deathtouch" => k.deathtouch,
+            "lifelink" => k.lifelink,
+            _ => k.vigilance,
+        });
+        assert_eq!(state.power_of(p), usize::from(name == "first_strike"));
+        state.phase = Phase::CombatDamage;
+        assert_eq!(state.power_of(p), 1);
+        state.cleanup();
+        let k = state.seats[0].battlefield[0].granted;
+        assert!(!(k.first_strike || k.trample || k.indestructible || k.hexproof || k.deathtouch || k.lifelink || k.vigilance));
     }
 }
 

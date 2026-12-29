@@ -17,7 +17,7 @@ use seeded_shuffle::spec::shuffled;
 #[cfg(verus_only)]
 use turn_game::spec::Step;
 // Kept in the compiled program, unlike the specifications.
-use crate::cards::{Face, Five};
+use crate::cards::{Face, Five, Keywords};
 use turn_game::Side;
 
 verus! {
@@ -56,6 +56,8 @@ pub struct Permanent<N> {
     pub since_turn_began: bool,
     pub damage: N,
     pub touched: bool,
+    pub granted: Keywords,
+    pub struck_early: bool,
     /// Until end of turn, added to power and toughness.
     pub bonus_power: N,
     pub bonus_toughness: N,
@@ -254,7 +256,7 @@ pub open spec fn has_early(cards: Seq<Face>, field: Seq<Permanent<nat>>) -> bool
     exists|i: int| 0 <= i < field.len() && {
         let p = #[trigger] field[i];
         let kw = cards[p.card as int].keywords;
-        !(p.combat is Idle) && (kw.first_strike || kw.double_strike)
+        !(p.combat is Idle) && (kw.first_strike || p.granted.first_strike || kw.double_strike)
     }
 }
 
@@ -269,7 +271,8 @@ pub open spec fn next_damage(s: State) -> Phase {
 
 pub open spec fn combat_power(cards: Seq<Face>, p: Permanent<nat>, phase: Phase) -> nat {
     let kw = cards[p.card as int].keywords;
-    if kw.double_strike || kw.first_strike == (phase is EarlyDamage) {
+    let strikes = if phase is EarlyDamage { kw.first_strike || p.granted.first_strike } else { !p.struck_early };
+    if kw.double_strike || strikes {
         power(cards, p)
     } else {
         0
@@ -283,7 +286,7 @@ pub open spec fn toughness(cards: Seq<Face>, p: Permanent<nat>) -> nat {
 /// A creature with damage at least its toughness, which includes toughness 0.
 pub open spec fn dies(cards: Seq<Face>, p: Permanent<nat>) -> bool {
     is_creature(cards, p) && (toughness(cards, p) == 0 ||
-        (!cards[p.card as int].keywords.indestructible && (p.touched || p.damage >= toughness(cards, p))))
+        (!(cards[p.card as int].keywords.indestructible || p.granted.indestructible) && (p.touched || p.damage >= toughness(cards, p))))
 }
 
 /// Whether `p` may be declared an attacker.
@@ -481,7 +484,7 @@ pub open spec fn targetable(s: State, controller: Side, effect: Effect, target: 
     let other = s.player(controller.spec_other()).battlefield;
     &&& legal_target(s, effect, target)
     &&& target matches Target::Creature(n) ==> on_field(other, n) ==>
-        !s.cards[other[find(other, n)].card as int].keywords.hexproof
+        !(s.cards[other[find(other, n)].card as int].keywords.hexproof || other[find(other, n)].granted.hexproof)
 }
 
 /// A mana effect takes no target; every other takes one, legal for it.
@@ -516,7 +519,7 @@ pub open spec fn to_give(s: State, attacker: nat) -> nat {
     let i = find(field, attacker);
     let by = blockers(s.player(s.active.spec_other()).battlefield, attacker);
     if i < field.len() && field[i].combat is Attacking && by.len() > 0
-        && (by.len() >= 2 || s.cards[field[i].card as int].keywords.trample) {
+        && (by.len() >= 2 || (s.cards[field[i].card as int].keywords.trample || field[i].granted.trample)) {
         less_by(combat_power(s.cards, field[i], s.phase), total(by.map_values(|p: Permanent<nat>| assigned(p))))
     } else {
         0
@@ -526,7 +529,7 @@ pub open spec fn to_give(s: State, attacker: nat) -> nat {
 /// A lethal assignment considers damage already marked and deathtouch.
 pub open spec fn lethal(cards: Seq<Face>, p: Permanent<nat>, q: Permanent<nat>) -> bool {
     q.damage + assigned(q) >= toughness(cards, q)
-        || (cards[p.card as int].keywords.deathtouch && assigned(q) > 0)
+        || ((cards[p.card as int].keywords.deathtouch || p.granted.deathtouch) && assigned(q) > 0)
 }
 
 /// A required assignment prevents sending the balance to the player.
@@ -534,7 +537,7 @@ pub open spec fn needs_point(s: State, q: Permanent<nat>) -> bool {
     q.combat matches Combat::Blocking { attacker, .. } && {
         let field = s.player(s.active).battlefield;
         let p = field[find(field, attacker)];
-        to_give(s, attacker) > 0 && (!s.cards[p.card as int].keywords.trample || !lethal(s.cards, p, q))
+        to_give(s, attacker) > 0 && (!(s.cards[p.card as int].keywords.trample || p.granted.trample) || !lethal(s.cards, p, q))
     }
 }
 
@@ -666,6 +669,8 @@ pub open spec fn arriving(number: nat, card: nat) -> Permanent<nat> {
         since_turn_began: false,
         damage: 0,
         touched: false,
+        granted: NO_KEYWORDS,
+        struck_early: false,
         bonus_power: 0,
         bonus_toughness: 0,
         combat: Combat::Idle,
@@ -780,6 +785,9 @@ pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: 
             c,
             |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: n > 0 && traits.deathtouch, ..x },
         ),
+        (Effect::Grant(g), Target::Creature(c)) => on_creature(
+            s, c, |x: Permanent<nat>| Permanent { granted: granted(x.granted, g), ..x },
+        ),
         (Effect::Pump(p, t), Target::Creature(c)) => on_creature(
             s,
             c,
@@ -792,7 +800,7 @@ pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: 
         (Effect::Destroy(..), Target::Creature(c)) => {
             let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
             let field = s.player(side).battlefield;
-            if s.cards[field[find(field, c)].card as int].keywords.indestructible {
+            if (s.cards[field[find(field, c)].card as int].keywords.indestructible || field[find(field, c)].granted.indestructible) {
                 s
             } else {
                 s.with(side, destroyed(s.player(side), c))
@@ -872,7 +880,7 @@ pub open spec fn dealt_to(
         Combat::Blocking { attacker, assigned } => {
             let i = find(attackers, attacker);
             if i < attackers.len() && attackers[i].combat is Attacking {
-                if blockers(blocking, attacker).len() == 1 && !cards[attackers[i].card as int].keywords.trample {
+                if blockers(blocking, attacker).len() == 1 && !(cards[attackers[i].card as int].keywords.trample || attackers[i].granted.trample) {
                     combat_power(cards, attackers[i], phase)
                 } else {
                     assigned
@@ -892,7 +900,7 @@ pub open spec fn player_damage(s: State, p: Permanent<nat>) -> nat {
             let power = combat_power(s.cards, p, s.phase);
             if !blocked {
                 power
-            } else if s.cards[p.card as int].keywords.trample {
+            } else if (s.cards[p.card as int].keywords.trample || p.granted.trample) {
                 let by = blockers(s.player(s.active.spec_other()).battlefield, p.number);
                 less_by(power, total(by.map_values(|q: Permanent<nat>| assigned(q))))
             } else {
@@ -927,7 +935,7 @@ pub open spec fn touched_by_blockers(
     cards: Seq<Face>, field: Seq<Permanent<nat>>, number: nat, end: int,
 ) -> bool {
     exists|j: int| 0 <= j < end && blocks(#[trigger] field[j], number)
-        && combat_power(cards, field[j], phase) > 0 && cards[field[j].card as int].keywords.deathtouch
+        && combat_power(cards, field[j], phase) > 0 && (cards[field[j].card as int].keywords.deathtouch || field[j].granted.deathtouch)
 }
 
 pub open spec fn struck_attacker(
@@ -935,6 +943,7 @@ pub open spec fn struck_attacker(
     cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>,
 ) -> Permanent<nat> {
     Permanent {
+        struck_early: cards[p.card as int].keywords.first_strike || p.granted.first_strike,
         damage: p.damage + blocking_power(phase, cards, field, p),
         touched: p.combat is Attacking && touched_by_blockers(phase, cards, field, p.number, field.len() as int),
         ..p
@@ -947,14 +956,15 @@ pub open spec fn struck_blocker(
 ) -> Permanent<nat> {
     let amount = dealt_to(phase, cards, attackers, field, q);
     let touched = q.combat matches Combat::Blocking { attacker, .. } && amount > 0
-        && cards[attackers[find(attackers, attacker)].card as int].keywords.deathtouch;
+        && (cards[attackers[find(attackers, attacker)].card as int].keywords.deathtouch || attackers[find(attackers, attacker)].granted.deathtouch);
     // Assignment is per step. The block itself persists through combat.
     let combat = match q.combat {
         Combat::Blocking { attacker, .. } if phase is EarlyDamage =>
             Combat::Blocking { attacker, assigned: 0 },
         _ => q.combat,
     };
-    Permanent { damage: q.damage + amount, touched, combat, ..q }
+    Permanent { damage: q.damage + amount, touched, combat,
+        struck_early: cards[q.card as int].keywords.first_strike || q.granted.first_strike, ..q }
 }
 
 /// A blocked attacker has no recipient if all its blockers have left.
@@ -962,13 +972,13 @@ pub open spec fn linked_power(s: State, side: Side, p: Permanent<nat>) -> nat {
     let other = s.player(side.spec_other()).battlefield;
     let deals = match p.combat {
         Combat::Idle => false,
-        Combat::Attacking { blocked } => !blocked || s.cards[p.card as int].keywords.trample || blockers(other, p.number).len() > 0,
+        Combat::Attacking { blocked } => !blocked || (s.cards[p.card as int].keywords.trample || p.granted.trample) || blockers(other, p.number).len() > 0,
         Combat::Blocking { attacker, .. } => {
             let j = find(other, attacker);
             j < other.len() && other[j].combat is Attacking
         },
     };
-    if deals && s.cards[p.card as int].keywords.lifelink {
+    if deals && (s.cards[p.card as int].keywords.lifelink || p.granted.lifelink) {
         combat_power(s.cards, p, s.phase)
     } else {
         0
@@ -1048,7 +1058,7 @@ pub open spec fn leave_combat(p: Permanent<nat>) -> Permanent<nat> {
 
 /// Damage is removed and bonuses end.
 pub open spec fn mend(p: Permanent<nat>) -> Permanent<nat> {
-    Permanent { damage: 0, touched: false, bonus_power: 0, bonus_toughness: 0, ..p }
+    Permanent { damage: 0, touched: false, granted: NO_KEYWORDS, struck_early: false, bonus_power: 0, bonus_toughness: 0, ..p }
 }
 
 pub open spec fn untapped(p: Permanent<nat>) -> Permanent<nat> {
@@ -1132,7 +1142,7 @@ pub open spec fn advance(s: State) -> Step<State> {
 /// A vigilant attacker joins combat without tapping.
 pub open spec fn declared_attacker(cards: Seq<Face>, p: Permanent<nat>) -> Permanent<nat> {
     Permanent {
-        tapped: !cards[p.card as int].keywords.vigilance,
+        tapped: !(cards[p.card as int].keywords.vigilance || p.granted.vigilance),
         combat: Combat::Attacking { blocked: false },
         ..p
     }

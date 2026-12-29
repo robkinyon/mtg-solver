@@ -27,7 +27,7 @@ pub open spec fn small(e: Effect) -> bool {
         Effect::AddMana(m) => mana_total(m) <= 20,
         Effect::Damage(n) => n <= 20,
         Effect::Pump(p, t) => p <= 20 && t <= 20,
-        Effect::Destroy(..) => true,
+        Effect::Grant(_) | Effect::Destroy(..) => true,
     }
 }
 

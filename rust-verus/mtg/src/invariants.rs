@@ -491,15 +491,8 @@ proof fn lemma_affect_formed(s: State, item: StackItem<nat>, effect: Effect, tar
         return;
     }
     match (effect, target) {
-        (Effect::Damage(n), Target::Player(side)) => {
-            lemma_rearranged(s, t);
-        },
-        (Effect::Damage(_), Target::Creature(c)) => {
-            lemma_find(s.a.battlefield, c);
-            lemma_find(s.b.battlefield, c);
-            lemma_rearranged(s, t);
-        },
-        (Effect::Pump(_, _), Target::Creature(c)) => {
+        (Effect::Damage(_), Target::Player(_)) => lemma_rearranged(s, t),
+        (Effect::Damage(_) | Effect::Pump(..) | Effect::Grant(_), Target::Creature(c)) => {
             lemma_find(s.a.battlefield, c);
             lemma_find(s.b.battlefield, c);
             lemma_rearranged(s, t);

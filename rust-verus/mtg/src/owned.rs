@@ -332,15 +332,7 @@ proof fn lemma_affected(s: State, item: StackItem<nat>, effect: Effect, target: 
         return;
     }
     match (effect, target) {
-        (Effect::Damage(n), Target::Player(side)) => {
-            lemma_same_players(s, t);
-        },
-        (Effect::Damage(n), Target::Creature(c)) => {
-            lemma_changed(s.a, t.a);
-            lemma_changed(s.b, t.b);
-            lemma_same_players(s, t);
-        },
-        (Effect::Pump(p, q), Target::Creature(c)) => {
+        (Effect::Damage(_) | Effect::Pump(..) | Effect::Grant(_), Target::Creature(c)) => {
             lemma_changed(s.a, t.a);
             lemma_changed(s.b, t.b);
             lemma_same_players(s, t);

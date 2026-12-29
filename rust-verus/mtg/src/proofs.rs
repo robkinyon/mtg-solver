@@ -979,7 +979,7 @@ pub proof fn key_1_3()
             let field = s.player(s.actor()).battlefield;
             let i = find(field, number);
             effect_of_move(s, Move::Attack(number)) matches Step::Next(t)
-                && t.player(s.actor()).battlefield[i].tapped == !s.cards[field[i].card as int].keywords.vigilance
+                && t.player(s.actor()).battlefield[i].tapped == !(s.cards[field[i].card as int].keywords.vigilance || field[i].granted.vigilance)
         } by {
         lemma_find(s.player(s.actor()).battlefield, number);
     }
@@ -1424,7 +1424,7 @@ pub proof fn key_1_5()
     assert forall|cards: Seq<Face>, p: Player, i: int|
         0 <= i < bury(cards, p).battlefield.len() implies {
             let q = #[trigger] bury(cards, p).battlefield[i];
-            is_creature(cards, q) && q.touched ==> cards[q.card as int].keywords.indestructible
+            is_creature(cards, q) && q.touched ==> (cards[q.card as int].keywords.indestructible || q.granted.indestructible)
         } by {
         lemma_bury(cards, p);
     }
@@ -1456,7 +1456,7 @@ pub proof fn key_1_8()
 {
     assert forall|cards: Seq<Face>, p: Player, i: int|
         0 <= i < p.battlefield.len() && toughness(cards, p.battlefield[i]) > 0
-        && cards[p.battlefield[i].card as int].keywords.indestructible implies
+        && (cards[p.battlefield[i].card as int].keywords.indestructible || p.battlefield[i].granted.indestructible) implies
             #[trigger] bury(cards, p).battlefield.contains(p.battlefield[i]) by {
         p.battlefield.lemma_filter_contains(|x: Permanent<nat>| !dies(cards, x), i);
     }
@@ -1485,7 +1485,7 @@ pub proof fn key_1_9()
     assert forall|s: State, m: Move, i: int|
         numbered(s) && legal(s, m) && 0 <= i < s.player(s.actor().spec_other()).battlefield.len()
         && #[trigger] aims_at(m, s.player(s.actor().spec_other()).battlefield[i])
-        implies !s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof by {
+        implies !(s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof || s.player(s.actor().spec_other()).battlefield[i].granted.hexproof) by {
         lemma_found(s, s.actor().spec_other(), i);
     }
 }

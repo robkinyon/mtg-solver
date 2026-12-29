@@ -5,7 +5,7 @@
 use crate::bounds::*;
 #[cfg(verus_only)]
 use crate::cards::*;
-use crate::cards::{Five, Kind};
+use crate::cards::{Five, Grant, Kind, NO_KEYWORDS};
 #[cfg(verus_only)]
 use crate::cards::MOST_CARDS;
 #[cfg(verus_only)]
@@ -112,6 +112,8 @@ pub open spec fn permanent(p: Permanent<usize>) -> Permanent<nat> {
         since_turn_began: p.since_turn_began,
         damage: p.damage as nat,
         touched: p.touched,
+        granted: p.granted,
+        struck_early: p.struck_early,
         bonus_power: p.bonus_power as nat,
         bonus_toughness: p.bonus_toughness as nat,
         combat: combat_in(p.combat),
@@ -445,6 +447,8 @@ impl Table {
                 Refresh::Mend => Permanent {
                     damage: 0,
                     touched: false,
+                    granted: NO_KEYWORDS,
+                    struck_early: false,
                     bonus_power: 0,
                     bonus_toughness: 0,
                     ..p
@@ -528,7 +532,7 @@ impl Table {
                 forall|j: int| 0 <= j < i ==> {
                     let p = #[trigger] field[j];
                     let kw = cards[p.card as int].keywords;
-                    p.combat is Idle || !(kw.first_strike || kw.double_strike)
+                    p.combat is Idle || !(kw.first_strike || p.granted.first_strike || kw.double_strike)
                 },
             decreases field.len() - i,
         {
@@ -537,7 +541,7 @@ impl Table {
             assert(fine(cards, p));
             assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
             let kw = self.catalog.cards[p.card].keywords;
-            if !matches!(p.combat, Combat::Idle) && (kw.first_strike || kw.double_strike) {
+            if !matches!(p.combat, Combat::Idle) && (kw.first_strike || p.granted.first_strike || kw.double_strike) {
                 assert(has_early(cards, field));
                 return true;
             }
@@ -559,7 +563,12 @@ impl Table {
     {
         assert(faces_of(self.catalog.cards@)[p.card as int] == self.catalog.cards@[p.card as int]@);
         let card = &self.catalog.cards[p.card];
-        if card.keywords.double_strike || card.keywords.first_strike == matches!(self.phase, Phase::EarlyDamage) {
+        let strikes = if matches!(self.phase, Phase::EarlyDamage) {
+            card.keywords.first_strike || p.granted.first_strike
+        } else {
+            !p.struck_early
+        };
+        if card.keywords.double_strike || strikes {
             card.power + p.bonus_power
         } else {
             0
@@ -693,7 +702,7 @@ impl Table {
                     let amount = self.power_of(q);
                     sum += amount;
                     assert(cards[q.card as int] == self.catalog.cards@[q.card as int]@);
-                    if amount > 0 && self.catalog.cards[q.card].keywords.deathtouch {
+                    if amount > 0 && (self.catalog.cards[q.card].keywords.deathtouch || q.granted.deathtouch) {
                         touched = true;
                     }
                 }
@@ -839,7 +848,7 @@ impl Table {
         assert(fine(s.cards, p));
         assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
         if matches!(p.combat, Combat::Attacking { .. }) && count > 0
-            && (count >= 2 || self.catalog.cards[p.card].keywords.trample) {
+            && (count >= 2 || (self.catalog.cards[p.card].keywords.trample || p.granted.trample)) {
             let power = self.power_of(p);
             power.saturating_sub(given)
         } else {
@@ -872,7 +881,7 @@ impl Table {
             assert(s.cards[q.card as int] == self.catalog.cards@[q.card as int]@);
             let kw = self.catalog.cards[p.card].keywords;
             let toughness = self.catalog.cards[q.card].toughness + q.bonus_toughness;
-            return !kw.trample || (q.damage + assigned < toughness && !(kw.deathtouch && assigned > 0));
+            return !(kw.trample || p.granted.trample) || (q.damage + assigned < toughness && !((kw.deathtouch || p.granted.deathtouch) && assigned > 0));
         }
         false
     }
@@ -955,10 +964,10 @@ impl Table {
             assert(fine(s.cards, p));
             assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
             assert(linked.take(i + 1).drop_last() =~= linked.take(i as int));
-            if self.catalog.cards[p.card].keywords.lifelink {
+            if self.catalog.cards[p.card].keywords.lifelink || p.granted.lifelink {
                 let deals = match p.combat {
                     Combat::Idle => false,
-                    Combat::Attacking { blocked } => !blocked || self.catalog.cards[p.card].keywords.trample
+                    Combat::Attacking { blocked } => !blocked || (self.catalog.cards[p.card].keywords.trample || p.granted.trample)
                         || self.blockers_of(other, p.number).0 > 0,
                     Combat::Blocking { attacker, .. } => {
                         let field = &self.seats[other].battlefield;
@@ -1025,16 +1034,17 @@ impl Table {
             assert(attackers[i as int] == permanent(p));
             assert(open_power.take(i + 1).drop_last() =~= open_power.take(i as int));
             let mut struck = p;
+            assert(fine(cards, p));
+            assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            struck.struck_early = self.catalog.cards[p.card].keywords.first_strike || p.granted.first_strike;
             struck.touched = false;
             if let Combat::Attacking { blocked } = p.combat {
                 let (taken, touched) = self.blocking_power(theirs, p.number);
                 struck.touched = touched;
                 struck.damage = p.damage + taken;
-                assert(fine(cards, p));
-                assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
                 if !blocked {
                     unblocked += self.power_of(p);
-                } else if self.catalog.cards[p.card].keywords.trample {
+                } else if self.catalog.cards[p.card].keywords.trample || p.granted.trample {
                     let (_, given) = self.blockers_of(theirs, p.number);
                     unblocked += self.power_of(p).saturating_sub(given);
                 }
@@ -1064,6 +1074,9 @@ impl Table {
             assert(blocking[i as int] == permanent(q));
             assert(assigned(permanent(q)) <= MOST_POWER);
             let mut struck = q;
+            assert(fine(cards, q));
+            assert(cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+            struck.struck_early = self.catalog.cards[q.card].keywords.first_strike || q.granted.first_strike;
             struck.touched = false;
             if let Combat::Blocking { attacker, assigned } = q.combat {
                 if matches!(self.phase, Phase::EarlyDamage) {
@@ -1080,13 +1093,13 @@ impl Table {
                     let (count, _) = self.blockers_of(theirs, attacker);
                     assert(fine(cards, p));
                     assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
-                    let dealt = if count == 1 && !self.catalog.cards[p.card].keywords.trample {
+                    let dealt = if count == 1 && !(self.catalog.cards[p.card].keywords.trample || p.granted.trample) {
                         self.power_of(p)
                     } else {
                         assigned
                     };
                     struck.damage = q.damage + dealt;
-                    struck.touched = dealt > 0 && self.catalog.cards[p.card].keywords.deathtouch;
+                    struck.touched = dealt > 0 && (self.catalog.cards[p.card].keywords.deathtouch || p.granted.deathtouch);
                 }
             }
             to_blockers.push(struck);
@@ -1322,6 +1335,8 @@ impl Table {
             since_turn_began: false,
             damage: 0,
             touched: false,
+            granted: NO_KEYWORDS,
+            struck_early: false,
             bonus_power: 0,
             bonus_toughness: 0,
             combat: Combat::Idle,
@@ -1441,6 +1456,19 @@ impl Table {
                     Deed::Damage(n) => {
                         self.set_permanent(k, i, Permanent { damage: p.damage + n, touched: n > 0 && traits.deathtouch, ..p });
                     },
+                    Deed::Grant(g) => {
+                        let mut granted = p.granted;
+                        match g {
+                            Grant::FirstStrike => granted.first_strike = true,
+                            Grant::Trample => granted.trample = true,
+                            Grant::Indestructible => granted.indestructible = true,
+                            Grant::Hexproof => granted.hexproof = true,
+                            Grant::Deathtouch => granted.deathtouch = true,
+                            Grant::Lifelink => granted.lifelink = true,
+                            Grant::Vigilance => granted.vigilance = true,
+                        }
+                        self.set_permanent(k, i, Permanent { granted, ..p });
+                    },
                     Deed::Pump(power, toughness) => {
                         self.set_permanent(
                             k,
@@ -1455,7 +1483,7 @@ impl Table {
                     // Mana has no target, so this destroys.
                     Deed::Destroy(..) | Deed::AddMana(_) => {
                         assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
-                        if !self.catalog.cards[p.card].keywords.indestructible {
+                        if !(self.catalog.cards[p.card].keywords.indestructible || p.granted.indestructible) {
                             self.bury_one(k, i);
                         }
                     },
@@ -1577,7 +1605,7 @@ impl Table {
                     let p = self.seats[0].battlefield[i];
                     assert(s.a.battlefield[i as int] == permanent(p));
                     assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
-                    if matches!(controller, Side::B) && self.catalog.cards[p.card].keywords.hexproof {
+                    if matches!(controller, Side::B) && (self.catalog.cards[p.card].keywords.hexproof || p.granted.hexproof) {
                         return false;
                     }
                     legal = self.targets(effect, p);
@@ -1587,7 +1615,7 @@ impl Table {
                     let p = self.seats[1].battlefield[j];
                     assert(s.b.battlefield[j as int] == permanent(p));
                     assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
-                    if matches!(controller, Side::A) && self.catalog.cards[p.card].keywords.hexproof {
+                    if matches!(controller, Side::A) && (self.catalog.cards[p.card].keywords.hexproof || p.granted.hexproof) {
                         return false;
                     }
                     legal = legal || self.targets(effect, p);
@@ -1719,7 +1747,7 @@ impl Table {
             assert(cards[x.card as int] == card@);
             let toughness = card.toughness + x.bonus_toughness;
             if matches!(card.kind, Kind::Creature) &&
-                (toughness == 0 || (!card.keywords.indestructible && (x.touched || x.damage >= toughness))) {
+                (toughness == 0 || (!(card.keywords.indestructible || x.granted.indestructible) && (x.touched || x.damage >= toughness))) {
                 let ghost held = self.seats@[k as int].graveyard@;
                 self.seats[k].graveyard.push(x.card);
                 proof {
@@ -2156,7 +2184,7 @@ impl Game for Magic {
                 let p = table.seats[k].battlefield[i];
                 assert(me.battlefield[i as int] == permanent(p));
                 assert(s.cards[p.card as int] == table.catalog.cards@[p.card as int]@);
-                let tapped = !table.catalog.cards[p.card].keywords.vigilance;
+                let tapped = !(table.catalog.cards[p.card].keywords.vigilance || p.granted.vigilance);
                 table.set_permanent(
                     k,
                     i,

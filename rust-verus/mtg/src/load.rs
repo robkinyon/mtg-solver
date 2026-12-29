@@ -106,6 +106,7 @@ pub enum Deed {
     AddMana(Five<usize>),
     Damage(usize),
     Pump(usize, usize),
+    Grant(Grant),
     Destroy(bool, bool, Option<usize>),
 }
 
@@ -116,6 +117,7 @@ impl View for Deed {
         match *self {
             Deed::AddMana(mana) => Effect::AddMana(widen(mana)),
             Deed::Damage(n) => Effect::Damage(n as nat),
+            Deed::Grant(g) => Effect::Grant(g),
             Deed::Pump(p, t) => Effect::Pump(p as nat, t as nat),
             Deed::Destroy(nonblack, nonartifact, limit) => Effect::Destroy(nonblack, nonartifact,
                 match limit { Some(n) => Some(n as nat), None => None }),
@@ -634,11 +636,12 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
             None => effect_of(tree(*node)) is None,
         },
 {
-    let allowed = ["add_mana", "damage", "pump", "destroy", "target", "nonblack", "nonartifact", "max_toughness"];
+    let allowed = ["add_mana", "damage", "pump", "grant", "destroy", "target", "nonblack", "nonartifact", "max_toughness"];
     assert(allowed@.map_values(|word: &str| word@) =~= seq![
         "add_mana"@,
         "damage"@,
         "pump"@,
+        "grant"@,
         "destroy"@,
         "target"@,
         "nonblack"@,
@@ -691,6 +694,20 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
             _ => None,
         };
     }
+    if find_field(entries, "grant").is_some() {
+        if entries.len() != 2 || !aimed_at(entries, "creature") {
+            return None;
+        }
+        let name = text_field(entries, "grant")?;
+        return if is_word(name.as_slice(), "first_strike") { Some(Deed::Grant(Grant::FirstStrike)) }
+        else if is_word(name.as_slice(), "trample") { Some(Deed::Grant(Grant::Trample)) }
+        else if is_word(name.as_slice(), "indestructible") { Some(Deed::Grant(Grant::Indestructible)) }
+        else if is_word(name.as_slice(), "hexproof") { Some(Deed::Grant(Grant::Hexproof)) }
+        else if is_word(name.as_slice(), "deathtouch") { Some(Deed::Grant(Grant::Deathtouch)) }
+        else if is_word(name.as_slice(), "lifelink") { Some(Deed::Grant(Grant::Lifelink)) }
+        else if is_word(name.as_slice(), "vigilance") { Some(Deed::Grant(Grant::Vigilance)) }
+        else { None };
+    }
     let destroy = matches!(find_field(entries, "destroy"), Some(Node::Flag(true)));
     if destroy && aimed_at(entries, "creature") {
         let nonblack = match find_field(entries, "nonblack") {
@@ -719,7 +736,7 @@ impl Deed {
                 && m.w + m.u + m.b + m.r + m.g <= 20,
             Deed::Damage(n) => n <= 20,
             Deed::Pump(p, t) => p <= 20 && t <= 20,
-            Deed::Destroy(..) => true,
+            Deed::Grant(_) | Deed::Destroy(..) => true,
         }
     }
 }

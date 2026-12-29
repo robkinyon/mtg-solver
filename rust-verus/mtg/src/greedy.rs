@@ -2738,7 +2738,7 @@ fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>, touch: bool) -> (does
     let cards = seen.game.catalog.cards.as_slice();
     let card = &cards[p.card];
     assert(faces_of(cards@)[p.card as int] == card@);
-    let may = !card.keywords.hexproof && !card.keywords.indestructible &&
+    let may = !(card.keywords.hexproof || p.granted.hexproof) && !(card.keywords.indestructible || p.granted.indestructible) &&
         seen.game.targets(effect, p);
     may && match effect {
         Deed::Damage(n) => (touch && n > 0) || p.damage + n >= card.toughness + p.bonus_toughness,
@@ -2933,7 +2933,7 @@ fn instant_of(
                     _ => false,
                 },
                 Wish::Removes => target.is_some(),
-                Wish::Prepare | Wish::Pumps => matches!(effect, Deed::Pump(..)),
+                Wish::Prepare | Wish::Pumps => matches!(effect, Deed::Pump(..) | Deed::Grant(_)),
                 Wish::Damages => matches!(effect, Deed::Damage(_)),
             };
             suitable && counts_of(held, seen, price_of(seen, c, target), None)
@@ -3148,7 +3148,7 @@ fn usable_of(
             Need::Throws => asks_sacrifice(skill.cost.as_slice()) && matches!(
                 skill.effect,
                 Deed::Damage(_)
-            ) && victim_of(seen, skill.effect, card.keywords.deathtouch).is_some(),
+            ) && victim_of(seen, skill.effect, card.keywords.deathtouch || p.granted.deathtouch).is_some(),
         };
         let mark = wanted && gives_it(seen, skill.cost.as_slice(), i) && counts_of(
             held,
@@ -3521,7 +3521,7 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                     assert(tame(faces));
                     assert(small(faces[p.card as int].abilities[a as int].effect));
                     let effect = card.abilities[a].effect;
-                    let at = victim_of(seen, effect, card.keywords.deathtouch).unwrap();
+                    let at = victim_of(seen, effect, card.keywords.deathtouch || p.granted.deathtouch).unwrap();
                     Some(using_of(held, seen, i, a, creature_in(seen, j, at)))
                 },
                 None => None,

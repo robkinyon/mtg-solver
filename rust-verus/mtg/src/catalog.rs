@@ -3,7 +3,7 @@
 
 #[cfg(verus_only)]
 use crate::cards::*;
-use crate::cards::{Five, Kind};
+use crate::cards::{Five, Grant, Kind};
 use crate::load::{Card, Item, Skill};
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -987,6 +987,18 @@ pub fn ability_key_of(skill: &Skill) -> (key: Vec<i128>)
         crate::load::Deed::Damage(n) => {
             push(&mut key, 1);
             push(&mut key, n as i128);
+        },
+        crate::load::Deed::Grant(g) => {
+            push(&mut key, 4);
+            push(&mut key, match g {
+                Grant::FirstStrike => 0,
+                Grant::Trample => 1,
+                Grant::Indestructible => 2,
+                Grant::Hexproof => 3,
+                Grant::Deathtouch => 4,
+                Grant::Lifelink => 5,
+                Grant::Vigilance => 6,
+            });
         },
         crate::load::Deed::Pump(p, t) => {
             push(&mut key, 2);
