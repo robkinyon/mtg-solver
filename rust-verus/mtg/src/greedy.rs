@@ -3100,6 +3100,38 @@ fn asks_sacrifice(cost: &[Item]) -> (does: bool)
     false
 }
 
+/// [`own_source`] as the code finds it.
+fn own_source_of(held: Cost, cost: &[Item], i: usize) -> (source: Option<usize>)
+    requires
+        held@.total() <= MOST_HELD,
+    ensures
+        match source {
+            Some(j) => j == i && own_source(held@, parts(cost@), i as int) == Some(i as int),
+            None => own_source(held@, parts(cost@), i as int) is None,
+        },
+{
+    let pips = held.pips;
+    if held.generic + pips.w + pips.u + pips.b + pips.r + pips.g > 0 {
+        return Some(i);
+    }
+    let ghost all = parts(cost@);
+    let mut j = 0;
+    while j < cost.len()
+        invariant
+            j <= cost@.len(),
+            all == parts(cost@),
+            forall|k: int| 0 <= k < j ==> #[trigger] all[k] != Part::Tap,
+        decreases cost@.len() - j,
+    {
+        assert(all[j as int] == cost@[j as int]@);
+        if matches!(cost[j], Item::Tap) {
+            return Some(i);
+        }
+        j += 1;
+    }
+    None
+}
+
 /// The first ability of my permanent at `i` that serves the need and can be
 /// used now.
 fn usable_of(
@@ -3144,7 +3176,7 @@ fn usable_of(
             held@,
             v,
             mana_in(abilities[a].cost),
-            Some(i as int),
+            own_source(held@, abilities[a].cost, i as int),
         );
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < card.abilities.len()
@@ -3164,7 +3196,7 @@ fn usable_of(
                     held@,
                     v,
                     mana_in(abilities[a].cost),
-                    Some(i as int),
+                    own_source(held@, abilities[a].cost, i as int),
                 )),
             marks@.len() <= card.abilities@.len(),
             forall|a: int| 0 <= a < marks@.len() ==> #[trigger] marks@[a] == good(a),
@@ -3190,7 +3222,7 @@ fn usable_of(
             held,
             seen,
             mana_in_of(skill.cost.as_slice()),
-            Some(i),
+            own_source_of(held, skill.cost.as_slice(), i),
         );
         marks.push(mark);
     }
@@ -3363,13 +3395,14 @@ fn using_of(held: Cost, seen: &Seen, i: usize, ability: usize, target: Target<us
     let cost = mana_in_of(card.abilities[ability].cost.as_slice());
     let empty: Vec<usize> = Vec::new();
     assert(cards_of(empty@) =~= Seq::empty());
+    let source = own_source_of(held, card.abilities[ability].cost.as_slice(), i);
     toward_of(
         held,
         seen,
         cost,
         NOTHING,
         empty.as_slice(),
-        Some(i),
+        source,
         Deal::Activate(p.number, ability, Some(target)),
     )
 }
@@ -3840,13 +3873,12 @@ fn land_wanted_of(seen: &Seen, from: &[Vec<Five<usize>>]) -> (wanted: bool)
     let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let deck = seen.game.seats[k].deck.as_slice();
-    let pool = seen.game.seats[k].pool;
     let ghost mine_deck = mine(v).deck;
     assert(mine_deck == cards_of(deck@));
     let spells = spells_of(cards, seen.game.seats[k].hand.as_slice());
     let together = combined(cards, spells.as_slice(), 0);
     assert(cards_of(spells@).skip(0) =~= cards_of(spells@));
-    if !payable_of(from, left_over(together, pool)) {
+    if !payable_of(from, together) {
         return true;
     }
     let mut c = 0;
@@ -3859,23 +3891,18 @@ fn land_wanted_of(seen: &Seen, from: &[Vec<Five<usize>>]) -> (wanted: bool)
             cards@ == seen.game.catalog.cards@,
             modest(from@),
             sourced(from@) == sources(v, None),
-            widen(pool) == mine(v).pool,
-            mana_total(widen(pool)) <= MOST_POOL,
             mine_deck == mine(v).deck,
             mine_deck == cards_of(deck@),
             c <= cards@.len(),
             forall|d: int|
                 0 <= d < c ==> !(is_spell(#[trigger] faces[d]) && d < mine_deck.len() && mine_deck[d]
-                    > 0 && !payable(sources(v, None), rest(faces[d].cost, mine(v).pool))),
+                    > 0 && !payable(sources(v, None), faces[d].cost)),
         decreases cards@.len() - c,
     {
         assert(faces[c as int] == cards@[c as int]@);
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
-        if c < deck.len() && !matches!(cards[c].kind, Kind::Land) && deck[c] > 0 && !payable_of(
-            from,
-            left_over(cards[c].cost, pool),
-        ) {
+        if c < deck.len() && !matches!(cards[c].kind, Kind::Land) && deck[c] > 0 && !payable_of(from, cards[c].cost) {
             assert(is_spell(faces[c as int]) && mine_deck[c as int] > 0);
             return true;
         }
@@ -3964,7 +3991,6 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
-    let pool = seen.game.seats[k].pool;
     let mut from = sources_of(seen, None);
     let ghost before = from@;
     assert(faces[land as int] == cards@[land as int]@);
@@ -3985,7 +4011,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     // The spells held that could then be paid for, one card at a time.
     let ghost sources = sourced(from@);
     assert(held@ == together(faces, spells_held(faces, mine(v).hand)));
-    let ghost good = |c: int| is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool));
+    let ghost good = |c: int| is_spell(faces[c]) && payable(sources, faces[c].cost);
     let ghost each = Seq::new(
         faces.len(),
         |c: int|
@@ -4008,12 +4034,10 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
             cards@ == seen.game.catalog.cards@,
             modest(from@),
             sources == sourced(from@),
-            widen(pool) == mine(v).pool,
-            mana_total(widen(pool)) <= MOST_POOL,
             hand_of(hand@) == mine(v).hand,
             hand@.len() <= MOST_CARDS,
             good == (|c: int|
-                is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool))),
+                is_spell(faces[c]) && payable(sources, faces[c].cost)),
             each == Seq::new(
                 faces.len(),
                 |c: int|
@@ -4042,7 +4066,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         }
         if !matches!(cards[c].kind, Kind::Land) && payable_of(
             from.as_slice(),
-            left_over(cards[c].cost, pool),
+            cards[c].cost,
         ) {
             a += copies_held(hand, c);
         }
@@ -4075,7 +4099,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         + smaller(supply(sources, 3), held@.pips.r)
         + smaller(supply(sources, 4), held@.pips.g));
     assert(each =~= Seq::new(faces.len(), |c: int|
-        if is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool)) {
+        if is_spell(faces[c]) && payable(sources, faces[c].cost) {
             copies_in(mine(v).hand, c as nat)
         } else {
             0
@@ -4273,34 +4297,41 @@ fn ready_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     land_first_of(held, seen, from.as_slice(), card.cost, used.as_slice())
 }
 
-/// Whether, after adding `mana` for `cost`, some creature held that does not
-/// count now would.
-fn enables_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>) -> (does: bool)
+/// What the mana leaves to pay of the first creature of `queue` that does not
+/// count now but would after adding `mana` for `cost`.
+fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[usize]) -> (left:
+    Option<Cost>)
     requires
         ready(*seen),
         held@.total() <= MOST_HELD,
         cost@.total() <= MOST_COST,
         mana_total(widen(mana)) <= 20,
+        cards_of(queue@) == candidates(state_of(seen.game).cards, mine(seen.sight()).hand),
+        forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
     ensures
-        does == enables(held@, seen.sight(), cost@, widen(mana)),
+        match left {
+            Some(left) => {
+                let v = seen.sight();
+                &&& unlocked(held@, v, cost@, widen(mana)) matches Some(i) && left@ == rest(
+                    v.game.cards[candidates(v.game.cards, mine(v).hand)[i] as int].cost,
+                    widen(mana),
+                )
+                &&& left@.total() <= MOST_COST
+            },
+            None => unlocked(held@, seen.sight(), cost@, widen(mana)) is None,
+        },
 {
     proof {
         lemma_mine(*seen);
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
-    let hand = seen.game.seats[k].hand.as_slice();
-    let ghost holds = |c: int|
-        faces[c].kind is Creature && copies_in(mine(v).hand, c as nat) > 0 && !counts(
-            held@,
-            v,
-            faces[c].cost,
-            None,
-        ) && counts(held@, v, cost@.add(rest(faces[c].cost, widen(mana))), None);
-    let mut c = 0;
-    while c < cards.len()
+    let ghost order = candidates(faces, mine(v).hand);
+    assert(order.len() == queue@.len());
+    let ghost holds = |i: int| unlocks(held@, v, cost@, widen(mana), i);
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < queue.len()
         invariant
             ready(*seen),
             v == seen.sight(),
@@ -4310,49 +4341,39 @@ fn enables_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>) -> (does: 
             faces == faces_of(cards@),
             faces == state_of(seen.game).cards,
             cards@ == seen.game.catalog.cards@,
-            hand_of(hand@) == mine(v).hand,
-            holds == (|c: int|
-                faces[c].kind is Creature && copies_in(mine(v).hand, c as nat) > 0 && !counts(
-                    held@,
-                    v,
-                    faces[c].cost,
-                    None,
-                ) && counts(held@, v, cost@.add(rest(faces[c].cost, widen(mana))), None)),
-            c <= cards@.len(),
-            forall|d: int| 0 <= d < c ==> !#[trigger] holds(d),
-        decreases cards@.len() - c,
+            order == cards_of(queue@),
+            order.len() == queue@.len(),
+            faces == v.game.cards,
+            order == candidates(v.game.cards, mine(v).hand),
+            forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
+            holds == (|i: int| unlocks(held@, v, cost@, widen(mana), i)),
+            marks@.len() <= queue@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(i),
+        decreases queue@.len() - marks@.len(),
     {
+        let i = marks.len();
+        let c = queue[i];
+        assert(order[i as int] == c as nat);
         assert(faces[c as int] == cards@[c as int]@);
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
-        if matches!(cards[c].kind, Kind::Creature) && copies_held(hand, c) > 0 && !counts_of(
-            held,
-            seen,
-            cards[c].cost,
-            None,
-        ) {
+        let mut mark = false;
+        if !counts_of(held, seen, cards[c].cost, None) {
             let both = add_costs(cost, left_over_more(cards[c].cost, mana));
-            if counts_of(held, seen, both, None) {
-                assert(holds(c as int));
-                assert(faces[c as int].kind is Creature);
-                return true;
-            }
+            mark = counts_of(held, seen, both, None);
         }
-        c += 1;
+        marks.push(mark);
     }
-    assert forall|d: int|
-        0 <= d < faces.len() && (#[trigger] faces[d]).kind is Creature && copies_in(
-            mine(v).hand,
-            d as nat,
-        ) > 0 && !counts(held@, v, faces[d].cost, None) implies !counts(
-        held@,
-        v,
-        cost@.add(rest(faces[d].cost, widen(mana))),
-        None,
-    ) by {
-        assert(!holds(d));
+    proof {
+        lemma_marked(marks@, queue@.len(), holds);
     }
-    false
+    let i = first_of(marks.as_slice())?;
+    let c = queue[i];
+    assert(order[i as int] == c as nat);
+    assert(faces[c as int] == cards@[c as int]@);
+    assert(tame(faces));
+    assert(faces[c as int].cost.total() <= MOST_COST);
+    Some(left_over_more(cards[c].cost, mana))
 }
 
 /// In a second main, cast a mana spell that brings a creature within reach.
@@ -4381,14 +4402,15 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     }
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
+    let queue = creatures_held(&seen.game.catalog, hand);
     let ghost holds = |c: int|
         faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-        faces[c].effect matches Some(Effect::AddMana(mana)) && enables(
+        faces[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
             held@,
             v,
             faces[c].cost,
             mana,
-        )) && counts(held@, v, faces[c].cost, None);
+        ) is Some) && counts(held@, v, faces[c].cost, None);
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < cards.len()
         invariant
@@ -4401,12 +4423,14 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
             hand_of(hand@) == mine(v).hand,
             holds == (|c: int|
                 faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                faces[c].effect matches Some(Effect::AddMana(mana)) && enables(
+                faces[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
                     held@,
                     v,
                     faces[c].cost,
                     mana,
-                )) && counts(held@, v, faces[c].cost, None)),
+                ) is Some) && counts(held@, v, faces[c].cost, None)),
+            cards_of(queue@) == candidates(state_of(seen.game).cards, mine(v).hand),
+            forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
             marks@.len() <= cards@.len(),
             forall|c: int| 0 <= c < marks@.len() ==> #[trigger] marks@[c] == holds(c),
         decreases cards@.len() - marks@.len(),
@@ -4420,12 +4444,8 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
             (cards[c].kind, copies_held(hand, c) > 0, cards[c].effect)
         {
             assert(small(faces[c as int].effect->0));
-            mark = enables_of(held, seen, cards[c].cost, mana) && counts_of(
-                held,
-                seen,
-                cards[c].cost,
-                None,
-            );
+            mark = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice()).is_some()
+                && counts_of(held, seen, cards[c].cost, None);
         }
         marks.push(mark);
     }
@@ -4433,7 +4453,16 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         lemma_marked(marks@, faces.len(), holds);
     }
     let c = first_of(marks.as_slice())?;
-    Some(casting_of(held, seen, c, None))
+    assert(holds(c as int));
+    assert(faces[c as int] == cards@[c as int]@);
+    assert(tame(faces));
+    assert(faces[c as int].cost.total() <= MOST_COST);
+    let Some(Deed::AddMana(mana)) = cards[c].effect else { return unreached() };
+    assert(small(faces[c as int].effect->0));
+    let later = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice())?;
+    let used = vec![c];
+    assert(cards_of(used@) =~= seq![c as nat]);
+    Some(toward_of(held, seen, cards[c].cost, later, used.as_slice(), None, Deal::Cast(c, None)))
 }
 
 /// My creature in this combat that is first in card order.

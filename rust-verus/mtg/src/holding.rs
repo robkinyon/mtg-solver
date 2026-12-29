@@ -235,9 +235,33 @@ pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option
         keeps(s, held, casting(held, view(s), c, target)),
 {
     lemma_view(s);
-    lemma_casting(s, held, c, target);
+    lemma_casting(s, held, c, ManaCost::zero(), target);
     lemma_toward_holds(s, held, s.cards[c].cost, ManaCost::zero(), seq![c as nat], None,
         Use::Cast(c as nat, target));
+}
+
+// Spec: PLAY-1, HOLD-1.1
+// Why: a mana spell is paid for keeping what `later` will cost.
+pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost)
+    requires
+        playable(s),
+        s.priority is Some,
+        0 <= c < s.cards.len(),
+        s.cards[c].kind is Instant,
+        s.cards[c].effect matches Some(Effect::AddMana(_)),
+        copies_in(s.player(s.actor()).hand, c as nat) > 0,
+        counts(held, view(s), s.cards[c].cost.add(later), None),
+    ensures
+        ({
+            let m = toward(held, view(s), s.cards[c].cost, later, seq![c as nat], None,
+                Use::Cast(c as nat, None));
+            legal(s, m) && keeps(s, held, m)
+        }),
+{
+    lemma_view(s);
+    lemma_casting(s, held, c, later, None);
+    lemma_toward_holds(s, held, s.cards[c].cost, later, seq![c as nat], None,
+        Use::Cast(c as nat, None));
 }
 
 // Spec: HOLD-1.1
@@ -265,8 +289,24 @@ proof fn lemma_casting_holds(
 }
 
 // Spec: HOLD-1.1
+// Why: nothing is owed when nothing is held, whatever is left to pay with.
+proof fn lemma_nothing_held(from: Seq<Seq<Five<nat>>>, cost: ManaCost)
+    requires
+        cost.total() == 0,
+    ensures
+        payable(from, cost),
+    decreases from.len(),
+{
+    if from.len() > 0 {
+        lemma_nothing_held(from.drop_first(), cost);
+    }
+}
+
+// Spec: HOLD-1.1
 // Why: an ability is used only if it can be paid with `held` left over, its
 // source aside.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(50)]
 proof fn lemma_using_holds(
     s: State,
     held: ManaCost,
@@ -300,21 +340,30 @@ proof fn lemma_using_holds(
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     );
     lemma_found(s, s.actor(), i);
     let cost = mana_in(abilities[a].cost);
     lemma_using(s, held, i, a, suits, target);
-    lemma_toward_holds(
-        s,
-        held,
-        cost,
-        ManaCost::zero(),
-        Seq::empty(),
-        Some(i),
-        Use::Activate(field[i].number, a as nat, Some(target)),
-    );
+    if held.total() == 0 {
+        let m = using(held, v, i, a, target);
+        let t = apply(s, m)->Next_0;
+        lemma_nothing_held(
+            sources(Sight { me: s.actor(), game: t }, None),
+            rest(held, t.player(s.actor()).pool),
+        );
+    } else {
+        lemma_toward_holds(
+            s,
+            held,
+            cost,
+            ManaCost::zero(),
+            Seq::empty(),
+            own_source(held, abilities[a].cost, i),
+            Use::Activate(field[i].number, a as nat, Some(target)),
+        );
+    }
 }
 
 // Spec: HOLD-1.1

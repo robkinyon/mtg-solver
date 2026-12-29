@@ -558,6 +558,16 @@ pub open spec fn instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> boo
     )
 }
 
+/// The permanent that makes no mana for its own ability: one that has to tap, or
+/// that may be gone while something is still held.
+pub open spec fn own_source(held: ManaCost, cost: Seq<Part>, i: int) -> Option<int> {
+    if cost.contains(Part::Tap) || held.total() > 0 {
+        Some(i)
+    } else {
+        None
+    }
+}
+
 /// The first ability, of my permanent at `i`, that `suits` and can be used now.
 pub open spec fn usable(
     held: ManaCost,
@@ -575,7 +585,7 @@ pub open spec fn usable(
                 held,
                 v,
                 mana_in(abilities[a].cost),
-                Some(i),
+                own_source(held, abilities[a].cost, i),
             ),
     )
 }
@@ -607,14 +617,15 @@ pub open spec fn using(
     target: Target<nat>,
 ) -> Move {
     let p = mine(v).battlefield[i];
-    let cost = mana_in(v.game.cards[p.card as int].abilities[ability].cost);
+    let parts = v.game.cards[p.card as int].abilities[ability].cost;
+    let cost = mana_in(parts);
     toward(
         held,
         v,
         cost,
         ManaCost::zero(),
         Seq::empty(),
-        Some(i),
+        own_source(held, parts, i),
         Use::Activate(p.number, ability as nat, Some(target)),
     )
 }
@@ -780,12 +791,11 @@ pub open spec fn spells_held(cards: Seq<Face>, hand: Seq<HandCard<nat>>) -> Seq<
 pub open spec fn land_wanted(v: Sight) -> bool {
     let cards = v.game.cards;
     let from = sources(v, None);
-    let pool = mine(v).pool;
     ||| exists|c: int|
         0 <= c < cards.len() && is_spell(#[trigger] cards[c]) && c < mine(v).deck.len() && mine(
             v,
-        ).deck[c] > 0 && !payable(from, rest(cards[c].cost, pool))
-    ||| !payable(from, rest(together(cards, spells_held(cards, mine(v).hand)), pool))
+        ).deck[c] > 0 && !payable(from, cards[c].cost)
+    ||| !payable(from, together(cards, spells_held(cards, mine(v).hand)))
 }
 
 /// How many sources can add the colour `k`.
@@ -805,7 +815,7 @@ pub open spec fn worth(v: Sight, land: nat) -> nat {
         Seq::new(
             cards.len(),
             |c: int|
-                if is_spell(cards[c]) && payable(from, rest(cards[c].cost, mine(v).pool)) {
+                if is_spell(cards[c]) && payable(from, cards[c].cost) {
                     copies_in(mine(v).hand, c as nat)
                 } else {
                     0
@@ -869,23 +879,23 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
     }
 }
 
-/// Whether, after adding `mana` for `cost`, some creature held that does not
-/// count now would.
-pub open spec fn enables(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> bool {
-    let cards = v.game.cards;
-    exists|c: int|
-        0 <= c < cards.len() && (#[trigger] cards[c]).kind is Creature && copies_in(
-            mine(v).hand,
-            c as nat,
-        ) > 0 && !counts(held, v, cards[c].cost, None) && counts(
-            held,
-            v,
-            cost.add(rest(cards[c].cost, mana)),
-            None,
-        )
+/// Whether the creature at `i`, among those held in the order they are cast,
+/// does not count now but would after adding `mana` for `cost`.
+pub open spec fn unlocks(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>, i: int) -> bool {
+    let card = v.game.cards[candidates(v.game.cards, mine(v).hand)[i] as int];
+    !counts(held, v, card.cost, None) && counts(held, v, cost.add(rest(card.cost, mana)), None)
 }
 
-/// In a second main, cast a mana spell that brings a creature within reach.
+/// The first such creature.
+pub open spec fn unlocked(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> Option<int> {
+    first(
+        candidates(v.game.cards, mine(v).hand).len(),
+        |i: int| unlocks(held, v, cost, mana, i),
+    )
+}
+
+/// In a second main, cast a mana spell that brings a creature within reach,
+/// paying so that what its mana leaves of that creature stays payable.
 pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
     if v.game.phase is SecondMain && own_main(v.game, v.me) {
@@ -893,14 +903,33 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
             cards.len(),
             |c: int|
                 cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                cards[c].effect matches Some(Effect::AddMana(mana)) && enables(
+                cards[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
                     held,
                     v,
                     cards[c].cost,
                     mana,
-                )) && counts(held, v, cards[c].cost, None),
+                ) is Some) && counts(held, v, cards[c].cost, None),
         ) {
-            Some(c) => Some(casting(held, v, c, None)),
+            Some(c) => {
+                let mana = cards[c].effect->0->AddMana_0;
+                let creature = candidates(cards, mine(v).hand)[unlocked(
+                    held,
+                    v,
+                    cards[c].cost,
+                    mana,
+                )->0];
+                Some(
+                    toward(
+                        held,
+                        v,
+                        cards[c].cost,
+                        rest(cards[creature as int].cost, mana),
+                        seq![c as nat],
+                        None,
+                        Use::Cast(c as nat, None),
+                    ),
+                )
+            },
             None => None,
         }
     } else {

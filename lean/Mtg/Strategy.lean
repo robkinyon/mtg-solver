@@ -131,10 +131,13 @@ def Use.cost : Use → ManaCost
   | .spell card _ => card.cost
   | .ability _ used _ => used.cost.mana
 
-/-- The sources that can make mana for it: all but the permanent whose own ability it is. -/
-def Use.sources (view : View) : Use → List Permanent
+/-- The sources that can make mana for it. The permanent whose own ability it is makes none if the
+ability taps it, or if `hold` must stay payable after it may be gone. -/
+def Use.sources (hold : ManaCost) (view : View) : Use → List Permanent
   | .spell .. => Mtg.sources view.battlefield
-  | .ability number _ _ => (Mtg.sources view.battlefield).filter (·.number ≠ number)
+  | .ability number used _ =>
+    (Mtg.sources view.battlefield).filter fun source =>
+      source.number ≠ number || (!used.cost.contains .tap && hold.total = 0)
 
 /-- The other spells held. -/
 def Use.others (view : View) : Use → List Card
@@ -154,7 +157,7 @@ def Use.ready (view : View) : Use → Bool
 /-- The lands to play before it, leaving `hold` payable; `none` when it does not count. -/
 def Use.lands (hold : ManaCost) (view : View) (use : Use) : Option (List Card) :=
   if use.ready view then
-    landsFor view (use.sources view) (use.others view) (use.cost.add hold)
+    landsFor view (use.sources hold view) (use.others view) (use.cost.add hold)
   else none
 
 /-- What the strategy wants to do next: a particular move, or a use, spending this mana. -/
@@ -211,7 +214,7 @@ termination_by letters generic => (letters.length, generic)
 /-- Play the first of the lands, or with none to play make mana for the use, or use it. -/
 def toward (others : ManaCost) (view : View) (use : Use) : List Card → Aim
   | land :: _ => .make (.land land)
-  | [] => setAside others (use.sources view) use (Color.sorted use.cost.colored) use.cost.generic
+  | [] => setAside others (use.sources others view) use (Color.sorted use.cost.colored) use.cost.generic
       view.pool []
 
 /-- The first of these that counts, with the lands it needs. -/
@@ -306,18 +309,6 @@ def pumps (view : View) : List Use :=
 /-- The mana the card's effect adds. -/
 def Card.spellMana (card : Card) : List Color := card.effect.elim [] Effect.adds
 
-/-- 6. In a second main with the stack empty, the instants that add mana, count, and after which
-some creature held that does not count now would. -/
-def manaSpells (hold : ManaCost) (view : View) : List Use :=
-  if view.active = view.side ∧ view.phase matches .secondMain ∧ view.stack.isEmpty then
-    let from_ := sources view.battlefield
-    ((instants view).filter fun spell => !spell.spellMana.isEmpty &&
-      (creatureCards view).any fun creature =>
-        !counts view from_ (creature.cost.add hold) &&
-          counts view from_ (spell.cost.add ((still creature.cost spell.spellMana).add hold))).map
-      (.spell · none)
-  else []
-
 /-- The costs of these cards added together. -/
 def combined (cards : List Card) : ManaCost :=
   ⟨(cards.map (·.cost.generic)).sum, cards.flatMap (·.cost.colored)⟩
@@ -329,6 +320,21 @@ def castsFirst (first second : Card) : Bool :=
     (decide (first.power = second.power) &&
       (decide (first.cost.total < second.cost.total) ||
         (decide (first.cost.total = second.cost.total) && first.le second)))
+
+/-- 6. In a second main with the stack empty, the instants that add mana, count, and after which
+some creature held that does not count now would. Each comes with what must stay payable while it
+is paid for: `hold`, and what its mana leaves of the first such creature in casting order. -/
+def manaSpells (hold : ManaCost) (view : View) : List (Use × ManaCost) :=
+  if view.active = view.side ∧ view.phase matches .secondMain ∧ view.stack.isEmpty then
+    let from_ := sources view.battlefield
+    ((instants view).filter fun spell => !spell.spellMana.isEmpty).filterMap fun spell =>
+      ((creatureCards view).mergeSort castsFirst).findSome? fun creature =>
+        let keep := (still creature.cost spell.spellMana).add hold
+        if !counts view from_ (creature.cost.add hold) &&
+            counts view from_ (spell.cost.add keep) then
+          some (.spell spell none, keep)
+        else none
+  else []
 
 /-- Each card in turn whose cost, combined with those already chosen, `can` be paid. -/
 def pick (can : ManaCost → Bool) (chosen : List Card) : List Card → List Card
@@ -426,7 +432,8 @@ def priorityAim (own : List Card) (hold : ManaCost) (view : View) (moves : List 
       match readying hold view with
       | some (land :: _) => .make (.land land)
       | _ =>
-        match attempt hold view (pumps view ++ manaSpells hold view) with
+        match attempt hold view (pumps view) <|>
+            (manaSpells hold view).findSome? fun (use, keep) => attempt keep view [use] with
         | some aim => aim
         | none =>
           match chosen hold view with

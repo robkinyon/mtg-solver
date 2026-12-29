@@ -232,6 +232,26 @@ fn nothing_is_cast_that_leaves_too_little_to_hold_back() {
     assert!(matches!(holding.choose(&Magic::see(&table)), Action::Pass));
 }
 
+/// HOLD-1: an ability that sacrifices its creature is not used when only that
+/// creature could make the mana held back.
+#[test]
+fn what_is_about_to_be_sacrificed_keeps_nothing_payable() {
+    let text = b"[[card]]\nname = \"Test Bomb\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                 power = 1\ntoughness = 1\n\
+                 [[card.ability]]\ncost = [{ tap = true }]\neffect = [{ add_mana = \"R\" }]\n\
+                 [[card.ability]]\ncost = [{ sacrifice = true }]\n\
+                 effect = [{ damage = 20, target = \"any\" }]\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let bomb = creature(&catalog, 0, "Test Bomb");
+    let first = seat(&[], vec![bomb]);
+    let mut table = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    assert!(matches!(chosen(&table), Action::Activate(0, _, _, Some(Target::Player(Side::B)))));
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let holding = Greedy { generic: 1, pips: none };
+    assert!(matches!(holding.choose(&Magic::see(&table)), Action::Pass));
+}
+
 /// PLAY-2: a land that makes mana only by being sacrificed is not one that
 /// taps for it, and the land that does is played instead.
 #[test]

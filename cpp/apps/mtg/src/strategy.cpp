@@ -29,6 +29,34 @@ std::vector<std::size_t> held_counts(const Catalog& catalog, const View& view) {
     return counts;
 }
 
+// The creatures held, one entry for each card, in the order they are cast:
+// highest power first, then lowest total cost, then card order, which the stable
+// sort keeps.
+std::vector<Card> casting_order(const Catalog& catalog, const std::vector<std::size_t>& hand) {
+    std::vector<Card> order;
+    for (Card card = 0; card < catalog.size(); ++card) {
+        if (is_creature(catalog.at(card)) && hand.at(card) > 0) {
+            order.push_back(card);
+        }
+    }
+    std::ranges::stable_sort(order, {}, [&](Card card) {
+        return std::pair{SIZE_MAX - catalog.at(card).power, total(catalog.at(card).cost)};
+    });
+    return order;
+}
+
+// What adding the mana leaves of a cost.
+Mana unpaid(Mana cost, const AddMana& added) {
+    for (const std::size_t index : added.colours) {
+        if (cost.coloured.at(index) > 0) {
+            --cost.coloured.at(index);
+        } else if (cost.generic > 0) {
+            --cost.generic;
+        }
+    }
+    return cost;
+}
+
 // The spells held, each as often as it is held: every card but the lands.
 std::vector<std::size_t> held_spells(const Catalog& catalog, const View& view) {
     std::vector<std::size_t> counts = held_counts(catalog, view);
@@ -110,7 +138,7 @@ struct Intent {
     Mana cost;                        // its own
     Mana also;                        // what must stay payable besides
     std::vector<std::size_t> others;  // the spells held besides
-    std::optional<std::size_t> source = std::nullopt;  // a permanent it taps or sacrifices
+    std::optional<std::size_t> source = std::nullopt;  // a permanent that makes no mana for it
 };
 
 // The strategy's choice with priority: each rule of the chapter gives the next
@@ -210,7 +238,8 @@ class Choice {
     }
 
     // 6. The first instant held that adds mana and after which some creature
-    // held that does not count now would.
+    // held that does not count now would. It is paid for so that what its mana
+    // leaves of the first such creature stays payable.
     [[nodiscard]] std::optional<Move> mana_spell() const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
@@ -218,16 +247,21 @@ class Choice {
             if (hand_.at(card) == 0 || added == nullptr) {
                 continue;
             }
-            Mana cost = info.cost;
-            add(cost, held_);
-            const auto lands = lands_needed(catalog_, means_, cost, but(card));
-            if (lands && gains(after_casting(means_, *lands, info.cost, held_, *added))) {
-                return towards({
-                    .use = Cast{.card = card},
-                    .cost = info.cost,
-                    .also = held_,
-                    .others = but(card),
-                });
+            for (const Card creature : casting_order(catalog_, hand_)) {
+                Mana now = catalog_.at(creature).cost;
+                add(now, held_);
+                Mana also = held_;
+                add(also, unpaid(catalog_.at(creature).cost, *added));
+                Mana both = info.cost;
+                add(both, also);
+                if (!counts(means_, now) && counts(means_, both)) {
+                    return towards({
+                        .use = Cast{.card = card},
+                        .cost = info.cost,
+                        .also = also,
+                        .others = but(card),
+                    });
+                }
             }
         }
         return std::nullopt;
@@ -271,20 +305,6 @@ class Choice {
         std::vector<std::size_t> others = hand_;
         --others.at(card);
         return others;
-    }
-
-    // Whether some creature held counts with the means that does not count now.
-    [[nodiscard]] bool gains(const Means& then) const {
-        for (Card card = 0; card < catalog_.size(); ++card) {
-            const CardInfo& info = catalog_.at(card);
-            Mana cost = info.cost;
-            add(cost, held_);
-            if (is_creature(info) && hand_.at(card) > 0 && !counts(means_, cost) &&
-                counts(then, cost)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     // The strongest of the opponent's creatures that the effect destroys or can
@@ -364,7 +384,12 @@ class Choice {
                             .cost = mana_of(ability.cost),
                             .also = held_,
                             .others = hand_,
-                            .source = permanent.number,
+                            // It makes no mana for itself if it has to tap, nor
+                            // keeps what is held payable if it is about to be gone.
+                            .source = std::ranges::contains(ability.cost, CostPart{TapThis{}}) ||
+                                              held_ != Mana{}
+                                          ? std::optional{permanent.number}
+                                          : std::nullopt,
                         })) {
                         return move;
                     }
@@ -497,17 +522,7 @@ std::size_t with_priority(const Catalog& catalog, const Cards& deck, const Mana&
 std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view, const Mana& held) {
     const Means means = means_of(catalog, view);
     const std::vector<std::size_t> hand = held_counts(catalog, view);
-    std::vector<Card> order;
-    for (Card card = 0; card < catalog.size(); ++card) {
-        if (is_creature(catalog.at(card)) && hand.at(card) > 0) {
-            order.push_back(card);
-        }
-    }
-    // Highest power first, then lowest total cost, then card order, which the
-    // stable sort keeps.
-    std::ranges::stable_sort(order, {}, [&](Card card) {
-        return std::pair{SIZE_MAX - catalog.at(card).power, total(catalog.at(card).cost)};
-    });
+    const std::vector<Card> order = casting_order(catalog, hand);
     std::vector<Card> chosen;
     Mana due = held;  // for all that is chosen
     for (const Card card : order) {
