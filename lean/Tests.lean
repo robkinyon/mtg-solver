@@ -274,7 +274,13 @@ def removalFilters : Bool :=
   let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], none, [], false, false, false, 0⟩
   let removal := Effect.destroy false true (some 2)
   let target := Permanent.entering 0 bear
-  removal.reaches target && !removal.reaches { target with bonusToughness := 1 } &&
+  let start := State.start .a [] []
+  let state := { start with a := start.a.enter 0 bear }
+  let pumped := state.attempt .a [] (.pump 0 1) (.permanent 0)
+  let shielded := state.attempt .a [] (.grant .indestructible) (.permanent 0)
+  removal.reaches target &&
+    ((pumped.attempt .b [] removal (.permanent 0)).find 0).any (fun p => p.toughness == 3) &&
+    ((shielded.attempt .b [] removal (.permanent 0)).find 0).isSome &&
     !removal.reaches { target with card := { bear with artifact := true } }
 
 /-- The tapped target saves generic mana but still needs a black mana. -/
