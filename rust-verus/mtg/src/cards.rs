@@ -89,7 +89,7 @@ pub enum Part {
     Sacrifice,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Grant {
     FirstStrike,
     Trample,

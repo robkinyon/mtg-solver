@@ -102,6 +102,8 @@ pub struct StackItem<N> {
     pub card: N,
     /// Which of the card's abilities; a spell has none.
     pub ability: Option<N>,
+    /// The source permanent number, ignored for spells.
+    pub source: N,
     pub target: Option<Target<N>>,
 }
 
@@ -140,6 +142,7 @@ pub struct State {
     pub attacked: bool,
     /// The last is the top.
     pub stack: Seq<StackItem<nat>>,
+    pub grants: Seq<(nat, Grant)>,
     /// The number the next permanent gets.
     pub next: nat,
     pub a: Player,
@@ -765,11 +768,16 @@ pub open spec fn destroyed(p: Player, number: nat) -> Player {
     }
 }
 
+/// A pending ability uses grants made to its source even if that permanent has left play.
+pub open spec fn source_has(s: State, item: StackItem<nat>, g: Grant) -> bool {
+    item.ability is Some && s.grants.contains((item.source, g))
+}
+
 /// What an effect does to its target.
 pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>) -> State {
     let traits = s.cards[item.card as int].keywords;
     let s = match effect {
-        Effect::Damage(n) if traits.lifelink => {
+        Effect::Damage(n) if traits.lifelink || source_has(s, item, Grant::Lifelink) => {
             let own = s.player(item.controller);
             s.with(item.controller, Player { life: own.life + n, ..own })
         },
@@ -783,10 +791,10 @@ pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: 
         (Effect::Damage(n), Target::Creature(c)) => on_creature(
             s,
             c,
-            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: n > 0 && traits.deathtouch, ..x },
+            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: n > 0 && (traits.deathtouch || source_has(s, item, Grant::Deathtouch)), ..x },
         ),
         (Effect::Grant(g), Target::Creature(c)) => on_creature(
-            s, c, |x: Permanent<nat>| Permanent { granted: granted(x.granted, g), ..x },
+            State { grants: s.grants.push((c, g)), ..s }, c, |x: Permanent<nat>| Permanent { granted: granted(x.granted, g), ..x },
         ),
         (Effect::Pump(p, t), Target::Creature(c)) => on_creature(
             s,
@@ -1073,6 +1081,7 @@ pub open spec fn end_turn(s: State) -> State {
         a: all_permanents(s.a, |p: Permanent<nat>| mend(p)),
         b: all_permanents(s.b, |p: Permanent<nat>| mend(p)),
         turn: s.turn + 1,
+        grants: Seq::empty(),
         active: s.active.spec_other(),
         ..s
     };
@@ -1171,7 +1180,7 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
         ),
         Move::Cast(card, spend, target) => {
             let p = Player { hand: without(me.hand, card), ..spend_mana(me, spend) };
-            let item = StackItem { controller: side, card, ability: None, target };
+            let item = StackItem { controller: side, card, ability: None, source: 0, target };
             Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
         },
         Move::Activate(number, ability, spend, target) => {
@@ -1183,7 +1192,7 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
                 // A mana ability does not use the stack.
                 Effect::AddMana(mana) => Step::Next(add_mana(kept.with(side, p), side, mana)),
                 _ => {
-                    let item = StackItem { controller: side, card, ability: Some(ability), target };
+                    let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
                     Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
                 },
             }
@@ -1471,6 +1480,7 @@ pub open spec fn opening(cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, 
         passed: false,
         attacked: false,
         stack: Seq::empty(),
+        grants: Seq::empty(),
         next: 0,
         a: deal(a, shuffled(card_order(a), seed, (2 * g) as u64)),
         b: deal(b, shuffled(card_order(b), seed, (2 * g + 1) as u64)),

@@ -54,6 +54,7 @@ fn table(phase: Phase, catalog: Rc<Catalog>, a: Seat, b: Seat) -> Table {
         passed: false,
         attacked: false,
         stack: Vec::new(),
+        grants: Vec::new(),
         next,
         seats: vec![a, b],
     }
@@ -216,7 +217,7 @@ ability = [{{cost = [{{tap = true}}], effect = [{{grant = "{name}", target = "cr
         let effect = cards.cards[0].abilities[0].effect;
         let mut state = table(Phase::EarlyDamage, cards, a, seat(&[], vec![]));
         let target = Target::Creature(0);
-        let item = StackItem { controller: Side::A, card: 0, ability: Some(0), target: Some(target) };
+        let item = StackItem { controller: Side::A, card: 0, ability: Some(0), source: 0, target: Some(target) };
         state.affect(item, effect, target);
         let p = state.seats[0].battlefield[0];
         let k = p.granted;
@@ -362,20 +363,30 @@ toughness = 2
 /// KEY-1.5 and KEY-1.7: a source need not remain on the battlefield.
 #[test]
 fn damage_from_a_departed_source() {
-    let cards = combat_catalog();
-    let mut victim = creature(&cards, 0, "Soldier");
-    victim.bonus_toughness = 3;
-    let asp = creature(&cards, 1, "Asp");
-    let mut state = table(Phase::FirstMain, cards, seat(&[], vec![asp]), seat(&[], vec![victim]));
-    state.priority = Some(Side::A);
-    let life = state.seats[0].life;
-    let action = chosen(&state);
-    assert!(matches!(action, Action::Activate(1, 0, _, Some(Target::Creature(0)))));
-    let state = after(state, action);
-    assert!(state.seats[0].battlefield.is_empty());
-    let state = after(after(state, Action::Pass), Action::Pass);
-    assert!(state.seats[1].battlefield.is_empty());
-    assert_eq!(state.seats[0].life, life + 1);
+    for granted in [false, true] {
+        let mut cards = combat_catalog();
+        let asp = creature(&cards, 1, "Asp");
+        let victim = creature(&cards, 0, "Beast");
+        if granted {
+            Rc::get_mut(&mut cards).unwrap().cards[asp.card].keywords = NO_KEYWORDS;
+        }
+        let mut state = table(Phase::FirstMain, cards, seat(&[], vec![asp]), seat(&[], vec![victim]));
+        if granted {
+            let target = Target::Creature(1);
+            let item = StackItem { controller: Side::A, card: asp.card, ability: None, source: 0, target: Some(target) };
+            for g in [Grant::Deathtouch, Grant::Lifelink] {
+                state.affect(item, Deed::Grant(g), target);
+            }
+        }
+        state.priority = Some(Side::A);
+        let action = chosen(&state);
+        assert!(matches!(action, Action::Activate(1, 0, _, Some(Target::Creature(0)))));
+        let state = after(state, action);
+        assert!(state.seats[0].battlefield.is_empty());
+        let state = after(after(state, Action::Pass), Action::Pass);
+        assert!(state.seats[1].battlefield.is_empty());
+        assert_eq!(state.seats[0].life, 21);
+    }
 }
 
 /// KEY-1.8: marking lethal damage and destroying do not remove an indestructible creature.
@@ -384,7 +395,7 @@ fn indestructible_keeps_damage() {
     let cards = combat_catalog();
     let a = seat(&[], vec![creature(&cards, 0, "Wall")]);
     let mut state = table(Phase::DeclareAttackers, cards, a, seat(&[], vec![]));
-    let item = StackItem { controller: Side::A, card: 0, ability: None, target: Some(Target::Creature(0)) };
+    let item = StackItem { controller: Side::A, card: 0, ability: None, source: 0, target: Some(Target::Creature(0)) };
     state.affect(item, Deed::Damage(2), Target::Creature(0));
     state.bury(0);
     state.affect(item, Deed::Destroy(false, false, None), Target::Creature(0));

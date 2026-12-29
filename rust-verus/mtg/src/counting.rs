@@ -355,7 +355,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
         },
         Move::Cast(card, spend, target) => {
             lemma_without(me.hand, card);
-            let item = StackItem { controller: side, card, ability: None, target };
+            let item = StackItem { controller: side, card, ability: None, source: 0, target };
             lemma_sum_push(s.stack, item, stack_weights());
             assert(t.stack.map_values(|x: StackItem<nat>| stack_weight(x)) =~= t.stack.map_values(
                 stack_weights(),
@@ -388,7 +388,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
             assert(p.battlefield.map_values(|p: Permanent<nat>| weight(p))
                 =~= p.battlefield.map_values(weights()));
             if !(used.effect is AddMana) {
-                let item = StackItem { controller: side, card, ability: Some(ability), target };
+                let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
                 lemma_sum_push(s.stack, item, stack_weights());
                 assert(t.stack.map_values(|x: StackItem<nat>| stack_weight(x))
                     =~= t.stack.map_values(stack_weights()));

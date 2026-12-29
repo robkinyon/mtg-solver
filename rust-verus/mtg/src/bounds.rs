@@ -969,7 +969,7 @@ proof fn lemma_bounded_cast(s: State, card: nat, spend: Five<nat>, target: Optio
     let b = budget(s);
     lemma_keeps_formed(s, m);
     lemma_without(me.hand, card);
-    let item = StackItem { controller: side, card, ability: None, target };
+    let item = StackItem { controller: side, card, ability: None, source: 0, target };
     lemma_sum_push(s.stack, item, spell_one());
     lemma_sum_push(s.stack, item, spell_of(Side::A));
     lemma_sum_push(s.stack, item, spell_of(Side::B));
@@ -1036,7 +1036,7 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     } else {
         n + 1
     };
-    let item = StackItem { controller: side, card, ability: Some(ability), target };
+    let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
     if !(used_ability.effect is AddMana) {
         lemma_sum_push(s.stack, item, spell_one());
         lemma_sum_push(s.stack, item, spell_of(Side::A));

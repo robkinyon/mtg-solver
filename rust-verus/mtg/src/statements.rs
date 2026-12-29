@@ -634,7 +634,7 @@ pub open spec fn MANA_4_1() -> bool {
                     s.stack
                 } else {
                     s.stack.push(
-                        StackItem { controller: side, card, ability: Some(ability), target },
+                        StackItem { controller: side, card, ability: Some(ability), source: number, target },
                     )
                 },
                 ..s

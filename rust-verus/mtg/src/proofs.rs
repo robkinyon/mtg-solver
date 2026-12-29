@@ -1516,13 +1516,13 @@ proof fn lemma_stacked(s: State, m: Move)
 {
     match m {
         Move::Cast(card, spend, target) => {
-            let item = StackItem { controller: s.actor(), card, ability: None, target };
+            let item = StackItem { controller: s.actor(), card, ability: None, source: 0, target };
             assert(s.stack.push(item).drop_last() =~= s.stack);
         },
         Move::Activate(number, ability, spend, target) => {
             let me = s.player(s.actor());
             let card = me.battlefield[find(me.battlefield, number)].card;
-            let item = StackItem { controller: s.actor(), card, ability: Some(ability), target };
+            let item = StackItem { controller: s.actor(), card, ability: Some(ability), source: number, target };
             assert(s.stack.push(item).drop_last() =~= s.stack);
         },
         Move::Pass => {
@@ -2071,7 +2071,7 @@ proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, targe
                         s.stack
                     } else {
                         s.stack.push(
-                            StackItem { controller: side, card, ability: Some(ability), target },
+                            StackItem { controller: side, card, ability: Some(ability), source: number, target },
                         )
                     },
                     ..s
@@ -2168,7 +2168,7 @@ pub proof fn mana_4_1()
             stack: if used.effect is AddMana {
                 s.stack
             } else {
-                s.stack.push(StackItem { controller: side, card, ability: Some(ability), target })
+                s.stack.push(StackItem { controller: side, card, ability: Some(ability), source: number, target })
             },
             ..s
         }.with(side, after_using(me, used, i, spend))

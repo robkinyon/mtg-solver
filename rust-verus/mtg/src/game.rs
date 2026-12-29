@@ -124,6 +124,7 @@ pub open spec fn item_in(x: StackItem<usize>) -> StackItem<nat> {
     StackItem {
         controller: x.controller,
         card: x.card as nat,
+        source: x.source as nat,
         ability: match x.ability {
             Some(a) => Some(a as nat),
             None => None,
@@ -193,6 +194,7 @@ pub struct Table {
     pub passed: bool,
     pub attacked: bool,
     pub stack: Vec<StackItem<usize>>,
+    pub grants: Vec<(usize, Grant)>,
     pub next: usize,
     pub seats: Vec<Seat>,
 }
@@ -207,6 +209,7 @@ pub open spec fn state_of(table: Table) -> State {
         passed: table.passed,
         attacked: table.attacked,
         stack: stack_of(table.stack@),
+        grants: table.grants@.map_values(|x: (usize, Grant)| (x.0 as nat, x.1)),
         next: table.next as nat,
         a: table.seats@[0]@,
         b: table.seats@[1]@,
@@ -433,6 +436,7 @@ impl Table {
                 self.passed == old(self).passed,
                 self.attacked == old(self).attacked,
                 self.stack == old(self).stack,
+                self.grants == old(self).grants,
                 self.next == old(self).next,
                 self.seats@[1 - k] == old(self).seats@[1 - k],
                 self.seats@[k as int] == (Seat {
@@ -482,6 +486,7 @@ impl Table {
         self.refresh(0, Refresh::Mend);
         self.refresh(1, Refresh::Mend);
         self.turn += 1;
+        self.grants.clear();
         self.active = self.active.other();
         let k = seat_of(self.active);
         self.refresh(k, Refresh::Untap);
@@ -1406,6 +1411,34 @@ impl Table {
         assert(cards_of(yard.push(p.card)) =~= cards_of(yard).push(p.card as nat));
     }
 
+    /// Look up the source by permanent number, never by the printed card.
+    fn source_has(&self, item: StackItem<usize>, g: Grant) -> (found: bool)
+        ensures
+            found == source_has(state_of(*self), item_in(item), g),
+    {
+        if item.ability.is_none() {
+            return false;
+        }
+        let ghost gifts = state_of(*self).grants;
+        let mut i = 0;
+        while i < self.grants.len()
+            invariant
+                i <= gifts.len(),
+                gifts == state_of(*self).grants,
+                forall|j: int| 0 <= j < i ==> #[trigger] gifts[j] != (item.source as nat, g),
+            decreases gifts.len() - i,
+        {
+            let (n, grant) = self.grants[i];
+            assert(gifts[i as int] == (n as nat, grant));
+            if n == item.source && grant == g {
+                assert(gifts.contains((item.source as nat, g)));
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// What an effect does to its target.
     fn affect(&mut self, item: StackItem<usize>, effect: Deed, target: Target<usize>)
         requires
@@ -1426,7 +1459,7 @@ impl Table {
         let ghost s = state_of(*self);
         let traits = self.catalog.cards[item.card].keywords;
         assert(s.cards[item.card as int] == self.catalog.cards@[item.card as int]@);
-        if let (Deed::Damage(n), true) = (effect, traits.lifelink) {
+        if let (Deed::Damage(n), true) = (effect, traits.lifelink || self.source_has(item, Grant::Lifelink)) {
             let k = seat_of(item.controller);
             self.seats[k].life += n;
         }
@@ -1454,7 +1487,8 @@ impl Table {
                 assert(fine(faces_of(self.catalog.cards@), p));
                 match effect {
                     Deed::Damage(n) => {
-                        self.set_permanent(k, i, Permanent { damage: p.damage + n, touched: n > 0 && traits.deathtouch, ..p });
+                        let touched = n > 0 && (traits.deathtouch || self.source_has(item, Grant::Deathtouch));
+                        self.set_permanent(k, i, Permanent { damage: p.damage + n, touched, ..p });
                     },
                     Deed::Grant(g) => {
                         let mut granted = p.granted;
@@ -1468,6 +1502,8 @@ impl Table {
                             Grant::Vigilance => granted.vigilance = true,
                         }
                         self.set_permanent(k, i, Permanent { granted, ..p });
+                        self.grants.push((number, g));
+                        assert(state_of(*self).grants =~= s.grants.push((number as nat, g)));
                     },
                     Deed::Pump(power, toughness) => {
                         self.set_permanent(
@@ -1724,6 +1760,7 @@ impl Table {
                 self.priority == old(self).priority,
                 self.passed == old(self).passed,
                 self.stack == old(self).stack,
+                self.grants == old(self).grants,
                 self.next == old(self).next,
                 i <= field.len(),
                 field_of(kept@) == p.battlefield.take(i as int).filter(lives),
@@ -1930,6 +1967,7 @@ impl Table {
                     },
                     card: p.card,
                     ability: Some(ability),
+                    source: p.number,
                     target,
                 };
                 let ghost stacked = self.stack@;
@@ -2102,10 +2140,12 @@ impl Game for Magic {
             passed: table.passed,
             attacked: table.attacked,
             stack: vstd::slice::slice_to_vec(table.stack.as_slice()),
+            grants: vstd::slice::slice_to_vec(table.grants.as_slice()),
             next: table.next,
             seats,
         };
         assert(game.stack@ =~= table.stack@);
+        assert(game.grants@ =~= table.grants@);
         assert(state_of(game) == view(s).game);
         Seen { me, game }
     }
@@ -2168,7 +2208,7 @@ impl Game for Magic {
                     g: pool.g - spend.g,
                 };
                 assert(widen(table.seats@[k as int].pool) =~= spend_mana(me, widen(spend)).pool);
-                let item = StackItem { controller: side, card, ability: None, target };
+                let item = StackItem { controller: side, card, ability: None, source: 0, target };
                 let ghost stacked = table.stack@;
                 table.stack.push(item);
                 assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
@@ -2580,6 +2620,7 @@ fn one_game(
         passed: false,
         attacked: false,
         stack: Vec::new(),
+        grants: Vec::new(),
         next: 0,
         seats,
     };

@@ -449,7 +449,7 @@ proof fn lemma_moved(s: State, m: Move)
             },
             Move::Cast(card, spend, target) => {
                 lemma_out_of_hand(me.hand, card);
-                let item = StackItem { controller: side, card, ability: None, target };
+                let item = StackItem { controller: side, card, ability: None, source: 0, target };
                 assert forall|who: Side, c: nat| #[trigger] owned(t, who, c) == owned(s, who, c) by {
                     lemma_owned_is(s, who, c);
                     lemma_owned_is(t, who, c);
@@ -476,7 +476,7 @@ proof fn lemma_moved(s: State, m: Move)
                 } else {
                     lemma_changed(me, q);
                 }
-                let item = StackItem { controller: side, card, ability: Some(ability), target };
+                let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
                 assert forall|who: Side, c: nat| #[trigger] owned(t, who, c) == owned(s, who, c) by {
                     lemma_owned_is(s, who, c);
                     lemma_owned_is(t, who, c);
