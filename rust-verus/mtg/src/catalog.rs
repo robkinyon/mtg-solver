@@ -717,8 +717,11 @@ pub proof fn lemma_ability_order()
                 let y = effect_key(b.effect);
                 assert(x[0] == y[0]);
                 assert(x[1] == y[1]);
-                if x[0] == 2 {
+                if x.len() > 2 {
                     assert(x[2] == y[2]);
+                }
+                if x.len() > 3 {
+                    assert(x[3] == y[3]);
                 }
             },
         }
