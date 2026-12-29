@@ -780,6 +780,8 @@ proof fn lemma_damage_step_bounded(s: State, finish: bool)
 
 // Spec: SAFE-1, no number overflows.
 // Why: moving on empties the pools, draws a card or starts a turn.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_advance_bounded(s: State)
     requires
         bounded(s),

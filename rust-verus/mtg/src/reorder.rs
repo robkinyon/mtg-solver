@@ -383,6 +383,7 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         reveal_strlit("power");
         reveal_strlit("toughness");
         reveal_strlit("keywords");
+        reveal_strlit("supertypes");
         reveal_strlit("effect");
         // Which type a card is does not depend on the order, and with a key
         // twice it is refused either way.
@@ -414,6 +415,9 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         assert("keywords"@ != "ability"@ && "keywords"@ != "effect"@) by {
             assert("keywords"@.len() != "ability"@.len() && "keywords"@.len() != "effect"@.len());
         }
+        assert("supertypes"@ != "ability"@ && "supertypes"@ != "effect"@) by {
+            assert("supertypes"@.len() != "ability"@.len() && "supertypes"@.len() != "effect"@.len());
+        }
         assert("ability"@ != "effect"@) by {
             assert("ability"@.len() != "effect"@.len());
         }
@@ -437,6 +441,7 @@ proof fn lemma_typed_moved(
         forall|a: Toml, b: Toml| #[trigger] alike("power"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("toughness"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("keywords"@, a, b) ==> a == b,
+        forall|a: Toml, b: Toml| #[trigger] alike("supertypes"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger]
             alike("ability"@, a, b) ==> any_order(a, b, ability_moved()),
         forall|a: Toml, b: Toml| #[trigger]

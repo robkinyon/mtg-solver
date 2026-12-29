@@ -662,6 +662,7 @@ proof fn lemma_remove(s: State, held: ManaCost)
 // Spec: PLAY-1, only legal moves are made.
 // Why: the land found is a land held.
 proof fn lemma_best_land(v: Sight, upto: nat)
+    requires upto <= v.game.cards.len(),
     ensures
         best_land(v, upto) matches Some(c) ==> is_land(v.game.cards, c) && copies_in(
             mine(v).hand,

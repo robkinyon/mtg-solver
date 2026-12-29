@@ -1357,6 +1357,7 @@ fn held_of(wanted: &[usize], Ghost(hand): Ghost<Seq<HandCard<nat>>>) -> (list: V
         invariant
             card <= wanted@.len(),
             all == marked_copies(wanted@),
+            listing(all).len() <= hand.len(),
             cards_of(list@) == listing(all.take(card as int)),
             forall|j: int| 0 <= j < list@.len() ==> #[trigger] list@[j] < wanted@.len(),
         decreases wanted@.len() - card,
@@ -4993,6 +4994,8 @@ fn partner_of(seen: &Seen, except: usize) -> (other: Option<usize>)
 }
 
 /// Keep the ordinary choice unless a creature would be left alone.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 fn paired_of(seen: &Seen, proposed: Action) -> (m: Action)
     requires ready(*seen),
     ensures m@ == paired(seen.sight(), proposed@),

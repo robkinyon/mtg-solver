@@ -170,6 +170,7 @@ proof fn lemma_candidates_less(v: Sight, w: Sight, card: nat)
             mine(v).battlefield.push(arriving(v.game.next, card))
         }),
         candidates(v).contains(card),
+        copies_in(mine(v).hand, card) > 0,
     ensures ({
         let queue = candidates(v);
         &&& queue.index_of_first(card) is Some
@@ -1191,14 +1192,16 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     let w = view(t);
     lemma_view(t);
     let after = mine(w).battlefield;
+    let ids = |ps: Seq<Permanent<nat>>| ps.map_values(|p: Permanent<nat>| p.card);
+    assert(ids(after) == ids(field));
     assert forall|c: nat| #[trigger] duplicate_legend(s.cards, after, c) ==
         duplicate_legend(s.cards, field, c) by {
         if duplicate_legend(s.cards, after, c) {
             let k = choose|k: int| 0 <= k < after.len() && (#[trigger] after[k]).card == c;
-            assert(field[k].card == c);
+            assert(ids(after)[k] == ids(field)[k]);
         } else if duplicate_legend(s.cards, field, c) {
             let k = choose|k: int| 0 <= k < field.len() && (#[trigger] field[k]).card == c;
-            assert(after[k].card == c);
+            assert(ids(field)[k] == ids(after)[k]);
         }
     }
     assert(creature_runs(v, ranked(s.cards)) =~= creature_runs(w, ranked(s.cards)));

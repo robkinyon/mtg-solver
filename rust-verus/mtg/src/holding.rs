@@ -61,7 +61,9 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
             &&& if m is Activate && sacrifices_in(s.cards[s.player(side).battlefield[source->0].card as int].abilities[m->Activate_1 as int].cost) > 0 {
                 after == from.remove(source->0)
             } else {
-                after == from
+                &&& after == from
+                &&& t.player(side).battlefield.map_values(|p: Permanent<nat>| p.card) ==
+                    s.player(side).battlefield.map_values(|p: Permanent<nat>| p.card)
             }
         }),
 {
@@ -96,6 +98,8 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
         } else {
             let tapped = Permanent { tapped: true, ..field[i] };
             assert(after == field.update(i, tapped));
+            assert(after.map_values(|p: Permanent<nat>| p.card) =~=
+                field.map_values(|p: Permanent<nat>| p.card));
             assert forall|j: int| 0 <= j < after.len() implies !dies(s.cards, #[trigger] after[j]) by {
                 assert(after[j].card == field[j].card);
                 assert(after[j].damage == field[j].damage);
