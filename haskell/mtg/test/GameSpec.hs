@@ -755,10 +755,12 @@ strategy = do
         asp = (creature "asp" 1 1) {abilities = [ping, fling]}
         gift = instantCard "gift" [] (Grant Deathtouch)
         bear = creature "bear" 2 2
-        state = board [gift] [onField 0 asp] [onField 1 bear]
-    boosted <- after [Activate 0 ping [] (Just (AtPermanent 1)), Cast gift [] (Just (AtPermanent 0)), Pass, Pass] state
+        state = board [gift] [onField 0 asp, onField 2 asp] [onField 1 bear, onField 3 bear]
+    boosted <- after [Activate 2 ping [] (Just (AtPermanent 3)), Activate 0 ping [] (Just (AtPermanent 1)),
+                      Cast gift [] (Just (AtPermanent 0)), Pass, Pass] state
     gone <- after [Activate 0 fling [] (Just (AtPlayer B)), Pass, Pass, Pass, Pass] boosted
-    battlefield (inactive gone) `shouldBe` []
+    other <- after [Pass, Pass] gone
+    map number (battlefield (inactive other)) `shouldBe` [3]
 
   it "saves a mana spell for the turn on which it can cast the creature" $ do
     let ritual = instantCard "ritual" [] (AddMana [Red, Red])
