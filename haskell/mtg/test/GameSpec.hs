@@ -253,6 +253,7 @@ rules = do
           , agree (kind a) (kind b)
           , agree (manaCost a) (manaCost b)
           , conjoin [agree x y | x <- traits, y <- traits]
+          , conjoin [agree x y | x <- [Basic, Legendary], y <- [Basic, Legendary]]
           , conjoin [agree x y | x <- everyColour, y <- everyColour]
           , conjoin [agree x y | x <- abilities a, y <- abilities b]
           , conjoin [agree x y | Ability p _ <- abilities a, Ability q _ <- abilities b, x <- p, y <- q]
@@ -791,6 +792,9 @@ strategy = do
   it "KEY-1.10 keeps one legend per player and skips a duplicate cast" $ do
     let hero = (creature "hero" 2 2) {supertypes = Set.singleton Legendary, keywords = Set.singleton Indestructible}
         start = board [hero] [onField 0 hero] [onField 1 hero]
+    intentOf [] (board [hero, hero] [] []) `shouldBe` Cast hero [] Nothing
+    let shrine = (landCard "shrine" [Red]) {supertypes = Set.singleton Legendary}
+    intentOf [instantCard "rr" [Red, Red] (Damage 1)] (board [shrine] [onField 0 shrine] []) `shouldBe` Pass
     choose' start `shouldBe` Pass
     next <- after [Cast hero [] Nothing, Pass, Pass] start
     map number (battlefield (active next)) `shouldBe` [0]
