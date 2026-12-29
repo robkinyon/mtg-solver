@@ -978,25 +978,25 @@ theorem State.lower_advance {state next : State} (moved : state.advance = .next 
 
 /-- Spec: PLAY-2.1.
 Why: an effect takes no card from a library and adds nothing that could be used again. -/
-theorem State.affect_keeps (state : State) (effect : Effect) (target : Target) :
-    let after := state.affect effect target
+theorem State.affect_keeps (state : State) (traits : List Keyword) (effect : Effect) (target : Target) :
+    let after := state.affect traits effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.blocks = state.blocks ∧
       after.stack = state.stack ∧ after.a.library = state.a.library ∧
       after.b.library = state.b.library ∧
       after.a.value state.blocks ≤ state.a.value state.blocks ∧
       after.b.value state.blocks ≤ state.b.value state.blocks := by
   have same : ∀ blocks (p : Permanent),
-      (∀ n, Permanent.value blocks { p with damage := n } = Permanent.value blocks p) ∧
+      (∀ n t, Permanent.value blocks { p with damage := n, touched := t } = Permanent.value blocks p) ∧
       ∀ m n, Permanent.value blocks { p with bonusPower := m, bonusToughness := n }
-        = Permanent.value blocks p := fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
+        = Permanent.value blocks p := fun _ _ => ⟨fun _ _ => rfl, fun _ _ => rfl⟩
   intro after
   unfold after State.affect
   split
   · rename_i amount side
     cases side <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
-      value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).1 _),
-      value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).1 _)⟩
+      value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).1 _ _),
+      value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).1 _ _)⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
       value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).2 _ _),
       value_change _ _ _ _ fun p => Nat.le_of_eq ((same _ p).2 _ _)⟩
@@ -1011,8 +1011,8 @@ theorem State.affect_keeps (state : State) (effect : Effect) (target : Target) :
 
 /-- Spec: PLAY-2.1.
 Why: the same for an effect that is only tried. -/
-theorem State.attempt_keeps (state : State) (controller : Side) (effect : Effect) (target : Target) :
-    let after := state.attempt controller effect target
+theorem State.attempt_keeps (state : State) (controller : Side) (traits : List Keyword) (effect : Effect) (target : Target) :
+    let after := state.attempt controller traits effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.blocks = state.blocks ∧
       after.stack = state.stack ∧ after.a.library = state.a.library ∧
       after.b.library = state.b.library ∧
@@ -1021,7 +1021,8 @@ theorem State.attempt_keeps (state : State) (controller : Side) (effect : Effect
   intro after
   unfold after State.attempt
   split
-  · exact State.affect_keeps state effect target
+  · have kept := State.affect_keeps (state.linked controller traits effect) traits effect target
+    cases controller <;> exact kept
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
 
 /-- Spec: PLAY-2.1.
@@ -1038,7 +1039,7 @@ theorem State.resolve_keeps (state : State) (object : Object) :
   cases object with
   | ability controller card effect target =>
     obtain ⟨one, two, three, four, five, six, seven, eight⟩ :=
-      State.attempt_keeps state controller effect target
+      State.attempt_keeps state controller card.keywords effect target
     refine ⟨one, two, three, four, five, six, ?_⟩
     simp only [Object.value]
     omega
@@ -1073,7 +1074,7 @@ theorem State.resolve_keeps (state : State) (object : Object) :
             out.b.value state.blocks = s.b.value state.blocks := by
         intro s
         cases controller <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      have tried : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt controller effect aimed) ∨
+      have tried : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt controller card.keywords effect aimed) ∨
             ∃ pool : List Color → List Color,
               s = state.update controller fun player => { player with pool := pool player.pool }) →
           s.turn = state.turn ∧ s.phase = state.phase ∧ s.blocks = state.blocks ∧
@@ -1082,10 +1083,10 @@ theorem State.resolve_keeps (state : State) (object : Object) :
           s.b.value state.blocks ≤ state.b.value state.blocks := by
         rintro s (rfl | ⟨effect, aimed, rfl⟩ | ⟨pool, rfl⟩)
         · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
-        · exact State.attempt_keeps state controller effect aimed
+        · exact State.attempt_keeps state controller card.keywords effect aimed
         · cases controller <;>
             exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
-      have kind : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt controller effect aimed) ∨
+      have kind : ∀ (s : State), (s = state ∨ (∃ effect aimed, s = state.attempt controller card.keywords effect aimed) ∨
             ∃ pool : List Color → List Color,
               s = state.update controller fun player => { player with pool := pool player.pool }) →
           let out := s.update controller fun player =>

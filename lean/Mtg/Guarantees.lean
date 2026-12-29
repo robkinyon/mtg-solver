@@ -595,12 +595,12 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
       rw [keeps, ← mine]
       exact same
     · exact same
-  have tried : ∀ controller effect target,
-      ((state.attempt controller effect target).player side).pool = (state.player side).pool :=
-    fun controller effect target => ((State.attempt_kept state controller effect target).2.2.2.2 side).pool
+  have tried : ∀ controller (card : Card) effect target,
+      ((state.attempt controller card.keywords effect target).player side).pool = (state.player side).pool :=
+    fun controller card effect target => ((State.attempt_kept state controller card.keywords effect target).2.2.2.2 side).pool
   unfold State.resolve
   cases object with
-  | ability => exact congrArg List.length (tried _ _ _)
+  | ability controller card effect target => exact congrArg List.length (tried controller card effect target)
   | spell controller card target =>
     simp only
     split
@@ -628,7 +628,7 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
           rw [← mine, none]
           exact (sorted_same _).length_eq
         · rfl
-      · exact congrArg List.length (tried _ _ _)
+      · exact congrArg List.length (tried controller card _ _)
       · rfl
 
 /-- Spec: MANA-4, "mana is made only by paying an ability's cost".
@@ -1308,16 +1308,16 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       · exact .inl (fewer moved fun _ => .refl _)
       · split at moved
         · rename_i top rest _
-          have kept : ∀ (controller : Side) (effect : Effect) (target : Target) (side : Side),
-              ((({ state with stack := rest } : State).attempt controller effect target).player
+          have kept : ∀ (controller : Side) (card : Card) (effect : Effect) (target : Target) (side : Side),
+              ((({ state with stack := rest } : State).attempt controller card.keywords effect target).player
                 side).battlefield.map (·.number) |>.Sublist
                   ((state.player side).battlefield.map (·.number)) := by
-            intro controller effect target side
-            have := ((State.attempt_kept { state with stack := rest } controller effect target).2.2.2.2
+            intro controller card effect target side
+            have := ((State.attempt_kept { state with stack := rest } controller card.keywords effect target).2.2.2.2
               side).numbers
             cases side <;> exact this
           cases top with
-          | ability controller card effect target => exact .inl (fewer moved (kept controller effect target))
+          | ability controller card effect target => exact .inl (fewer moved (kept controller card effect target))
           | spell controller card target =>
             simp only [State.resolve] at moved
             split at moved
@@ -1346,7 +1346,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
                   rw [← mine]
                   cases side <;> exact .refl _
                 · cases side <;> exact .refl _
-              · exact kept controller _ _ side
+              · exact kept controller card _ _ side
               · cases side <;> exact .refl _
         · exact .inl (ended (fun _ => rfl) moved)
       · cases moved
@@ -1694,7 +1694,7 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
 Why: a creature that has gone cannot be damaged. -/
 theorem spell_4_1 : Spec.SPELL_4_1 := by
   intro state controller card effect target illegal
-  have nothing : state.attempt controller effect target = state := by
+  have nothing : state.attempt controller card.keywords effect target = state := by
     simp [State.attempt, illegal]
   refine ⟨nothing, fun noncreature has harms => ?_⟩
   cases effect with

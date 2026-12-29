@@ -239,6 +239,17 @@ def clearingAfterTap : Bool :=
     theirBattlefield := [⟨1, source, false, true, 0, 0, 0, false⟩] }
   !clearing tapped && clearing { tapped with pool := [.red] }
 
+/-- A sacrificed source can still kill a larger creature and gain life. -/
+def linkedDamage : Bool :=
+  let source : Card := ⟨"Asp", .creature, .nothing, 1, 1, [], [], none,
+    [.lifelink, .deathtouch], false, false, false⟩
+  let bear := { source with name := "Bear", keywords := [], toughness := 2 }
+  let start := State.start .a [] []
+  let state := { start with b := start.b.enter 0 bear }
+  let after := state.resolve (.ability .a source (.damage 1) (.permanent 0))
+  after.a.life == state.a.life + 1 && after.b.sweep.battlefield.isEmpty &&
+    (state.resolve (.ability .a source (.damage 1) (.permanent 1))).a.life == state.a.life
+
 /-- Recheck current toughness after pumping, even if the base card was legal. -/
 def removalFilters : Bool :=
   let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], none, [], false, false, false⟩
@@ -348,6 +359,7 @@ def main (args : List String) : IO UInt32 := do
         for (input, expected, output) in checks do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
     describe "removal" do
+      itBool "resolves damage from a sacrificed source" linkedDamage
       itBool "checks artifacts and current toughness" removalFilters
     describe "mana timing" do
       itBool "plans at most one legendary copy" legendPlan

@@ -530,8 +530,8 @@ theorem Within.granted {state before next : State} {landed : Nat} {legal : Prop}
 
 /-- Spec: chapter 6, "an effect".
 Why: an effect marks damage, pumps, destroys or takes life, and nothing else. -/
-theorem State.affect_kept (state : State) (effect : Effect) (target : Target) :
-    let after := state.affect effect target
+theorem State.affect_kept (state : State) (traits : List Keyword) (effect : Effect) (target : Target) :
+    let after := state.affect traits effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.active = state.active ∧
       after.stack = state.stack ∧ ∀ s, Kept (state.player s) (after.player s) := by
   have both : ∀ change : Player → Player, (∀ player, Kept player (change player)) →
@@ -573,14 +573,17 @@ theorem State.affect_kept (state : State) (effect : Effect) (target : Target) :
 
 /-- Spec: chapter 6, "a spell or ability whose target is no longer legal does nothing".
 Why: the same for an effect that is only tried. -/
-theorem State.attempt_kept (state : State) (controller : Side) (effect : Effect) (target : Target) :
-    let after := state.attempt controller effect target
+theorem State.attempt_kept (state : State) (controller : Side) (traits : List Keyword) (effect : Effect) (target : Target) :
+    let after := state.attempt controller traits effect target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.active = state.active ∧
       after.stack = state.stack ∧ ∀ s, Kept (state.player s) (after.player s) := by
   intro after
   unfold after State.attempt
   split
-  · exact State.affect_kept state effect target
+  · obtain ⟨turn, phase, active, stack, kept⟩ :=
+      State.affect_kept (state.linked controller traits effect) traits effect target
+    cases controller <;> refine ⟨turn, phase, active, stack, fun side => Kept.trans ?_ (kept side)⟩ <;>
+      cases side <;> exact ⟨rfl, rfl, rfl, rfl, rfl, .rfl, .refl _⟩
   · exact ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
 
 /-- Spec: chapter 6, "resolve".
@@ -651,7 +654,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
   cases top with
   | ability controller card effect target =>
     obtain ⟨turn, phase, active, stacked, kept⟩ :=
-      State.attempt_kept { state with stack := rest } controller effect target
+      State.attempt_kept { state with stack := rest } controller card.keywords effect target
     exact gone _ controller card effect target rfl (stacked.trans under)
       (fun s => same s ▸ kept s) turn phase active
   | spell controller card target =>
@@ -679,7 +682,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
           cases controller <;> cases s <;> exact this⟩
     · have tried : ∀ after : State,
           (after = { state with stack := rest } ∨ ∃ effect aimed,
-            after = ({ state with stack := rest } : State).attempt controller effect aimed) →
+            after = ({ state with stack := rest } : State).attempt controller card.keywords effect aimed) →
           Within state (after.update controller fun player =>
             { player with graveyard := player.graveyard ++ [card] }) 0 legal := by
         intro after from_
@@ -689,7 +692,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
           rcases from_ with rfl | ⟨effect, aimed, rfl⟩
           · exact ⟨rfl, rfl, rfl, rfl, fun s => same s ▸ .refl _⟩
           · obtain ⟨turn, phase, active, stacked, kept⟩ :=
-              State.attempt_kept { state with stack := rest } controller effect aimed
+              State.attempt_kept { state with stack := rest } controller card.keywords effect aimed
             exact ⟨turn, phase, active, stacked, fun s => same s ▸ kept s⟩
         obtain ⟨turn, phase, active, stacked, kept⟩ := facts
         refine moved after controller card target _ rfl stacked kept

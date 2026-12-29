@@ -504,12 +504,13 @@ def State.advance (state : State) : Outcome State :=
 
 /-! ## Resolving -/
 
-def State.affect (state : State) : Effect → Target → State
+def State.affect (state : State) (traits : List Keyword) : Effect → Target → State
   | .damage amount, .player side =>
     state.update side fun player => { player with life := player.life - amount }
   | .damage amount, .permanent number =>
     state.both (·.change number fun permanent =>
-      { permanent with damage := permanent.damage + amount })
+      { permanent with damage := permanent.damage + amount,
+        touched := decide (0 < amount ∧ .deathtouch ∈ traits) })
   | .pump power toughness, .permanent number =>
     state.both (·.change number fun permanent =>
       { permanent with
@@ -520,9 +521,18 @@ def State.affect (state : State) : Effect → Target → State
     else state.both (·.bury number)
   | _, _ => state
 
+/-- Lifelink applies before life loss is clamped, including self-damage. -/
+def State.linked (state : State) (controller : Side) (traits : List Keyword) (effect : Effect) : State :=
+  let gain := match effect with
+    | .damage amount => if .lifelink ∈ traits then amount else 0
+    | _ => 0
+  state.update controller fun player => { player with life := player.life + gain }
+
 /-- An effect aimed at a target that is no longer legal does nothing. -/
-def State.attempt (state : State) (controller : Side) (effect : Effect) (target : Target) : State :=
-  if state.legal controller effect target then state.affect effect target else state
+def State.attempt (state : State) (controller : Side) (traits : List Keyword) (effect : Effect) (target : Target) : State :=
+  if state.legal controller effect target then
+    (state.linked controller traits effect).affect traits effect target
+  else state
 
 /-- Resolve an object, already taken off the stack. -/
 def State.resolve (state : State) : Object → State
@@ -535,10 +545,10 @@ def State.resolve (state : State) : Object → State
       let after := match card.effect, target with
         | some (.addMana colors), _ => state.update controller fun player =>
             { player with pool := Color.sorted (colors ++ player.pool) }
-        | some effect, some target => state.attempt controller effect target
+        | some effect, some target => state.attempt controller card.keywords effect target
         | _, _ => state
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
-  | .ability controller _ effect target => state.attempt controller effect target
+  | .ability controller card effect target => state.attempt controller card.keywords effect target
 
 /-! ## Moves -/
 
