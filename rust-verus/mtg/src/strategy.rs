@@ -791,12 +791,11 @@ pub open spec fn spells_held(cards: Seq<Face>, hand: Seq<HandCard<nat>>) -> Seq<
 pub open spec fn land_wanted(v: Sight) -> bool {
     let cards = v.game.cards;
     let from = sources(v, None);
-    let pool = mine(v).pool;
     ||| exists|c: int|
         0 <= c < cards.len() && is_spell(#[trigger] cards[c]) && c < mine(v).deck.len() && mine(
             v,
-        ).deck[c] > 0 && !payable(from, rest(cards[c].cost, pool))
-    ||| !payable(from, rest(together(cards, spells_held(cards, mine(v).hand)), pool))
+        ).deck[c] > 0 && !payable(from, cards[c].cost)
+    ||| !payable(from, together(cards, spells_held(cards, mine(v).hand)))
 }
 
 /// How many sources can add the colour `k`.
@@ -816,7 +815,7 @@ pub open spec fn worth(v: Sight, land: nat) -> nat {
         Seq::new(
             cards.len(),
             |c: int|
-                if is_spell(cards[c]) && payable(from, rest(cards[c].cost, mine(v).pool)) {
+                if is_spell(cards[c]) && payable(from, cards[c].cost) {
                     copies_in(mine(v).hand, c as nat)
                 } else {
                     0

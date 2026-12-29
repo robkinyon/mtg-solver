@@ -3873,13 +3873,12 @@ fn land_wanted_of(seen: &Seen, from: &[Vec<Five<usize>>]) -> (wanted: bool)
     let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let deck = seen.game.seats[k].deck.as_slice();
-    let pool = seen.game.seats[k].pool;
     let ghost mine_deck = mine(v).deck;
     assert(mine_deck == cards_of(deck@));
     let spells = spells_of(cards, seen.game.seats[k].hand.as_slice());
     let together = combined(cards, spells.as_slice(), 0);
     assert(cards_of(spells@).skip(0) =~= cards_of(spells@));
-    if !payable_of(from, left_over(together, pool)) {
+    if !payable_of(from, together) {
         return true;
     }
     let mut c = 0;
@@ -3892,23 +3891,18 @@ fn land_wanted_of(seen: &Seen, from: &[Vec<Five<usize>>]) -> (wanted: bool)
             cards@ == seen.game.catalog.cards@,
             modest(from@),
             sourced(from@) == sources(v, None),
-            widen(pool) == mine(v).pool,
-            mana_total(widen(pool)) <= MOST_POOL,
             mine_deck == mine(v).deck,
             mine_deck == cards_of(deck@),
             c <= cards@.len(),
             forall|d: int|
                 0 <= d < c ==> !(is_spell(#[trigger] faces[d]) && d < mine_deck.len() && mine_deck[d]
-                    > 0 && !payable(sources(v, None), rest(faces[d].cost, mine(v).pool))),
+                    > 0 && !payable(sources(v, None), faces[d].cost)),
         decreases cards@.len() - c,
     {
         assert(faces[c as int] == cards@[c as int]@);
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
-        if c < deck.len() && !matches!(cards[c].kind, Kind::Land) && deck[c] > 0 && !payable_of(
-            from,
-            left_over(cards[c].cost, pool),
-        ) {
+        if c < deck.len() && !matches!(cards[c].kind, Kind::Land) && deck[c] > 0 && !payable_of(from, cards[c].cost) {
             assert(is_spell(faces[c as int]) && mine_deck[c as int] > 0);
             return true;
         }
@@ -3997,7 +3991,6 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     let (k, _) = seen.seats();
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
-    let pool = seen.game.seats[k].pool;
     let mut from = sources_of(seen, None);
     let ghost before = from@;
     assert(faces[land as int] == cards@[land as int]@);
@@ -4018,7 +4011,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     // The spells held that could then be paid for, one card at a time.
     let ghost sources = sourced(from@);
     assert(held@ == together(faces, spells_held(faces, mine(v).hand)));
-    let ghost good = |c: int| is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool));
+    let ghost good = |c: int| is_spell(faces[c]) && payable(sources, faces[c].cost);
     let ghost each = Seq::new(
         faces.len(),
         |c: int|
@@ -4041,12 +4034,10 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
             cards@ == seen.game.catalog.cards@,
             modest(from@),
             sources == sourced(from@),
-            widen(pool) == mine(v).pool,
-            mana_total(widen(pool)) <= MOST_POOL,
             hand_of(hand@) == mine(v).hand,
             hand@.len() <= MOST_CARDS,
             good == (|c: int|
-                is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool))),
+                is_spell(faces[c]) && payable(sources, faces[c].cost)),
             each == Seq::new(
                 faces.len(),
                 |c: int|
@@ -4075,7 +4066,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         }
         if !matches!(cards[c].kind, Kind::Land) && payable_of(
             from.as_slice(),
-            left_over(cards[c].cost, pool),
+            cards[c].cost,
         ) {
             a += copies_held(hand, c);
         }
@@ -4108,7 +4099,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
         + smaller(supply(sources, 3), held@.pips.r)
         + smaller(supply(sources, 4), held@.pips.g));
     assert(each =~= Seq::new(faces.len(), |c: int|
-        if is_spell(faces[c]) && payable(sources, rest(faces[c].cost, mine(v).pool)) {
+        if is_spell(faces[c]) && payable(sources, faces[c].cost) {
             copies_in(mine(v).hand, c as nat)
         } else {
             0
