@@ -58,12 +58,12 @@ bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect
               toughness_of(catalog, permanent) <= *destroy->max_toughness)));
 }
 
-Mana casting_cost(const CardInfo& card, const Targets& chosen, const Battlefield& own,
+Mana casting_cost(const CardInfo& card, const std::optional<Target>& chosen, const Battlefield& own,
                   const Battlefield& theirs) {
     Mana cost = card.cost;
-    if (card.discount != 0 && !chosen.empty()) {
+    if (card.discount != 0 && chosen) {
         const auto tapped = [&](const Permanent& permanent) {
-            return permanent.tapped && std::ranges::contains(chosen, Target{permanent.number});
+            return permanent.tapped && chosen == Target{permanent.number};
         };
         if (std::ranges::any_of(own, tapped) || std::ranges::any_of(theirs, tapped)) {
             cost.generic -= std::min(cost.generic, card.discount);
@@ -132,10 +132,10 @@ std::vector<ManaPool> payments(const ManaPool& pool, const Mana& cost) {
     return paying;
 }
 
-// Every targeted instruction has its own choice, including repeated targets.
-Targets choices(const Catalog& catalog, const State& state, Player controller,
-                const Effect& effect) {
-    Targets result;
+// What one effect may aim at.
+std::vector<Target> choices(const Catalog& catalog, const State& state, Player controller,
+                            const Effect& effect) {
+    std::vector<Target> result;
     if (std::holds_alternative<Damage>(effect)) {
         result = {Player::a, Player::b};
     }
@@ -149,24 +149,28 @@ Targets choices(const Catalog& catalog, const State& state, Player controller,
     return result;
 }
 
-std::vector<Targets> targets(const Catalog& catalog, const State& state, Player controller,
-                             const Effects& effects) {
-    std::vector<Targets> result(1);
+// Each way to aim a list: its effects share one target, which every one that
+// takes a target must accept. A single empty way if none takes one.
+std::vector<std::optional<Target>> aims(const Catalog& catalog, const State& state,
+                                        Player controller, const Effects& effects) {
+    std::optional<std::vector<Target>> shared;
     for (const auto& effect : effects) {
         if (adds_mana(effect)) {
             continue;
         }
         const auto options = choices(catalog, state, controller, effect);
-        std::vector<Targets> next;
-        for (const auto& prefix : result) {
-            for (const auto& option : options) {
-                next.push_back(prefix);
-                next.back().push_back(option);
-            }
+        if (!shared) {
+            shared = options;
+        } else {
+            std::erase_if(*shared, [&](const Target& target) {
+                return !std::ranges::contains(options, target);
+            });
         }
-        result = std::move(next);
     }
-    return result;
+    if (!shared) {
+        return {std::nullopt};
+    }
+    return {shared->begin(), shared->end()};
 }
 
 // Whether each card is held.
@@ -181,18 +185,18 @@ std::vector<bool> held(const Catalog& catalog, const Side& side) {
 void add_casts(const Catalog& catalog, const State& state, Card card, std::vector<Move>& moves) {
     const auto& info = catalog.at(card);
     const Side& own = side_of(state, state.priority);
-    const auto aims = targets(catalog, state, state.priority, info.effects);
+    const auto options = aims(catalog, state, state.priority, info.effects);
     const auto& theirs = side_of(state, opponent(state.priority)).battlefield;
     const auto full = payments(own.pool, info.cost);
     std::optional<std::vector<ManaPool>> reduced;
-    for (const auto& target : aims) {
+    for (const auto& target : options) {
         const auto cost = casting_cost(info, target, own.battlefield, theirs);
         const bool cheaper = cost.generic < info.cost.generic;
         if (cheaper && !reduced) {
             reduced = payments(own.pool, cost);
         }
         for (const auto& mana : cheaper ? *reduced : full) {
-            moves.emplace_back(Cast{.card = card, .mana = mana, .targets = target});
+            moves.emplace_back(Cast{.card = card, .mana = mana, .target = target});
         }
     }
 }
@@ -230,14 +234,14 @@ void add_activations(const Catalog& catalog, const State& state, std::vector<Mov
             if (!can_use(info, permanent, one.cost)) {
                 continue;
             }
-            const auto aims = targets(catalog, state, state.priority, one.effects);
+            const auto options = aims(catalog, state, state.priority, one.effects);
             for (const ManaPool& mana : payments(own.pool, mana_of(one.cost))) {
-                for (const auto& target : aims) {
+                for (const auto& target : options) {
                     moves.emplace_back(Activate{
                         .number = permanent.number,
                         .ability = ability,
                         .mana = mana,
-                        .targets = target,
+                        .target = target,
                     });
                 }
             }
@@ -585,26 +589,22 @@ void add_to(ManaPool& pool, const AddMana& mana) {
 
 void resolve_effects(const Catalog& catalog, State& state, StackObject& object,
                      const Effects& effects, std::vector<std::size_t>& touched) {
-    // Check targets before any instruction changes the battlefield.
-    std::vector<bool> legal;
-    for (const auto& effect : effects) {
-        if (!adds_mana(effect)) {
-            legal.push_back(
-                std::ranges::contains(choices(catalog, state, object.controller, effect),
-                                      object.targets.at(legal.size())));
-        }
+    // The target is checked once, before any instruction changes the battlefield.
+    const auto& target = object.target;
+    if (target &&
+        !std::ranges::contains(aims(catalog, state, object.controller, effects), target)) {
+        return;
     }
-    if (legal.empty() || std::ranges::contains(legal, true)) {
-        std::size_t index = 0;
-        for (const auto& effect : effects) {
-            if (const auto* mana = std::get_if<AddMana>(&effect)) {
-                add_to(side_of(state, object.controller).pool, *mana);
-                continue;
-            }
-            const auto& target = object.targets.at(index);
-            const auto* number = std::get_if<std::size_t>(&target);
-            if (legal.at(index++) && (number == nullptr || find(state, *number) != nullptr)) {
-                affect(catalog, state, object, target, effect, touched);
+    for (const auto& effect : effects) {
+        if (const auto* mana = std::get_if<AddMana>(&effect)) {
+            add_to(side_of(state, object.controller).pool, *mana);
+            continue;
+        }
+        // Any other effect takes a target, so the list has one.
+        if (target) {
+            const auto* number = std::get_if<std::size_t>(&*target);
+            if (number == nullptr || find(state, *number) != nullptr) {
+                affect(catalog, state, object, *target, effect, touched);
             }
         }
     }
@@ -612,7 +612,7 @@ void resolve_effects(const Catalog& catalog, State& state, StackObject& object,
 
 // Carries out the top of the stack.
 void resolve(const Catalog& catalog, State& state, std::vector<std::size_t>& touched) {
-    StackObject object = std::move(state.stack.back());
+    StackObject object = state.stack.back();
     state.stack.pop_back();
     const CardInfo& info = catalog.at(object.card);
     Side& own = side_of(state, object.controller);
@@ -670,7 +670,7 @@ struct Doing {
         state.stack.push_back({
             .controller = state.priority,
             .card = move.card,
-            .targets = move.targets,
+            .target = move.target,
         });
         return keep_priority();
     }
@@ -696,7 +696,7 @@ struct Doing {
                 .controller = state.priority,
                 .card = card,
                 .ability = move.ability,
-                .targets = move.targets,
+                .target = move.target,
                 .source = move.number,
                 .granted = granted,
             });

@@ -357,7 +357,12 @@ def Effect.ofData? (data : Data) : Option Effect := do
 def effects? (data : Data) : Option (List Effect) := do
   let items ← data.list?
   guard (items ≠ [] ∧ items.length ≤ 6)
-  items.mapM Effect.ofData?
+  let effects ← items.mapM Effect.ofData?
+  -- Damage is to any target and every other aimed effect to a creature: two clauses, which
+  -- would need two targets.
+  guard (¬ (effects.any (· matches .damage _) ∧
+    effects.any fun effect => effect.targeted && !(effect matches .damage _)))
+  return effects
 
 def Ability.ofData? (data : Data) : Option Ability := do
   let entries ← data.entries? ["cost", "effect"]

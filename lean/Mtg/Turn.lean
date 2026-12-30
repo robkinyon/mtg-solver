@@ -238,9 +238,9 @@ deriving DecidableEq
 /-- One thing on the stack: a card cast and not yet resolved, or an ability of the permanent
 that was `card`. A creature is a spell while there. -/
 inductive Object where
-  | spell (controller : Side) (card : Card) (targets : List Target)
+  | spell (controller : Side) (card : Card) (target : Option Target)
   | ability (controller : Side) (source : Nat × List Keyword) (effects : List Effect)
-      (targets : List Target)
+      (target : Option Target)
 
 /-- The steps and phases of a turn, in order. -/
 inductive Phase where
@@ -549,51 +549,53 @@ def State.present (state : State) : Target → Bool
   | .player _ => true
   | .permanent number => (state.find number).isSome
 
-/-- The effects in written order. Each aimed one takes the next target, with whether it was legal
-as resolution began. `traits` are the source's, as they stand. -/
-def State.perform (controller : Side) (traits : State → List Keyword) :
-    State → List Effect → List (Target × Bool) → State
-  | state, [], _ => state
-  | state, .addMana colors :: rest, aims =>
-    State.perform controller traits (state.update controller fun player =>
-      { player with pool := Color.sorted (colors ++ player.pool) }) rest aims
-  | state, effect :: rest, (target, legal) :: aims =>
-    State.perform controller traits
-      (if legal && state.present target then
-        (state.linked controller (traits state) effect).affect (traits state) effect target
-      else state) rest aims
-  | state, _ :: rest, [] => State.perform controller traits state rest []
+/-- One effect of a list. `target` is the one its aimed effects share, and `traits` are the
+source's. -/
+def State.act (controller : Side) (traits : List Keyword) (target : Option Target)
+    (state : State) : Effect → State
+  | .addMana colors =>
+    state.update controller fun player => { player with pool := Color.sorted (colors ++ player.pool) }
+  | effect =>
+    match target with
+    | some target =>
+      if state.present target then
+        (state.linked controller traits effect).affect traits effect target
+      else state
+    | none => state
 
-/-- Legality is checked once, before the first effect. With every target illegal nothing
-happens. -/
-def State.attempt (state : State) (controller : Side) (traits : State → List Keyword)
-    (effects : List Effect) (targets : List Target) : State :=
-  let aims := targets.zip
-    (List.zipWith (state.legal controller) (effects.filter Effect.targeted) targets)
-  if !aims.isEmpty && aims.all (!·.2) then state
-  else State.perform controller traits state effects aims
+/-- Whether every aimed effect may still aim at the target. -/
+def State.legalAim (state : State) (controller : Side) (effects : List Effect) (target : Target) : Bool :=
+  (effects.filter Effect.targeted).all (state.legal controller · target)
+
+/-- The effects in written order. The target is checked once, before the first: if it is no
+longer legal, nothing happens. -/
+def State.attempt (state : State) (controller : Side) (traits : List Keyword)
+    (effects : List Effect) (target : Option Target) : State :=
+  if target.all (state.legalAim controller effects) then
+    effects.foldl (State.act controller traits target) state
+  else state
 
 /-- Resolve an object, already taken off the stack. -/
 def State.resolve (state : State) : Object → State
-  | .spell controller card targets =>
+  | .spell controller card target =>
     if card.isCreature then
       { state.update controller (fun player =>
           player.enter state.number card) with
         number := state.number + 1 }
     else
-      let after := state.attempt controller (fun _ => card.keywords) card.effects targets
+      let after := state.attempt controller card.keywords card.effects target
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
-  | .ability controller source effects targets =>
-    state.attempt controller (·.sourceTraits source) effects targets
+  | .ability controller source effects target =>
+    state.attempt controller (state.sourceTraits source) effects target
 
 /-! ## Moves -/
 
 inductive Move where
   | land (card : Card)
   /-- Cast a card, taking this mana from the pool. -/
-  | cast (card : Card) (spent : List Color) (targets : List Target)
+  | cast (card : Card) (spent : List Color) (target : Option Target)
   /-- Use an ability of the permanent with this number, taking this mana from the pool. -/
-  | activate (number : Nat) (ability : Ability) (spent : List Color) (targets : List Target)
+  | activate (number : Nat) (ability : Ability) (spent : List Color) (target : Option Target)
   | pass
   | attack (number : Nat)
   | block (blocker attacker : Nat)
@@ -605,30 +607,32 @@ inductive Move where
 deriving DecidableEq
 
 /-- Tapped targets save generic mana only. Both players' battlefields are visible. -/
-def Card.price (card : Card) (targets : List Target) (own theirs : List Permanent) : ManaCost :=
+def Card.price (card : Card) (target : Option Target) (own theirs : List Permanent) : ManaCost :=
   let tapped : Target → Bool
     | .permanent number => ((lookup own number).or (lookup theirs number)).any (·.tapped)
     | .player _ => false
-  let reduction := if targets.any tapped then card.discount else 0
+  let reduction := if target.any tapped then card.discount else 0
   { card.cost with generic := card.cost.generic - reduction }
 
-def State.castCost (state : State) (card : Card) (targets : List Target) : ManaCost :=
-  card.price targets state.a.battlefield state.b.battlefield
+def State.castCost (state : State) (card : Card) (target : Option Target) : ManaCost :=
+  card.price target state.a.battlefield state.b.battlefield
 
-/-- Every way to aim the effects, one target for each aimed one, in written order. -/
-def State.aims (state : State) (effects : List Effect) : List (List Target) :=
-  effects.foldr (fun effect aims =>
-    if effect.targeted then
-      (state.targets effect).flatMap fun target => aims.map (target :: ·)
-    else aims) [[]]
+/-- The ways to aim a list: one target that every aimed effect may take, or no target if none is
+aimed. -/
+def State.aims (state : State) (effects : List Effect) : List (Option Target) :=
+  match effects.filter Effect.targeted with
+  | [] => [none]
+  | first :: rest =>
+    ((state.targets first).filter fun target =>
+      rest.all fun effect => decide (target ∈ state.targets effect)).map some
 
-/-- A creature needs sorcery timing. For an instant, choose the targets before paying. -/
+/-- A creature needs sorcery timing. For an instant, choose the target before paying. -/
 def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
-  let castsAt := fun targets =>
-    (spends (state.castCost card targets) (state.player state.acting).pool).map fun spent =>
-      Move.cast card spent targets
+  let castsAt := fun target =>
+    (spends (state.castCost card target) (state.player state.acting).pool).map fun spent =>
+      Move.cast card spent target
   if card.isCreature then
-    if sorcery then castsAt [] else []
+    if sorcery then castsAt none else []
   else (state.aims card.effects).flatMap castsAt
 
 /-- The uses of the abilities of the permanent with this number. -/
@@ -721,13 +725,13 @@ def State.apply (state : State) : Move → Outcome State
           hand := player.hand.erase card
           landsPlayed := player.landsPlayed + 1 }) with
       number := state.number + 1 } : State).grant state.acting false
-  | .cast card spent targets =>
+  | .cast card spent target =>
     ({ state.update state.acting (fun player =>
         { player with
           hand := player.hand.erase card
           pool := spent.foldl List.erase player.pool }) with
-      stack := .spell state.acting card targets :: state.stack } : State).grant state.acting false
-  | .activate number ability spent targets =>
+      stack := .spell state.acting card target :: state.stack } : State).grant state.acting false
+  | .activate number ability spent target =>
     let player := state.player state.acting
     match lookup player.battlefield number,
         useAbility player.battlefield player.pool number ability spent with
@@ -740,7 +744,7 @@ def State.apply (state : State) : Move → Outcome State
       let pushed := if ability.isMana then paid else
         { paid with
           stack := .ability state.acting (permanent.number, permanent.card.keywords)
-            ability.effects targets :: paid.stack }
+            ability.effects target :: paid.stack }
       pushed.grant state.acting false
     | _, _ => .next state
   | .pass => state.pass

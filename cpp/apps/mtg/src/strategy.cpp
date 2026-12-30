@@ -284,43 +284,34 @@ class Choice {
 
     static bool boosts(const Effect& effect) { return std::holds_alternative<Pump>(effect); }
 
-    // A plan needs a legal target for every targeted instruction.
-    [[nodiscard]] std::optional<Targets> aim(const Effects& effects, Goal goal,
-                                             std::optional<std::size_t> ally, bool deadly) const {
-        Targets chosen;
+    // The target for a plan, which every effect of the list that takes one
+    // shares: nothing if no target serves the goal.
+    [[nodiscard]] std::optional<Target> aim(const Effects& effects, Goal goal,
+                                            std::optional<std::size_t> ally, bool deadly) const {
         std::size_t damage = 0;
-        bool removes = false;
+        bool destroys = false;
         for (const auto& effect : effects) {
-            if (adds_mana(effect)) {
-                continue;
-            }
-            if (boosts(effect)) {
-                if (!ally) {
-                    ally = first_creature();
-                }
-                if (!ally) {
-                    return std::nullopt;
-                }
-                chosen.emplace_back(*ally);
-                continue;
-            }
-            const auto* hit = std::get_if<Damage>(&effect);
-            if (hit != nullptr) {
+            if (const auto* hit = std::get_if<Damage>(&effect)) {
                 damage += hit->amount;
             }
-            const auto victim = hit != nullptr && goal == Goal::finish
-                                    ? std::nullopt
-                                    : strongest_prey(effect, deadly);
-            if (!victim && hit == nullptr) {
-                return std::nullopt;
+            destroys = destroys || std::holds_alternative<Destroy>(effect);
+        }
+        std::optional<Target> chosen;
+        bool removes = false;
+        if (destroys || damage > 0) {
+            if (destroys || goal != Goal::finish) {
+                chosen = strongest_prey(effects, damage, deadly);
             }
-            removes = removes || victim.has_value();
-            chosen.push_back(victim.value_or(opponent(view_.player)));
+            removes = chosen.has_value();
+            if (!chosen && !destroys) {
+                chosen = opponent(view_.player);
+            }
+        } else if (std::ranges::any_of(effects, boosts)) {
+            if (const auto boosted = ally ? ally : first_creature()) {
+                chosen = *boosted;
+            }
         }
-        if (!fits_goal(goal, effects, damage, removes)) {
-            return std::nullopt;
-        }
-        return chosen;
+        return fits_goal(goal, effects, damage, removes) ? chosen : std::nullopt;
     }
 
     [[nodiscard]] bool fits_goal(Goal goal, const Effects& effects, std::size_t damage,
@@ -346,22 +337,23 @@ class Choice {
         return others;
     }
 
-    // The strongest of the opponent's creatures that the effect destroys or can
+    // The strongest of the opponent's creatures that the effects destroy or can
     // kill: highest power, then card order, then lowest number.
-    [[nodiscard]] std::optional<Target> strongest_prey(const Effect& effect,
-                                                       bool deathtouch = false) const {
+    [[nodiscard]] std::optional<Target> strongest_prey(const Effects& effects, std::size_t damage,
+                                                       bool deathtouch) const {
         const auto rank = [this](const Permanent& permanent) {
             return std::tuple{SIZE_MAX - power_of(catalog_, permanent), permanent.card,
                               permanent.number};
         };
         const Permanent* best = nullptr;
         for (const Permanent& permanent : view_.theirs.battlefield) {
-            const auto* damage = std::get_if<Damage>(&effect);
-            const bool dies =
-                deathtouch || damage == nullptr ||
-                damage->amount + permanent.damage >= toughness_of(catalog_, permanent);
-            if (!traits_of(catalog_, permanent).indestructible &&
-                may_target(catalog_, permanent, effect, true) && dies &&
+            const bool allowed = std::ranges::all_of(effects, [&](const Effect& effect) {
+                return adds_mana(effect) || may_target(catalog_, permanent, effect, true);
+            });
+            // Without damage it is a destroy effect that takes the creature.
+            const bool dies = deathtouch || damage == 0 ||
+                              damage + permanent.damage >= toughness_of(catalog_, permanent);
+            if (!traits_of(catalog_, permanent).indestructible && allowed && dies &&
                 (best == nullptr || rank(permanent) < rank(*best))) {
                 best = &permanent;
             }
@@ -388,13 +380,13 @@ class Choice {
                 continue;
             }
             if (const auto target = aim(info.effects, goal, ally, false)) {
+                const Move use = Cast{
+                    .card = card,
+                    .target = target,
+                };
                 if (auto move = towards({
-                        .use =
-                            Cast{
-                                .card = card,
-                                .targets = *target,
-                            },
-                        .cost = casting_cost(info, *target, view_.own.battlefield,
+                        .use = use,
+                        .cost = casting_cost(info, target, view_.own.battlefield,
                                              view_.theirs.battlefield),
                         .also = held_,
                         .others = but(card),
@@ -426,13 +418,13 @@ class Choice {
                 }
                 if (const auto target = aim(ability.effects, goal, std::nullopt,
                                             traits_of(catalog_, permanent).deathtouch)) {
+                    const Move use = Activate{
+                        .number = permanent.number,
+                        .ability = index,
+                        .target = target,
+                    };
                     if (auto move = towards({
-                            .use =
-                                Activate{
-                                    .number = permanent.number,
-                                    .ability = index,
-                                    .targets = *target,
-                                },
+                            .use = use,
                             .cost = mana_of(ability.cost),
                             .also = held_,
                             .others = hand_,

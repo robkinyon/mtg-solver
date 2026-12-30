@@ -577,9 +577,9 @@ theorem State.affect_kept (state : State) (traits : List Keyword) (effect : Effe
 
 /-- Spec: chapter 6, "a spell or ability whose target is no longer legal does nothing".
 Why: resolving effects keeps the same but for the mana it adds. -/
-theorem State.attempt_kept (state : State) (controller : Side) (traits : State → List Keyword)
-    (effects : List Effect) (targets : List Target) :
-    let after := state.attempt controller traits effects targets
+theorem State.attempt_kept (state : State) (controller : Side) (traits : List Keyword)
+    (effects : List Effect) (target : Option Target) :
+    let after := state.attempt controller traits effects target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.active = state.active ∧
       after.stack = state.stack ∧
       ∀ s, Kept (state.player s) { after.player s with pool := (state.player s).pool } := by
@@ -587,12 +587,12 @@ theorem State.attempt_kept (state : State) (controller : Side) (traits : State �
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.active = state.active ∧
       after.stack = state.stack ∧
       ∀ s, Kept (state.player s) { after.player s with pool := (state.player s).pool })
-    controller traits ?_ state effects targets ?_ ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
+    controller traits ?_ state effects target ?_ ⟨rfl, rfl, rfl, rfl, fun _ => .refl _⟩
   · intro s effect target _ ⟨turn, phase, active, stack, was⟩
     obtain ⟨turn', phase', active', stack', kept⟩ :=
-      State.affect_kept (s.linked controller (traits s) effect) (traits s) effect target
+      State.affect_kept (s.linked controller traits effect) traits effect target
     have linked : ∀ side, Kept (s.player side)
-        ((s.linked controller (traits s) effect).player side) := by
+        ((s.linked controller traits effect).player side) := by
       intro side
       cases controller <;> cases side <;> exact ⟨rfl, rfl, rfl, rfl, rfl, .rfl, .refl _⟩
     refine ⟨turn'.trans (by cases controller <;> exact turn),
@@ -618,8 +618,8 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
   have same : ∀ s, ({ state with stack := rest } : State).player s = state.player s :=
     fun s => by cases s <;> rfl
   -- A card that leaves the stack goes to one player.
-  have moved : ∀ (from_ : State) (controller : Side) (card : Card) (targets : List Target)
-      (change : Player → Player), top = .spell controller card targets → from_.stack = rest →
+  have moved : ∀ (from_ : State) (controller : Side) (card : Card) (target : Option Target)
+      (change : Player → Player), top = .spell controller card target → from_.stack = rest →
       (∀ s, Kept (state.player s) { from_.player s with pool := (state.player s).pool }) →
       (∀ player : Player, (change player).library = player.library ∧
         (change player).hand = player.hand ∧
@@ -628,7 +628,7 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
         (change player).cards.Perm (card :: player.cards)) →
       from_.turn = state.turn → from_.phase = state.phase → from_.active = state.active →
       Within state (from_.update controller change) 0 legal := by
-    intro from_ controller card targets change spell stacked kept adds turn phase active
+    intro from_ controller card target change spell stacked kept adds turn phase active
     obtain ⟨turned, phased, activated, _, _, stacked', _⟩ :=
       State.update_rest from_ controller change
     have each : ∀ s, ((from_.update controller change).player s).library
@@ -664,29 +664,29 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
       exact .rfl
   -- An ability leaves the stack and no card moves with it.
   have gone : ∀ (after : State) (controller : Side) (source : Nat × List Keyword)
-      (effects : List Effect) (targets : List Target),
-      top = .ability controller source effects targets → after.stack = rest →
+      (effects : List Effect) (target : Option Target),
+      top = .ability controller source effects target → after.stack = rest →
       (∀ s, Kept (state.player s) { after.player s with pool := (state.player s).pool }) →
       after.turn = state.turn →
       after.phase = state.phase → after.active = state.active → Within state after 0 legal := by
-    intro after controller source effects targets ability stacked kept turn phase active
+    intro after controller source effects target ability stacked kept turn phase active
     refine ⟨turn, phase, active, fun s => (kept s).library,
       fun s => (kept s).allowance, fun s => by simpa using (kept s).landsPlayed,
       fun s => (kept s).hand ▸ .refl _, fun _ s => ?_⟩
     rw [held_eq, held_eq, stacked, stack, ability]
     exact (kept s).cards.append_right _
   cases top with
-  | ability controller source effects targets =>
+  | ability controller source effects target =>
     obtain ⟨turn, phase, active, stacked, kept⟩ :=
-      State.attempt_kept { state with stack := rest } controller (·.sourceTraits source) effects
-        targets
-    exact gone _ controller source effects targets rfl (stacked.trans under)
+      State.attempt_kept { state with stack := rest } controller (({ state with stack := rest } : State).sourceTraits source) effects
+        target
+    exact gone _ controller source effects target rfl (stacked.trans under)
       (fun s => same s ▸ kept s) turn phase active
-  | spell controller card targets =>
+  | spell controller card target =>
     unfold State.resolve
     simp only
     split
-    · have entered := moved { state with stack := rest } controller card targets
+    · have entered := moved { state with stack := rest } controller card target
         (fun player => player.enter state.number card) rfl under (fun s => same s ▸ .refl _)
         (fun player => ⟨rfl, rfl, rfl, rfl, player.enter_cards _ _⟩) rfl rfl rfl
       exact ⟨entered.turn, entered.phase, entered.active,
@@ -706,9 +706,9 @@ theorem State.resolve_within {state : State} {top : Object} {rest : List Object}
           have this := entered.held legal s
           cases controller <;> cases s <;> exact this⟩
     · obtain ⟨turn, phase, active, stacked, kept⟩ :=
-        State.attempt_kept { state with stack := rest } controller (fun _ => card.keywords)
-          card.effects targets
-      refine moved _ controller card targets _ rfl stacked (fun s => same s ▸ kept s)
+        State.attempt_kept { state with stack := rest } controller card.keywords
+          card.effects target
+      refine moved _ controller card target _ rfl stacked (fun s => same s ▸ kept s)
         (fun player => ⟨rfl, rfl, rfl, rfl, ?_⟩) turn phase active
       simp only [Player.cards, ← List.append_assoc]
       refine ((List.perm_append_singleton _ _).append_right _).trans ?_
@@ -807,7 +807,7 @@ theorem State.apply_step {state next : State} {move : Move}
     exact ⟨turn, phase, active, fun s => (all s).1,
       fun s => (all s).2.1, fun s => (all s).2.2.1, fun s => (all s).2.2.2.1,
       fun legal s => (all s).2.2.2.2 legal⟩
-  | cast card spent targets =>
+  | cast card spent target =>
     refine .inl (Within.granted ?_ moved)
     obtain ⟨turn, phase, active, _⟩ := State.update_rest state state.acting
       fun player => { player with
@@ -817,12 +817,12 @@ theorem State.apply_step {state next : State} {move : Move}
           fun player => { player with
             hand := player.hand.erase card
             pool := spent.foldl List.erase player.pool }).player s) →
-        after.stack = .spell state.acting card targets :: state.stack →
+        after.stack = .spell state.acting card target :: state.stack →
         (after.player s).library = (state.player s).library ∧
         (after.player s).allowance = (state.player s).allowance ∧
         (after.player s).landsPlayed = (state.player s).landsPlayed ∧
         (after.player s).hand.Sublist (state.player s).hand ∧
-        (.cast card spent targets ∈ state.moves →
+        (.cast card spent target ∈ state.moves →
           (Spec.held after s).Perm (Spec.held state s)) := by
       intro s after players stacked
       rw [held_eq, held_eq, stacked, players, State.update_player]
@@ -846,12 +846,12 @@ theorem State.apply_step {state next : State} {move : Move}
       { state.update state.acting (fun player => { player with
           hand := player.hand.erase card
           pool := spent.foldl List.erase player.pool }) with
-        stack := .spell state.acting card targets :: state.stack }
+        stack := .spell state.acting card target :: state.stack }
       (fun s => by cases s <;> rfl) rfl
     exact ⟨turn, phase, active, fun s => (all s).1,
       fun s => (all s).2.1, fun s => by simp [Move.landed, (all s).2.2.1],
       fun s => (all s).2.2.2.1, fun legal s => (all s).2.2.2.2 legal⟩
-  | activate number ability spent targets =>
+  | activate number ability spent target =>
     simp only [State.apply] at moved
     split at moved
     case h_2 =>
@@ -911,7 +911,7 @@ theorem State.apply_step {state next : State} {move : Move}
         (∀ s, stackCards after.stack s = stackCards state.stack s) →
         after.turn = state.turn → after.phase = state.phase → after.active = state.active →
         Within state after 0
-          (.activate number ability spent targets ∈ state.moves) := by
+          (.activate number ability spent target ∈ state.moves) := by
       intro after players stacked turn phase active
       have kept : ∀ s, Kept { state.player s with pool := [] }
           { after.player s with pool := [] } := fun s => players s ▸ changed s

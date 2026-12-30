@@ -138,7 +138,7 @@ data Card = Card
 isCreature :: Card -> Bool
 isCreature card = kind card `elem` [Creature, ArtifactCreature]
 
--- | Each targeted instruction chooses independently, in written order.
+-- | Whether the effect applies to the target its list names.
 targeted :: Effect -> Bool
 targeted (AddMana _) = False
 targeted _ = True
@@ -302,7 +302,16 @@ readEffects value = list value >>= \case
   items ->
     if length items > 6
       then Left "more than six effects in a list"
-      else traverse (table >=> readEffect) items
+      else do
+        effects <- traverse (table >=> readEffect) items
+        -- Damage is to any target and every other targeted effect to a
+        -- creature: two clauses, which would need two targets.
+        let hits effect = case effect of
+              Damage _ -> True
+              _ -> False
+        when (any hits effects && any (\effect -> targeted effect && not (hits effect)) effects) $
+          Left "an effect list names one target"
+        pure effects
 
 readEffect :: Table -> Either String Effect
 readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "grant", "destroy"] of

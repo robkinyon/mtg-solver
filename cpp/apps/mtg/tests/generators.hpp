@@ -464,20 +464,19 @@ inline void push_object(mtg::State& state, const mtg::Catalog& catalog) {
     const mtg::CardInfo& info = catalog.at(object.card);
     const auto& effects =
         object.ability ? info.abilities.at(*object.ability).effects : info.effects;
-    for (const auto& effect : effects) {
-        if (mtg::adds_mana(effect)) {
-            continue;
-        }
+    if (!std::ranges::all_of(effects, mtg::adds_mana)) {
         // A number no permanent has, among the targets.
         std::vector<mtg::Target> targets{state.next_number + 1};
         for (const auto& [player, permanent] : statements::permanents(state)) {
             targets.emplace_back(permanent.number);
         }
-        if (std::holds_alternative<mtg::Damage>(effect)) {
+        if (std::ranges::any_of(effects, [](const mtg::Effect& effect) {
+                return std::holds_alternative<mtg::Damage>(effect);
+            })) {
             targets.emplace_back(mtg::Player::a);
             targets.emplace_back(mtg::Player::b);
         }
-        object.targets.push_back(*rc::gen::elementOf(targets));
+        object.target = *rc::gen::elementOf(targets);
     }
     state.stack.push_back(object);
 }
@@ -718,9 +717,8 @@ inline void about_to_resolve(Position& position) {
 // Often takes away what the top of the stack aims at.
 inline void lose_target(Position& position) {
     mtg::State& state = position.rest;
-    const auto& choices = state.stack.back().targets;
-    const auto* target = choices.empty() ? nullptr : &choices.front();
-    if (target == nullptr || !std::holds_alternative<std::size_t>(*target) || between(0, 1) == 0) {
+    const auto target = state.stack.back().target;
+    if (!target || !std::holds_alternative<std::size_t>(*target) || between(0, 1) == 0) {
         return;
     }
     for (mtg::Side& side : state.sides) {

@@ -378,7 +378,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     forAll (sublistOf [Indestructible, Hexproof]) $ \traits -> ioProperty $ do
       let hero = (permanentCard (combatant 0 traits 1 1)) {supertypes = Set.singleton Legendary}
           start = Example.board [hero] [Example.onField 0 hero] [Example.onField 1 hero]
-      key_1_10 <$> Example.after [Cast hero [] [], Pass, Pass] start
+      key_1_10 <$> Example.after [Cast hero [] Nothing, Pass, Pass] start
 
   -- Spec: "A creature that requires a companion neither attacks nor blocks alone."
   -- Why: a second eligible attacker allows the first declaration.
@@ -468,7 +468,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     spending = oneof [states, pooled]
     canPlay = (> 1) . length . moves
     moves = toList . legalMoves creatureGame
-    casts' state = [(card, spent) | Cast card spent [] <- moves state]
+    casts' state = [(card, spent) | Cast card spent Nothing <- moves state]
     holdsPlay state = canPlayLand state || any isCast (moves state)
     couldPlay state = holdsPlay state {phase = FirstMain, stack = [], window = Priority (activeSide state) False}
     sorceryTime' state = window state == Priority (activeSide state) (passedIn state) && mainPhase (phase state) && null (stack state)
@@ -555,7 +555,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     aimOf = \case
       Cast _ _ aim -> aim
       Activate _ _ _ aim -> aim
-      _ -> []
+      _ -> Nothing
     permanentAimed = \case
       AtPermanent _ -> True
       _ -> False
@@ -565,7 +565,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     -- Whether the top object has a target that is not legal: nothing but the
     -- stack and a graveyard changes.
     fizzles state = case (stack state, apply creatureGame Pass state) of
-      (Object _ _ (_ : _) : rest, Right next) ->
+      (Object _ _ (Just _) : rest, Right next) ->
         stack next == rest && map (map bare . battlefield) [active next, inactive next] == map (map bare . battlefield) [active state, inactive state] && map life [active next, inactive next] == map life [active state, inactive state]
       _ -> False
     bare own = (number own, damage own, bonus own)

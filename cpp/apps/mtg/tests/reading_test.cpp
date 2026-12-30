@@ -121,6 +121,22 @@ TEST_CASE("a card is read from its table") {
     CHECK(named("Rite").effects == mtg::Effects{mtg::AddMana{{2, 2, 2}}});
 }
 
+// Abilities of one cost are put in order by their effects, down to what each
+// one grants.
+TEST_CASE("the order abilities are written in changes nothing") {
+    const auto read = [](std::string_view first, std::string_view second) {
+        std::string file = "[[card]]\nname='Guide'\ntype='Land'\nmana_cost='0'\n";
+        for (const std::string_view trait : {first, second}) {
+            file += "[[card.ability]]\ncost=[{tap=true}]\neffect=[{grant='";
+            file += trait;
+            file += "',target='creature'}]\n";
+        }
+        return mtg::read_catalog(file);
+    };
+    CHECK(read("trample", "lifelink") == read("lifelink", "trample"));
+    CHECK(read("trample", "trample").front().abilities.size() == 2);
+}
+
 TEST_CASE("a card file that breaks a rule is refused") {
     const std::string file = GENERATE(values<std::string>({
         "card = 1",
@@ -158,6 +174,8 @@ TEST_CASE("a card file that breaks a rule is refused") {
         land("power = 1"),
         instant(""),
         instant("effect = []"),
+        instant("effect = [{ damage = 1, target = \"any\" }, "
+                "{ pump = [1, 1], target = \"creature\" }]"),
         instant("effect = [{ damage = 0, target = \"any\" }]"),
         instant("effect = [{ damage = 1, target = \"creature\" }]"),
         instant("effect = [{ damage = 1 }]"),

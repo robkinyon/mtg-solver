@@ -192,7 +192,7 @@ data Thing
 data Object = Object
   { caster :: Side
   , thing :: Thing
-  , target :: [Target]
+  , target :: Maybe Target
   }
   deriving (Eq)
 
@@ -221,9 +221,9 @@ data Move
     PlayLand Card
   | -- | Use an ability of the permanent of that number, paying this mana from
     -- the pool as part of its cost.
-    Activate Natural Ability [Colour] [Target]
+    Activate Natural Ability [Colour] (Maybe Target)
   | -- | Cast the card in hand as a spell, paying this mana from the pool.
-    Cast Card [Colour] [Target]
+    Cast Card [Colour] (Maybe Target)
   | -- | Give priority to the other player.
     Pass
   | Attack Natural
@@ -545,55 +545,60 @@ targets controller effect state = case effect of
       , mayAffect (side /= controller) effect own
       ]
 
+-- | Each way to aim a list: its effects share one target, which every one that
+-- takes a target must accept. A single empty way if none takes one.
+aims :: Side -> [Effect] -> State -> [Maybe Target]
+aims side effects state =
+  case [targets side effect state | effect <- effects, targeted effect] of
+    [] -> [Nothing]
+    first : rest -> map Just (foldl' (\shared allowed -> filter (`elem` allowed) shared) first rest)
+
 -- | Resolve with the source's abilities even if it was sacrificed to pay the cost.
 resolve :: Object -> State -> Either Side State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
-    Instant effects -> run Nothing (keywords card) effects (onPlayer side (discarded card) state)
+    Instant effects -> run (keywords card) effects (onPlayer side (discarded card) state)
     _ -> priority (activeSide state) (arrive side card state)
-  Activated source card effects extra -> run (Just source) (Set.union extra (keywords card)) effects state
+  Activated _ card effects extra -> run (Set.union extra (keywords card)) effects state
   where
-    -- Recheck all targets once. State-based actions wait until the whole object resolves.
-    run source traits effects initial =
-      let valid = zipWith (\effect at -> at `elem` targets side effect state) (filter targeted effects) aim
-          finish touched = grant touched (Priority (activeSide state) False)
-          go held touched (AddMana made : rest) choices current =
-            go held touched rest choices (onPlayer side (gain made) current)
-          go held touched (effect : rest) ((at, still) : choices) current =
-            if not still || gone current at
-              then go held touched rest choices current
-              else
-                let (next, hit, grantedNow) = affect held effect at current
-                 in go (Set.union held grantedNow) (Set.union touched hit) rest choices next
-          go _ touched _ _ current = finish touched current
-          gone current (AtPermanent wanted) =
-            all ((/= wanted) . number) (battlefield (active current) <> battlefield (inactive current))
-          gone _ _ = False
-          affect held (Damage points) at current =
-            let linked = if Set.member Lifelink held
-                  then onPlayer side (\player -> player {life = life player + points}) current
-                  else current
-             in case at of
-                  AtPlayer victim -> (onPlayer victim (\player -> player {life = less (life player) points}) linked, Set.empty, Set.empty)
-                  AtPermanent wanted ->
-                    let touched = if Set.member Deathtouch held then Set.singleton wanted else Set.empty
-                     in (onBoth (onNumber wanted (hurt points)) linked, touched, Set.empty)
-          affect _ (Grant trait) (AtPermanent wanted) current =
-            let give own = own {granted = Set.insert trait (granted own)}
-                update object = case thing object of
-                  Activated n card ability extra | wanted == n ->
-                    object {thing = Activated n card ability (Set.insert trait extra)}
-                  _ -> object
-                added = if source == Just wanted then Set.singleton trait else Set.empty
-             in (onBoth (onNumber wanted give) current {stack = map update (stack current)}, Set.empty, added)
-          affect _ (Pump more tougher) (AtPermanent wanted) current =
-            let boost own = own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
-             in (onBoth (onNumber wanted boost) current, Set.empty, Set.empty)
-          affect _ _ at current =
-            (onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) current, Set.empty, Set.empty)
-       in if not (null aim) && not (or valid)
-            then finish Set.empty initial
-            else go traits Set.empty effects (zip aim valid) initial
+    -- The target is checked once. State-based actions wait until the whole object resolves.
+    run traits effects initial =
+      if aim `elem` aims side effects state
+        then uncurry finish (foldl' (perform traits) (Set.empty, initial) effects)
+        else finish Set.empty initial
+    finish touched = grant touched (Priority (activeSide state) False)
+    perform _ (touched, current) (AddMana made) = (touched, onPlayer side (gain made) current)
+    perform traits (touched, current) effect = case aim of
+      Just at
+        | not (gone current at) ->
+            let (next, hit) = affect traits effect at current
+             in (Set.union touched hit, next)
+      _ -> (touched, current)
+    gone current (AtPermanent wanted) =
+      all ((/= wanted) . number) (battlefield (active current) <> battlefield (inactive current))
+    gone _ _ = False
+    affect traits (Damage points) at current =
+      let linked =
+            if Set.member Lifelink traits
+              then onPlayer side (\player -> player {life = life player + points}) current
+              else current
+       in case at of
+            AtPlayer victim -> (onPlayer victim (\player -> player {life = less (life player) points}) linked, Set.empty)
+            AtPermanent wanted ->
+              let touched = if Set.member Deathtouch traits then Set.singleton wanted else Set.empty
+               in (onBoth (onNumber wanted (hurt points)) linked, touched)
+    affect _ (Grant trait) (AtPermanent wanted) current =
+      let give own = own {granted = Set.insert trait (granted own)}
+          update object = case thing object of
+            Activated n card ability extra
+              | wanted == n -> object {thing = Activated n card ability (Set.insert trait extra)}
+            _ -> object
+       in (onBoth (onNumber wanted give) current {stack = map update (stack current)}, Set.empty)
+    affect _ (Pump more tougher) (AtPermanent wanted) current =
+      let boost own = own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
+       in (onBoth (onNumber wanted boost) current, Set.empty)
+    affect _ _ at current =
+      (onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) current, Set.empty)
 
 -- | Adds mana to the player's pool.
 gain :: [Colour] -> Player -> Player
@@ -686,14 +691,14 @@ declarations state = case phase state of
   _ -> []
 
 -- | Reduce only the generic cost, using the target at casting time.
-castingCost :: [Permanent] -> Card -> [Target] -> ManaCost
+castingCost :: [Permanent] -> Card -> Maybe Target -> ManaCost
 castingCost field card aim =
   if discount card > 0 && any discounted field
     then cost {generic = generic cost `less` discount card}
     else cost
   where
     cost = manaCost card
-    discounted own = tapped own && AtPermanent (number own) `elem` aim
+    discounted own = tapped own && aim == Just (AtPermanent (number own))
 
 -- | What the player with priority may do besides passing.
 plays :: Side -> State -> [Move]
@@ -716,7 +721,7 @@ plays side state = lands <> activations <> casts
       , ability@(Ability price effect) <- nubOrd (abilities (permanentCard own))
       , mayPay price own
       , spent <- payments (manaIn price) (pool player)
-      , aim <- aims effect
+      , aim <- aims side effect state
       ]
     field = battlefield (active state) <> battlefield (inactive state)
     casts =
@@ -724,11 +729,10 @@ plays side state = lands <> activations <> casts
       | card <- held
       , aim <- case kind card of
           Land -> []
-          Instant effect -> aims effect
-          _ -> [[] | sorcery]
+          Instant effect -> aims side effect state
+          _ -> [Nothing | sorcery]
       , spent <- payments (castingCost field card aim) (pool player)
       ]
-    aims = traverse (\effect -> targets side effect state) . filter targeted
 
 -- | Makes a legal move.
 make :: Move -> State -> Either Side State

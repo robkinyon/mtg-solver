@@ -126,10 +126,10 @@ theorem State.priority_of_mem {state : State} {move : Move} (legal : move ∈ st
 Why: the casts and uses among the moves with priority are never land plays. -/
 theorem State.casts_shape {state : State} {sorcery : Bool} {card : Card} {move : Move}
     (member : move ∈ state.casts sorcery card) :
-    ∃ spent targets, move = .cast card spent targets ∧
-      spent ∈ spends (state.castCost card targets) (state.player state.acting).pool ∧
-      (card.isCreature = true → sorcery = true ∧ targets = []) ∧
-      (card.isCreature = false → targets ∈ state.aims card.effects) := by
+    ∃ spent target, move = .cast card spent target ∧
+      spent ∈ spends (state.castCost card target) (state.player state.acting).pool ∧
+      (card.isCreature = true → sorcery = true ∧ target = none) ∧
+      (card.isCreature = false → target ∈ state.aims card.effects) := by
   unfold State.casts at member
   simp only at member
   split at member
@@ -223,9 +223,9 @@ theorem State.land_mem {state : State} {card : Card} (legal : .land card ∈ sta
 target".
 Why: exactly what being legal says of a cast. -/
 theorem State.cast_mem {state : State} {card : Card} {spent : List Color}
-    {targets : List Target} (legal : .cast card spent targets ∈ state.moves) :
+    {target : Option Target} (legal : .cast card spent target ∈ state.moves) :
     (∃ passed, state.stage = .priority passed) ∧ card ∈ (state.player state.acting).hand ∧
-      card.isLand = false ∧ .cast card spent targets ∈
+      card.isLand = false ∧ .cast card spent target ∈
         state.casts (decide (state.acting = state.active) && state.phase.isMain &&
           state.stack.isEmpty) card := by
   obtain ⟨priority, member⟩ := State.priority_of_mem legal (.inr (.inl ⟨_, _, _, rfl⟩))
@@ -242,10 +242,10 @@ theorem State.cast_mem {state : State} {card : Card} {spent : List Color}
 /-- Spec: chapter 6, "activate an ability".
 Why: exactly what being legal says of a use. -/
 theorem State.activate_mem {state : State} {number : Nat} {ability : Ability}
-    {spent : List Color} {targets : List Target}
-    (legal : .activate number ability spent targets ∈ state.moves) :
+    {spent : List Color} {target : Option Target}
+    (legal : .activate number ability spent target ∈ state.moves) :
     (∃ passed, state.stage = .priority passed) ∧
-      .activate number ability spent targets ∈ state.uses number := by
+      .activate number ability spent target ∈ state.uses number := by
   obtain ⟨priority, member⟩ :=
     State.priority_of_mem legal (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   rcases State.mem_priorityMoves.mp member with ⟨_, same, _⟩ | ⟨_, _, _, cast⟩ |
@@ -989,53 +989,52 @@ theorem State.affect_keeps (state : State) (traits : List Keyword) (effect : Eff
 
 /-- Spec: chapter 7, "several effects".
 Why: what survives adding mana and each aimed effect survives all of them. -/
-theorem State.perform_induct (motive : State → Prop) (controller : Side)
-    (traits : State → List Keyword)
+theorem State.act_induct (motive : State → Prop) (controller : Side) (traits : List Keyword)
+    (target : Option Target)
     (hit : ∀ s effect target, effect.targeted = true → motive s →
-      motive ((s.linked controller (traits s) effect).affect (traits s) effect target))
+      motive ((s.linked controller traits effect).affect traits effect target))
     (effects : List Effect)
     (mana : ∀ s colors, .addMana colors ∈ effects → motive s →
       motive (s.update controller fun player =>
         { player with pool := Color.sorted (colors ++ player.pool) })) :
-    ∀ (s : State) (aims : List (Target × Bool)), motive s →
-      motive (State.perform controller traits s effects aims) := by
+    ∀ s : State, motive s → motive (effects.foldl (State.act controller traits target) s) := by
   induction effects with
-  | nil => intro s aims holds; simpa [State.perform] using holds
+  | nil => intro s holds; exact holds
   | cons effect rest more =>
-    intro s aims holds
-    have next := more fun s colors among => mana s colors (.tail _ among)
-    cases effect <;> cases aims <;> simp only [State.perform] <;>
-      first
-      | exact next _ _ (mana _ _ (.head _) holds)
-      | exact next _ _ holds
-      | (refine next _ _ ?_
-         split
-         · exact hit _ _ _ rfl holds
-         · exact holds)
+    intro s holds
+    refine more (fun s colors among => mana s colors (.tail _ among)) _ ?_
+    cases effect with
+    | addMana colors => exact mana _ _ (.head _) holds
+    | _ =>
+      simp only [State.act]
+      split
+      · split
+        · exact hit _ _ _ rfl holds
+        · exact holds
+      · exact holds
 
 /-- Spec: chapter 7, "several effects".
 Why: the same for a whole resolution. -/
 theorem State.attempt_induct (motive : State → Prop) (controller : Side)
-    (traits : State → List Keyword)
+    (traits : List Keyword)
     (hit : ∀ s effect target, effect.targeted = true → motive s →
-      motive ((s.linked controller (traits s) effect).affect (traits s) effect target))
-    (state : State) (effects : List Effect) (targets : List Target)
+      motive ((s.linked controller traits effect).affect traits effect target))
+    (state : State) (effects : List Effect) (target : Option Target)
     (mana : ∀ s colors, .addMana colors ∈ effects → motive s →
       motive (s.update controller fun player =>
         { player with pool := Color.sorted (colors ++ player.pool) }))
     (holds : motive state) :
-    motive (state.attempt controller traits effects targets) := by
+    motive (state.attempt controller traits effects target) := by
   unfold State.attempt
-  simp only
   split
+  · exact State.act_induct motive controller traits target hit _ mana _ holds
   · exact holds
-  · exact State.perform_induct motive controller traits hit _ mana _ _ holds
 
 /-- Spec: PLAY-2.1.
 Why: the same for effects that are only tried. -/
-theorem State.attempt_keeps (state : State) (controller : Side) (traits : State → List Keyword)
-    (effects : List Effect) (targets : List Target) :
-    let after := state.attempt controller traits effects targets
+theorem State.attempt_keeps (state : State) (controller : Side) (traits : List Keyword)
+    (effects : List Effect) (target : Option Target) :
+    let after := state.attempt controller traits effects target
     after.turn = state.turn ∧ after.phase = state.phase ∧ after.blocks = state.blocks ∧
       after.stack = state.stack ∧ after.a.library = state.a.library ∧
       after.b.library = state.b.library ∧
@@ -1047,12 +1046,12 @@ theorem State.attempt_keeps (state : State) (controller : Side) (traits : State 
       after.b.library = state.b.library ∧
       after.a.value state.blocks ≤ state.a.value state.blocks ∧
       after.b.value state.blocks ≤ state.b.value state.blocks) controller traits ?_ state
-    effects targets (fun s colors _ holds => by cases controller <;> exact holds)
+    effects target (fun s colors _ holds => by cases controller <;> exact holds)
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.le_refl _⟩
   · intro s effect target _ ⟨turn, phase, blocks, stack, one, two, a, b⟩
     obtain ⟨turn', phase', blocks', stack', one', two', a', b'⟩ :=
-      State.affect_keeps (s.linked controller (traits s) effect) (traits s) effect target
-    have linked : ∀ s' : State, s' = s.linked controller (traits s) effect →
+      State.affect_keeps (s.linked controller traits effect) traits effect target
+    have linked : ∀ s' : State, s' = s.linked controller traits effect →
         s'.turn = s.turn ∧ s'.phase = s.phase ∧ s'.blocks = s.blocks ∧ s'.stack = s.stack ∧
           s'.a.library = s.a.library ∧ s'.b.library = s.b.library ∧
           s'.a.value s.blocks = s.a.value s.blocks ∧ s'.b.value s.blocks = s.b.value s.blocks := by
@@ -1078,13 +1077,13 @@ theorem State.resolve_keeps (state : State) (object : Object) :
   intro after
   unfold after State.resolve
   cases object with
-  | ability controller source effects targets =>
+  | ability controller source effects target =>
     obtain ⟨one, two, three, four, five, six, seven, eight⟩ :=
-      State.attempt_keeps state controller (·.sourceTraits source) effects targets
+      State.attempt_keeps state controller (state.sourceTraits source) effects target
     refine ⟨one, two, three, four, five, six, ?_⟩
     simp only [Object.value]
     omega
-  | spell controller card targets =>
+  | spell controller card target =>
     simp only
     split
     · rename_i creature
@@ -1116,9 +1115,9 @@ theorem State.resolve_keeps (state : State) (object : Object) :
         intro s
         cases controller <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       obtain ⟨one, two, three, four, five, six, seven, eight⟩ :=
-        State.attempt_keeps state controller (fun _ => card.keywords) card.effects targets
+        State.attempt_keeps state controller card.keywords card.effects target
       obtain ⟨a, b, c, d, e, f, g, h⟩ :=
-        buried (state.attempt controller (fun _ => card.keywords) card.effects targets)
+        buried (state.attempt controller card.keywords card.effects target)
       refine ⟨a.trans one, b.trans two, c.trans three, d.trans four, e.trans five,
         f.trans six, ?_⟩
       show (State.update _ controller _).a.value _ + (State.update _ controller _).b.value _ < _

@@ -14,6 +14,7 @@
 #include <system_error>
 #include <toml++/toml.hpp>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace mtg {
@@ -262,6 +263,15 @@ Effects read_effects(const toml::node& node) {
     }
     if (result.empty() || result.size() > most_effects) {
         throw std::invalid_argument{"an effect list holds one to six"};
+    }
+    // Damage is to any target and every other targeted effect to a creature:
+    // two clauses, which would need two targets.
+    const auto hits = [](const Effect& effect) { return std::holds_alternative<Damage>(effect); };
+    const auto marks = [](const Effect& effect) {
+        return std::holds_alternative<Pump>(effect) || std::holds_alternative<Destroy>(effect);
+    };
+    if (std::ranges::any_of(result, hits) && std::ranges::any_of(result, marks)) {
+        throw std::invalid_argument{"an effect list names one target"};
     }
     return result;
 }

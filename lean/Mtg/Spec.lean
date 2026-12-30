@@ -324,14 +324,14 @@ noncomputable def _root_.Mtg.Object.mana : Object → List Color
   | .ability _ _ effects _ => effects.flatMap Effect.adds
 
 def MANA_1_1 : Prop :=
-  ∀ (state : State) (card : Card) (spent : List Color) (targets : List Target),
-    .cast card spent targets ∈ state.moves →
-      spent.length = (state.castCost card targets).total ∧
+  ∀ (state : State) (card : Card) (spent : List Color) (target : Option Target),
+    .cast card spent target ∈ state.moves →
+      spent.length = (state.castCost card target).total ∧
         ∃ left, (spent ++ left).Perm (state.player state.acting).pool
 
 def MANA_1_2 : Prop :=
-  ∀ (state : State) (card : Card) (spent : List Color) (targets : List Target),
-    .cast card spent targets ∈ state.moves →
+  ∀ (state : State) (card : Card) (spent : List Color) (target : Option Target),
+    .cast card spent target ∈ state.moves →
       ∀ color, card.cost.colored.count color ≤ spent.count color
 
 /-- The move the strategy of a player with the spells `own`, holding nothing, makes. -/
@@ -345,15 +345,15 @@ supposed, does the opponent. -/
 inductive Casts (own : List Card) : State → List Card → Prop where
   | done (state : State) : Casts own state []
   | make {state next cards number ability spent} :
-      played own state = .activate number ability spent [] →
-      state.apply (.activate number ability spent []) = .next next → Casts own next cards →
+      played own state = .activate number ability spent none →
+      state.apply (.activate number ability spent none) = .next next → Casts own next cards →
       Casts own state cards
   | land {state next cards card} :
       (state.player state.acting).pool = [] → played own state = .land card →
       state.apply (.land card) = .next next → Casts own next cards → Casts own state cards
   | cast {state put passed next card rest spent} :
-      played own state = .cast card spent [] →
-      state.apply (.cast card spent []) = .next put →
+      played own state = .cast card spent none →
+      state.apply (.cast card spent none) = .next put →
       played own put = .pass → put.apply .pass = .next passed →
       passed.apply .pass = .next next → Casts own next rest →
       Casts own state (card :: rest)
@@ -393,9 +393,9 @@ def MANA_1_3 : Prop :=
 /-- The battlefields are as they were: a state where creatures were due to die would lose them
 here (`Settled`). -/
 def MANA_2_1 : Prop :=
-  ∀ (state next : State) (card : Card) (spent : List Color) (targets : List Target),
-    Settled state → .cast card spent targets ∈ state.moves →
-    state.apply (.cast card spent targets) = .next next →
+  ∀ (state next : State) (card : Card) (spent : List Color) (target : Option Target),
+    Settled state → .cast card spent target ∈ state.moves →
+    state.apply (.cast card spent target) = .next next →
       (spent ++ (next.player state.acting).pool).Perm (state.player state.acting).pool ∧
         (∀ side, (next.player side).battlefield = (state.player side).battlefield) ∧
         (next.player state.acting.other).pool = (state.player state.acting.other).pool
@@ -418,9 +418,9 @@ def MANA_4_1 : Prop :=
       paid.spent.length = (Cost.mana cost).total ∧
       ∀ color, (Cost.mana cost).colored.count color ≤ paid.spent.count color) ∧
   (∀ (state next : State) (number : Nat) (ability : Ability) (spent : List Color)
-      (targets : List Target), Settled state →
-    .activate number ability spent targets ∈ state.moves →
-    state.apply (.activate number ability spent targets) = .next next →
+      (target : Option Target), Settled state →
+    .activate number ability spent target ∈ state.moves →
+    state.apply (.activate number ability spent target) = .next next →
       let me := state.player state.acting
       ∃ permanent paid, lookup me.battlefield number = some permanent ∧
         ability ∈ permanent.card.abilities ∧
@@ -436,8 +436,8 @@ def MANA_4_1 : Prop :=
         -- A mana ability has no target; another goes on the stack.
         next.stack = (if ability.isMana then state.stack
           else .ability state.acting (permanent.number, permanent.card.keywords) ability.effects
-            targets :: state.stack) ∧
-        (targets = [] ↔ ability.isMana = true) ∧
+            target :: state.stack) ∧
+        (target = none ↔ ability.isMana = true) ∧
         -- Nothing else changes.
         (next.player state.acting).hand = me.hand ∧
         (next.player state.acting).life = me.life ∧
@@ -446,7 +446,7 @@ def MANA_4_1 : Prop :=
         next.player state.acting.other = state.player state.acting.other ∧
         next.turn = state.turn ∧ next.phase = state.phase ∧ next.acting = state.acting) ∧
   ∀ (state next : State) (move : Move), state.apply move = .next next →
-    (∀ number ability spent targets, move = .activate number ability spent targets →
+    (∀ number ability spent target, move = .activate number ability spent target →
       ability.isMana = false) →
     -- Nor does the move resolve a spell or ability that adds mana.
     (move = .pass → ∀ object rest, state.stack = object :: rest → object.mana = []) →
@@ -495,14 +495,14 @@ def TURN_5_1 : Prop :=
 
 def TURN_6_1 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨ .discard card ∈ state.moves ∨
-    ∃ spent targets, .cast card spent targets ∈ state.moves) →
+    ∃ spent target, .cast card spent target ∈ state.moves) →
       card ∈ (state.player state.acting).hand
 
 def TURN_6_2 : Prop :=
   ∀ (state : State) (card : Card) (spent : List Color), (∃ passed, state.stage = .priority passed) →
     state.phase.isMain → state.acting = state.active → state.stack = [] →
     card ∈ (state.player state.acting).hand → card.isCreature = true →
-      ((∃ listed, .cast card listed [] ∈ state.moves ∧ listed.Perm spent) ↔
+      ((∃ listed, .cast card listed none ∈ state.moves ∧ listed.Perm spent) ↔
         Pays card.cost (state.player state.acting).pool spent)
 
 /-- A move that changes the step or phase goes to the following one, or through a cleanup with
@@ -519,7 +519,7 @@ def TURN_7_1 : Prop :=
 
 def TURN_7_2 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨
-    (card.isCreature = true ∧ ∃ spent targets, .cast card spent targets ∈ state.moves)) →
+    (card.isCreature = true ∧ ∃ spent target, .cast card spent target ∈ state.moves)) →
       (state.phase = .firstMain ∨ state.phase = .secondMain) ∧ state.acting = state.active ∧
         state.stack = []
 
@@ -636,9 +636,8 @@ def SPELL_1_1 : Prop :=
       next.turn = state.turn ∧ next.phase = state.phase
 
 def aimedAt (state : State) (target : Target) : Prop :=
-  (∃ card spent targets, target ∈ targets ∧ .cast card spent targets ∈ state.moves) ∨
-  ∃ number ability spent targets, target ∈ targets ∧
-    .activate number ability spent targets ∈ state.moves
+  (∃ card spent, .cast card spent (some target) ∈ state.moves) ∨
+  ∃ number ability spent, .activate number ability spent (some target) ∈ state.moves
 
 def SPELL_2_1 : Prop :=
   ∀ (state : State) (target : Target), aimedAt state target →
@@ -673,13 +672,11 @@ def SPELL_3_2 : Prop :=
 /-- Resolving is done to the state with the object already off the stack. -/
 def SPELL_4_1 : Prop :=
   ∀ (state : State) (source : Nat × List Keyword) (controller : Side) (card : Card)
-      (effects : List Effect) (targets : List Target),
-    let aims := (effects.filter Effect.targeted).zip targets
-    targets ≠ [] → targets.length = (effects.filter Effect.targeted).length →
-    (∀ aim ∈ aims, state.legal controller aim.1 aim.2 = false) →
-      state.resolve (.ability controller source effects targets) = state ∧
+      (effects : List Effect) (target : Target),
+    (∃ effect ∈ effects, effect.targeted = true ∧ state.legal controller effect target = false) →
+      state.resolve (.ability controller source effects (some target)) = state ∧
       (card.isCreature = false → card.effects = effects →
-        state.resolve (.spell controller card targets)
+        state.resolve (.spell controller card (some target))
           = state.update controller fun player =>
               { player with graveyard := player.graveyard ++ [card] })
 
@@ -690,8 +687,8 @@ among the sources are still there afterwards when none was due to die (`Settled`
 def HOLD_1_1 : Prop :=
   ∀ (own : List Card) (hold : ManaCost) (state next : State), Settled state →
     let move := creatureGame.choice (fun _ => strategy own hold) state
-    ((∃ card spent targets, move = .cast card spent targets) ∨
-      ∃ number ability spent targets, move = .activate number ability spent targets) →
+    ((∃ card spent target, move = .cast card spent target) ∨
+      ∃ number ability spent target, move = .activate number ability spent target) →
     state.apply move = .next next →
       let me := state.player state.acting
       let after := next.player state.acting

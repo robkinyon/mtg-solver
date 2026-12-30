@@ -77,28 +77,19 @@ intent held own seen = case seenWindow seen of
       , mayPay price source
       ]
 
-    -- Choose a complete set of targets before pricing the spell. A missing
-    -- creature for any instruction rules the whole plan out.
-    aimed harm recipients = traverse pick . filter targeted
-      where
-        pick effect@(Damage _) = Just (harm effect)
-        pick effect@Destroy {} = AtPermanent . number <$> listToMaybe (breakable effect)
-        pick _ = AtPermanent . number <$> listToMaybe recipients
-    -- Damage goes to the creature it gets rid of, else to the opponent.
-    hurting traits effect = maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims traits effect))
-    allies = filter (isCreature . permanentCard) mine
+    destroys = \case
+      Destroy {} -> True
+      _ -> False
     damageTotal effects = sum [points | Damage points <- effects]
     -- 1. Damage that takes the opponent's life to 0.
     finish =
-      [ spell card aim
+      [ spell card (Just (AtPlayer them))
       | (card, effects) <- instants
       , damageTotal effects >= theirLife seen
-      , Just aim <- [aimed (const (AtPlayer them)) allies effects]
       ]
-        <> [ ability source used aim
+        <> [ ability source used (Just (AtPlayer them))
            | (source, used, effects) <- abilitiesOf mine
            , damageTotal effects >= theirLife seen
-           , Just aim <- [aimed (const (AtPlayer them)) allies effects]
            ]
 
     -- 2. Destroy or kill a creature, with an instant or else by sacrificing.
@@ -122,30 +113,28 @@ intent held own seen = case seenWindow seen of
     remove =
       [ spell card aim
       | (card, effects) <- instants
-      , Just aim <- [removal (keywords card) effects]
+      , aim@(Just _) <- [removal (keywords card) effects]
       ]
         <> [ ability source used aim
            | (source, used@(Ability price _), effects) <- abilitiesOf mine
            , SacrificeSelf `elem` price
            , isCreature (permanentCard source)
            , damageTotal effects > 0
-           , Just aim <- [removal (effective source) effects]
+           , aim@(Just _) <- [removal (effective source) effects]
            ]
+    -- The creature the effects get rid of, the strongest first: one that every
+    -- targeted effect may affect, and that a destroy effect or the damage takes.
     removal traits effects =
-      if all (null . victims traits) effects then Nothing else aimed (hurting traits) allies effects
-    -- The opponent's creatures the effect may destroy, the strongest first.
-    breakable effect =
-      [there | there <- strongest (theirBattlefield seen), destructible there, mayAffect True effect there]
-    -- Those it gets rid of.
-    victims traits effect = case effect of
-      Destroy {} -> breakable effect
-      Damage points ->
-        [ there
-        | there <- breakable effect
-        , Set.member Deathtouch traits || points + damage there >= endurance there
+      listToMaybe
+        [ AtPermanent (number there)
+        | any destroys effects || damageTotal effects > 0
+        , there <- strongest (theirBattlefield seen)
+        , destructible there
+        , all (\effect -> mayAffect True effect there) (filter targeted effects)
+        , Set.member Deathtouch traits
+            || any destroys effects
+            || damageTotal effects + damage there >= endurance there
         ]
-      _ -> []
-
     -- 4. The lands for a pump, before attacking.
     pumps = [(card, effects) | (card, effects) <- instants, any boosts effects]
     boosts = \case
@@ -164,15 +153,21 @@ intent held own seen = case seenWindow seen of
       if now == DeclareBlockers && quiet
         then
           [ spell card aim
-          | (card, effects) <- pumps
-          , Just aim <- [aimed (hurting (keywords card)) (filter (if myTurn seen then attacking else blocking) mine) effects]
+          | let recipients = filter (if myTurn seen then attacking else blocking) mine
+          , (card, effects) <- pumps
+          -- A list that also destroys aims at what it can, else at a fighter.
+          , aim@(Just _) <-
+              [ if any destroys effects
+                  then removal (keywords card) effects
+                  else AtPermanent . number <$> listToMaybe recipients
+              ]
           ]
         else []
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
     -- it is paid with must leave so. The lands for both are played first.
     manaSpells =
-      [ (spell card []) {later = rest}
+      [ (spell card Nothing) {later = rest}
       | now == SecondMain && quiet && myTurn seen
       , (card, effects) <- instants
       , Just made <- [manaOnly effects]
@@ -190,7 +185,7 @@ intent held own seen = case seenWindow seen of
     -- 7. Creatures in the second main, one at a time: the first of those chosen,
     -- keeping the others payable, the lands for all of them first.
     creatures =
-      [ (spell first []) {later = rest, chosen = picked}
+      [ (spell first Nothing) {later = rest, chosen = picked}
       | now == SecondMain && quiet && myTurn seen
       , picked@(first : others) <- [foldl' choose [] creatureOrder]
       , let rest = combined (map manaCost others)
@@ -207,10 +202,10 @@ intent held own seen = case seenWindow seen of
     burn =
       if now == SecondMain && quiet
         then
-          [ spell card aim
+          -- Damage that gets rid of no creature goes to the opponent.
+          [ spell card (Just (fromMaybe (AtPlayer them) (removal (keywords card) effects)))
           | (card, effects) <- instants
           , damageTotal effects > 0
-          , Just aim <- [aimed (hurting (keywords card)) allies effects]
           ]
         else []
 
@@ -286,7 +281,7 @@ perform held seen plan =
       where
         tap wanted =
           listToMaybe
-            [ Activate (number there) used [] []
+            [ Activate (number there) used [] Nothing
             | (there, _) <- lands
             , (used, made) <- tapAbilities (permanentCard there)
             , colour <- wanted

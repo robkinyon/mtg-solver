@@ -103,7 +103,7 @@ What is not promised or not built, as of milestone 7A.
 
 Only what the chapters describe is played. In particular there are no
 mulligans, enchantments, sorceries, planeswalkers, tokens, counters or spells
-that counter spells.
+that counter spells. A spell or ability has at most one target.
 
 ### Sizes
 

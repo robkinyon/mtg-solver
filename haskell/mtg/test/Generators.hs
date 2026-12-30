@@ -30,7 +30,7 @@ module Generators
 
 import Data.Bifunctor (bimap)
 import Data.Char (isUpper, ord, toLower)
-import Data.List (mapAccumL, sort)
+import Data.List (find, mapAccumL, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Set qualified as Set
@@ -286,18 +286,18 @@ objects pool'@(Pool _ creatures instants) there =
     object = do
       caster' <- elements [A, B]
       oneof $
-        [(\card -> Object caster' (Spell card) []) <$> elements creatures | not (null creatures)]
+        [(\card -> Object caster' (Spell card) Nothing) <$> elements creatures | not (null creatures)]
           <> [ do
                  card <- elements instants
                  case kind card of
-                   Instant effect -> Object caster' (Spell card) <$> traverse aim (filter targeted effect)
-                   _ -> pure (Object caster' (Spell card) [])
+                   Instant effects -> Object caster' (Spell card) <$> traverse aim (find targeted effects)
+                   _ -> pure (Object caster' (Spell card) Nothing)
              | not (null instants)
              ]
           <> [ do
                  card <- anyOf pool'
                  effect <- harm
-                 Object caster' (Activated 0 card [effect] Set.empty) . pure <$> aim effect
+                 Object caster' (Activated 0 card [effect] Set.empty) . Just <$> aim effect
              ]
     aim effect =
       frequency $

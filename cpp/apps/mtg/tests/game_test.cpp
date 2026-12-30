@@ -269,7 +269,7 @@ void check_instant(const mtg::Catalog& catalog, const State& state, Card card,
             RC_ASSERT(std::ranges::count(moves, Move{mtg::Cast{
                                                     .card = card,
                                                     .mana = amount,
-                                                    .targets = target,
+                                                    .target = target,
                                                 }}) == (legal ? 1 : 0));
             casts += legal ? 1 : 0;
         }
@@ -488,7 +488,7 @@ TEST_CASE("SPELL: a resolving spell or ability does what its effect says") {
             check_mana_added(rules, state, *mana);
             return;
         }
-        const mtg::Target target = top.targets.front();
+        const mtg::Target target = top.target.value();
         RC_PRE(statements::legal_target(catalog, state, effect, target, top.controller));
         const statements::Outcome outcome = rules.apply(state, mtg::Pass{});
 
@@ -592,7 +592,7 @@ TEST_CASE("TURN-7: an attacker that has left still has blockers declared") {
     SECTION("an attacker was declared") {
         make(mtg::Attack{0});
         make(mtg::Done{});
-        make(mtg::Activate{.number = 0, .ability = 0, .targets = {Player::b}});
+        make(mtg::Activate{.number = 0, .ability = 0, .target = Player::b});
         CHECK(state.sides.at(0).battlefield.empty());
         both_pass();  // the ability resolves
         both_pass();

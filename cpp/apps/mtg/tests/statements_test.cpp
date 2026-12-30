@@ -3,6 +3,7 @@
 
 #include <rapidcheck.h>
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "generators.hpp"
@@ -597,70 +599,36 @@ TEST_CASE("KEY_1_4") {
     CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
 }
 
-// Spec: chapter 7, "An instant may now have several effects".
-// Why: the two targets can differ, or a later pump can save the damaged creature.
-TEST_CASE("Choose each target before resolving the whole effect list") {
-    const auto catalog = mtg::read_catalog(
-        guard("[]", "Bear") +
-        "[[card]]\nname='Trick'\ntype='Instant'\nmana_cost='0'\n"
-        "effect=[{damage=1,target='any'},{add_mana='R'},{pump=[0,1],target='creature'}]\n");
-    const Rules rules{catalog};
-    mtg::State state;
-    state.phase = mtg::Phase::second_main;
-    state.sides.front().hand = {Card{1}};
-    const mtg::Cards deck{0, 1};
-    const mtg::Program player{catalog, deck};
-    const auto choice = [&] {
-        const auto moves = rules.legal_moves(state);
-        return moves.at(player(rules.view(state), moves));
-    };
-    CHECK(choice() == mtg::Move{mtg::Pass{}});
-    state.sides.front().battlefield = {{.number = 0, .card = 0}};
-    state.next_number = 1;
-    CHECK(choice() == mtg::Move{mtg::Cast{.card = 1, .targets = {mtg::Player::b, std::size_t{0}}}});
-    state = statements::following(
-        rules, state, mtg::Cast{.card = 1, .targets = {std::size_t{0}, std::size_t{0}}});
-    pass_twice(rules, state);
-    REQUIRE(state.sides.front().battlefield.size() == 1);
-    CHECK(state.sides.front().battlefield.front().damage == 1);
-    CHECK(state.sides.front().pool.at(3) == 1);
-}
-
-// Spec: chapter 7, "An instant may now have several effects".
-// Why: losing one target cannot counter the instructions for the remaining target.
-TEST_CASE("A missing target does not stop the other hit") {
-    const auto catalog =
-        mtg::read_catalog(guard("[]", "Bear") +
-                          "[[card]]\nname='Split'\ntype='Instant'\nmana_cost='0'\n"
-                          "effect=[{damage=1,target='any'},{damage=2,target='any'}]\n");
+// Spec: chapter 7, "A list names one target at most".
+// Why: a second choice would split what one "target creature" clause says.
+TEST_CASE("The effects of a list share its one target") {
+    const auto catalog = mtg::read_catalog(guard("[]", "Bear") +
+                                           "[[card]]\nname='Trick'\ntype='Instant'\nmana_cost='0'\n"
+                                           "effect=[{pump=[0,1],target='creature'},{add_mana='R'},"
+                                           "{grant='trample',target='creature'}]\n");
     const Rules rules{catalog};
     mtg::State state;
     state.sides.front().hand = {Card{1}};
-    state.sides.front().battlefield = {{.number = 0, .card = 0}};
-    state.next_number = 1;
-    state = statements::following(
-        rules, state, mtg::Cast{.card = 1, .targets = {std::size_t{0}, mtg::Player::b}});
-    state.sides.front().battlefield.clear();
-    state.sides.front().graveyard.push_back(Card{0});
-    pass_twice(rules, state);
-    CHECK(state.sides.back().life == 18);
-}
+    state.sides.front().battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 0}};
+    state.next_number = 2;
+    CHECK(std::ranges::count_if(rules.legal_moves(state), [](const mtg::Move& move) {
+              return std::holds_alternative<mtg::Cast>(move);
+          }) == 2);
+    const mtg::Cast trick{.card = 1, .target = std::size_t{0}};
+    const auto cast = statements::following(rules, state, trick);
 
-// Spec: chapter 7, "an ability or trigger too".
-// Why: an earlier grant can change the source of later damage in the same resolution.
-TEST_CASE("Grant before damage grants lifelink to the hit") {
-    const auto catalog = mtg::read_catalog(guard("[]", "Asp") +
-                                           "ability=[{cost=[{tap=true}],effect=[{grant='lifelink',"
-                                           "target='creature'},{damage=2,target='any'}]}]\n");
-    const Rules rules{catalog};
-    mtg::State state;
-    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
-    state.next_number = 1;
-    state = statements::following(
-        rules, state, mtg::Activate{.number = 0, .targets = {std::size_t{0}, mtg::Player::b}});
-    pass_twice(rules, state);
-    CHECK(state.sides.front().life == 22);
-    CHECK(state.sides.back().life == 18);
+    auto hit = cast;
+    pass_twice(rules, hit);
+    CHECK(hit.sides.front().battlefield.front().toughness_bonus == 1);
+    CHECK(hit.sides.front().battlefield.front().granted.trample);
+    CHECK(hit.sides.front().battlefield.back().toughness_bonus == 0);
+    CHECK(hit.sides.front().pool.at(3) == 1);
+
+    // With its only target gone, none of the list happens.
+    auto missed = cast;
+    missed.sides.front().battlefield.erase(missed.sides.front().battlefield.begin());
+    pass_twice(rules, missed);
+    CHECK(missed.sides.front().pool.at(3) == 0);
 }
 
 // Spec: chapter 7, "until end of turn".
@@ -674,7 +642,7 @@ TEST_CASE("A late first strike grant expires at cleanup") {
     state.sides.front().hand = {Card{2}};
     pass_twice(rules, state);
     REQUIRE(state.phase == mtg::Phase::first_strike_damage);
-    state = statements::following(rules, state, mtg::Cast{.card = 2, .targets = {std::size_t{1}}});
+    state = statements::following(rules, state, mtg::Cast{.card = 2, .target = std::size_t{1}});
     pass_twice(rules, state);
     REQUIRE(state.sides.front().battlefield.front().granted.first_strike);
     pass_twice(rules, state);
@@ -699,9 +667,9 @@ TEST_CASE("Pending damage uses the source's granted keyword") {
     state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
     state.sides.back().battlefield = {{.number = 1, .card = 1}};
     state.next_number = 2;
-    state = statements::following(rules, state,
-                                  mtg::Activate{.number = 0, .targets = {std::size_t{1}}});
-    state = statements::following(rules, state, mtg::Cast{.card = 2, .targets = {std::size_t{0}}});
+    state =
+        statements::following(rules, state, mtg::Activate{.number = 0, .target = std::size_t{1}});
+    state = statements::following(rules, state, mtg::Cast{.card = 2, .target = std::size_t{0}});
     pass_twice(rules, state);
     pass_twice(rules, state);
     CHECK(state.sides.back().battlefield.empty());
@@ -809,8 +777,8 @@ TEST_CASE("KEY_1_8") {
     state.next_number = 1;
     const auto target = state.sides.back().battlefield.front();
     for (Card card : {Card{2}, Card{1}}) {
-        state = statements::following(rules, state,
-                                      mtg::Cast{.card = card, .targets = {std::size_t{0}}});
+        state =
+            statements::following(rules, state, mtg::Cast{.card = card, .target = std::size_t{0}});
         state = statements::following(rules, state, mtg::Pass{});
         state = statements::following(rules, state, mtg::Pass{});
         REQUIRE(statements::KEY_1_8(state.sides.back(), target));
@@ -831,7 +799,7 @@ TEST_CASE("KEY_1_9") {
     state.sides.front().battlefield = {{.number = 0, .card = 0}};
     state.sides.back().battlefield = {{.number = 1, .card = 0}};
     state.next_number = 2;
-    const mtg::Cast own{.card = 1, .targets = {std::size_t{0}}};
+    const mtg::Cast own{.card = 1, .target = std::size_t{0}};
     CHECK(statements::is_legal(rules, state, own));
     CHECK(statements::KEY_1_9(rules, state));
     state = statements::following(rules, state, own);
@@ -1005,7 +973,7 @@ TEST_CASE("A sacrificed creature can kill a larger creature and gain life") {
     const mtg::Program player{catalog, deck};
     const auto moves = rules.legal_moves(state);
     const auto& choice = moves.at(player(rules.view(state), moves));
-    REQUIRE(choice == mtg::Move{mtg::Activate{.number = 0, .targets = {std::size_t{1}}}});
+    REQUIRE(choice == mtg::Move{mtg::Activate{.number = 0, .target = std::size_t{1}}});
     state = statements::following(rules, state, choice);
     pass_twice(rules, state);
     CHECK(state.sides.back().battlefield.empty());
@@ -1027,12 +995,11 @@ TEST_CASE("Destroy filters check artifact type and current toughness") {
     state.sides.front().hand = {Card{2}, Card{3}};
     state.sides.back().battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 1}};
     state.next_number = 2;
-    CHECK_FALSE(
-        statements::is_legal(rules, state, mtg::Cast{.card = 2, .targets = {std::size_t{1}}}));
-    const mtg::Cast kill{.card = 2, .targets = {std::size_t{0}}};
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 2, .target = std::size_t{1}}));
+    const mtg::Cast kill{.card = 2, .target = std::size_t{0}};
     REQUIRE(statements::is_legal(rules, state, kill));
     state = statements::following(rules, state, kill);
-    state = statements::following(rules, state, mtg::Cast{.card = 3, .targets = {std::size_t{0}}});
+    state = statements::following(rules, state, mtg::Cast{.card = 3, .target = std::size_t{0}});
     pass_twice(rules, state);
     pass_twice(rules, state);
     CHECK(state.sides.back().battlefield.size() == 2);
@@ -1058,16 +1025,14 @@ TEST_CASE("Discounts apply to tapped targets only") {
         {.number = 1, .card = 1},
     };
     state.next_number = 2;
-    CHECK_FALSE(
-        statements::is_legal(rules, state, mtg::Cast{.card = 0, .targets = {std::size_t{0}}}));
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 0, .target = std::size_t{0}}));
     own.pool = catalog.front().cost.coloured;
     CHECK_FALSE(statements::is_legal(
-        rules, state, mtg::Cast{.card = 0, .mana = own.pool, .targets = {std::size_t{1}}}));
+        rules, state, mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{1}}));
     const mtg::Cards deck{0};
     const mtg::Program player{catalog, deck};
     const auto moves = rules.legal_moves(state);
     const auto& choice = moves.at(player(rules.view(state), moves));
-    REQUIRE(choice ==
-            mtg::Move{mtg::Cast{.card = 0, .mana = own.pool, .targets = {std::size_t{0}}}});
+    REQUIRE(choice == mtg::Move{mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{0}}});
     CHECK(statements::MANA_1_1(rules, state, choice));
 }

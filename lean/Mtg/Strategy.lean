@@ -133,11 +133,11 @@ def landsFor (view : View) (from_ : List Permanent) (others : List Card) (cost :
 
 /-- A spell to cast or an ability to activate, and where to aim it. -/
 inductive Use where
-  | spell (card : Card) (targets : List Target)
-  | ability (number : Nat) (ability : Ability) (targets : List Target)
+  | spell (card : Card) (target : Option Target)
+  | ability (number : Nat) (ability : Ability) (target : Option Target)
 
 def Use.cost (view : View) : Use → ManaCost
-  | .spell card targets => card.price targets view.battlefield view.theirBattlefield
+  | .spell card target => card.price target view.battlefield view.theirBattlefield
   | .ability _ used _ => used.cost.mana
 
 /-- The sources that can make mana for it. The permanent whose own ability it is makes none if the
@@ -176,10 +176,10 @@ inductive Aim where
 
 def Aim.is : Aim → Move → Bool
   | .make wanted, move => decide (move = wanted)
-  | .perform (.spell card targets) spent, .cast other paid at_ =>
-    decide (other = card ∧ at_ = targets ∧ Color.sorted paid = Color.sorted spent)
-  | .perform (.ability number ability targets) spent, .activate other used paid at_ =>
-    decide (other = number ∧ used = ability ∧ at_ = targets ∧
+  | .perform (.spell card target) spent, .cast other paid at_ =>
+    decide (other = card ∧ at_ = target ∧ Color.sorted paid = Color.sorted spent)
+  | .perform (.ability number ability target) spent, .activate other used paid at_ =>
+    decide (other = number ∧ used = ability ∧ at_ = target ∧
       Color.sorted paid = Color.sorted spent)
   | .perform .., _ => false
 
@@ -207,7 +207,7 @@ def setAside (others : ManaCost) (from_ : List Permanent) (use : Use) :
     else
       match makeMana (decide <| letter ∈ ·)
           ⟨generic + others.generic, letter :: letters ++ others.colored⟩ pool from_ with
-      | some (number, ability) => .make (.activate number ability [] [])
+      | some (number, ability) => .make (.activate number ability [] none)
       | none => .perform use spent
   | [], generic + 1, pool, spent =>
     match Color.all.find? fun color => decide (color ∈ pool) &&
@@ -215,7 +215,7 @@ def setAside (others : ManaCost) (from_ : List Permanent) (use : Use) :
     | some color => setAside others from_ use [] generic (pool.erase color) (color :: spent)
     | none =>
       match makeMana (!·.isEmpty) ⟨generic + 1 + others.generic, others.colored⟩ pool from_ with
-      | some (number, ability) => .make (.activate number ability [] [])
+      | some (number, ability) => .make (.activate number ability [] none)
       | none => .perform use spent
   | [], 0, _, spent => .perform use spent
 termination_by letters generic => (letters.length, generic)
@@ -239,58 +239,52 @@ def damageTotal (effects : List Effect) : Nat :=
     | .damage amount => amount
     | _ => 0).sum
 
-/-- The strongest creature of the opponent that the effect may destroy. -/
-def victim (view : View) (effect : Effect) (deathtouch : Bool := false) : Option Permanent :=
-  strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
-    decide (.hexproof ∉ creature.keywords ∧ .indestructible ∉ creature.keywords) &&
-    match effect with
-    | .destroy .. => effect.reaches creature
-    | .damage amount => (deathtouch && decide (amount > 0)) || killable amount creature
-    | _ => false)
+/-- The strongest creature of the opponent that every aimed effect may affect, and that a destroy
+effect or the damage takes. -/
+def victim (view : View) (effects : List Effect) (deathtouch : Bool := false) :
+    Option Permanent :=
+  let destroys := effects.any (· matches .destroy ..)
+  if destroys || decide (0 < damageTotal effects) then
+    strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
+      decide (.hexproof ∉ creature.keywords ∧ .indestructible ∉ creature.keywords) &&
+      (effects.all fun effect => match effect with
+        | .destroy .. => effect.reaches creature
+        | _ => true) &&
+      (destroys || deathtouch || killable (damageTotal effects) creature))
+  else none
 
-/-- A target for each aimed effect, damage aimed by `harm` and a bonus at the first of
-`recipients`; `none` if some effect has nothing to aim at. -/
-def aimed (view : View) (harm : Effect → Target) (recipients : List Permanent)
-    (effects : List Effect) : Option (List Target) :=
-  (effects.filter Effect.targeted).mapM fun effect =>
-    match effect with
-    | .damage _ => some (harm effect)
-    | .destroy .. => (victim view effect).map (.permanent ·.number)
-    | _ => recipients.head?.map (.permanent ·.number)
+/-- The target that gets rid of a creature of theirs. -/
+def removal (view : View) (deathtouch : Bool) (effects : List Effect) : Option Target :=
+  (victim view effects deathtouch).map (.permanent ·.number)
 
-/-- Damage goes to the creature it gets rid of, else to the opponent. -/
-def hurting (view : View) (deathtouch : Bool) (effect : Effect) : Target :=
-  match victim view effect deathtouch with
-  | some creature => .permanent creature.number
-  | none => .player view.side.other
+/-- The target the aimed effects share: `harm` for a destroy effect, else for damage `harm` or
+the opponent, else the first of `recipients`. -/
+def aimed (view : View) (harm : Option Target) (recipients : List Permanent)
+    (effects : List Effect) : Option Target :=
+  if effects.any (· matches .destroy ..) then harm
+  else if 0 < damageTotal effects then some (harm.getD (.player view.side.other))
+  else recipients.head?.map (.permanent ·.number)
 
 def allies (view : View) : List Permanent := inCardOrder (creaturesAmong view.battlefield)
 
 /-- 1. Damage that takes the opponent's life to 0: instants first, then abilities. -/
 def finishes (view : View) : List Use :=
-  let lethal (effects : List Effect) : Option (List Target) :=
-    if view.theirLife ≤ damageTotal effects then
-      aimed view (fun _ => .player view.side.other) (allies view) effects
+  let lethal (effects : List Effect) : Option Target :=
+    if view.theirLife ≤ damageTotal effects then aimed view none (allies view) effects
     else none
-  (instants view).filterMap (fun card => (lethal card.effects).map (.spell card ·))
+  (instants view).filterMap (fun card => (lethal card.effects).map (.spell card <| some ·))
     ++ (abilitiesOf view.battlefield).filterMap fun (permanent, ability) =>
-      (lethal ability.effects).map (.ability permanent.number ability ·)
-
-/-- The targets that destroy or kill a creature of theirs with one of the effects. -/
-def removal (view : View) (deathtouch : Bool) (effects : List Effect) : Option (List Target) :=
-  if effects.any fun effect => (victim view effect deathtouch).isSome then
-    aimed view (hurting view deathtouch) (allies view) effects
-  else none
+      (lethal ability.effects).map (.ability permanent.number ability <| some ·)
 
 /-- 2. An instant held that destroys or can kill a creature of theirs, or else a creature with a
 sacrifice ability whose damage can kill one. -/
 def answers (view : View) : List Use :=
   (instants view).filterMap (fun card =>
-      (removal view (card.keywords.contains .deathtouch) card.effects).map (.spell card ·))
+      (removal view (card.keywords.contains .deathtouch) card.effects).map (.spell card <| some ·))
     ++ (abilitiesOf (creaturesAmong view.battlefield)).filterMap fun (permanent, ability) =>
       if .sacrifice ∈ ability.cost ∧ 0 < damageTotal ability.effects then
         (removal view (permanent.keywords.contains .deathtouch) ability.effects).map
-          (.ability permanent.number ability ·)
+          (.ability permanent.number ability <| some ·)
       else none
 
 /-- Whether to answer: something is on the stack, or creatures of the opponent are attacking. -/
@@ -329,7 +323,7 @@ with: those of the first pump spell that counts. -/
 def readying (hold : ManaCost) (view : View) : Option (List Card) :=
   if view.active = view.side ∧ view.phase matches .firstMain ∧
       preparingAttack view then
-    (pumpCards view).findSome? fun card => (Use.spell card []).lands hold view
+    (pumpCards view).findSome? fun card => (Use.spell card none).lands hold view
   else none
 
 /-- 5. The pump spells for the first attacker, or on the opponent's turn the first blocker. -/
@@ -339,8 +333,8 @@ def pumps (view : View) : List Use :=
       if view.active = view.side then decide (creature.number ∈ view.attackers)
       else view.blocks.any (·.1 = creature.number)
     (pumpCards view).filterMap fun card =>
-      (aimed view (hurting view (card.keywords.contains .deathtouch)) (inCardOrder fighting)
-        card.effects).map (.spell card ·)
+      (aimed view (removal view (card.keywords.contains .deathtouch) card.effects)
+        (inCardOrder fighting) card.effects).map (.spell card <| some ·)
   else []
 
 /-! ## Mana spells and creatures -/
@@ -368,7 +362,7 @@ def manaSpells (hold : ManaCost) (view : View) : List (Use × ManaCost) :=
         let keep := (still creature.cost spell.spellMana).add hold
         if !counts view from_ (creature.cost.add hold) &&
             counts view from_ (spell.cost.add keep) then
-          some (.spell spell [], keep)
+          some (.spell spell none, keep)
         else none
   else []
 
@@ -392,7 +386,7 @@ def chosen (hold : ManaCost) (view : View) : List Card :=
 def creatureAim (hold : ManaCost) (view : View) (card : Card) (rest : List Card) : Aim :=
   let lands := landsFor view (sources view.battlefield) ((card :: rest).foldl List.erase
     (spellCards view)) ((combined (card :: rest)).add hold)
-  toward ((combined rest).add hold) view (.spell card []) (lands.getD [])
+  toward ((combined rest).add hold) view (.spell card none) (lands.getD [])
 
 /-- 8. In a second main, the damage spells, each at the strongest creature it can kill, or else at
 the opponent. -/
@@ -400,8 +394,8 @@ def burns (view : View) : List Use :=
   if view.phase matches .secondMain ∧ view.stack.isEmpty then
     (instants view).filterMap fun card =>
       if 0 < damageTotal card.effects then
-        (aimed view (hurting view (card.keywords.contains .deathtouch)) (allies view)
-          card.effects).map (.spell card ·)
+        (aimed view (removal view (card.keywords.contains .deathtouch) card.effects)
+          (allies view) card.effects).map (.spell card <| some ·)
       else none
   else []
 

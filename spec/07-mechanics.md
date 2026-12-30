@@ -55,7 +55,13 @@ earlier combat damage step. A player who controls two `Legendary` permanents
 with one name keeps one and puts the other into the graveyard, as a state-based
 action (704.5j).
 
-New effects, each on a target creature:
+A list names one target at most, as a card's "target creature" does: every
+effect in it that has a `target` means that one. It must be legal for each of
+them, and is checked once as resolution begins (608.2b); if it has become
+illegal, nothing in the list happens. A list with both `target = "any"` and
+`target = "creature"` names two targets and refuses the file.
+
+New effects, each on the target creature:
 
 - `{ pump = [P, T] }`, as before;
 - `{ grant = "first_strike" }`, and likewise `trample`, `indestructible`,

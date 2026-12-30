@@ -12,8 +12,8 @@ open TurnGame
 Why: a legal activation can be done: `apply` never leaves the state as it was for want of a way
 to pay. -/
 theorem State.activate_some {state : State} {number : Nat} {ability : Ability}
-    {spent : List Color} {targets : List Target}
-    (legal : .activate number ability spent targets ∈ state.moves) :
+    {spent : List Color} {target : Option Target}
+    (legal : .activate number ability spent target ∈ state.moves) :
     ∃ permanent used, lookup (state.player state.acting).battlefield number = some permanent ∧
       useAbility (state.player state.acting).battlefield (state.player state.acting).pool number
         ability spent = some used := by
@@ -468,8 +468,8 @@ theorem deck_3_1 : Spec.DECK_3_1 := by
 /-- Spec: chapter 6, "legal moves".
 Why: what a legal cast takes from the pool is one of the ways of paying its cost. -/
 theorem State.cast_spends {state : State} {card : Card} {spent : List Color}
-    {targets : List Target} (legal : .cast card spent targets ∈ state.moves) :
-    spent ∈ spends (state.castCost card targets) (state.player state.acting).pool := by
+    {target : Option Target} (legal : .cast card spent target ∈ state.moves) :
+    spent ∈ spends (state.castCost card target) (state.player state.acting).pool := by
   obtain ⟨_, _, _, casting⟩ := State.cast_mem legal
   obtain ⟨_, _, same, spending, _⟩ := State.casts_shape casting
   cases same
@@ -478,7 +478,7 @@ theorem State.cast_spends {state : State} {card : Card} {spent : List Color}
 /-- Spec: MANA-1.1, "a legal cast spends from the pool as much mana as the cost's total".
 Why: a cheaper payment would let a player cast what they cannot afford. -/
 theorem mana_1_1 : Spec.MANA_1_1 := by
-  intro state card spent targets legal
+  intro state card spent target legal
   obtain ⟨within, length, _⟩ := mem_spends_sound (State.cast_spends legal)
   exact ⟨length, within⟩
 
@@ -526,7 +526,7 @@ theorem mana_1_3 : Spec.MANA_1_3 := by
 /-- Spec: MANA-2.1, "the mana a cast does not spend stays in the pool, and a cast taps nothing".
 Why: ties the spending of the clauses above to what casting does. -/
 theorem mana_2_1 : Spec.MANA_2_1 := by
-  intro state next card spent targets settled legal cast
+  intro state next card spent target settled legal cast
   obtain ⟨⟨left, within⟩, _⟩ := mem_spends_sound (State.cast_spends legal)
   obtain ⟨rfl, _⟩ := State.granted cast
   have swept : ∀ side : Side, ∀ player : Player, player.battlefield
@@ -592,14 +592,14 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
     · rename_i mine
       rw [keeps, ← mine]
     · rfl
-  have tried : ∀ controller (traits : State → List Keyword) (effects : List Effect) targets,
+  have tried : ∀ controller (traits : List Keyword) (effects : List Effect) target,
       effects.flatMap Effect.adds = [] →
-      ((state.attempt controller traits effects targets).player side).pool.length
+      ((state.attempt controller traits effects target).player side).pool.length
         = (state.player side).pool.length := by
-    intro controller traits effects targets silent
+    intro controller traits effects target silent
     refine State.attempt_induct
       (fun after => (after.player side).pool.length = (state.player side).pool.length)
-      controller traits ?_ state effects targets ?_ rfl
+      controller traits ?_ state effects target ?_ rfl
     · intro s effect target _ same
       rw [((State.affect_kept _ _ effect target).2.2.2.2 side).pool]
       cases controller <;> cases side <;> exact same
@@ -613,8 +613,8 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
       · exact same
   unfold State.resolve
   cases object with
-  | ability controller source effects targets => exact tried _ _ _ _ quiet
-  | spell controller card targets =>
+  | ability controller source effects target => exact tried _ _ _ _ quiet
+  | spell controller card target =>
     simp only
     split
     · have := updated state controller (fun player => player.enter state.number card)
@@ -628,7 +628,7 @@ theorem State.resolve_pool (state : State) (object : Object) (side : Side)
 Why: a move that is no mana ability's use leaves no pool larger. -/
 theorem State.pool_shrinks {state next : State} {move : Move}
     (moved : state.apply move = .next next)
-    (other : ∀ number ability spent targets, move = .activate number ability spent targets →
+    (other : ∀ number ability spent target, move = .activate number ability spent target →
       ability.isMana = false)
     (quiet : move = .pass → ∀ object rest, state.stack = object :: rest → object.mana = [])
     (side : Side) :
@@ -672,7 +672,7 @@ theorem State.pool_shrinks {state next : State} {move : Move}
       hand := player.hand.erase card
       landsPlayed := player.landsPlayed + 1 }) fun _ => Nat.le_refl _
     cases side <;> exact this
-  | cast card spent targets =>
+  | cast card spent target =>
     refine stays ?_ moved
     have fewer : ∀ spent pool : List Color, (spent.foldl List.erase pool).length ≤ pool.length := by
       intro spent
@@ -683,8 +683,8 @@ theorem State.pool_shrinks {state next : State} {move : Move}
       hand := player.hand.erase card
       pool := spent.foldl List.erase player.pool }) fun player => fewer _ _
     cases side <;> exact this
-  | activate number ability spent targets =>
-    have silent := other number ability spent targets rfl
+  | activate number ability spent target =>
+    have silent := other number ability spent target rfl
     simp only [State.apply] at moved
     split at moved
     case h_2 =>
@@ -755,36 +755,28 @@ theorem State.pool_shrinks {state next : State} {move : Move}
     · exact ended moved
 
 /-- Spec: chapter 7, "several effects".
-Why: each effect that needs a target is given one, and no other. -/
-theorem State.aims_length (state : State) {effects : List Effect} {targets : List Target}
-    (aimed : targets ∈ state.aims effects) :
-    targets.length = (effects.filter (·.targeted)).length := by
-  induction effects generalizing targets with
-  | nil =>
-    cases List.mem_singleton.mp aimed
-    rfl
-  | cons effect rest ih =>
-    simp only [State.aims, List.foldr_cons] at aimed
-    cases is : effect.targeted <;> simp only [is, Bool.false_eq_true, ↓reduceIte] at aimed
-    · rw [List.filter_cons_of_neg (by simp [is])]
-      exact ih aimed
-    · obtain ⟨target, _, among⟩ := List.mem_flatMap.mp aimed
-      obtain ⟨others, inside, rfl⟩ := List.mem_map.mp among
-      rw [List.filter_cons_of_pos is, List.length_cons, List.length_cons, ih inside]
+Why: a list has a target exactly when one of its effects needs one. -/
+theorem State.aims_none (state : State) {effects : List Effect} {target : Option Target}
+    (aimed : target ∈ state.aims effects) : target = none ↔ manaOnly effects = true := by
+  have silent : manaOnly effects = true ↔ effects.filter Effect.targeted = [] := by
+    simp [manaOnly, List.filter_eq_nil_iff]
+  rw [silent]
+  unfold State.aims at aimed
+  split at aimed <;> rename_i found
+  · simp [found, List.mem_singleton.mp aimed]
+  · obtain ⟨_, _, rfl⟩ := List.mem_map.mp aimed
+    simp [found]
 
 /-- Spec: MANA-4.1, and MANA-4, "mana is made only by paying an ability's cost".
 Why: mana from anywhere else, or for less than its cost, would be free. -/
 theorem mana_4_1 : Spec.MANA_4_1 := by
   refine ⟨pay_parts, ?_, ?_⟩
-  · intro state next number ability spent targets settled legal moved me
+  · intro state next number ability spent target settled legal moved me
     obtain ⟨_, used_⟩ := State.activate_mem legal
     obtain ⟨permanent, _, _, _, found, has, _, same, aimed⟩ := State.uses_shape used_
-    injection same with _ sameAbility _ sameTargets
-    subst sameAbility sameTargets
-    have targeted : targets = [] ↔ ability.isMana = true := by
-      rw [← List.length_eq_zero_iff, State.aims_length state aimed, List.length_eq_zero_iff,
-        List.filter_eq_nil_iff]
-      simp [Ability.isMana, manaOnly]
+    injection same with _ sameAbility _ sameTarget
+    subst sameAbility sameTarget
+    have targeted : target = none ↔ ability.isMana = true := State.aims_none state aimed
     obtain ⟨_, used, found', done⟩ := State.activate_some legal
     rw [found] at found'
     cases found'
@@ -1286,7 +1278,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
     | cast card spent target =>
       refine .inl (fewer moved fun side => .of_eq ?_)
       cases side <;> cases acting : state.acting <;> simp [State.update, State.player, acting]
-    | activate number ability spent targets =>
+    | activate number ability spent target =>
       obtain ⟨permanent, used, found, done⟩ := State.activate_some legal
       simp only [State.apply] at moved
       rw [found, done] at moved
@@ -1317,19 +1309,19 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       · exact .inl (fewer moved fun _ => .refl _)
       · split at moved
         · rename_i top rest _
-          have kept : ∀ (controller : Side) (traits : State → List Keyword)
-              (effects : List Effect) (targets : List Target) (side : Side),
+          have kept : ∀ (controller : Side) (traits : List Keyword)
+              (effects : List Effect) (target : Option Target) (side : Side),
               ((({ state with stack := rest } : State).attempt controller traits effects
-                targets).player side).battlefield.map (·.number) |>.Sublist
+                target).player side).battlefield.map (·.number) |>.Sublist
                   ((state.player side).battlefield.map (·.number)) := by
-            intro controller traits effects targets side
+            intro controller traits effects target side
             have := ((State.attempt_kept { state with stack := rest } controller traits effects
-              targets).2.2.2.2 side).numbers
+              target).2.2.2.2 side).numbers
             cases side <;> exact this
           cases top with
-          | ability controller source effects targets =>
-            exact .inl (fewer moved (kept controller (·.sourceTraits source) effects targets))
-          | spell controller card targets =>
+          | ability controller source effects target =>
+            exact .inl (fewer moved (kept controller (({ state with stack := rest } : State).sourceTraits source) effects target))
+          | spell controller card target =>
             simp only [State.resolve] at moved
             split at moved
             · refine .inr (stay moved fun side p member => ?_)
@@ -1491,36 +1483,27 @@ theorem spell_1_1 : Spec.SPELL_1_1 := by
 Why: spells and abilities select from the same filtered target list. -/
 private theorem aimed_target {state : State} {target : Target} (aimed : Spec.aimedAt state target) :
     ∃ effect, target ∈ state.targets effect := by
-  have among : ∀ (effects : List Effect) (targets : List Target), targets ∈ state.aims effects →
-      target ∈ targets → ∃ effect, target ∈ state.targets effect := by
-    intro effects
-    induction effects with
-    | nil =>
-      intro targets aimed member
-      cases List.mem_singleton.mp aimed
-      cases member
-    | cons effect rest ih =>
-      intro targets aimed member
-      simp only [State.aims, List.foldr_cons] at aimed
-      split at aimed
-      · obtain ⟨chosen, legal, aimed⟩ := List.mem_flatMap.mp aimed
-        obtain ⟨others, inside, rfl⟩ := List.mem_map.mp aimed
-        rcases List.mem_cons.mp member with rfl | later
-        · exact ⟨effect, legal⟩
-        · exact ih others inside later
-      · exact ih targets aimed member
-  rcases aimed with ⟨card, spent, targets, member, legal⟩ |
-    ⟨number, ability, spent, targets, member, legal⟩
+  have among : ∀ effects : List Effect, some target ∈ state.aims effects →
+      ∃ effect, target ∈ state.targets effect := by
+    intro effects aimed
+    unfold State.aims at aimed
+    split at aimed
+    · cases List.mem_singleton.mp aimed
+    · rename_i first _ _
+      obtain ⟨_, inside, same⟩ := List.mem_map.mp aimed
+      cases same
+      exact ⟨first, (List.mem_filter.mp inside).1⟩
+  rcases aimed with ⟨card, spent, legal⟩ | ⟨number, ability, spent, legal⟩
   · obtain ⟨_, _, _, casting⟩ := State.cast_mem legal
     obtain ⟨_, _, same, _, creature, other⟩ := State.casts_shape casting
     cases same
     cases kind : card.isCreature
-    · exact among _ _ (other kind) member
-    · cases (creature kind).2 ▸ member
+    · exact among _ (other kind)
+    · cases (creature kind).2
   · obtain ⟨_, used⟩ := State.activate_mem legal
     obtain ⟨_, ability', _, _, _, _, _, same, aimed⟩ := State.uses_shape used
     cases same
-    exact among _ _ aimed member
+    exact among _ aimed
 
 /-- Spec: SPELL-2.1, "a target is a player or a permanent on the battlefield".
 Why: nothing else can be aimed at. -/
@@ -1567,8 +1550,8 @@ theorem State.stack_moves {state next : State} {move : Move}
   cases move with
   | land card =>
     exact .inl ((granted moved).trans (updated _ _))
-  | cast card spent targets => exact .inr (.inl ⟨_, granted moved⟩)
-  | activate number ability spent targets =>
+  | cast card spent target => exact .inr (.inl ⟨_, granted moved⟩)
+  | activate number ability spent target =>
     simp only [State.apply] at moved
     split at moved
     · cases mana : ability.isMana <;> simp only [mana, Bool.false_eq_true, ↓reduceIte] at moved
@@ -1722,30 +1705,15 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
 /-- Spec: SPELL-4.1, "a spell or ability whose target is no longer legal does nothing".
 Why: a creature that has gone cannot be damaged. -/
 theorem spell_4_1 : Spec.SPELL_4_1 := by
-  intro state source controller card effects targets aims aimed length illegal
-  have each : ∀ (effects : List Effect) (targets : List Target),
-      (∀ aim ∈ effects.zip targets, state.legal controller aim.1 aim.2 = false) →
-      ∀ legal ∈ List.zipWith (state.legal controller) effects targets, legal = false := by
-    intro effects
-    induction effects with
-    | nil => intro targets _ legal member; cases targets <;> cases member
-    | cons effect effects ih =>
-      intro targets all legal member
-      cases targets with
-      | nil => cases member
-      | cons target targets =>
-        rcases List.mem_cons.mp member with rfl | later
-        · exact all (effect, target) List.mem_cons_self
-        · exact ih targets (fun aim among => all aim (List.mem_cons_of_mem _ among)) _ later
-  have nothing : ∀ traits, state.attempt controller traits effects targets = state := by
+  intro state source controller card effects target illegal
+  have nothing : ∀ traits, state.attempt controller traits effects (some target) = state := by
     intro traits
-    unfold State.attempt
-    refine ite_eq_left ?_
-    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true]
-    refine ⟨fun none => aimed ?_, fun aim member => by
-      simp [each _ _ illegal _ (List.of_mem_zip member).2]⟩
-    have := congrArg List.length none
-    simpa [← length] using this
+    obtain ⟨effect, among, aimed, no⟩ := illegal
+    refine ite_eq_right fun legal => ?_
+    simp only [Option.all_some, State.legalAim, List.all_eq_true] at legal
+    have := legal effect (List.mem_filter.mpr ⟨among, aimed⟩)
+    rw [no] at this
+    cases this
   refine ⟨nothing _, fun noncreature has => ?_⟩
   simp only [State.resolve, noncreature, Bool.false_eq_true, ↓reduceIte, has, nothing]
 

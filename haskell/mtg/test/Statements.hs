@@ -544,7 +544,7 @@ turn_6_1 state =
 turn_6_2 :: State -> Bool
 turn_6_2 state =
   and
-    [ sort [sort spent | Cast c spent [] <- moves state, c == card]
+    [ sort [sort spent | Cast c spent Nothing <- moves state, c == card]
         == sort [spent | sorceryTime state, spent <- paying (manaCost card) (pool player)]
     | card <- nub (knownCards (hand player))
     , isCreature card
@@ -667,8 +667,8 @@ key_1_8 dealt state = map damage (battlefield (inactive state)) == [dealt]
 -- | The same hexproof card is present on both sides.
 key_1_9 :: Card -> State -> Bool
 key_1_9 spell state =
-  Cast spell [] [AtPermanent 0] `elem` moves state
-    && Cast spell [] [AtPermanent 1] `notElem` moves state
+  Cast spell [] (Just (AtPermanent 0)) `elem` moves state
+    && Cast spell [] (Just (AtPermanent 1)) `notElem` moves state
 
 key_1_10 :: State -> Bool
 key_1_10 state = all unique [active state, inactive state]
@@ -736,7 +736,7 @@ spell_2_1 state = all (all there . aimOf) (moves state)
     aimOf = \case
       Cast _ _ aim -> aim
       Activate _ _ _ aim -> aim
-      _ -> []
+      _ -> Nothing
     there = \case
       AtPermanent wanted -> wanted `elem` map number (battlefields state)
       _ -> True
@@ -783,8 +783,8 @@ spell_3_2 steps = and (zipWith resolves (Nothing : map Just steps) steps)
 spell_4_1 :: State -> Bool
 spell_4_1 state = case (window state, stack state) of
   (Priority _ True, top : rest)
-    | not (null (target top))
-    , not (or (zipWith (legalAim (caster top)) (filter targeted (effectOf (thing top))) (target top))) ->
+    | Just at <- target top
+    , not (all (\effect -> legalAim (caster top) effect at) (filter targeted (effectOf (thing top)))) ->
         let expected = state {stack = rest, window = Priority (activeSide state) False}
             spent player = player {graveyard = [card | Spell card <- [thing top]] <> graveyard player}
          in apply creatureGame Pass state
