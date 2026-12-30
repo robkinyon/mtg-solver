@@ -161,11 +161,13 @@ inline bool is_mana_ability(const Ability& ability) {
     return std::ranges::all_of(ability.effects, adds_mana);
 }
 
-// A pure mana spell or ability may add mana more than once.
+// All the mana a list adds, which may be in more than one effect.
 inline AddMana mana_added(const Effects& effects) {
     AddMana result;
     for (const auto& effect : effects) {
-        result.colours.append_range(std::get<AddMana>(effect).colours);
+        if (const auto* added = std::get_if<AddMana>(&effect)) {
+            result.colours.append_range(added->colours);
+        }
     }
     return result;
 }

@@ -363,6 +363,9 @@ def effects? (data : Data) : Option (List Effect) := do
   -- would need two targets.
   guard (¬ (effects.any (· matches .damage _) ∧
     effects.any fun effect => effect.targeted && !(effect matches .damage _)))
+  -- Nothing is both made larger or given a keyword and destroyed.
+  guard (¬ (effects.any (· matches .destroy ..) ∧
+    effects.any fun effect => effect matches .pump .. | .grant _))
   return effects
 
 def Ability.ofData? (data : Data) : Option Ability := do

@@ -1310,15 +1310,17 @@ pub open spec fn apply(s: State, m: Move) -> Step<State> {
 // ---- The states play can come to. ----
 
 /// What a card file guarantees: every ability taps or sacrifices, so that a
-/// turn ends, and no list of effects names two targets.
+/// turn ends; no list of effects names two targets, or both boosts and destroys.
 pub open spec fn cards_sound(cards: Seq<Face>) -> bool {
     &&& forall|c: int, a: int|
         0 <= c < cards.len() && 0 <= a < cards[c].abilities.len() ==> {
             let ability = #[trigger] cards[c].abilities[a];
             &&& taps_in(ability.cost) > 0 || sacrifices_in(ability.cost) > 0
             &&& !two_targets(ability.effects)
+            &&& !boosts_and_destroys(ability.effects)
         }
     &&& forall|c: int| 0 <= c < cards.len() ==> !two_targets((#[trigger] cards[c]).effects)
+    &&& forall|c: int| 0 <= c < cards.len() ==> !boosts_and_destroys((#[trigger] cards[c]).effects)
 }
 
 /// Every card of a player is a card of the file, and they know their own hand.

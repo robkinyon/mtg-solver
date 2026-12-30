@@ -34,6 +34,11 @@ fn cards_read_from_a_document() {
     let damage = "{ damage = 1, target = \"any\" }";
     let pump = "{ pump = [1, 1], target = \"creature\" }";
     assert!(read(&instant("Zap", &format!("{damage}, {pump}"))).is_none());
+    // Nothing is both pumped or granted a keyword and destroyed.
+    let kill = "{ destroy = true, target = \"creature\" }";
+    let grant = "{ grant = \"indestructible\", target = \"creature\" }";
+    assert!(read(&instant("Zap", &format!("{pump}, {kill}"))).is_none());
+    assert!(read(&instant("Zap", &format!("{kill}, {grant}"))).is_none());
     assert!(read(&instant("Zap", &[damage; 7].join(", "))).is_none());
     assert!(read(&instant("Zap", &[damage; 6].join(", "))).is_some());
     // Each effect with a value, a target or a shape it may not have.

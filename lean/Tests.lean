@@ -183,6 +183,9 @@ def refusedFiles : List String :=
     instant "A" "R" "{ destroy = true, target = \"creature\", nonblack = 1 }",
     -- Two targets: any target, and a creature.
     instant "A" "R" "{ damage = 1, target = \"any\" }, { grant = \"flying\", target = \"creature\" }",
+    -- Nothing is both made larger or given a keyword and destroyed.
+    instant "A" "R" "{ pump = [1, 1], target = \"creature\" }, { destroy = true, target = \"creature\" }",
+    instant "A" "R" "{ destroy = true, target = \"creature\" }, { grant = \"indestructible\", target = \"creature\" }",
     instant "A" "R" "{ draw = 1 }", card "A" "Instant" "R",
     card "A" "Instant" "R" ["effect = 1"], instant "A" "R" "1",
     card "A" "Instant" "R" ["effect = [{ damage = 1, target = \"any\" }]", "power = 1"],

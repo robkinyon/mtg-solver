@@ -1,6 +1,7 @@
 -- | Tests of the parts of the game that no clause speaks of.
 module GameSpec (gameSpec, creature, instantCard, onField, attacking, board, after) where
 
+import Data.Foldable (for_)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (fromLeft)
 import Data.List (genericLength, sort, unfoldr)
@@ -185,6 +186,13 @@ cardFile = do
       [entry "a" "Instant" "0"
         [("effect", L [T [("damage", I 1), ("target", S "any")], T [("pump", L [I 1, I 1]), ("target", S "creature")]])]]
       `shouldBe` Left "card 1: an effect list names one target"
+
+  it "refuses a list that pumps or grants and also destroys" $
+    for_ [("pump", L [I 1, I 1]), ("grant", S "indestructible")] $ \boost ->
+      namesOf
+        [entry "a" "Instant" "0"
+          [("effect", L [T [boost, ("target", S "creature")], T [("destroy", Flag True), ("target", S "creature")]])]]
+        `shouldBe` Left "card 1: an effect list cannot both pump or grant and destroy"
 
   it "refuses a card that breaks a rule, naming it" $ do
     let good = [("name", S "a"), ("type", S "Creature"), ("mana_cost", S "0"), ("power", I 1), ("toughness", I 1)]
@@ -799,9 +807,6 @@ strategy = do
     choose' (state A) `shouldBe` Cast growth [] (Just (AtPermanent 1))
     choose' (state A) {activeSide = B, active = inactive (state A), inactive = active (state A)}
       `shouldBe` Cast growth [] (Just (AtPermanent 2))
-    -- A list that also destroys aims at what it can destroy.
-    let maul = growth {kind = Instant [Grant Trample, Destroy False False Nothing]}
-    choose' (board [maul] own [onField 3 bear]) {phase = DeclareBlockers} `shouldBe` Cast maul [] (Just (AtPermanent 3))
 
   it "grants lifelink to an attacker for this turn only" $ do
     let gift = instantCard "gift" [] (Grant Lifelink)

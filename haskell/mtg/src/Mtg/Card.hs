@@ -312,6 +312,16 @@ readEffects value = list value >>= \case
               _ -> False
         when (any hits effects && any (\effect -> targeted effect && not (hits effect)) effects) $
           Left "an effect list names one target"
+        -- Nothing is both made larger or given a keyword and destroyed.
+        let boosts effect = case effect of
+              Pump _ _ -> True
+              Grant _ -> True
+              _ -> False
+            destroys effect = case effect of
+              Destroy {} -> True
+              _ -> False
+        when (any boosts effects && any destroys effects) $
+          Left "an effect list cannot both pump or grant and destroy"
         pure effects
 
 readEffect :: Table -> Either String Effect

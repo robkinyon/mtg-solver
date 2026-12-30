@@ -694,7 +694,6 @@ fn added_of(effects: &[Deed]) -> (made: Five<usize>)
             assert(all.take(j + 1).last() == effects@[j as int]@);
             assert(small(all[j as int]));
         }
-        // Callers ask only about lists that only add mana.
         if let Deed::AddMana(m) = effects[j] { made = Five { w: made.w + m.w, u: made.u + m.u, b: made.b + m.b, r: made.r + m.r, g: made.g + m.g }; }
         assert(widen(made) =~= added(all.take(j + 1)));
         j += 1;
@@ -2996,17 +2995,9 @@ fn victim_of(seen: &Seen, effects: &[Deed], touch: bool) -> (found: Option<usize
     let ghost other = theirs(v).battlefield;
     let (_, j) = seen.seats();
     let field = seen.game.seats[j].battlefield.as_slice();
-    let ghost wanted = Seq::new(
-        other.len(),
-        |i: int|
-            if hits(cards, deeds(effects@), other[i], touch) {
-                Some(strongest_first(cards)(other[i]))
-            } else {
-                None
-            },
-    );
-    let mut keys: Vec<Option<Vec<i128>>> = Vec::new();
-    while keys.len() < field.len()
+    let ghost holds = |p: Permanent<nat>| hits(cards, deeds(effects@), p, touch);
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
         invariant
             ready(*seen),
             small_list(deeds(effects@)),
@@ -3014,66 +3005,97 @@ fn victim_of(seen: &Seen, effects: &[Deed], touch: bool) -> (found: Option<usize
             field@ == seen.game.seats@[j as int].battlefield@,
             other == field_of(field@),
             cards == state_of(seen.game).cards,
-            wanted == Seq::new(
-                other.len(),
-                |i: int|
-                    if hits(cards, deeds(effects@), other[i], touch) {
-                        Some(strongest_first(cards)(other[i]))
-                    } else {
-                        None
-                    },
-            ),
-            keys@.len() <= field@.len(),
-            keys_of(keys@) == wanted.take(keys@.len() as int),
-        decreases field@.len() - keys@.len(),
+            holds == (|p: Permanent<nat>| hits(cards, deeds(effects@), p, touch)),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(other[i]),
+        decreases field@.len() - marks@.len(),
     {
-        let i = keys.len();
+        let i = marks.len();
         let p = field[i];
         assert(other[i as int] == permanent(p));
         assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[i as int]));
         assert(seen.game.seats@[j as int].battlefield@[i as int].damage <= MOST_DAMAGE);
-        let key = if hits_it(seen, effects, p, touch) {
-            let power = seen.game.catalog.cards[p.card].power + p.bonus_power;
-            assert(state_of(seen.game).cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-            let key = vec![-(power as i128), p.card as i128, p.number as i128];
-            assert(ints(key@) =~= strongest_first(cards)(other[i as int]));
-            Some(key)
-        } else {
-            None
-        };
-        let ghost had = keys@;
-        keys.push(key);
-        assert(keys_of(keys@) =~= wanted.take(keys@.len() as int)) by {
-            assert(keys_of(keys@) =~= keys_of(had).push(keys_of(keys@).last()));
-        }
+        marks.push(hits_it(seen, effects, p, touch));
     }
-    assert(wanted.take(keys@.len() as int) =~= wanted);
-    proof {
-        lemma_least(wanted);
-        let all = deeds(effects@);
-        let holds = |p: Permanent<nat>| hits(cards, all, p, touch);
-        lemma_pick(other, holds, strongest_first(cards), wanted);
-    }
-    least_of(keys.as_slice())
+    pick_keyed(seen, j, marks.as_slice(), By::Strength, Ghost(holds))
 }
 
-/// Choose the permanent before checking whether the spell is affordable.
-fn price_target_of(seen: &Seen, wish: Wish, effects: &[Deed]) -> (target: Option<Target<usize>>)
+/// The strongest creature the card gets rid of, among those against which it
+/// counts.
+fn prey_of(held: Cost, seen: &Seen, c: usize) -> (found: Option<usize>)
     requires
         ready(*seen),
-        small_list(deeds(effects@)),
+        held@.total() <= MOST_HELD,
+        c < seen.game.catalog.cards@.len(),
     ensures
-        target_in(target) == price_target(seen.sight(), wish, deeds(effects@)),
+        match found {
+            Some(i) => prey(held@, seen.sight(), c as int) == Some(i as int) && i < theirs(
+                seen.sight(),
+            ).battlefield.len(),
+            None => prey(held@, seen.sight(), c as int) is None,
+        },
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let ghost other = theirs(v).battlefield;
+    let (_, j) = seen.seats();
+    let field = seen.game.seats[j].battlefield.as_slice();
+    let card = &seen.game.catalog.cards[c];
+    assert(faces[c as int] == card@);
+    assert(tame(faces));
+    assert(small_list(faces[c as int].effects));
+    let effects = card.effects.as_slice();
+    let ghost holds = |p: Permanent<nat>| hits(faces, faces[c as int].effects, p, false)
+        && counts(held@, v, cast_price(v.game, c as int, Some(Target::Creature(p.number))), None);
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            ready(*seen),
+            v == seen.sight(),
+            held@.total() <= MOST_HELD,
+            c < seen.game.catalog.cards@.len(),
+            j == 1 - place(seen.me),
+            field@ == seen.game.seats@[j as int].battlefield@,
+            other == field_of(field@),
+            faces == state_of(seen.game).cards,
+            faces == v.game.cards,
+            deeds(effects@) == faces[c as int].effects,
+            small_list(deeds(effects@)),
+            holds == (|p: Permanent<nat>| hits(faces, faces[c as int].effects, p, false)
+                && counts(held@, v, cast_price(v.game, c as int, Some(Target::Creature(p.number))), None)),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(other[i]),
+        decreases field@.len() - marks@.len(),
+    {
+        let i = marks.len();
+        let p = field[i];
+        assert(other[i as int] == permanent(p));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[i as int]));
+        assert(seen.game.seats@[j as int].battlefield@[i as int].damage <= MOST_DAMAGE);
+        let mark = hits_it(seen, effects, p, false)
+            && counts_of(held, seen, price_of(seen, c, Some(Target::Creature(p.number))), None);
+        marks.push(mark);
+    }
+    pick_keyed(seen, j, marks.as_slice(), By::Strength, Ghost(holds))
+}
+
+/// The target of the wish, on which the price may hang.
+fn price_target_of(held: Cost, seen: &Seen, wish: Wish, c: usize) -> (target: Option<Target<usize>>)
+    requires
+        ready(*seen),
+        held@.total() <= MOST_HELD,
+        c < seen.game.catalog.cards@.len(),
+    ensures
+        target_in(target) == price_target(held@, seen.sight(), wish, c as int),
 {
     proof { lemma_mine(*seen); }
     let (mine, theirs) = seen.seats();
     let (seat, i) = match wish {
-        Wish::Pumps => if destroying(effects) {
-            (theirs, victim_of(seen, effects, false)?)
-        } else {
-            (mine, fighting_of(seen)?)
-        },
-        Wish::Removes | Wish::Damages => (theirs, victim_of(seen, effects, false)?),
+        Wish::Pumps => (mine, fighting_of(seen)?),
+        Wish::Removes | Wish::Damages => (theirs, prey_of(held, seen, c)?),
         _ => return None,
     };
     Some(creature_in(seen, seat, i))
@@ -3129,7 +3151,7 @@ fn instant_of(
         let mark = if let (Kind::Instant, true) = (card.kind, copies_held(hand, c) > 0) {
             let effects = card.effects.as_slice();
             assert(small_list(faces[c as int].effects));
-            let target = price_target_of(seen, wish, effects);
+            let target = price_target_of(held, seen, wish, c);
             let suitable = match wish {
                 Wish::Kills => {
                     let damage = damage_of(effects);
@@ -3722,14 +3744,10 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let (k, j) = seen.seats();
     match instant_of(held, seen, Wish::Removes) {
         Some(c) => {
-            let card = &seen.game.catalog.cards[c];
-            assert(faces[c as int] == card@);
-            assert(tame(faces));
             proof {
                 lemma_instant(held@, v, Wish::Removes);
             }
-            assert(small_list(faces[c as int].effects));
-            let i = victim_of(seen, card.effects.as_slice(), false).unwrap();
+            let i = prey_of(held, seen, c).unwrap();
             Some(casting_of(held, seen, c, Some(creature_in(seen, j, i))))
         },
         None => {
@@ -3898,6 +3916,65 @@ fn ready_creatures(seen: &Seen, k: usize, to_attack: bool, preparing_attack: boo
     marks
 }
 
+/// Whether an attack is in prospect.
+fn prepares_of(seen: &Seen, k: usize) -> (can: bool)
+    requires
+        ready(*seen),
+        k == place(seen.me),
+    ensures
+        can == prepares(seen.sight()),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let ghost field = mine(v).battlefield;
+    let marks = ready_creatures(seen, k, true, true);
+    let now = seen.game.seats[k].battlefield.as_slice();
+    let mut one = false;
+    let mut i = 0;
+    while i < marks.len()
+        invariant
+            ready(*seen),
+            v == seen.sight(),
+            faces == v.game.cards,
+            faces == faces_of(seen.game.catalog.cards@),
+            field == mine(v).battlefield,
+            field == field_of(now@),
+            marks@.len() == field.len(),
+            forall|x: int| 0 <= x < field.len() ==> #[trigger] marks@[x] == preparing(faces, mine(v).pool, field[x]),
+            i <= marks@.len(),
+            one == exists|x: int| 0 <= x < i && preparing(faces, mine(v).pool, #[trigger] field[x]),
+            forall|x: int| 0 <= x < i && preparing(faces, mine(v).pool, #[trigger] field[x])
+                ==> faces[field[x].card as int].keywords.needs_companion,
+            forall|x: int, y: int| 0 <= x < i && 0 <= y < i && preparing(faces, mine(v).pool, #[trigger] field[x])
+                && preparing(faces, mine(v).pool, #[trigger] field[y]) ==> x == y,
+        decreases marks@.len() - i,
+    {
+        if marks[i] {
+            let p = now[i];
+            assert(field[i as int] == permanent(p));
+            assert(preparing(faces, mine(v).pool, field[i as int]));
+            assert(is_creature(faces, field[i as int]));
+            assert(faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+            if !seen.game.catalog.cards[p.card].keywords.needs_companion {
+                return true;
+            }
+            if one {
+                proof {
+                    let x = choose|x: int| 0 <= x < i && preparing(faces, mine(v).pool, #[trigger] field[x]);
+                    assert(x != i);
+                }
+                return true;
+            }
+            one = true;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn clear_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     requires
         ready(*seen),
@@ -3919,25 +3996,10 @@ fn clear_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         && seen.game.stack.is_empty()) {
         return None;
     }
-    let attackers = ready_creatures(seen, k, true, true);
     let blockers = ready_creatures(seen, j, false, false);
-    let some = any_marked(attackers.as_slice()) && any_marked(blockers.as_slice());
+    let some = prepares_of(seen, k) && any_marked(blockers.as_slice());
     proof {
-        let field = mine(v).battlefield;
         let other = theirs(v).battlefield;
-        assert((exists|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i]) == (exists|
-            i: int,
-        |
-            0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]))) by {
-            if exists|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i] {
-                let i = choose|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i];
-                assert(preparing(faces, mine(v).pool, field[i]));
-            }
-            if exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]) {
-                let i = choose|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]);
-                assert(attackers@[i]);
-            }
-        }
         assert((exists|i: int| 0 <= i < blockers@.len() && #[trigger] blockers@[i]) == (exists|
             i: int,
         |
@@ -4427,26 +4489,13 @@ fn ready_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let ghost field = mine(v).battlefield;
     let (k, _) = seen.seats();
     assert(v.game.stack.len() == seen.game.stack@.len());
     if !(matches!(seen.game.phase, Phase::FirstMain) && seat_index(seen.game.active) == k
         && seen.game.stack.is_empty()) {
         return None;
     }
-    let attackers = ready_creatures(seen, k, true, true);
-    let can = any_marked(attackers.as_slice());
-    assert(can == exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i])) by {
-        if can {
-            let i = choose|i: int| 0 <= i < attackers@.len() && #[trigger] attackers@[i];
-            assert(preparing(faces, mine(v).pool, field[i]));
-        }
-        if exists|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]) {
-            let i = choose|i: int| 0 <= i < field.len() && preparing(faces, mine(v).pool, #[trigger] field[i]);
-            assert(attackers@[i]);
-        }
-    }
-    if !can {
+    if !prepares_of(seen, k) {
         return None;
     }
     let c = instant_of(held, seen, Wish::Prepare)?;
@@ -4539,6 +4588,151 @@ fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[
     Some(left_over_more(cards[c].cost, mana))
 }
 
+/// Whether casting the mana spell at the target brings a creature within reach.
+fn works_of(held: Cost, seen: &Seen, c: usize, target: Option<Target<usize>>, queue: &[usize]) -> (does: bool)
+    requires
+        ready(*seen),
+        held@.total() <= MOST_HELD,
+        c < seen.game.catalog.cards@.len(),
+        cards_of(queue@) == candidates(seen.sight()),
+        forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
+    ensures
+        does == works(held@, seen.sight(), c as int, target_in(target)),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let card = &seen.game.catalog.cards[c];
+    let ghost faces = seen.sight().game.cards;
+    assert(faces[c as int] == card@);
+    assert(tame(faces));
+    assert(small_list(faces[c as int].effects));
+    let mana = added_of(card.effects.as_slice());
+    let price = price_of(seen, c, target);
+    unlocked_of(held, seen, price, mana, queue).is_some() && counts_of(held, seen, price, None)
+}
+
+/// What the mana spell is cast at, if it serves.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+fn ritual_target_of(held: Cost, seen: &Seen, c: usize, queue: &[usize]) -> (found: Option<Option<Target<usize>>>)
+    requires
+        ready(*seen),
+        held@.total() <= MOST_HELD,
+        c < seen.game.catalog.cards@.len(),
+        cards_of(queue@) == candidates(seen.sight()),
+        forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
+    ensures
+        match found {
+            Some(target) => ritual_target(held@, seen.sight(), c as int) == Some(target_in(target))
+                && works(held@, seen.sight(), c as int, target_in(target)),
+            None => ritual_target(held@, seen.sight(), c as int) is None,
+        },
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let (k, j) = seen.seats();
+    let card = &seen.game.catalog.cards[c];
+    assert(faces[c as int] == card@);
+    assert(tame(faces));
+    assert(small_list(faces[c as int].effects));
+    let effects = card.effects.as_slice();
+    if adds_only(effects) {
+        return if works_of(held, seen, c, None, queue) { Some(None) } else { None };
+    }
+    let removes = destroying(effects);
+    let aimed = removes || damage_of(effects) > 0;
+    let seat = if aimed { j } else { k };
+    let field = seen.game.seats[seat].battlefield.as_slice();
+    let ghost all = field_of(field@);
+    let ghost holds = if aimed {
+        |p: Permanent<nat>| hits(faces, faces[c as int].effects, p, false)
+            && works(held@, v, c as int, Some(Target::Creature(p.number)))
+    } else {
+        |p: Permanent<nat>| is_creature(faces, p)
+    };
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            ready(*seen),
+            v == seen.sight(),
+            held@.total() <= MOST_HELD,
+            c < seen.game.catalog.cards@.len(),
+            cards_of(queue@) == candidates(v),
+            forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
+            seat < 2,
+            field@ == seen.game.seats@[seat as int].battlefield@,
+            all == field_of(field@),
+            faces == state_of(seen.game).cards,
+            faces == v.game.cards,
+            deeds(effects@) == faces[c as int].effects,
+            small_list(deeds(effects@)),
+            holds == (if aimed {
+                |p: Permanent<nat>| hits(faces, faces[c as int].effects, p, false)
+                    && works(held@, v, c as int, Some(Target::Creature(p.number)))
+            } else {
+                |p: Permanent<nat>| is_creature(faces, p)
+            }),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(all[i]),
+        decreases field@.len() - marks@.len(),
+    {
+        let i = marks.len();
+        let p = field[i];
+        assert(all[i as int] == permanent(p));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[seat as int].battlefield@[i as int]));
+        assert(seen.game.seats@[seat as int].battlefield@[i as int].damage <= MOST_DAMAGE);
+        let mark = if aimed {
+            hits_it(seen, effects, p, false)
+                && works_of(held, seen, c, Some(Target::Creature(p.number)), queue)
+        } else {
+            assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+            p.card < seen.game.catalog.cards.len() && matches!(seen.game.catalog.cards[p.card].kind, Kind::Creature)
+        };
+        marks.push(mark);
+    }
+    if aimed {
+        match pick_keyed(seen, seat, marks.as_slice(), By::Strength, Ghost(holds)) {
+            Some(i) => Some(Some(creature_in(seen, seat, i))),
+            None => {
+                let face = Some(Target::Player(seen.me.other()));
+                if !removes && works_of(held, seen, c, face, queue) { Some(face) } else { None }
+            },
+        }
+    } else {
+        let i = pick_keyed(seen, seat, marks.as_slice(), By::Card, Ghost(holds))?;
+        let target = Some(creature_in(seen, seat, i));
+        if works_of(held, seen, c, target, queue) { Some(target) } else { None }
+    }
+}
+
+/// Whether the list has an effect that adds mana.
+fn adding(effects: &[Deed]) -> (does: bool)
+    ensures
+        does == adds_mana(deeds(effects@)),
+{
+    let ghost all = deeds(effects@);
+    let mut j = 0;
+    while j < effects.len()
+        invariant
+            j <= effects@.len(),
+            all == deeds(effects@),
+            forall|i: int| 0 <= i < j ==> !(#[trigger] all[i] is AddMana),
+        decreases effects@.len() - j,
+    {
+        assert(all[j as int] == effects@[j as int]@);
+        if matches!(effects[j], Deed::AddMana(_)) {
+            assert(all[j as int] is AddMana);
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
 /// In a second main, cast a mana spell that brings a creature within reach.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(200)]
@@ -4566,14 +4760,7 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
     let queue = creatures_held(seen);
-    let ghost holds = |c: int|
-        faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-        mana_only(faces[c].effects) && unlocked(
-            held@,
-            v,
-            faces[c].cost,
-            added(faces[c].effects),
-        ) is Some) && counts(held@, v, faces[c].cost, None);
+    let ghost holds = |c: int| brings(held@, v, c);
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < cards.len()
         invariant
@@ -4584,14 +4771,7 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
             faces == state_of(seen.game).cards,
             cards@ == seen.game.catalog.cards@,
             hand_of(hand@) == mine(v).hand,
-            holds == (|c: int|
-                faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                mana_only(faces[c].effects) && unlocked(
-                    held@,
-                    v,
-                    faces[c].cost,
-                    added(faces[c].effects),
-                ) is Some) && counts(held@, v, faces[c].cost, None)),
+            holds == (|c: int| brings(held@, v, c)),
             cards_of(queue@) == candidates(v),
             forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
             marks@.len() <= cards@.len(),
@@ -4600,17 +4780,9 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     {
         let c = marks.len();
         assert(faces[c as int] == cards@[c as int]@);
-        assert(tame(faces));
-        assert(faces[c as int].cost.total() <= MOST_COST);
-        let mut mark = false;
-        if let (Kind::Instant, true) = (cards[c].kind, copies_held(hand, c) > 0) {
-            assert(small_list(faces[c as int].effects));
-            if adds_only(cards[c].effects.as_slice()) {
-                let mana = added_of(cards[c].effects.as_slice());
-                mark = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice()).is_some()
-                    && counts_of(held, seen, cards[c].cost, None);
-            }
-        }
+        let mark = matches!(cards[c].kind, Kind::Instant) && copies_held(hand, c) > 0
+            && adding(cards[c].effects.as_slice())
+            && ritual_target_of(held, seen, c, queue.as_slice()).is_some();
         marks.push(mark);
     }
     proof {
@@ -4620,13 +4792,14 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     assert(holds(c as int));
     assert(faces[c as int] == cards@[c as int]@);
     assert(tame(faces));
-    assert(faces[c as int].cost.total() <= MOST_COST);
     assert(small_list(faces[c as int].effects));
     let mana = added_of(cards[c].effects.as_slice());
-    let later = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice())?;
+    let target = ritual_target_of(held, seen, c, queue.as_slice())?;
+    let price = price_of(seen, c, target);
+    let later = unlocked_of(held, seen, price, mana, queue.as_slice())?;
     let used = vec![c];
     assert(cards_of(used@) =~= seq![c as nat]);
-    Some(toward_of(held, seen, cards[c].cost, later, used.as_slice(), None, Deal::Cast(c, None)))
+    Some(toward_of(held, seen, price, later, used.as_slice(), None, Deal::Cast(c, target)))
 }
 
 /// My creature in this combat that is first in card order.
@@ -4700,32 +4873,67 @@ fn fighting_of(seen: &Seen) -> (found: Option<usize>)
         };
         marks.push(creature && fights);
     }
-    pick_by_card(now, marks.as_slice(), Ghost(holds))
+    pick_keyed(seen, k, marks.as_slice(), By::Card, Ghost(holds))
 }
 
-/// The first, in card order, of the permanents marked.
-fn pick_by_card(
-    field: &[Permanent<usize>],
+/// The orders permanents are taken in.
+#[derive(Clone, Copy)]
+enum By {
+    Card,
+    Strength,
+    Hurt,
+    Reach,
+}
+
+spec fn key_of(by: By, cards: Seq<Face>) -> spec_fn(Permanent<nat>) -> Seq<int> {
+    match by {
+        By::Card => by_card(),
+        By::Strength => strongest_first(cards),
+        By::Hurt => by_hurt(cards),
+        By::Reach => by_reach(cards),
+    }
+}
+
+/// The first, in the order, of the permanents of seat `k` that are marked.
+fn pick_keyed(
+    seen: &Seen,
+    k: usize,
     marks: &[bool],
+    by: By,
     Ghost(holds): Ghost<spec_fn(Permanent<nat>) -> bool>,
 ) -> (found: Option<usize>)
     requires
-        marks@.len() == field@.len(),
+        ready(*seen),
+        k < 2,
+        marks@.len() == seen.game.seats@[k as int].battlefield@.len(),
         forall|i: int|
-            0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(field_of(field@)[i]),
+            0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(
+                field_of(seen.game.seats@[k as int].battlefield@)[i],
+            ),
     ensures
-        match found {
-            Some(i) => pick(field_of(field@), holds, by_card()) == Some(i as int) && i
-                < field@.len() && holds(field_of(field@)[i as int]),
-            None => pick(field_of(field@), holds, by_card()) is None,
-        },
+        ({
+            let field = field_of(seen.game.seats@[k as int].battlefield@);
+            let key = key_of(by, state_of(seen.game).cards);
+            match found {
+                Some(i) => pick(field, holds, key) == Some(i as int) && i < field.len() && holds(
+                    field[i as int],
+                ),
+                None => pick(field, holds, key) is None,
+            }
+        }),
 {
+    proof {
+        lemma_mine(*seen);
+    }
+    let field = seen.game.seats[k].battlefield.as_slice();
     let ghost all = field_of(field@);
+    let ghost cards = state_of(seen.game).cards;
+    let ghost order = key_of(by, cards);
     let ghost wanted = Seq::new(
         all.len(),
         |i: int|
             if holds(all[i]) {
-                Some(by_card()(all[i]))
+                Some(order(all[i]))
             } else {
                 None
             },
@@ -4733,14 +4941,20 @@ fn pick_by_card(
     let mut keys: Vec<Option<Vec<i128>>> = Vec::new();
     while keys.len() < field.len()
         invariant
+            ready(*seen),
+            k < 2,
+            field@ == seen.game.seats@[k as int].battlefield@,
             all == field_of(field@),
+            cards == state_of(seen.game).cards,
+            cards == faces_of(seen.game.catalog.cards@),
+            order == key_of(by, cards),
             marks@.len() == field@.len(),
             forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(all[i]),
             wanted == Seq::new(
                 all.len(),
                 |i: int|
                     if holds(all[i]) {
-                        Some(by_card()(all[i]))
+                        Some(order(all[i]))
                     } else {
                         None
                     },
@@ -4752,9 +4966,24 @@ fn pick_by_card(
         let i = keys.len();
         let p = field[i];
         assert(all[i as int] == permanent(p));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[k as int].battlefield@[i as int]));
         let key = if marks[i] {
-            let key = vec![p.card as i128, p.number as i128];
-            assert(ints(key@) =~= by_card()(all[i as int]));
+            let card = &seen.game.catalog.cards[p.card];
+            assert(cards[p.card as int] == card@);
+            let key = match by {
+                By::Card => vec![p.card as i128, p.number as i128],
+                By::Strength => vec![-((card.power + p.bonus_power) as i128), p.card as i128, p.number as i128],
+                By::Hurt => {
+                    let strikes: i128 = if card.keywords.double_strike { 2 } else { 1 };
+                    let power = (card.power + p.bonus_power) as i128;
+                    vec![-(strikes * power), p.card as i128, p.number as i128]
+                },
+                By::Reach => {
+                    let reaches: i128 = if card.keywords.flying || card.keywords.reach { 1 } else { 0 };
+                    vec![reaches, p.card as i128, p.number as i128]
+                },
+            };
+            assert(ints(key@) =~= order(all[i as int]));
             Some(key)
         } else {
             None
@@ -4768,6 +4997,7 @@ fn pick_by_card(
     assert(wanted.take(keys@.len() as int) =~= wanted);
     proof {
         lemma_least(wanted);
+        lemma_pick(all, holds, order, wanted);
     }
     least_of(keys.as_slice())
 }
@@ -4792,14 +5022,10 @@ fn pump_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     }
     match instant_of(held, seen, Wish::Pumps) {
         Some(c) => {
-            let card = &seen.game.catalog.cards[c];
-            assert(v.game.cards[c as int] == card@);
-            assert(tame(v.game.cards));
-            assert(small_list(v.game.cards[c as int].effects));
             proof {
                 lemma_instant(held@, v, Wish::Pumps);
             }
-            let target = price_target_of(seen, Wish::Pumps, card.effects.as_slice());
+            let target = price_target_of(held, seen, Wish::Pumps, c);
             Some(casting_of(held, seen, c, target))
         },
         None => None,
@@ -4876,18 +5102,13 @@ fn burn_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     if !(matches!(seen.game.phase, Phase::SecondMain) && seen.game.stack.is_empty()) {
         return None;
     }
-    let (_, j) = seen.seats();
     match instant_of(held, seen, Wish::Damages) {
         Some(c) => {
-            let card = &seen.game.catalog.cards[c];
-            assert(faces[c as int] == card@);
-            assert(tame(faces));
             proof {
                 lemma_instant(held@, v, Wish::Damages);
             }
-            assert(small_list(faces[c as int].effects));
-            let target = match victim_of(seen, card.effects.as_slice(), false) {
-                Some(i) => creature_in(seen, j, i),
+            let target = match price_target_of(held, seen, Wish::Damages, c) {
+                Some(target) => target,
                 None => Target::Player(seen.me.other()),
             };
             Some(casting_of(held, seen, c, Some(target)))
@@ -4989,6 +5210,309 @@ fn attack_of(seen: &Seen) -> (m: Action)
     }
 }
 
+/// The blocks planned, as places on the defending and the attacking field.
+spec fn blocks_at(
+    field: Seq<Permanent<nat>>,
+    attackers: Seq<Permanent<nat>>,
+    plan: Seq<(usize, usize)>,
+) -> Seq<(Permanent<nat>, Permanent<nat>)> {
+    Seq::new(plan.len(), |x: int| (field[plan[x].0 as int], attackers[plan[x].1 as int]))
+}
+
+spec fn placed(plan: Seq<(usize, usize)>, blockers: nat, attackers: nat) -> bool {
+    forall|x: int| 0 <= x < plan.len() ==> (#[trigger] plan[x]).0 < blockers && plan[x].1 < attackers
+}
+
+/// The first open blocker of the attacker in place `a`.
+fn spare_of(seen: &Seen, a: usize, plan: &[(usize, usize)], alone_ok: bool) -> (found: Option<usize>)
+    requires
+        ready(*seen),
+        a < seen.game.seats@[1 - place(seen.me)].battlefield@.len(),
+        placed(
+            plan@,
+            seen.game.seats@[place(seen.me) as int].battlefield@.len(),
+            seen.game.seats@[1 - place(seen.me)].battlefield@.len(),
+        ),
+    ensures
+        ({
+            let v = seen.sight();
+            let cards = v.game.cards;
+            let field = mine(v).battlefield;
+            let attackers = theirs(v).battlefield;
+            let holds = open_blocker(cards, attackers[a as int], blocks_at(field, attackers, plan@), alone_ok);
+            match found {
+                Some(b) => pick(field, holds, by_reach(cards)) == Some(b as int) && b < field.len(),
+                None => pick(field, holds, by_reach(cards)) is None,
+            }
+        }),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let ghost ours = mine(v).battlefield;
+    let ghost others = theirs(v).battlefield;
+    let ghost taken = blocks_at(ours, others, plan@);
+    let (k, j) = seen.seats();
+    let field = seen.game.seats[k].battlefield.as_slice();
+    let p = seen.game.seats[j].battlefield[a];
+    assert(others[a as int] == permanent(p));
+    assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[a as int]));
+    assert(faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+    let flying = seen.game.catalog.cards[p.card].keywords.flying;
+    let ghost holds = open_blocker(faces, others[a as int], taken, alone_ok);
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            ready(*seen),
+            k == place(seen.me),
+            field@ == seen.game.seats@[k as int].battlefield@,
+            ours == field_of(field@),
+            faces == faces_of(seen.game.catalog.cards@),
+            flying == faces[others[a as int].card as int].keywords.flying,
+            taken == blocks_at(ours, others, plan@),
+            placed(plan@, field@.len(), others.len()),
+            holds == open_blocker(faces, others[a as int], taken, alone_ok),
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(ours[i]),
+        decreases field@.len() - marks@.len(),
+    {
+        let q = field[marks.len()];
+        assert(ours[marks@.len() as int] == permanent(q));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[k as int].battlefield@[marks@.len() as int]));
+        let card = &seen.game.catalog.cards[q.card];
+        assert(faces[q.card as int] == card@);
+        let mut used = false;
+        let mut x = 0;
+        while x < plan.len()
+            invariant
+                x <= plan@.len(),
+                field@.len() == ours.len(),
+                ours == field_of(field@),
+                taken == blocks_at(ours, others, plan@),
+                placed(plan@, field@.len(), others.len()),
+                used == exists|y: int| 0 <= y < x && (#[trigger] taken[y]).0.number == q.number as nat,
+            decreases plan@.len() - x,
+        {
+            let at = plan[x].0;
+            assert(ours[at as int] == permanent(field@[at as int]));
+            assert(taken[x as int].0 == ours[at as int]);
+            if field[at].number == q.number {
+                used = true;
+            }
+            x += 1;
+        }
+        let free = matches!(card.kind, Kind::Creature) && !q.tapped
+            && (alone_ok || !card.keywords.needs_companion)
+            && (!flying || card.keywords.flying || card.keywords.reach) && !used;
+        marks.push(free);
+    }
+    pick_keyed(seen, k, marks.as_slice(), By::Reach, Ghost(holds))
+}
+
+/// One blocker for each attacker in turn, the most hurtful first.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+fn pairing_of(seen: &Seen, alone_ok: bool) -> (plan: Vec<(usize, usize)>)
+    requires
+        ready(*seen),
+    ensures
+        ({
+            let v = seen.sight();
+            let field = mine(v).battlefield;
+            let attackers = theirs(v).battlefield;
+            &&& placed(plan@, field.len(), attackers.len())
+            &&& blocks_at(field, attackers, plan@)
+                == pairing(v.game.cards, attackers, field, alone_ok, attackers.len()).1
+        }),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let ghost ours = mine(v).battlefield;
+    let ghost others = theirs(v).battlefield;
+    let (_, j) = seen.seats();
+    let attackers = seen.game.seats[j].battlefield.as_slice();
+    let mut plan: Vec<(usize, usize)> = Vec::new();
+    let mut gone: Vec<usize> = Vec::new();
+    let mut n = 0;
+    assert(blocks_at(ours, others, plan@) =~= Seq::empty());
+    assert(numbers(gone@) =~= Seq::empty());
+    while n < attackers.len()
+        invariant
+            ready(*seen),
+            v == seen.sight(),
+            faces == v.game.cards,
+            faces == faces_of(seen.game.catalog.cards@),
+            ours == mine(v).battlefield,
+            others == theirs(v).battlefield,
+            j == 1 - place(seen.me),
+            attackers@ == seen.game.seats@[j as int].battlefield@,
+            others == field_of(attackers@),
+            n <= attackers@.len(),
+            placed(plan@, ours.len(), others.len()),
+            (numbers(gone@), blocks_at(ours, others, plan@))
+                == pairing(faces, others, ours, alone_ok, n as nat),
+        decreases attackers@.len() - n,
+    {
+        let ghost holds = awaiting(faces, numbers(gone@));
+        let mut marks: Vec<bool> = Vec::new();
+        while marks.len() < attackers.len()
+            invariant
+                ready(*seen),
+                faces == faces_of(seen.game.catalog.cards@),
+                j < 2,
+                attackers@ == seen.game.seats@[j as int].battlefield@,
+                others == field_of(attackers@),
+                holds == awaiting(faces, numbers(gone@)),
+                marks@.len() <= attackers@.len(),
+                forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(others[i]),
+            decreases attackers@.len() - marks@.len(),
+        {
+            let p = attackers[marks.len()];
+            assert(others[marks@.len() as int] == permanent(p));
+            assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[marks@.len() as int]));
+            assert(faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+            let mut done = false;
+            let mut x = 0;
+            while x < gone.len()
+                invariant
+                    x <= gone@.len(),
+                    done == exists|y: int| 0 <= y < x && #[trigger] gone@[y] == p.number,
+                decreases gone@.len() - x,
+            {
+                if gone[x] == p.number {
+                    done = true;
+                }
+                x += 1;
+            }
+            assert(done == numbers(gone@).contains(p.number as nat)) by {
+                if done {
+                    let y = choose|y: int| 0 <= y < gone@.len() && #[trigger] gone@[y] == p.number;
+                    assert(numbers(gone@)[y] == p.number as nat);
+                }
+                if numbers(gone@).contains(p.number as nat) {
+                    let y = choose|y: int|
+                        0 <= y < numbers(gone@).len() && #[trigger] numbers(gone@)[y] == p.number as nat;
+                    assert(gone@[y] == p.number);
+                }
+            }
+            marks.push(matches!(seen.game.catalog.cards[p.card].kind, Kind::Creature)
+                && matches!(p.combat, Combat::Attacking { .. }) && !done);
+        }
+        if let Some(a) = pick_keyed(seen, j, marks.as_slice(), By::Hurt, Ghost(holds)) {
+            let p = attackers[a];
+            assert(others[a as int] == permanent(p));
+            let found = spare_of(seen, a, plan.as_slice(), alone_ok);
+            let ghost had = plan@;
+            let ghost went = gone@;
+            gone.push(p.number);
+            assert(numbers(gone@) =~= numbers(went).push(p.number as nat));
+            if let Some(b) = found {
+                plan.push((b, a));
+                assert(blocks_at(ours, others, plan@)
+                    =~= blocks_at(ours, others, had).push((ours[b as int], others[a as int])));
+            }
+        }
+        n += 1;
+    }
+    plan
+}
+
+spec fn numbers(list: Seq<usize>) -> Seq<nat> {
+    list.map_values(|n: usize| n as nat)
+}
+
+/// The most hurtful attacker that two creatures can block, with those two.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+fn doubled_of(seen: &Seen) -> (plan: Vec<(usize, usize)>)
+    requires
+        ready(*seen),
+    ensures
+        ({
+            let v = seen.sight();
+            let field = mine(v).battlefield;
+            let attackers = theirs(v).battlefield;
+            &&& placed(plan@, field.len(), attackers.len())
+            &&& blocks_at(field, attackers, plan@) == doubled(v.game.cards, attackers, field)
+        }),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let ghost ours = mine(v).battlefield;
+    let ghost others = theirs(v).battlefield;
+    let (_, j) = seen.seats();
+    let attackers = seen.game.seats[j].battlefield.as_slice();
+    let ghost holds = |p: Permanent<nat>| is_creature(faces, p) && p.combat is Attacking
+        && two_on(faces, p, ours).len() > 0;
+    let mut marks: Vec<bool> = Vec::new();
+    let mut pairs: Vec<Vec<(usize, usize)>> = Vec::new();
+    while marks.len() < attackers.len()
+        invariant
+            ready(*seen),
+            v == seen.sight(),
+            faces == v.game.cards,
+            faces == faces_of(seen.game.catalog.cards@),
+            ours == mine(v).battlefield,
+            others == theirs(v).battlefield,
+            j == 1 - place(seen.me),
+            attackers@ == seen.game.seats@[j as int].battlefield@,
+            others == field_of(attackers@),
+            holds == (|p: Permanent<nat>| is_creature(faces, p) && p.combat is Attacking
+                && two_on(faces, p, ours).len() > 0),
+            marks@.len() <= attackers@.len(),
+            pairs@.len() == marks@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(others[i]),
+            forall|i: int| 0 <= i < pairs@.len() ==> {
+                &&& placed((#[trigger] pairs@[i])@, ours.len(), others.len())
+                &&& blocks_at(ours, others, pairs@[i]@) == two_on(faces, others[i], ours)
+            },
+        decreases attackers@.len() - marks@.len(),
+    {
+        let a = marks.len();
+        let p = attackers[a];
+        assert(others[a as int] == permanent(p));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[a as int]));
+        assert(faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
+        let mut two: Vec<(usize, usize)> = Vec::new();
+        let none: Vec<(usize, usize)> = Vec::new();
+        assert(blocks_at(ours, others, none@) =~= Seq::empty());
+        if let Some(b) = spare_of(seen, a, none.as_slice(), true) {
+            let one = vec![(b, a)];
+            assert(blocks_at(ours, others, one@) =~= seq![(ours[b as int], others[a as int])]);
+            if let Some(c) = spare_of(seen, a, one.as_slice(), true) {
+                two.push((b, a));
+                two.push((c, a));
+                assert(blocks_at(ours, others, two@)
+                    =~= seq![(ours[b as int], others[a as int])].push((ours[c as int], others[a as int])));
+            }
+        }
+        assert(blocks_at(ours, others, two@) =~= two_on(faces, others[a as int], ours));
+        marks.push(matches!(seen.game.catalog.cards[p.card].kind, Kind::Creature)
+            && matches!(p.combat, Combat::Attacking { .. }) && !two.is_empty());
+        pairs.push(two);
+    }
+    match pick_keyed(seen, j, marks.as_slice(), By::Hurt, Ghost(holds)) {
+        Some(a) => {
+            pairs.swap_remove(a)
+        },
+        None => {
+            let none: Vec<(usize, usize)> = Vec::new();
+            assert(blocks_at(ours, others, none@) =~= Seq::empty());
+            none
+        },
+    }
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 fn block_of(seen: &Seen) -> (m: Action)
     requires
         ready(*seen),
@@ -5000,78 +5524,55 @@ fn block_of(seen: &Seen) -> (m: Action)
     }
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
-    let (k, _) = seen.seats();
-    let a = seat_index(seen.game.active);
-    let attackers = seen.game.seats[a].battlefield.as_slice();
-    let field = seen.game.seats[k].battlefield.as_slice();
-    let ghost theirs_now = v.game.player(v.game.active).battlefield;
     let ghost ours = mine(v).battlefield;
-    assert(theirs_now == field_of(attackers@));
-    let mut sky: Vec<bool> = Vec::new();
-    let mut able: Vec<bool> = Vec::new();
-    while able.len() < field.len()
-        invariant
-            ready(*seen),
-            ours == field_of(field@),
-            faces == faces_of(seen.game.catalog.cards@),
-            sky@.len() == able@.len(),
-            forall|i: int| 0 <= i < sky@.len() ==> #[trigger] sky@[i] == available_blocker(faces, true)(ours[i]),
-            able@.len() <= field@.len(),
-            forall|i: int| 0 <= i < able@.len() ==> #[trigger] able@[i] == available_blocker(faces, false)(ours[i]),
-        decreases field@.len() - able@.len(),
-    {
-        let p = field[able.len()];
-        assert(ours[able@.len() as int] == permanent(p));
-        let creature = p.card < seen.game.catalog.cards.len() && matches!(
-            seen.game.catalog.cards[p.card].kind,
-            Kind::Creature
-        );
-        assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-        let free = creature && !p.tapped && matches!(p.combat, Combat::Idle);
-        able.push(free);
-        sky.push(free && {
-            let keywords = seen.game.catalog.cards[p.card].keywords;
-            keywords.flying || keywords.reach
-        });
-    }
-    let air = pick_by_card(field, sky.as_slice(), Ghost(available_blocker(faces, true)));
-    let ghost open = open_attacker(faces, air is Some);
-    let mut marks: Vec<bool> = Vec::new();
-    while marks.len() < attackers.len()
-        invariant
-            ready(*seen),
-            theirs_now == field_of(attackers@),
-            faces == faces_of(seen.game.catalog.cards@),
-            open == open_attacker(faces, air is Some),
-            marks@.len() <= attackers@.len(),
-            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == open(theirs_now[i]),
-        decreases attackers@.len() - marks@.len(),
-    {
-        let p = attackers[marks.len()];
-        assert(theirs_now[marks@.len() as int] == permanent(p));
-        let creature = p.card < seen.game.catalog.cards.len() && matches!(
-            seen.game.catalog.cards[p.card].kind,
-            Kind::Creature
-        );
-        assert(p.card < faces.len() ==> faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-        marks.push(creature && matches!(p.combat, Combat::Attacking { blocked: false })
-            && (air.is_some() || !seen.game.catalog.cards[p.card].keywords.flying));
-    }
-    if let Some(a) = pick_by_card(attackers, marks.as_slice(), Ghost(open)) {
-        let p = attackers[a];
-        assert(theirs_now[a as int] == permanent(p));
+    let (k, j) = seen.seats();
+    let attackers = seen.game.seats[j].battlefield.as_slice();
+    let field = seen.game.seats[k].battlefield.as_slice();
+    let ghost theirs_now = theirs(v).battlefield;
+    let mut plan = pairing_of(seen, true);
+    let ghost all = blocks_at(ours, theirs_now, plan@);
+    if plan.len() == 1 {
+        let b = plan[0].0;
+        assert(all[0].0 == ours[b as int]);
+        assert(ours[b as int] == permanent(field@[b as int]));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[k as int].battlefield@[b as int]));
+        let p = field[b];
         assert(faces[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
-        let selected = if seen.game.catalog.cards[p.card].keywords.flying {
-            air
-        } else {
-            pick_by_card(field, able.as_slice(), Ghost(available_blocker(faces, false)))
-        };
-        if let Some(b) = selected {
-            assert(ours[b as int] == permanent(field@[b as int]));
-            return Action::Block(field[b].number, p.number);
+        if seen.game.catalog.cards[p.card].keywords.needs_companion {
+            let without = pairing_of(seen, false);
+            plan = if without.is_empty() { doubled_of(seen) } else { without };
         }
     }
-    Action::Done
+    let ghost chosen = blocks_at(ours, theirs_now, plan@);
+    assert(chosen == block_plan(v));
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < plan.len()
+        invariant
+            ours == field_of(field@),
+            chosen == blocks_at(ours, theirs_now, plan@),
+            placed(plan@, ours.len(), theirs_now.len()),
+            marks@.len() <= plan@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == (chosen[i].0.combat is Idle),
+        decreases plan@.len() - marks@.len(),
+    {
+        let b = plan[marks.len()].0;
+        assert(chosen[marks@.len() as int].0 == ours[b as int]);
+        assert(ours[b as int] == permanent(field@[b as int]));
+        marks.push(matches!(field[b].combat, Combat::Idle));
+    }
+    proof {
+        lemma_marked(marks@, chosen.len(), |i: int| chosen[i].0.combat is Idle);
+    }
+    match first_of(marks.as_slice()) {
+        Some(x) => {
+            let (b, t) = plan[x];
+            assert(chosen[x as int] == (ours[b as int], theirs_now[t as int]));
+            assert(ours[b as int] == permanent(field@[b as int]));
+            assert(theirs_now[t as int] == permanent(attackers@[t as int]));
+            Action::Block(field[b].number, attackers[t].number)
+        },
+        None => Action::Done,
+    }
 }
 
 /// Find a legal target even if the only attacker is already blocked.

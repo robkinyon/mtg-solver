@@ -281,6 +281,16 @@ Effects read_effects(const toml::node& node) {
     if (std::ranges::any_of(result, hits) && std::ranges::any_of(result, marks)) {
         throw std::invalid_argument{"an effect list names one target"};
     }
+    // Nothing is both made larger or given a keyword and destroyed.
+    const auto destroys = [](const Effect& effect) {
+        return std::holds_alternative<Destroy>(effect);
+    };
+    const auto boosts = [](const Effect& effect) {
+        return std::holds_alternative<Pump>(effect) || std::holds_alternative<Grant>(effect);
+    };
+    if (std::ranges::any_of(result, destroys) && std::ranges::any_of(result, boosts)) {
+        throw std::invalid_argument{"an effect list cannot both pump or grant and destroy"};
+    }
     return result;
 }
 

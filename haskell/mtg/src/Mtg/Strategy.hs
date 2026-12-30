@@ -8,7 +8,7 @@ module Mtg.Strategy
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, sort, sortOn, (\\))
+import Data.List (delete, find, genericLength, sort, sortOn, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe, maybeToList)
@@ -95,7 +95,10 @@ intent held own seen = case seenWindow seen of
     -- 2. Destroy or kill a creature, with an instant or else by sacrificing.
     answer = if not quiet || any attacking (theirBattlefield seen) then remove else []
     -- A creature tapped to pay for removal still counts while that mana is in the pool.
-    preparingAttack = any prepares mine
+    preparingAttack = any companied attackers
+    attackers = filter prepares mine
+    -- One that needs a companion attacks only beside another.
+    companied there = Set.notMember NeedsCompanion (effective there) || length attackers >= 2
     prepares there =
       mayAttack there
         || (not (null (myPool seen)) && mayAttack there {tapped = False}
@@ -113,28 +116,33 @@ intent held own seen = case seenWindow seen of
     remove =
       [ spell card aim
       | (card, effects) <- instants
-      , aim@(Just _) <- [removal (keywords card) effects]
+      , aim <- Just <$> removal (keywords card) effects
       ]
         <> [ ability source used aim
            | (source, used@(Ability price _), effects) <- abilitiesOf mine
            , SacrificeSelf `elem` price
            , isCreature (permanentCard source)
            , damageTotal effects > 0
-           , aim@(Just _) <- [removal (effective source) effects]
+           , aim <- Just <$> removal (effective source) effects
            ]
-    -- The creature the effects get rid of, the strongest first: one that every
+    -- The creatures the effects get rid of, the strongest first: those that every
     -- targeted effect may affect, and that a destroy effect or the damage takes.
     removal traits effects =
-      listToMaybe
-        [ AtPermanent (number there)
-        | any destroys effects || damageTotal effects > 0
-        , there <- strongest (theirBattlefield seen)
-        , destructible there
-        , all (\effect -> mayAffect True effect there) (filter targeted effects)
-        , Set.member Deathtouch traits
-            || any destroys effects
-            || damageTotal effects + damage there >= endurance there
-        ]
+      [ AtPermanent (number there)
+      | any destroys effects || damageTotal effects > 0
+      , there <- strongest (theirBattlefield seen)
+      , destructible there
+      , all (\effect -> mayAffect True effect there) (filter targeted effects)
+      , Set.member Deathtouch traits
+          || any destroys effects
+          || damageTotal effects + damage there >= endurance there
+      ]
+    -- What the targeted effects may share, the preferred first; the first that
+    -- counts is taken.
+    aimed traits recipients effects
+      | any destroys effects = removal traits effects
+      | damageTotal effects > 0 = removal traits effects <> [AtPlayer them]
+      | otherwise = AtPermanent . number <$> take 1 recipients
     -- 4. The lands for a pump, before attacking.
     pumps = [(card, effects) | (card, effects) <- instants, any boosts effects]
     boosts = \case
@@ -154,23 +162,25 @@ intent held own seen = case seenWindow seen of
         then
           [ spell card aim
           | let recipients = filter (if myTurn seen then attacking else blocking) mine
-          , (card, effects) <- pumps
-          -- A list that also destroys aims at what it can, else at a fighter.
-          , aim@(Just _) <-
-              [ if any destroys effects
-                  then removal (keywords card) effects
-                  else AtPermanent . number <$> listToMaybe recipients
-              ]
+          , (card, _) <- pumps
+          , aim <- Just . AtPermanent . number <$> take 1 recipients
           ]
         else []
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
-    -- it is paid with must leave so. The lands for both are played first.
+    -- it is paid with must leave so. The lands for both are played first. One
+    -- that does more aims as a burn would.
     manaSpells =
-      [ (spell card Nothing) {later = rest}
+      [ plan {later = rest}
       | now == SecondMain && quiet && myTurn seen
       , (card, effects) <- instants
-      , Just made <- [manaOnly effects]
+      , let made = concat [adds | AddMana adds <- effects]
+      , not (null made)
+      , aim <-
+          if any targeted effects
+            then Just <$> aimed (keywords card) (filter (isCreature . permanentCard) mine) effects
+            else [Nothing]
+      , let plan = spell card aim
       , rest <-
           take
             1
@@ -178,7 +188,7 @@ intent held own seen = case seenWindow seen of
             | creature <- creatureOrder
             , not (counts (manaCost creature))
             , let rest = foldl' pay (manaCost creature) made
-            , counts (combined [manaCost card, rest])
+            , counts (combined [due plan, rest])
             ]
       ]
 
@@ -203,22 +213,62 @@ intent held own seen = case seenWindow seen of
       if now == SecondMain && quiet
         then
           -- Damage that gets rid of no creature goes to the opponent.
-          [ spell card (Just (fromMaybe (AtPlayer them) (removal (keywords card) effects)))
+          [ spell card (Just aim)
           | (card, effects) <- instants
           , damageTotal effects > 0
+          , aim <- aimed (keywords card) (filter (isCreature . permanentCard) mine) effects
           ]
         else []
 
--- | Attacks with everything that may, blocks as many attackers as it can with
--- one blocker each, divides damage as it must and discards the last card in card
--- order.
+-- | Attacks with everything that may, declares the planned blocks, divides
+-- damage as it must and discards the last card in card order.
 declaration :: View -> Move
 declaration seen = fromMaybe Done $ case seenPhase seen of
   DeclareAttackers -> listToMaybe (attackMoves (inCardOrder (myBattlefield seen)))
-  DeclareBlockers -> listToMaybe (blockMoves (inCardOrder (myBattlefield seen)) (inCardOrder (theirBattlefield seen)))
+  DeclareBlockers ->
+    listToMaybe
+      [ Block (number own) (number attacker)
+      | (own, attacker) <- blockPlan hurting defenders
+      , not (blocking own)
+      ]
   damagePhase | damagePhase `elem` [EarlyDamage, CombatDamage] ->
     listToMaybe (assignments damagePhase (myBattlefield seen) (theirBattlefield seen))
   _ -> Discard <$> listToMaybe (sortOn Down (knownCards (myHand seen)))
+  where
+    -- The attackers, the most hurtful first.
+    hurting = sortOn (Down . hurt) (inCardOrder (filter attacking (theirBattlefield seen)))
+    hurt there =
+      if Set.member DoubleStrike (effective there) then 2 * strength there else strength there
+    defenders =
+      inCardOrder
+        [there | there <- myBattlefield seen, isCreature (permanentCard there), not (tapped there)]
+
+-- | Each attacker in turn gets the first blocker left that can block it.
+pairUp :: [Permanent] -> [Permanent] -> [(Permanent, Permanent)]
+pairUp _ [] = []
+pairUp blockers (attacker : rest) = case find (`canReach` attacker) blockers of
+  Just own -> (own, attacker) : pairUp (filter ((/= number own) . number) blockers) rest
+  Nothing -> pairUp blockers rest
+
+-- | The blocks to declare, from these attackers, the most hurtful first, and
+-- these blockers: one blocker each, those that cannot block a flyer before those
+-- that can. A lone creature that needs a companion cannot block, so the blocks
+-- are then planned without such creatures, or two of them block one attacker.
+blockPlan :: [Permanent] -> [Permanent] -> [(Permanent, Permanent)]
+blockPlan attackers blockers = case pairUp ordered attackers of
+  [(own, _)] | alone own -> case pairUp (filter (not . alone) ordered) attackers of
+    [] ->
+      fromMaybe [] . listToMaybe $
+        [ [(first, attacker), (second, attacker)]
+        | attacker <- attackers
+        , first : second : _ <- [filter (`canReach` attacker) ordered]
+        ]
+    plan -> plan
+  plan -> plan
+  where
+    ordered = sortOn flies blockers
+    flies own = any (`Set.member` effective own) [Flying, Reach]
+    alone own = Set.member NeedsCompanion (effective own)
 
 attacking, blocking :: Permanent -> Bool
 attacking there = case combat there of

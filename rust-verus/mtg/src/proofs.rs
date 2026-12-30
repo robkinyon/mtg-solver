@@ -189,6 +189,7 @@ pub proof fn lemma_cards_sound(doc: Toml)
         let ability = #[trigger] cards[c].abilities[a];
         &&& taps_in(ability.cost) > 0 || sacrifices_in(ability.cost) > 0
         &&& !two_targets(ability.effects)
+        &&& !boosts_and_destroys(ability.effects)
     } by {
         assert(cards.to_multiset().count(cards[c]) > 0);
         let i = read.index_of(cards[c]);
@@ -196,6 +197,13 @@ pub proof fn lemma_cards_sound(doc: Toml)
         lemma_card_abilities(list[i], a);
     }
     assert forall|c: int| 0 <= c < cards.len() implies !two_targets(
+        (#[trigger] cards[c]).effects,
+    ) by {
+        assert(cards.to_multiset().count(cards[c]) > 0);
+        let i = read.index_of(cards[c]);
+        assert(card_of(list[i]) == Some(cards[c]));
+    }
+    assert forall|c: int| 0 <= c < cards.len() implies !boosts_and_destroys(
         (#[trigger] cards[c]).effects,
     ) by {
         assert(cards.to_multiset().count(cards[c]) > 0);
@@ -215,6 +223,7 @@ proof fn lemma_card_abilities(v: Toml, a: int)
             let ability = card_of(v)->0.abilities[a];
             &&& taps_in(ability.cost) > 0 || sacrifices_in(ability.cost) > 0
             &&& !two_targets(ability.effects)
+            &&& !boosts_and_destroys(ability.effects)
         }),
 {
     broadcast use group_to_multiset_ensures;

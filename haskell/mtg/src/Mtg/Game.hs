@@ -26,6 +26,7 @@ module Mtg.Game
   , mayAttack
   , attackMoves
   , blockMoves
+  , canReach
   , assignments
   , mayPay
   , duplicateLegend

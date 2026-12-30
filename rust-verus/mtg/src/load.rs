@@ -775,6 +775,8 @@ fn read_effects(value: Option<&Node>) -> (effects: Option<Vec<Deed>>)
     let mut effects: Vec<Deed> = Vec::new();
     let mut damage = false;
     let mut other = false;
+    let mut boost = false;
+    let mut destroy = false;
     let mut i = 0;
     while i < list.len()
         invariant
@@ -784,6 +786,8 @@ fn read_effects(value: Option<&Node>) -> (effects: Option<Vec<Deed>>)
             forall|j: int| 0 <= j < i ==> (#[trigger] effects@[j]).small(),
             damage == has_damage(deeds(effects@)),
             other == has_creature_effect(deeds(effects@)),
+            boost == has_boost(deeds(effects@)),
+            destroy == destroys(deeds(effects@)),
         decreases list@.len() - i,
     {
         assert(items[i as int] == tree(list@[i as int]));
@@ -800,6 +804,11 @@ fn read_effects(value: Option<&Node>) -> (effects: Option<Vec<Deed>>)
             Deed::AddMana(_) => {},
             _ => other = true,
         }
+        match effect {
+            Deed::Pump(..) | Deed::Grant(_) => boost = true,
+            Deed::Destroy(..) => destroy = true,
+            _ => {},
+        }
         effects.push(effect);
         proof {
             let after = deeds(effects@);
@@ -813,7 +822,7 @@ fn read_effects(value: Option<&Node>) -> (effects: Option<Vec<Deed>>)
     proof {
         lemma_all_read(items, read, deeds(effects@));
     }
-    if damage && other {
+    if damage && other || boost && destroy {
         return None;
     }
     Some(effects)
@@ -826,11 +835,31 @@ proof fn lemma_listed(before: Seq<Effect>, effect: Effect)
         has_damage(before.push(effect)) == (has_damage(before) || effect is Damage),
         has_creature_effect(before.push(effect)) == (has_creature_effect(before) || (targeted(effect)
             && !(effect is Damage))),
+        has_boost(before.push(effect)) == (has_boost(before) || effect is Pump || effect is Grant),
+        destroys(before.push(effect)) == (destroys(before) || effect is Destroy),
 {
     let after = before.push(effect);
     let n = before.len() as int;
     assert(after[n] == effect);
     assert forall|j: int| 0 <= j < n implies #[trigger] after[j] == before[j] by {}
+    if has_boost(before) {
+        let j = choose|j: int|
+            0 <= j < n && (#[trigger] before[j] is Pump || before[j] is Grant);
+        assert(after[j] == before[j]);
+    }
+    if destroys(before) {
+        let j = choose|j: int| 0 <= j < n && #[trigger] before[j] is Destroy;
+        assert(after[j] is Destroy);
+    }
+    if has_boost(after) && !(effect is Pump || effect is Grant) {
+        let j = choose|j: int|
+            0 <= j < after.len() && (#[trigger] after[j] is Pump || after[j] is Grant);
+        assert(before[j] == after[j]);
+    }
+    if destroys(after) && !(effect is Destroy) {
+        let j = choose|j: int| 0 <= j < after.len() && #[trigger] after[j] is Destroy;
+        assert(before[j] is Destroy);
+    }
     if has_damage(before) {
         let j = choose|j: int| 0 <= j < n && #[trigger] before[j] is Damage;
         assert(after[j] is Damage);

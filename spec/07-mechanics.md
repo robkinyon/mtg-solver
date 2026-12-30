@@ -86,8 +86,9 @@ legendary card it controls. Of legendary permanents with one name it keeps an
 untapped one if there is one, and among those the one that entered last.
 
 Removal aims at the strongest creature among those against which it counts.
-Readying a pump assumes no discount. In steps 3 and 4, a creature with
-`needs_companion` can attack only if another creature can attack too.
+Readying a pump assumes no discount. In steps 3 and 4, a lone creature with
+`needs_companion` is no reason to prepare an attack. Whether it attacks is
+settled when attackers are declared.
 
 As many attackers as can be blocked are blocked. Where not all can be, those
 that would deal the most damage unblocked are blocked (power, twice with

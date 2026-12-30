@@ -441,7 +441,7 @@ theorem Ready.urgent {state : State} (ready : Ready state) : urgent state.view =
   have finish : finishes state.view = [] := by
     unfold finishes
     simp only
-    rw [List.append_eq_nil_iff, List.filterMap_eq_nil_iff, List.filterMap_eq_nil_iff]
+    rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff, List.flatMap_eq_nil_iff]
     constructor
     · intro card member
       have held : card ∈ state.view.hand := by
@@ -485,23 +485,10 @@ theorem Ready.aim {own : List Card} {state : State} {card : Card} {rest : List C
     have stack : state.view.stack = [] := ready.stack
     unfold manaSpells
     rw [ite_eq_left (by simp [phase, own, stack])]
-    refine List.filterMap_eq_nil_iff.mpr fun spell member =>
-        List.findSome?_eq_none_iff.mpr fun creature _ => ?_
+    rw [List.flatMap_eq_nil_iff]
+    intro spell member
     simp only [instants, List.mem_filter, List.mem_mergeSort] at member
-    have empty : spell.spellMana = [] := ready.inert spell member.1.1
-    have same : still creature.cost [] = creature.cost := by simp [still]
-    refine ite_eq_right ?_
-    simp only [empty, same, ManaCost.add_nothing, Bool.and_eq_true, Bool.not_eq_true', not_and,
-      Bool.not_eq_true]
-    intro cannot
-    refine Bool.eq_false_iff.mpr fun can => ?_
-    have both : combined [spell, creature] = spell.cost.add creature.cost := by
-      simp [combined, ManaCost.add]
-    have alone : combined [creature] = creature.cost := by simp [combined]
-    have := counts_prefix (front := [creature]) (back := [spell])
-      (counts_listed (second := [creature] ++ [spell]) (.swap _ _ _) (both ▸ can))
-    rw [alone, cannot] at this
-    cases this
+    simp [ready.inert spell member.1.1] at member
   simp [Mtg.aim, stage, priorityAim, idle, ready.urgent, attempt, unready, early, quiet, first]
 
 /-- Spec: chapter 6, "7. Creatures".

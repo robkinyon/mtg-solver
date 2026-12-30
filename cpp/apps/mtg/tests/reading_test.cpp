@@ -203,6 +203,10 @@ TEST_CASE("a card file that breaks a rule is refused") {
         instant("effect = []"),
         instant("effect = [{ damage = 1, target = \"any\" }, "
                 "{ pump = [1, 1], target = \"creature\" }]"),
+        instant("effect = [{ pump = [1, 1], target = \"creature\" }, "
+                "{ destroy = true, target = \"creature\" }]"),
+        instant("effect = [{ destroy = true, target = \"creature\" }, "
+                "{ grant = \"indestructible\", target = \"creature\" }]"),
         instant("effect = [{ damage = 0, target = \"any\" }]"),
         instant("effect = [{ damage = 1, target = \"creature\" }]"),
         instant("effect = [{ damage = 1 }]"),

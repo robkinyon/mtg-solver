@@ -344,6 +344,16 @@ pub open spec fn two_targets(effects: Seq<Effect>) -> bool {
     has_damage(effects) && has_creature_effect(effects)
 }
 
+/// Nothing is both made larger or given a keyword and destroyed.
+pub open spec fn boosts_and_destroys(effects: Seq<Effect>) -> bool {
+    has_boost(effects) && destroys(effects)
+}
+
+pub open spec fn has_boost(effects: Seq<Effect>) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && (#[trigger] effects[j] is Pump || effects[j] is Grant)
+}
+
 pub open spec fn has_damage(effects: Seq<Effect>) -> bool {
     exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is Damage
 }
@@ -633,7 +643,8 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
 pub open spec fn effects_of(v: Option<Toml>) -> Option<Seq<Effect>> {
     match v {
         Some(Toml::List(l)) => match all_read(l, |item: Toml| effect_of(item)) {
-            Some(effects) => if 1 <= l.len() <= MOST_PARTS && !two_targets(effects) {
+            Some(effects) => if 1 <= l.len() <= MOST_PARTS && !two_targets(effects)
+                && !boosts_and_destroys(effects) {
                 Some(effects)
             } else {
                 None

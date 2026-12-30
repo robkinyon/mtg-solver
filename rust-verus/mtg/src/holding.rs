@@ -250,26 +250,26 @@ pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option
 
 // Spec: PLAY-1, HOLD-1.1
 // Why: a mana spell is paid for keeping what `later` will cost.
-pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost)
+pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost, target: Option<Target<nat>>)
     requires
         playable(s),
         s.priority is Some,
         0 <= c < s.cards.len(),
         s.cards[c].kind is Instant,
-        mana_only(s.cards[c].effects),
+        target_fits(s, s.cards[c].effects, target),
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
-        counts(held, view(s), s.cards[c].cost.add(later), None),
+        counts(held, view(s), cast_price(s, c, target).add(later), None),
     ensures
         ({
-            let m = toward(held, view(s), s.cards[c].cost, later, seq![c as nat], None,
-                Use::Cast(c as nat, None));
+            let m = toward(held, view(s), cast_price(s, c, target), later, seq![c as nat], None,
+                Use::Cast(c as nat, target));
             legal(s, m) && keeps(s, held, m)
         }),
 {
     lemma_view(s);
-    lemma_casting(s, held, c, later, None);
-    lemma_toward_holds(s, held, s.cards[c].cost, later, seq![c as nat], None,
-        Use::Cast(c as nat, None));
+    lemma_casting(s, held, c, later, target);
+    lemma_toward_holds(s, held, cast_price(s, c, target), later, seq![c as nat], None,
+        Use::Cast(c as nat, target));
 }
 
 // Spec: HOLD-1.1
@@ -409,12 +409,12 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     lemma_instant(held, v, Wish::Removes);
     if instant(held, v, Wish::Removes) is Some {
         let c = instant(held, v, Wish::Removes)->0;
-        lemma_victim(s, cards[c].effects, false);
+        lemma_prey(s, held, c);
         lemma_paid_instant(
             s,
             held,
             c,
-            Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effects, false)->0)),
+            Some(creature_at(theirs(v).battlefield, prey(held, v, c)->0)),
         );
     } else {
         let suits = throws(v);

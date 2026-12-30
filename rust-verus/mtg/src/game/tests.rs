@@ -842,36 +842,12 @@ fn a_list_with_no_target_left_adds_no_mana() {
     assert_eq!(table.seats[0].pool.r, 1);
 }
 
-/// An instant that pumps and destroys is aimed at what it destroys, and not at
-/// a creature its restriction rules out.
-#[test]
-fn a_pump_that_destroys_is_aimed_at_the_opponent() {
-    let text = b"[[card]]\nname = \"Curse\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
-                 effect = [{ pump = [1, 1], target = \"creature\" }, \
-                 { destroy = true, target = \"creature\", nonblack = true }]\n\
-                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
-                 power = 1\ntoughness = 1\n\
-                 [[card]]\nname = \"Shade\"\ntype = \"Creature\"\nmana_cost = \"B\"\n\
-                 power = 3\ntoughness = 3\n";
-    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
-    let curse = named(&catalog, "Curse");
-    let mut attacker = creature(&catalog, 0, "Imp");
-    attacker.combat = Combat::Attacking { blocked: false };
-    attacker.tapped = true;
-    let others = vec![creature(&catalog, 1, "Shade"), creature(&catalog, 2, "Imp")];
-    let first = seat(&[curse], vec![attacker]);
-    let mut table = table(Phase::DeclareBlockers, catalog, first, seat(&[], others));
-    table.priority = Some(Side::A);
-    table.attacked = true;
-    assert!(matches!(chosen(&table), Action::Cast(_, _, Some(Target::Creature(2)))));
-}
-
 /// With the target destroyed by one effect, the next one finds nothing.
 #[test]
 fn an_effect_after_its_target_is_gone_does_nothing() {
     let text = b"[[card]]\nname = \"Wilt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
                  effect = [{ destroy = true, target = \"creature\" }, \
-                 { pump = [1, 1], target = \"creature\" }]\n\
+                 { destroy = true, target = \"creature\" }]\n\
                  [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
                  power = 1\ntoughness = 1\n";
     let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));

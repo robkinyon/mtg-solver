@@ -517,11 +517,24 @@ pub proof fn lemma_victim(s: State, effects: Seq<Effect>, touch: bool)
 {
     lemma_view(s);
     let v = view(s);
-    let field = theirs(v).battlefield;
     let cards = v.game.cards;
     let holds = |p: Permanent<nat>| hits(cards, effects, p, touch);
-    lemma_picked(field, holds, strongest_first(cards));
-    let i = victim(v, effects, touch)->0;
+    lemma_picked(theirs(v).battlefield, holds, strongest_first(cards));
+    lemma_hit(s, effects, touch, victim(v, effects, touch)->0);
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: a creature the list hits is a legal target of it.
+proof fn lemma_hit(s: State, effects: Seq<Effect>, touch: bool, i: int)
+    requires
+        playable(s),
+        0 <= i < theirs(view(s)).battlefield.len(),
+        hits(view(s).game.cards, effects, theirs(view(s)).battlefield[i], touch),
+    ensures
+        !mana_only(effects),
+        legal_aim(s, s.actor(), effects, creature_at(theirs(view(s)).battlefield, i)),
+{
+    lemma_view(s);
     lemma_found(s, s.actor().spec_other(), i);
     if destroys(effects) {
         let j = choose|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is Destroy;
@@ -584,10 +597,11 @@ pub proof fn lemma_pumped(s: State, effects: Seq<Effect>)
     requires
         playable(s),
         boosts(effects),
-        pumped(view(s), effects) is Some,
+        !boosts_and_destroys(effects),
+        pumped(view(s)) is Some,
     ensures
         !mana_only(effects),
-        legal_aim(s, s.actor(), effects, pumped(view(s), effects)->0),
+        legal_aim(s, s.actor(), effects, pumped(view(s))->0),
 {
     lemma_view(s);
     let v = view(s);
@@ -595,22 +609,18 @@ pub proof fn lemma_pumped(s: State, effects: Seq<Effect>)
     let b = choose|j: int|
         0 <= j < effects.len() && (#[trigger] effects[j] is Pump || effects[j] is Grant);
     assert(targeted(effects[b]));
-    if destroys(effects) {
-        lemma_victim(s, effects, false);
-    } else {
-        let field = mine(v).battlefield;
-        let holds = |p: Permanent<nat>|
-            is_creature(cards, p) && if v.game.active == v.me {
-                p.combat is Attacking
-            } else {
-                p.combat is Blocking
-            };
-        lemma_picked(field, holds, by_card());
-        let i = fighter(v)->0;
-        lemma_found(s, s.actor(), i);
-        lemma_parts(s);
-        lemma_on_one_side(s, field[i].number, s.actor());
-    }
+    let field = mine(v).battlefield;
+    let holds = |p: Permanent<nat>|
+        is_creature(cards, p) && if v.game.active == v.me {
+            p.combat is Attacking
+        } else {
+            p.combat is Blocking
+        };
+    lemma_picked(field, holds, by_card());
+    let i = fighter(v)->0;
+    lemma_found(s, s.actor(), i);
+    lemma_parts(s);
+    lemma_on_one_side(s, field[i].number, s.actor());
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -634,6 +644,32 @@ pub proof fn lemma_picked(
                 },
         ),
     );
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: the prey of a card is a legal target of it.
+pub proof fn lemma_prey(s: State, held: ManaCost, c: int)
+    requires
+        playable(s),
+        prey(held, view(s), c) is Some,
+    ensures
+        ({
+            let v = view(s);
+            let t = creature_at(theirs(v).battlefield, prey(held, v, c)->0);
+            &&& !mana_only(s.cards[c].effects)
+            &&& legal_aim(s, s.actor(), s.cards[c].effects, t)
+            &&& counts(held, v, cast_price(s, c, Some(t)), None)
+        }),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let effects = cards[c].effects;
+    let field = theirs(v).battlefield;
+    let holds = |p: Permanent<nat>| hits(cards, effects, p, false)
+        && counts(held, v, cast_price(v.game, c, Some(Target::Creature(p.number))), None);
+    lemma_picked(field, holds, strongest_first(cards));
+    lemma_hit(s, effects, false, prey(held, v, c)->0);
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -720,14 +756,13 @@ proof fn lemma_remove(s: State, held: ManaCost)
     lemma_instant(held, v, Wish::Removes);
     match instant(held, v, Wish::Removes) {
         Some(c) => {
-            let effect = cards[c].effects;
-            lemma_victim(s, effect, false);
+            lemma_prey(s, held, c);
             lemma_casting(
                 s,
                 held,
                 c,
                 ManaCost::zero(),
-                Some(creature_at(theirs(v).battlefield, victim(v, effect, false)->0)),
+                Some(creature_at(theirs(v).battlefield, prey(held, v, c)->0)),
             );
         },
         None => {
@@ -825,17 +860,18 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
     let field = mine(v).battlefield;
     assert(ritual(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
         if ritual(held, v) is Some {
-            let wants = |c: int| cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0
-                && (mana_only(cards[c].effects)
-                    && unlocked(held, v, cards[c].cost, added(cards[c].effects)) is Some)
-                && counts(held, v, cards[c].cost, None);
-            lemma_first(cards.len(), wants);
-            let c = first(cards.len(), wants)->0;
-            let mana = added(cards[c].effects);
+            let brought = |c: int| brings(held, v, c);
+            lemma_first(cards.len(), brought);
+            let c = first(cards.len(), brought)->0;
+            let effects = cards[c].effects;
+            let mana = added(effects);
+            let target = ritual_target(held, v, c)->0;
+            lemma_aimed(s, held, c);
+            let price = cast_price(s, c, target);
             let order = candidates(v);
-            lemma_first(order.len(), |i: int| unlocks(held, v, cards[c].cost, mana, i));
-            let creature = order[unlocked(held, v, cards[c].cost, mana)->0];
-            lemma_paid_ritual(s, held, c, rest(cards[creature as int].cost, mana));
+            lemma_first(order.len(), |i: int| unlocks(held, v, price, mana, i));
+            let creature = order[unlocked(held, v, price, mana)->0];
+            lemma_paid_ritual(s, held, c, rest(cards[creature as int].cost, mana), target);
         }
     }
     assert(pump(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
@@ -843,7 +879,7 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
         if pump(held, v) is Some {
             let c = instant(held, v, Wish::Pumps)->0;
             lemma_pumped(s, cards[c].effects);
-            lemma_paid_instant(s, held, c, pumped(v, cards[c].effects));
+            lemma_paid_instant(s, held, c, pumped(v));
         }
     }
     assert(burn(held, v) matches Some(m) ==> legal(s, m) && keeps(s, held, m)) by {
@@ -851,19 +887,63 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
         if burn(held, v) is Some {
             let c = instant(held, v, Wish::Damages)->0;
             let effect = cards[c].effects;
-            if victim(v, effect, false) is Some {
-                lemma_victim(s, effect, false);
+            if prey(held, v, c) is Some {
+                lemma_prey(s, held, c);
                 lemma_paid_instant(
                     s,
                     held,
                     c,
-                    Some(creature_at(theirs(v).battlefield, victim(v, effect, false)->0)),
+                    Some(creature_at(theirs(v).battlefield, prey(held, v, c)->0)),
                 );
             } else {
                 lemma_face(s, effect);
                 lemma_paid_instant(s, held, c, Some(Target::Player(v.me.spec_other())));
             }
         }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: what a mana spell is cast at is a legal target, and it then serves.
+proof fn lemma_aimed(s: State, held: ManaCost, c: int)
+    requires
+        playable(s),
+        0 <= c < s.cards.len(),
+        adds_mana(s.cards[c].effects),
+        !two_targets(s.cards[c].effects),
+        ritual_target(held, view(s), c) is Some,
+    ensures
+        ({
+            let target = ritual_target(held, view(s), c)->0;
+            &&& target_fits(s, s.cards[c].effects, target)
+            &&& works(held, view(s), c, target)
+        }),
+{
+    lemma_view(s);
+    let v = view(s);
+    let cards = v.game.cards;
+    let effects = cards[c].effects;
+    if mana_only(effects) {
+    } else if destroys(effects) || damage_total(effects) > 0 {
+        let field = theirs(v).battlefield;
+        let holds = |p: Permanent<nat>| hits(cards, effects, p, false)
+            && works(held, v, c, Some(Target::Creature(p.number)));
+        lemma_picked(field, holds, strongest_first(cards));
+        if let Some(i) = pick(field, holds, strongest_first(cards)) {
+            lemma_hit(s, effects, false, i);
+        } else {
+            lemma_face(s, effects);
+        }
+    } else {
+        let field = mine(v).battlefield;
+        let holds = |p: Permanent<nat>| is_creature(cards, p);
+        lemma_picked(field, holds, by_card());
+        let i = pick(field, holds, by_card())->0;
+        lemma_found(s, s.actor(), i);
+        lemma_parts(s);
+        lemma_on_one_side(s, field[i].number, s.actor());
+        let j = choose|j: int| 0 <= j < effects.len() && targeted(#[trigger] effects[j]);
+        assert(targeted(effects[j]));
     }
 }
 
@@ -952,6 +1032,85 @@ proof fn lemma_finish_pair(s: State)
     }
 }
 
+/// A block of an attacker by an untapped creature that can block it.
+pub open spec fn sound_block(
+    cards: Seq<Face>,
+    attackers: Seq<Permanent<nat>>,
+    field: Seq<Permanent<nat>>,
+    pair: (Permanent<nat>, Permanent<nat>),
+) -> bool {
+    &&& field.contains(pair.0) && attackers.contains(pair.1)
+    &&& is_creature(cards, pair.0) && !pair.0.tapped
+    &&& pair.1.combat is Attacking
+    &&& !cards[pair.1.card as int].keywords.flying || intercepts(cards, pair.0)
+}
+
+pub open spec fn sound_blocks(
+    cards: Seq<Face>,
+    attackers: Seq<Permanent<nat>>,
+    field: Seq<Permanent<nat>>,
+    plan: Seq<(Permanent<nat>, Permanent<nat>)>,
+) -> bool {
+    forall|x: int| 0 <= x < plan.len() ==> sound_block(cards, attackers, field, #[trigger] plan[x])
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: every block paired is one the rules allow.
+proof fn lemma_pairing(
+    cards: Seq<Face>,
+    attackers: Seq<Permanent<nat>>,
+    field: Seq<Permanent<nat>>,
+    alone_ok: bool,
+    n: nat,
+)
+    ensures
+        sound_blocks(cards, attackers, field, pairing(cards, attackers, field, alone_ok, n).1),
+    decreases n,
+{
+    if n > 0 {
+        lemma_pairing(cards, attackers, field, alone_ok, (n - 1) as nat);
+        let (seen, pairs) = pairing(cards, attackers, field, alone_ok, (n - 1) as nat);
+        let waits = awaiting(cards, seen);
+        lemma_picked(attackers, waits, by_hurt(cards));
+        if let Some(a) = pick(attackers, waits, by_hurt(cards)) {
+            let free = open_blocker(cards, attackers[a], pairs, alone_ok);
+            lemma_picked(field, free, by_reach(cards));
+            if let Some(b) = pick(field, free, by_reach(cards)) {
+                assert(field.contains(field[b]) && attackers.contains(attackers[a]));
+                assert(sound_block(cards, attackers, field, (field[b], attackers[a])));
+            }
+        }
+    }
+}
+
+// Spec: PLAY-1, only legal moves are made.
+// Why: so is every block planned.
+proof fn lemma_block_plan(v: Sight)
+    ensures
+        sound_blocks(v.game.cards, theirs(v).battlefield, mine(v).battlefield, block_plan(v)),
+{
+    let cards = v.game.cards;
+    let attackers = theirs(v).battlefield;
+    let field = mine(v).battlefield;
+    lemma_pairing(cards, attackers, field, true, attackers.len());
+    lemma_pairing(cards, attackers, field, false, attackers.len());
+    let twice = |p: Permanent<nat>| is_creature(cards, p) && p.combat is Attacking
+        && two_on(cards, p, field).len() > 0;
+    lemma_picked(attackers, twice, by_hurt(cards));
+    if let Some(a) = pick(attackers, twice, by_hurt(cards)) {
+        let attacker = attackers[a];
+        assert(attackers.contains(attacker));
+        let free = open_blocker(cards, attacker, Seq::empty(), true);
+        lemma_picked(field, free, by_reach(cards));
+        let b = pick(field, free, by_reach(cards))->0;
+        let one = seq![(field[b], attacker)];
+        let next = open_blocker(cards, attacker, one, true);
+        lemma_picked(field, next, by_reach(cards));
+        let c = pick(field, next, by_reach(cards))->0;
+        assert(field.contains(field[b]) && field.contains(field[c]));
+    }
+}
+
 // Spec: PLAY-1, only legal moves are made.
 // Why: declarations, division and discards are chosen among what the rules
 // allow, and one is there whenever one is owed.
@@ -981,19 +1140,19 @@ proof fn lemma_declared(s: State, held: ManaCost)
         },
         Phase::DeclareBlockers => {
             lemma_finish_pair(s);
-            let attackers = v.game.player(v.game.active).battlefield;
-            let air = pick(field, available_blocker(cards, true), by_card());
-            let open = open_attacker(cards, air is Some);
-            lemma_picked(attackers, open, by_card());
-            if let Some(a) = pick(attackers, open, by_card()) {
-                let free = available_blocker(cards, cards[attackers[a].card as int].keywords.flying);
-                lemma_picked(field, free, by_card());
-                if let Some(b) = pick(field, free, by_card()) {
-                    lemma_found(s, side, b);
-                    lemma_found(s, s.active, a);
-                    if !supported(v.game, field, b) {
-                        assert(declaration_complete(s, field));
-                    }
+            let attackers = theirs(v).battlefield;
+            let plan = block_plan(v);
+            let idle = |i: int| plan[i].0.combat is Idle;
+            lemma_block_plan(v);
+            lemma_first(plan.len(), idle);
+            if let Some(x) = first(plan.len(), idle) {
+                assert(sound_block(cards, attackers, field, plan[x]));
+                let b = choose|b: int| 0 <= b < field.len() && #[trigger] field[b] == plan[x].0;
+                let a = choose|a: int| 0 <= a < attackers.len() && #[trigger] attackers[a] == plan[x].1;
+                lemma_found(s, side, b);
+                lemma_found(s, s.active, a);
+                if !supported(v.game, field, b) {
+                    assert(declaration_complete(s, field));
                 }
             }
         },
