@@ -548,7 +548,7 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
 void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
 
 // Does what a spell or ability does to a target that is legal.
-void affect(const Catalog& catalog, State& state, StackObject& object, const Target& target,
+void affect(const Catalog& catalog, State& state, const StackObject& object, const Target& target,
             const Effect& effect, std::vector<std::size_t>& touched) {
     if (const auto* damage = std::get_if<Damage>(&effect)) {
         const auto* creature = std::get_if<std::size_t>(&target);
@@ -567,9 +567,6 @@ void affect(const Catalog& catalog, State& state, StackObject& object, const Tar
         recipient.toughness_bonus += pump->toughness;
     } else if (const auto* grant = std::get_if<Grant>(&effect)) {
         recipient.granted = recipient.granted | grant->traits;
-        if (object.source == number) {
-            object.granted = recipient.granted;
-        }
         for (auto& pending : state.stack) {
             if (pending.source == number) {
                 pending.granted = recipient.granted;
@@ -588,7 +585,7 @@ void add_to(ManaPool& pool, const AddMana& mana) {
     }
 }
 
-void resolve_effects(const Catalog& catalog, State& state, StackObject& object,
+void resolve_effects(const Catalog& catalog, State& state, const StackObject& object,
                      const Effects& effects, std::vector<std::size_t>& touched) {
     // The target is checked once, before any instruction changes the battlefield.
     const auto& target = object.target;
