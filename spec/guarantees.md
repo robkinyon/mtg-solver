@@ -64,3 +64,58 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | BOUNDS-2 | 9 | More confidence never narrows the error bars. |
 | EXACT-1 | — | The wins counted from a state are defined by the rules alone, over every order of both libraries. |
 | EXACT-2 | — | An exact solver reports those wins, or true bounds on them when it runs out of room. |
+
+## Limitations
+
+What is not promised or not built, as of milestone 7A.
+
+### Not built yet
+
+- Guarantees from milestones 8 and 9 are demonstrated nowhere, nor are TRIG-1,
+  LAND-1 and SHUFFLE-5.
+- `play` prints the winner of each game. It reports no win rate or error bar.
+- There is no sideboarding, best of three, parallel running, lookahead or
+  strategy file.
+- Of milestone 7, only part 7A is played. Artifacts that are not creatures,
+  triggered abilities and the other additions of 7B and 7C are not.
+- No version computes exact win rates.
+
+### What the claims mean
+
+- They are about these chapters, not the printed game. That the chapters match
+  the real rules is checked only by examples and rulings.
+- Games are played by the strategy the chapters describe, so who wins says
+  nothing about best play or a good human player.
+- Nothing compares results with real match results.
+- Sampling assumes the generator's draws are uniform and independent.
+
+### Proofs and tests
+
+- Lean and Rust with Verus prove. Haskell and C++ only test, on generated
+  inputs, so a rare case can be missed.
+- A proof is only as good as its statement, which a person has to review. It
+  also trusts the prover, the compiler, the libraries and the code the prover
+  does not check: reading arguments and files, and printing.
+- [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
+  their guarantee is a person's judgement.
+
+### The game
+
+Only what the chapters describe is played. In particular there are no
+mulligans, enchantments, sorceries, planeswalkers, tokens, counters or spells
+that counter spells.
+
+### Sizes
+
+A card file or request outside these is refused.
+
+| Limit | Value | Versions |
+|---|---|---|
+| cards in one deck | at most 10000 | all |
+| games in one run | 1 to 100000 | all |
+| a seed or stream | 0 to 2^64 - 1 | all |
+| one mana cost, all symbols together | at most 10000 | all |
+| power, toughness, damage, a bonus or mana added, on a card | at most 20 | all |
+| effects in one list | 1 to 6 | Lean, Haskell, C++ |
+| effects in one list | 1 | Rust |
+| items in one ability's cost | at most 6 | all |

@@ -124,7 +124,8 @@ def rich : String :=
     card "Golem" "Artifact Creature" "2" ["power = 2", "toughness = 2"],
     instant "Doom" "2" "{ destroy = true, nonartifact = true, max_toughness = 2, target = \"creature\" }",
     "discount = {target = \"tapped\", generic = 1}\n",
-    instant "Twice" "R" "{ add_mana = \"R\" }, { damage = 1, target = \"any\" }",
+    instant "Six" "R" (", ".intercalate ("{ damage = 1, target = \"any\" }"
+      :: List.replicate 5 "{ add_mana = \"R\" }")),
     instant "Quick" "R" "{ grant = \"first_strike\", target = \"creature\" }",
     instant "Shock" "R" "{ target = \"any\", damage = 2 }"]
 
@@ -167,7 +168,10 @@ def refusedFiles : List String :=
     creature "A" "0" "1" "1" ["keywords = [\"reach\", \"reach\"]"],
     card "A" "Land" "0" ["supertypes = [\"Legendary\", \"Legendary\"]"],
     creature "A" "0" "1" "1" ["supertypes = [\"Unknown\"]"],
+    -- A cost holds at most six items.
+    card "A" "Land" "0" [ability (", ".intercalate (List.replicate 7 tap)) "{ add_mana = \"R\" }"],
     -- Effects.
+    instant "A" "R" (", ".intercalate (List.replicate 7 "{ add_mana = \"R\" }")),
     instant "A" "R" "{ damage = 0, target = \"any\" }",
     instant "A" "R" "{ damage = 21, target = \"any\" }", instant "A" "R" "{ damage = 1 }",
     instant "A" "R" "{ damage = 1, target = \"creature\" }",

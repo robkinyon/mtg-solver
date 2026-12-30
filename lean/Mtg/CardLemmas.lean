@@ -380,8 +380,10 @@ theorem effects?_same {first second : Data} (same : Spec.InOrder Spec.SameItem f
   · rfl
   have read : items.mapM Effect.ofData? = others.mapM Effect.ofData? := by
     rw [each.mapM fun _ _ same => Effect.ofData?_same same]
-  have empty : items = [] ↔ others = [] := by cases each <;> simp
-  simp [effects?, Data.list?, empty, read]
+  have size : items.length = others.length := by
+    clear read
+    induction each <;> simp [*]
+  simp [effects?, Data.list?, ← List.length_eq_zero_iff, size, read]
 
 /-- Spec: CARDS-2.1.
 Why: a list in any order is read as the same things, in some order. -/
@@ -444,7 +446,7 @@ theorem Ability.ofData?_same {first second : Data} (same : Spec.SameAbility firs
   simp only [Option.bind_eq_bind] at costs effects ⊢
   rw [assoc, assoc]
   refine bind_rel costs fun a b perm => ?_
-  rw [effects, Component.sorted_perm perm]
+  rw [effects, perm.length_eq, Component.sorted_perm perm]
 
 /-- Spec: CARDS-2.1.
 Why: the same for a card. -/

@@ -44,7 +44,35 @@ std::string ability(const std::string& cost, const std::string& effect) {
     return land("ability = [{ cost = " + cost + ", effect = " + effect + " }]");
 }
 
+// An effect list of this many effects.
+std::string effects(int count) {
+    std::string list = "{ add_mana = \"R\" }";
+    for (int added = 1; added < count; ++added) {
+        list += ", { add_mana = \"R\" }";
+    }
+    return "effect = [" + list + "]";
+}
+
+// A land whose ability's cost has this many items.
+std::string paying(int count) {
+    std::string cost = "{ tap = true }";
+    for (int added = 1; added < count; ++added) {
+        cost += ", { tap = true }";
+    }
+    return ability("[" + cost + "]", "[{ add_mana = \"R\" }]");
+}
+
 }  // namespace
+
+TEST_CASE("a cost holds at most six items") {
+    CHECK(mtg::read_catalog(paying(6)).front().abilities.front().cost.size() == 6);
+    CHECK_THROWS_AS(mtg::read_catalog(paying(7)), std::invalid_argument);
+}
+
+TEST_CASE("an effect list holds at most six") {
+    CHECK(mtg::read_catalog(instant(effects(6))).front().effects.size() == 6);
+    CHECK_THROWS_AS(mtg::read_catalog(instant(effects(7))), std::invalid_argument);
+}
 
 TEST_CASE("a card is read from its table") {
     const mtg::Catalog cards =

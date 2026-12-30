@@ -281,7 +281,9 @@ readAbility :: Reader Ability
 readAbility value = do
   entry <- table value
   onlyKeys ["cost", "effect"] entry
-  price <- sort <$> (traverse readComponent =<< required "cost" list entry)
+  written <- required "cost" list entry
+  when (length written > 6) $ Left "more than six items in a cost"
+  price <- sort <$> traverse readComponent written
   unless (TapSelf `elem` price || SacrificeSelf `elem` price) $
     Left "an ability that neither taps nor sacrifices"
   Ability price <$> required "effect" readEffects entry
@@ -297,7 +299,10 @@ readComponent value =
 readEffects :: Reader [Effect]
 readEffects value = list value >>= \case
   [] -> Left "empty effect list"
-  items -> traverse (table >=> readEffect) items
+  items ->
+    if length items > 6
+      then Left "more than six effects in a list"
+      else traverse (table >=> readEffect) items
 
 readEffect :: Table -> Either String Effect
 readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "grant", "destroy"] of

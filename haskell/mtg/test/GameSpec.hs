@@ -155,6 +155,18 @@ cardFile = do
   it "refuses a name that appears twice" $
     namesOf (replicate 2 (landEntry "a" [] "")) `shouldBe` Left "a name appears twice"
 
+  it "holds one to six effects in a list" $ do
+    let listing count = namesOf
+          [entry "a" "Instant" "0" [("effect", L (replicate count (T [("add_mana", S "R")])))]]
+    listing 6 `shouldBe` Right ["a"]
+    listing 7 `shouldBe` Left "card 1: more than six effects in a list"
+
+  it "holds at most six items in a cost" $ do
+    let costing count = namesOf
+          [entry "a" "Land" "0" [("ability", L [abilityEntry (replicate count (T [("tap", Flag True)])) [("add_mana", S "R")]])]]
+    costing 6 `shouldBe` Right ["a"]
+    costing 7 `shouldBe` Left "card 1: more than six items in a cost"
+
   it "refuses a card that breaks a rule, naming it" $ do
     let good = [("name", S "a"), ("type", S "Creature"), ("mana_cost", S "0"), ("power", I 1), ("toughness", I 1)]
         with key value = T (filter ((/= key) . fst) good <> [(key, value)])

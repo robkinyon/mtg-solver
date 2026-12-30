@@ -22,7 +22,7 @@ pub const MOST_CARDS: usize = 10_000;
 pub const MOST_COST: usize = 10_000;
 
 /// No ability's cost has more parts than this.
-pub const MOST_PARTS: usize = 100;
+pub const MOST_PARTS: usize = 6;
 
 /// One thing for each colour.
 #[derive(Clone, Copy)]

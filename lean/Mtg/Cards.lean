@@ -353,16 +353,17 @@ def Effect.ofData? (data : Data) : Option Effect := do
       | some value => value.amount?.map some
     return .destroy nonblack nonartifact.isSome limit
 
-/-- A list of effects, at least one. -/
+/-- A list of one to six effects. -/
 def effects? (data : Data) : Option (List Effect) := do
   let items ← data.list?
-  guard (items ≠ [])
+  guard (items ≠ [] ∧ items.length ≤ 6)
   items.mapM Effect.ofData?
 
 def Ability.ofData? (data : Data) : Option Ability := do
   let entries ← data.entries? ["cost", "effect"]
   let items ← field? entries "cost" >>= Data.list?
   let costs ← items.mapM Component.ofData?
+  guard (costs.length ≤ 6)
   let effects ← field? entries "effect" >>= effects?
   if spends : Cost.uses (costs.mergeSort Component.le) = true then
     some ⟨costs.mergeSort Component.le, effects, spends⟩

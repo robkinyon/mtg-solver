@@ -26,7 +26,9 @@ Guarantees from this milestone: KEY-1, TRIG-1 and LAND-1 and SHUFFLE-5 of
 | `enters` | permanents | a table of how it enters, below |
 | `discount` | instants | `{ target = "tapped", generic = N }` |
 
-An instant may now have several effects, and an ability or trigger too. A
+An instant may now have several effects, and an ability or trigger too: every
+effect list holds one to six, and any other length refuses the file. An
+ability's cost holds at most six items. A
 `Land`'s, `Artifact`'s or creature's abilities are used from the battlefield
 unless `from` says otherwise. An unknown name, a repeated one, or one on a card
 it cannot apply to refuses the file.

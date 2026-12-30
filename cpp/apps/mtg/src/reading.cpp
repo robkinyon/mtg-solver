@@ -23,6 +23,8 @@ constexpr std::size_t most_cards = 10000;
 constexpr std::int64_t largest = 20;  // of power, toughness, damage, a bonus or mana added
 // The specification sets no limit; this keeps any sum of costs within 64 bits.
 constexpr std::size_t most_cost = 10000;
+constexpr std::size_t most_effects = 6;  // in one list
+constexpr std::size_t most_parts = 6;    // in one ability's cost
 
 // Calls act with each comma-separated entry of the text, one at least.
 void for_each_entry(std::string_view text, std::invocable<std::string_view> auto act) {
@@ -258,8 +260,8 @@ Effects read_effects(const toml::node& node) {
     for (const auto* table : tables_of(node)) {
         result.push_back(read_effect(*table));
     }
-    if (result.empty()) {
-        throw std::invalid_argument{"empty effect list"};
+    if (result.empty() || result.size() > most_effects) {
+        throw std::invalid_argument{"an effect list holds one to six"};
     }
     return result;
 }
@@ -269,6 +271,9 @@ Ability read_ability(const toml::table& table) {
     Ability ability{.cost = {}, .effects = read_effects(required(table, "effect"))};
     for (const toml::table* part : tables_of(required(table, "cost"))) {
         ability.cost.push_back(read_cost_part(*part));
+    }
+    if (ability.cost.size() > most_parts) {
+        throw std::invalid_argument{"a cost holds at most six items"};
     }
     std::ranges::sort(ability.cost);
     // So that a turn ends; no cost is empty either.
