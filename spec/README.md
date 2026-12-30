@@ -39,7 +39,8 @@ if an ID from a finished milestone is missing.
 
 [goals.md](goals.md) sets those guarantees under the solver's goals and splits
 them into clauses, each with a statement that is reviewed apart from its proof.
-It covers milestone 3 so far.
+It covers everything through milestone 7, part 7A; a clause of later work
+reads *to do*.
 
 ## Rules of the comparison
 

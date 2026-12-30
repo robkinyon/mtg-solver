@@ -173,17 +173,17 @@ The game's rules, which sampling and exact solving both rest on.
 | SPELL-4.1 | 6 | Resolving with an illegal target changes only the stack and, for a spell, its owner's graveyard. | proved | none |
 | DECK-3.1 | 6 | In every state reached from the deal, each player's library, hand, spells on the stack, permanents and graveyard together hold each card as often as their deck. | proved | none |
 | HOLD-1.1 | 6 | If a held cost can be paid before the strategy casts or activates, it can be paid after. | proved | none |
-| KEY-1.1 | 7 | A block of a flying attacker is legal only for a blocker with flying or reach. | to do | to do |
-| KEY-1.2 | 7 | A creature with defender is never a legal attacker. | to do | to do |
-| KEY-1.3 | 7 | Attacking taps a creature exactly when it lacks vigilance. | to do | to do |
-| KEY-1.4 | 7 | Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike. | to do | to do |
-| KEY-1.5 | 7 | A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible. | to do | to do |
-| KEY-1.6 | 7 | A trampling attacker deals the player damage only when every blocker left has been given lethal damage. | to do | to do |
-| KEY-1.7 | 7 | A player's life rises by the damage their lifelink creatures deal. | to do | to do |
-| KEY-1.8 | 7 | Damage never takes an indestructible creature from the battlefield. | to do | to do |
-| KEY-1.9 | 7 | No target of a player's spell or ability is a hexproof creature of the opponent's. | to do | to do |
-| KEY-1.10 | 7 | After state-based actions no player controls two legendary permanents of one name. | to do | to do |
-| KEY-1.11 | 7 | A creature that requires a companion neither attacks nor blocks alone. | to do | to do |
+| KEY-1.1 | 7 | A block of a flying attacker is legal only for a blocker with flying or reach. | proved | none |
+| KEY-1.2 | 7 | A creature with defender is never a legal attacker. | proved | none |
+| KEY-1.3 | 7 | Attacking taps a creature exactly when it lacks vigilance. | proved | none |
+| KEY-1.4 | 7 | Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike. | proved | none |
+| KEY-1.5 | 7 | A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible. | proved | none |
+| KEY-1.6 | 7 | A trampling attacker deals the player damage only when every blocker left has been given lethal damage. | proved | none |
+| KEY-1.7 | 7 | A player's life rises by the damage their lifelink creatures deal. | proved | none |
+| KEY-1.8 | 7 | Damage never takes an indestructible creature from the battlefield. | proved | none |
+| KEY-1.9 | 7 | No target of a player's spell or ability is a hexproof creature of the opponent's. | proved | none |
+| KEY-1.10 | 7 | After state-based actions no player controls two legendary permanents of one name. | proved | none |
+| KEY-1.11 | 7 | A creature that requires a companion neither attacks nor blocks alone. | proved | none |
 | TRIG-1.1 | 7 | Each event adds each ability it triggers to the stack exactly once, the active player's first. | to do | to do |
 | LAND-1.1 | 7 | A permanent that entered tapped has no legal tap ability until it has untapped. | to do | to do |
 | SHUFFLE-5.1 | 7 | Two libraries holding the same cards, shuffled in the same game by the same player for the same time, come out alike. | to do | to do |
