@@ -38,9 +38,10 @@ module Mtg.Game
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, genericTake, group, partition, sort, (\\))
+import Data.List (delete, find, genericLength, genericTake, group, partition, sort, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Mtg.Card
 import Numeric.Natural (Natural)
@@ -177,6 +178,8 @@ data Window
     Declaring
   | -- | That player has priority. 'True' if the other has just passed.
     Priority Side Bool
+  | -- | A legend to keep is being chosen; that player receives priority after.
+    Keeping Side
   deriving (Eq)
 
 data Target = AtPlayer Side | AtPermanent Natural
@@ -235,6 +238,8 @@ data Move
   | -- | End a declaration.
     Done
   | Discard Card
+  | -- | Keep the legend of that number over the others of its name.
+    Keep Natural
   deriving (Eq)
 
 -- | What the player to move can see. The fields are lazy: a strategy that does
@@ -389,7 +394,7 @@ drawStep state =
 destructible :: Permanent -> Bool
 destructible = Set.notMember Indestructible . effective
 
--- | Catalog names are unique. The default choice keeps the older permanent.
+-- | Whether the field has a legend of that card's name. Catalog names are unique.
 duplicateLegend :: [Permanent] -> Card -> Bool
 duplicateLegend field card = Set.member Legendary (supertypes card)
   && any ((== cardName card) . cardName . permanentCard) field
@@ -399,13 +404,37 @@ grant :: Set.Set Natural -> Window -> State -> Either Side State
 grant touched next state = case (life (active state) == 0, life (inactive state) == 0) of
   (True, _) -> Left (other (activeSide state))
   (_, True) -> Left (activeSide state)
-  _ -> Right (onBoth dying state {window = next})
+  _ -> Right (choosing (onBoth (bury remove) state {window = next}))
   where
-    dying player = bury (remove (battlefield player)) player
-    remove field own =
-      duplicateLegend (takeWhile ((/= number own) . number) field) (permanentCard own)
-        || (isCreature (permanentCard own) && (endurance own == 0
-          || (destructible own && (damage own >= endurance own || Set.member (number own) touched))))
+    remove own =
+      isCreature (permanentCard own) && (endurance own == 0
+        || (destructible own && (damage own >= endurance own || Set.member (number own) touched)))
+    -- Two legends of a name are chosen between before anyone has priority.
+    choosing swept = case (next, chooser swept) of
+      (Priority side _, Just _) -> swept {window = Keeping side}
+      _ -> swept
+
+-- | The permanents the legend rule lets the player keep (704.5j).
+keepable :: Player -> [Natural]
+keepable player = [number own | own <- battlefield player, shared (permanentCard own)]
+  where
+    shared card =
+      duplicateLegend (battlefield player) card
+        && length (filter ((== cardName card) . cardName . permanentCard) (battlefield player)) > 1
+
+-- | Who must choose a legend to keep: the player whose turn it is first.
+chooser :: State -> Maybe Side
+chooser state =
+  find
+    (\side -> not (null (keepable (playerOf side state))))
+    [activeSide state, other (activeSide state)]
+
+-- | Keeps that permanent: the others with its name go to the graveyard.
+keepOne :: Natural -> Player -> Player
+keepOne wanted player = bury other' player
+  where
+    kept = [cardName (permanentCard own) | own <- battlefield player, number own == wanted]
+    other' own = number own /= wanted && cardName (permanentCard own) `elem` kept
 
 -- | That player receives priority.
 priority :: Side -> State -> Either Side State
@@ -644,6 +673,7 @@ mover :: State -> Side
 mover state = case window state of
   Priority side _ -> side
   Declaring -> if phase state == DeclareBlockers then other (activeSide state) else activeSide state
+  Keeping side -> fromMaybe side (chooser state)
 
 legal :: State -> NonEmpty Move
 legal state = case window state of
@@ -651,6 +681,9 @@ legal state = case window state of
     [] -> Done :| []
     first : rest -> first :| rest
   Priority side _ -> foldr NonEmpty.cons (Pass :| []) (plays side state)
+  Keeping _ -> case map Keep (keepable (playerOf (mover state) state)) of
+    [] -> Done :| []
+    first : rest -> first :| rest
 
 -- | Declarations are built one creature at a time. A lone companion must
 -- have a distinct partner available, and cannot finish until it has one.
@@ -780,6 +813,9 @@ make move state = case move of
      in damageStep next
   Done | phase state `elem` [EarlyDamage, CombatDamage] -> combatDamage state
   Done -> priority (activeSide state) state
+  Keep kept -> case window state of
+    Keeping side -> priority side (onPlayer mine (keepOne kept) state)
+    _ -> Right state
   Discard card ->
     let next = onPlayer mine (discarded card . leaveHand card) state
      in if length (hand (active next)) > 7 then Right next else endTurn next
@@ -830,6 +866,7 @@ measure state = ((drawsLeft * genericLength phases + stepsLeft) * above + unused
     urgency = case window state of
       Declaring -> 2
       Priority _ passed -> if passed then 0 else 1
+      Keeping _ -> 0
 
 -- | The game of lands, creatures and instants.
 creatureGame :: Game State Move View

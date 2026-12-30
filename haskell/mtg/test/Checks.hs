@@ -474,7 +474,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     sorceryTime' state = window state == Priority (activeSide state) (passedIn state) && mainPhase (phase state) && null (stack state)
     passedIn state = case window state of
       Priority _ yes -> yes
-      Declaring -> False
+      _ -> False
     inAnyPhase state = (\now -> state {phase = now}) <$> elements [Upkeep, Draw, FirstMain, EndCombat, SecondMain, End]
     inMain state =
       pure $

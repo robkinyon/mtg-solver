@@ -36,6 +36,7 @@ holding held own = Strategy $ \name seen choices ->
 intent :: ManaCost -> [Card] -> View -> Move
 intent held own seen = case seenWindow seen of
   Declaring -> declaration seen
+  Keeping _ -> keeping seen
   -- While its own spell or ability is on top of the stack it passes.
   Priority _ _ ->
     if map caster (take 1 (seenStack seen)) == [mySide seen]
@@ -219,6 +220,21 @@ intent held own seen = case seenWindow seen of
           , aim <- aimed (keywords card) (filter (isCreature . permanentCard) mine) effects
           ]
         else []
+
+-- | Keeps an untapped copy of a shared legend, and among those the one that
+-- entered last.
+keeping :: View -> Move
+keeping seen = case [own | own <- field, shared (permanentCard own)] of
+  [] -> Done
+  first : _ ->
+    let same = [own | own <- field, cardName (permanentCard own) == cardName (permanentCard first)]
+        ready = filter (not . tapped) same
+     in Keep (maximum (map number (if null ready then same else ready)))
+  where
+    field = myBattlefield seen
+    shared card =
+      duplicateLegend field card
+        && length (filter ((== cardName card) . cardName . permanentCard) field) > 1
 
 -- | Attacks with everything that may, declares the planned blocks, divides
 -- damage as it must and discards the last card in card order.

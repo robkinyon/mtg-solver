@@ -671,8 +671,18 @@ key_1_9 spell state =
     && Cast spell [] (Just (AtPermanent 1)) `notElem` moves state
 
 key_1_10 :: State -> Bool
-key_1_10 state = all unique [active state, inactive state]
+key_1_10 state = case window state of
+  Priority _ _ -> all unique [active state, inactive state]
+  -- While choosing, every permanent of a shared name may be kept.
+  _ -> all (\kept -> Keep kept `elem` moves state) shared
   where
+    shared =
+      [ number p
+      | p <- battlefield (playerOf (toMove creatureGame state) state)
+      , let card = permanentCard p
+      , Legendary `Set.member` supertypes card
+      , length (filter ((== cardName card) . cardName . permanentCard) (battlefield (playerOf (toMove creatureGame state) state))) > 1
+      ]
     unique side =
       let names = [cardName card | p <- battlefield side, let card = permanentCard p, Legendary `Set.member` supertypes card]
        in nub names == names
@@ -880,14 +890,14 @@ isBlocking own = case combat own of
 passed :: State -> Bool
 passed state = case window state of
   Priority _ yes -> yes
-  Declaring -> False
+  _ -> False
 
 -- | A main phase of their own turn, with priority and an empty stack.
 sorceryTime :: State -> Bool
 sorceryTime state = case window state of
   Priority side _ ->
     side == activeSide state && phase state `elem` [FirstMain, SecondMain] && null (stack state)
-  Declaring -> False
+  _ -> False
 
 -- | Whether the move is the one that ends the turn: the last pass of the end
 -- phase with no more than 7 cards to hold, or the last discard of a cleanup.
@@ -902,8 +912,8 @@ endsTurn state move = case (phase state, move) of
 onwards :: State -> Move
 onwards state = case (window state, moves state) of
   (Priority _ _, _) -> Pass
-  (Declaring, offered) | Done `elem` offered -> Done
-  (Declaring, offered) -> fromMaybe Done (listToMaybe offered)
+  (_, offered) | Done `elem` offered -> Done
+  (_, offered) -> fromMaybe Done (listToMaybe offered)
 
 -- | The next turn as far as its draw: this one is ended, with nothing to
 -- discard, and the upkeep is passed.

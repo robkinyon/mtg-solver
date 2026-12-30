@@ -373,6 +373,7 @@ rules = do
         passing state = case window state of
           Priority _ _ -> Pass
           Declaring -> Done
+          Keeping _ -> Done
         walk = unfoldr (fmap (\state -> (state, either (const Nothing) Just (apply creatureGame (passing state) state)))) (Just start)
         seen = nubOrd [(phase state, activeSide state == A) | state <- take 40 walk]
     take 11 seen
@@ -934,7 +935,7 @@ strategy = do
     moves next `shouldBe` [Done]
 
   -- Spec: "After state-based actions no player controls two legendary permanents of one name."
-  -- Why: a duplicate may be cast, but only the older one remains, even with indestructible.
+  -- Why: a duplicate may be cast; its controller chooses which one remains, even with indestructible.
   it "KEY-1.10 keeps one legend per player and skips a duplicate cast" $ do
     let hero = (creature "hero" 2 2) {supertypes = Set.singleton Legendary, keywords = Set.singleton Indestructible}
         start = board [hero] [onField 0 hero] [onField 1 hero]
@@ -942,8 +943,12 @@ strategy = do
     let shrine = (landCard "shrine" [Red]) {supertypes = Set.singleton Legendary}
     intentOf [instantCard "rr" [Red, Red] (Damage 1)] (board [shrine] [onField 0 shrine] []) `shouldBe` Pass
     choose' start `shouldBe` Pass
-    next <- after [Cast hero [] Nothing, Pass, Pass] start
-    map number (battlefield (active next)) `shouldBe` [0]
+    choosing <- after [Cast hero [] Nothing, Pass, Pass] start
+    moves choosing `shouldBe` [Keep 0, Keep 20]
+    choose' choosing `shouldBe` Keep 20
+    next <- after [Keep 20] choosing
+    window next `shouldBe` Priority A False
+    map number (battlefield (active next)) `shouldBe` [20]
     map number (battlefield (inactive next)) `shouldBe` [1]
     graveyard (active next) `shouldBe` [hero]
 
