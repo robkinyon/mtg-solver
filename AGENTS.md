@@ -22,3 +22,6 @@ Full verification and the end-to-end suites run in CI, on every pull request
 that touches `dafny/`. Verify only what you are changing
 (`dafny/run.sh verify --filter-symbol NAME`) and run the tests that cover it,
 then open a pull request (a draft is fine) for the full check.
+
+Asked to review a pull request as the adversary, follow `adversary/README.md`
+as it is on that pull request's branch.
