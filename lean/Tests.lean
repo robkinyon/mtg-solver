@@ -124,6 +124,7 @@ def rich : String :=
     card "Golem" "Artifact Creature" "2" ["power = 2", "toughness = 2"],
     instant "Doom" "2" "{ destroy = true, nonartifact = true, max_toughness = 2, target = \"creature\" }",
     "discount = {target = \"tapped\", generic = 1}\n",
+    instant "Twice" "R" "{ add_mana = \"R\" }, { damage = 1, target = \"any\" }",
     instant "Quick" "R" "{ grant = \"first_strike\", target = \"creature\" }",
     instant "Shock" "R" "{ target = \"any\", damage = 2 }"]
 
@@ -157,7 +158,6 @@ def refusedFiles : List String :=
     card "A" "Land" "0" [ability "{ discard = true }" "{ add_mana = \"R\" }"],
     card "A" "Land" "0" [ability "{ mana = \"0r\" }, { tap = true }" "{ add_mana = \"R\" }"],
     card "A" "Land" "0" [ability tap ""],
-    card "A" "Land" "0" [ability tap "{ add_mana = \"R\" }, { add_mana = \"R\" }"],
     card "A" "Land" "0" [ability tap "{ add_mana = \"\" }"],
     card "A" "Land" "0" [ability tap "{ add_mana = \"RRRRRRRRRRRRRRRRRRRRR\" }"],
     card "A" "Land" "0" [ability tap "{ add_mana = \"1\" }"],
@@ -233,8 +233,8 @@ def after (state : State) (moves : List Move) : Option State :=
 
 /-- Keep clearing a blocker while the only attacker's mana is available. -/
 def clearingAfterTap : Bool :=
-  let ability : Ability := ⟨[.tap], .addMana [.red], rfl⟩
-  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], none, [], false, false, false, 0⟩
+  let ability : Ability := ⟨[.tap], [.addMana [.red]], rfl⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [ability], [], [], false, false, false, 0⟩
   let view := (State.start .a [] []).view
   let tapped := { view with
     phase := .firstMain
@@ -244,60 +244,79 @@ def clearingAfterTap : Bool :=
 
 /-- A sacrificed source can still kill a larger creature and gain life. -/
 def linkedDamage : Bool :=
-  let ping : Ability := ⟨[.sacrifice], .damage 1, rfl⟩
-  let source : Card := ⟨"Asp", .creature, .nothing, 1, 1, [], [ping], none,
+  let ping : Ability := ⟨[.sacrifice], [.damage 1], rfl⟩
+  let source : Card := ⟨"Asp", .creature, .nothing, 1, 1, [], [ping], [],
     [.lifelink, .deathtouch], false, false, false, 0⟩
   let bear := { source with name := "Bear", keywords := [], abilities := [], toughness := 2 }
   let start := State.start .a [] []
   let state := { start with b := start.b.enter 0 bear }
-  let after := state.resolve (.ability .a (1, source.keywords) (.damage 1) (.permanent 0))
+  let after := state.resolve (.ability .a (1, source.keywords) [.damage 1] [.permanent 0])
   let before := { state with a := state.a.enter 1 source }
   let gifted := { state with a := state.a.enter 1 bear }
-  let granted := gifted.attempt .a [] (.grant .deathtouch) (.permanent 1)
+  let granted := gifted.attempt .a (fun _ => []) [.grant .deathtouch] [.permanent 1]
   let departed := { granted with a := granted.a.bury 1 }
-  (departed.resolve (.ability .a (1, []) (.damage 1) (.permanent 0))).b.sweep.battlefield.isEmpty &&
-    (answers before.view matches [.ability 1 _ (.permanent 0)]) &&
+  (departed.resolve (.ability .a (1, []) [.damage 1] [.permanent 0])).b.sweep.battlefield.isEmpty &&
+    (answers before.view matches [.ability 1 _ [.permanent 0]]) &&
     after.a.life == state.a.life + 1 && after.b.sweep.battlefield.isEmpty &&
-    (state.resolve (.ability .a (1, source.keywords) (.damage 1) (.permanent 1))).a.life == state.a.life
+    (state.resolve (.ability .a (1, source.keywords) [.damage 1] [.permanent 1])).a.life == state.a.life
+
+/-- Effects happen in the order written, each aimed one at its own target: one that has gone is
+skipped, and with every target gone nothing happens. -/
+def severalEffects : Bool :=
+  let zap : Ability := ⟨[.tap], [.grant .lifelink, .damage 1], rfl⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [zap], [], [], false, false, false, 0⟩
+  let burst : Card := ⟨"Burst", .instant, .nothing, 0, 0, [], [], [.addMana [.red], .damage 1], [],
+    false, false, false, 0⟩
+  let twice := { burst with effects := [.damage 1, .damage 1] }
+  let start := State.start .a [] []
+  let state := { start with a := start.a.enter 0 source }
+  let zapped (on : Nat) := state.resolve (.ability .a (0, []) zap.effects [.permanent on, .player .b])
+  let burnt (target : Target) := state.resolve (.spell .a burst [target])
+  let view := { state.view with phase := .secondMain, hand := [twice], theirLife := 2 }
+  (zapped 0).a.life == state.a.life + 1 && (zapped 0).b.life == state.b.life - 1 &&
+    (zapped 7).a.life == state.a.life && (zapped 7).b.life == state.b.life - 1 &&
+    (burnt (.player .b)).a.pool == [.red] && (burnt (.player .b)).b.life == state.b.life - 1 &&
+    (burnt (.permanent 7)).a.pool == [] && (burnt (.permanent 7)).a.graveyard == [burst] &&
+    (finishes view matches [.spell _ [.player .b, .player .b]])
 
 /-- Granting first strike after early damage must not suppress normal damage. -/
 def lateGrant : Bool :=
-  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], none, [], false, false, false, 0⟩
+  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], [], [], false, false, false, 0⟩
   let start := State.start .a [] []
   let state := { start with a := { start.a with battlefield := [(Permanent.entering 0 bear).mark []] } }
-  let after := state.attempt .a [] (.grant .firstStrike) (.permanent 0)
+  let after := state.attempt .a (fun _ => []) [.grant .firstStrike] [.permanent 0]
   (after.find 0).any (fun p => p.keywords.contains .firstStrike && p.combatPower (.damage false) == 2) &&
     after.a.heal.battlefield.all (·.granted.isEmpty)
 
 /-- Recheck current toughness after pumping, even if the base card was legal. -/
 def removalFilters : Bool :=
-  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], none, [], false, false, false, 0⟩
+  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], [], [], false, false, false, 0⟩
   let removal := Effect.destroy false true (some 2)
   let target := Permanent.entering 0 bear
   let start := State.start .a [] []
   let state := { start with a := start.a.enter 0 bear }
-  let pumped := state.attempt .a [] (.pump 0 1) (.permanent 0)
-  let shielded := state.attempt .a [] (.grant .indestructible) (.permanent 0)
+  let pumped := state.attempt .a (fun _ => []) [.pump 0 1] [.permanent 0]
+  let shielded := state.attempt .a (fun _ => []) [.grant .indestructible] [.permanent 0]
   removal.reaches target &&
-    ((pumped.attempt .b [] removal (.permanent 0)).find 0).any (fun p => p.toughness == 3) &&
-    ((shielded.attempt .b [] removal (.permanent 0)).find 0).isSome &&
+    ((pumped.attempt .b (fun _ => []) [removal] [.permanent 0]).find 0).any (fun p => p.toughness == 3) &&
+    ((shielded.attempt .b (fun _ => []) [removal] [.permanent 0]).find 0).isSome &&
     !removal.reaches { target with card := { bear with artifact := true } }
 
 /-- The tapped target saves generic mana but still needs a black mana. -/
 def discountedCast : Bool :=
   let spell : Card := ⟨"Kill", .instant, ⟨2, [.black]⟩, 0, 0, [], [],
-    some (.destroy false false none), [], false, false, false, 3⟩
-  let bear := { spell with kind := .creature, effect := none, discount := 0, toughness := 2 }
+    [.destroy false false none], [], false, false, false, 3⟩
+  let bear := { spell with kind := .creature, effects := [], discount := 0, toughness := 2 }
   let start := State.start .a [] []
   let tapped := { Permanent.entering 0 bear with tapped := true }
   let state := { start with
     a := { start.a with pool := [.black] }
     b := { start.b with battlefield := [tapped, .entering 1 bear] } }
-  state.casts false spell == [.cast spell [.black] (some (.permanent 0))]
+  state.casts false spell == [.cast spell [.black] [.permanent 0]]
 
 /-- Ordinary creatures keep every copy. A legend is planned only once per controller. -/
 def legendPlan : Bool :=
-  let hero : Card := ⟨"Hero", .creature, .nothing, 2, 2, [], [], none, [], false, true, false, 0⟩
+  let hero : Card := ⟨"Hero", .creature, .nothing, 2, 2, [], [], [], [], false, true, false, 0⟩
   let bear := { hero with name := "Bear", legendary := false }
   let view := { (State.start .a [hero, bear, hero, bear] []).view with phase := .secondMain }
   let first := (Player.deal []).enter 0 hero
@@ -308,8 +327,8 @@ def legendPlan : Bool :=
 
 /-- A mana spell for a creature needs a main phase in which the player can cast it. -/
 def ritualTiming : Bool :=
-  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], some (.addMana [.red, .red]), [], false, false, false, 0⟩
-  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], none, [], false, false, false, 0⟩
+  let ritual : Card := ⟨"Ritual", .instant, .nothing, 0, 0, [], [], [.addMana [.red, .red]], [], false, false, false, 0⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨0, [.red, .red]⟩, 2, 2, [], [], [], [], false, false, false, 0⟩
   let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
   !(manaSpells .nothing state.view).isEmpty &&
     (manaSpells .nothing { state.view with active := .b }).isEmpty
@@ -317,13 +336,13 @@ def ritualTiming : Bool :=
 /-- A mana spell is paid for so that its creature can follow: the mana of the land the creature
 needs is left alone, though that land comes first. -/
 def ritualKeeps : Bool :=
-  let taps (colors : List Color) : Ability := ⟨[.tap], .addMana colors, rfl⟩
-  let first : Card := ⟨"First", .land, .nothing, 0, 0, [], [taps [.red, .red], taps [.green]], none, [], false, false, false, 0⟩
+  let taps (colors : List Color) : Ability := ⟨[.tap], [.addMana colors], rfl⟩
+  let first : Card := ⟨"First", .land, .nothing, 0, 0, [], [taps [.red, .red], taps [.green]], [], [], false, false, false, 0⟩
   let second : Card :=
-    ⟨"Second", .land, .nothing, 0, 0, [], [taps [.green], taps [.white], taps [.blue]], none, [], false, false, false, 0⟩
+    ⟨"Second", .land, .nothing, 0, 0, [], [taps [.green], taps [.white], taps [.blue]], [], [], false, false, false, 0⟩
   let ritual : Card :=
-    ⟨"Ritual", .instant, ⟨0, [.green]⟩, 0, 0, [], [], some (.addMana [.green, .green]), [], false, false, false, 0⟩
-  let creature : Card := ⟨"Creature", .creature, ⟨2, [.red, .red]⟩, 2, 2, [], [], none, [], false, false, false, 0⟩
+    ⟨"Ritual", .instant, ⟨0, [.green]⟩, 0, 0, [], [], [.addMana [.green, .green]], [], false, false, false, 0⟩
+  let creature : Card := ⟨"Creature", .creature, ⟨2, [.red, .red]⟩, 2, 2, [], [], [], [], false, false, false, 0⟩
   let state := { State.start .a [ritual, creature] [] with phase := .secondMain }
   let view := { state.view with
     battlefield := [⟨0, first, false, true, 0, 0, 0, false, [], false⟩, ⟨1, second, false, true, 0, 0, 0, false, [], false⟩] }
@@ -333,35 +352,35 @@ def ritualKeeps : Bool :=
 
 /-- A damage spell may be aimed at either player, the one casting it included. -/
 def aimsAtEither : Bool :=
-  let taps : Ability := ⟨[.tap], .addMana [.red], rfl⟩
-  let land : Card := ⟨"Land", .land, .nothing, 0, 0, [], [taps], none, [], false, false, false, 0⟩
-  let bolt : Card := ⟨"Bolt", .instant, .nothing, 0, 0, [], [], some (.damage 3), [], false, false, false, 0⟩
+  let taps : Ability := ⟨[.tap], [.addMana [.red]], rfl⟩
+  let land : Card := ⟨"Land", .land, .nothing, 0, 0, [], [taps], [], [], false, false, false, 0⟩
+  let bolt : Card := ⟨"Bolt", .instant, .nothing, 0, 0, [], [], [.damage 3], [], false, false, false, 0⟩
   let state := { State.start .a [bolt, land] [] with phase := .secondMain }
-  [Side.a, .b].all fun side => state.moves.contains (.cast bolt [] (some (.player side)))
+  [Side.a, .b].all fun side => state.moves.contains (.cast bolt [] [.player side])
 
 /-- A creature about to be sacrificed still makes mana for its own ability, unless the ability
 taps it. -/
 def sacrificePaysOwn : Bool :=
-  let makes : Ability := ⟨[.tap], .addMana [.red], rfl⟩
-  let thrown : Ability := ⟨[.mana ⟨0, [.red]⟩, .sacrifice], .damage 3, rfl⟩
-  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [thrown, makes], none, [], false, false, false, 0⟩
+  let makes : Ability := ⟨[.tap], [.addMana [.red]], rfl⟩
+  let thrown : Ability := ⟨[.mana ⟨0, [.red]⟩, .sacrifice], [.damage 3], rfl⟩
+  let source : Card := ⟨"Source", .creature, .nothing, 1, 1, [], [thrown, makes], [], [], false, false, false, 0⟩
   let state := { State.start .a [] [] with phase := .secondMain }
   let view := { state.view with battlefield := [⟨0, source, false, true, 0, 0, 0, false, [], false⟩] }
-  counts view ((Use.ability 0 thrown (.player .b)).sources .nothing view) thrown.cost.mana &&
-    !counts view ((Use.ability 0 makes (.player .b)).sources .nothing view) thrown.cost.mana
+  counts view ((Use.ability 0 thrown [.player .b]).sources .nothing view) thrown.cost.mana &&
+    !counts view ((Use.ability 0 makes []).sources .nothing view) thrown.cost.mana
 
 /-- Whether declare blockers and combat damage still come when the only attacker is destroyed
 after being declared (CR 508.8). No card file can give the ability used here. -/
 def emptiedCombat : Bool :=
-  let ability : Ability := ⟨[.sacrifice], .destroy false false none, rfl⟩
+  let ability : Ability := ⟨[.sacrifice], [.destroy false false none], rfl⟩
   let permanent (number : Nat) (kind : Kind) (abilities : List Ability) : Permanent :=
-    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, none, [], false, false, false, 0⟩, false, true, 0, 0, 0, false, [], false⟩
+    ⟨number, ⟨s!"{number}", kind, .nothing, 1, 1, [], abilities, [], [], false, false, false, 0⟩, false, true, 0, 0, 0, false, [], false⟩
   let player (held : Permanent) : Player := ⟨20, [], [held], [], 1, 0, .ofList [], []⟩
   let declaring : State :=
     ⟨2, .attackers, .a, .a, .attacking, [], [], [], [], 3,
       player (permanent 1 .creature []), player (permanent 2 .land [ability]), []⟩
   let blocking := after declaring [.attack 1, .done, .pass,
-    .activate 2 ability [] (some (.permanent 1)), .pass, .pass, .pass, .pass]
+    .activate 2 ability [] [.permanent 1], .pass, .pass, .pass, .pass]
   blocking.any (fun state => (state.phase matches .blockers) && state.attacking.isEmpty) &&
     (blocking.bind (after · [.done, .pass, .pass])).any (·.phase matches .damage false)
 
@@ -436,6 +455,7 @@ def main (args : List String) : IO UInt32 := do
       itBool "keeps normal damage after a late grant" lateGrant
       itBool "discounts only tapped targets" discountedCast
       itBool "checks artifacts and current toughness" removalFilters
+      itBool "resolves several effects, each at its own target" severalEffects
     describe "mana timing" do
       itBool "plans at most one legendary copy" legendPlan
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap

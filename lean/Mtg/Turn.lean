@@ -140,9 +140,9 @@ def useAbility (battlefield : List Permanent) (pool : List Color) (number : Nat)
     (ability : Ability) (spent : List Color) : Option Used := do
   let permanent ← lookup battlefield number
   let paid ← (pay ability.cost (some permanent) pool).find? (·.spent = spent)
-  let pool := match ability.effect with
-    | .addMana colors => Color.sorted (colors ++ paid.pool)
-    | _ => paid.pool
+  let pool := if ability.isMana then
+      Color.sorted (ability.effects.flatMap Effect.adds ++ paid.pool)
+    else paid.pool
   return match paid.source with
     | some after => ⟨battlefield.set (place battlefield number) after, [], pool⟩
     | none => ⟨battlefield.eraseIdx (place battlefield number), [permanent.card], pool⟩
@@ -238,8 +238,9 @@ deriving DecidableEq
 /-- One thing on the stack: a card cast and not yet resolved, or an ability of the permanent
 that was `card`. A creature is a spell while there. -/
 inductive Object where
-  | spell (controller : Side) (card : Card) (target : Option Target)
-  | ability (controller : Side) (source : Nat × List Keyword) (effect : Effect) (target : Target)
+  | spell (controller : Side) (card : Card) (targets : List Target)
+  | ability (controller : Side) (source : Nat × List Keyword) (effects : List Effect)
+      (targets : List Target)
 
 /-- The steps and phases of a turn, in order. -/
 inductive Phase where
@@ -521,7 +522,7 @@ def State.affect (state : State) (traits : List Keyword) : Effect → Target →
     state.both (·.change number fun permanent =>
       { permanent with
         damage := permanent.damage + amount
-        touched := decide (0 < amount ∧ .deathtouch ∈ traits) })
+        touched := permanent.touched || decide (0 < amount ∧ .deathtouch ∈ traits) })
   | .pump power toughness, .permanent number =>
     state.both (·.change number fun permanent =>
       { permanent with
@@ -542,36 +543,57 @@ def State.linked (state : State) (controller : Side) (traits : List Keyword) (ef
     | _ => 0
   state.update controller fun player => { player with life := player.life + gain }
 
-/-- An effect aimed at a target that is no longer legal does nothing. -/
-def State.attempt (state : State) (controller : Side) (traits : List Keyword) (effect : Effect) (target : Target) : State :=
-  if state.legal controller effect target then
-    (state.linked controller traits effect).affect traits effect target
-  else state
+/-- Whether a target is still there to be affected: a creature destroyed earlier in the same
+resolution is not. -/
+def State.present (state : State) : Target → Bool
+  | .player _ => true
+  | .permanent number => (state.find number).isSome
+
+/-- The effects in written order. Each aimed one takes the next target, with whether it was legal
+as resolution began. `traits` are the source's, as they stand. -/
+def State.perform (controller : Side) (traits : State → List Keyword) :
+    State → List Effect → List (Target × Bool) → State
+  | state, [], _ => state
+  | state, .addMana colors :: rest, aims =>
+    State.perform controller traits (state.update controller fun player =>
+      { player with pool := Color.sorted (colors ++ player.pool) }) rest aims
+  | state, effect :: rest, (target, legal) :: aims =>
+    State.perform controller traits
+      (if legal && state.present target then
+        (state.linked controller (traits state) effect).affect (traits state) effect target
+      else state) rest aims
+  | state, _ :: rest, [] => State.perform controller traits state rest []
+
+/-- Legality is checked once, before the first effect. With every target illegal nothing
+happens. -/
+def State.attempt (state : State) (controller : Side) (traits : State → List Keyword)
+    (effects : List Effect) (targets : List Target) : State :=
+  let aims := targets.zip
+    (List.zipWith (state.legal controller) (effects.filter Effect.targeted) targets)
+  if !aims.isEmpty && aims.all (!·.2) then state
+  else State.perform controller traits state effects aims
 
 /-- Resolve an object, already taken off the stack. -/
 def State.resolve (state : State) : Object → State
-  | .spell controller card target =>
+  | .spell controller card targets =>
     if card.isCreature then
       { state.update controller (fun player =>
           player.enter state.number card) with
         number := state.number + 1 }
     else
-      let after := match card.effect, target with
-        | some (.addMana colors), _ => state.update controller fun player =>
-            { player with pool := Color.sorted (colors ++ player.pool) }
-        | some effect, some target => state.attempt controller card.keywords effect target
-        | _, _ => state
+      let after := state.attempt controller (fun _ => card.keywords) card.effects targets
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
-  | .ability controller source effect target => state.attempt controller (state.sourceTraits source) effect target
+  | .ability controller source effects targets =>
+    state.attempt controller (·.sourceTraits source) effects targets
 
 /-! ## Moves -/
 
 inductive Move where
   | land (card : Card)
   /-- Cast a card, taking this mana from the pool. -/
-  | cast (card : Card) (spent : List Color) (target : Option Target)
+  | cast (card : Card) (spent : List Color) (targets : List Target)
   /-- Use an ability of the permanent with this number, taking this mana from the pool. -/
-  | activate (number : Nat) (ability : Ability) (spent : List Color) (target : Option Target)
+  | activate (number : Nat) (ability : Ability) (spent : List Color) (targets : List Target)
   | pass
   | attack (number : Nat)
   | block (blocker attacker : Nat)
@@ -583,29 +605,31 @@ inductive Move where
 deriving DecidableEq
 
 /-- Tapped targets save generic mana only. Both players' battlefields are visible. -/
-def Card.price (card : Card) (target : Option Target) (own theirs : List Permanent) : ManaCost :=
-  let reduction := match target with
-    | some (.permanent number) =>
-      if card.discount > 0 && ((lookup own number).or (lookup theirs number)).any (·.tapped)
-      then card.discount else 0
-    | _ => 0
+def Card.price (card : Card) (targets : List Target) (own theirs : List Permanent) : ManaCost :=
+  let tapped : Target → Bool
+    | .permanent number => ((lookup own number).or (lookup theirs number)).any (·.tapped)
+    | .player _ => false
+  let reduction := if targets.any tapped then card.discount else 0
   { card.cost with generic := card.cost.generic - reduction }
 
-def State.castCost (state : State) (card : Card) (target : Option Target) : ManaCost :=
-  card.price target state.a.battlefield state.b.battlefield
+def State.castCost (state : State) (card : Card) (targets : List Target) : ManaCost :=
+  card.price targets state.a.battlefield state.b.battlefield
 
-/-- A creature needs sorcery timing. For an instant, choose the target before paying. -/
+/-- Every way to aim the effects, one target for each aimed one, in written order. -/
+def State.aims (state : State) (effects : List Effect) : List (List Target) :=
+  effects.foldr (fun effect aims =>
+    if effect.targeted then
+      (state.targets effect).flatMap fun target => aims.map (target :: ·)
+    else aims) [[]]
+
+/-- A creature needs sorcery timing. For an instant, choose the targets before paying. -/
 def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
-  let castsAt := fun target =>
-    (spends (state.castCost card target) (state.player state.acting).pool).map fun spent =>
-      Move.cast card spent target
+  let castsAt := fun targets =>
+    (spends (state.castCost card targets) (state.player state.acting).pool).map fun spent =>
+      Move.cast card spent targets
   if card.isCreature then
-    if sorcery then castsAt none else []
-  else
-    match card.effect with
-    | none => []
-    | some (.addMana _) => castsAt none
-    | some effect => (state.targets effect).flatMap fun target => castsAt (some target)
+    if sorcery then castsAt [] else []
+  else (state.aims card.effects).flatMap castsAt
 
 /-- The uses of the abilities of the permanent with this number. -/
 def State.uses (state : State) (number : Nat) : List Move :=
@@ -614,9 +638,7 @@ def State.uses (state : State) (number : Nat) : List Move :=
   | none => []
   | some permanent => permanent.card.abilities.flatMap fun ability =>
       (pay ability.cost (some permanent) player.pool).flatMap fun paid =>
-        if ability.isMana then [.activate number ability paid.spent none]
-        else (state.targets ability.effect).map fun target =>
-          .activate number ability paid.spent (some target)
+        (state.aims ability.effects).map (.activate number ability paid.spent)
 
 /-- The moves of a player with priority. -/
 def State.priorityMoves (state : State) : List Move :=
@@ -699,13 +721,13 @@ def State.apply (state : State) : Move → Outcome State
           hand := player.hand.erase card
           landsPlayed := player.landsPlayed + 1 }) with
       number := state.number + 1 } : State).grant state.acting false
-  | .cast card spent target =>
+  | .cast card spent targets =>
     ({ state.update state.acting (fun player =>
         { player with
           hand := player.hand.erase card
           pool := spent.foldl List.erase player.pool }) with
-      stack := .spell state.acting card target :: state.stack } : State).grant state.acting false
-  | .activate number ability spent target =>
+      stack := .spell state.acting card targets :: state.stack } : State).grant state.acting false
+  | .activate number ability spent targets =>
     let player := state.player state.acting
     match lookup player.battlefield number,
         useAbility player.battlefield player.pool number ability spent with
@@ -715,11 +737,10 @@ def State.apply (state : State) : Move → Outcome State
           battlefield := used.battlefield
           graveyard := player.graveyard ++ used.buried
           pool := used.pool }
-      let pushed := match target with
-        | some target =>
-          { paid with
-            stack := .ability state.acting (permanent.number, permanent.card.keywords) ability.effect target :: paid.stack }
-        | none => paid
+      let pushed := if ability.isMana then paid else
+        { paid with
+          stack := .ability state.acting (permanent.number, permanent.card.keywords)
+            ability.effects targets :: paid.stack }
       pushed.grant state.acting false
     | _, _ => .next state
   | .pass => state.pass

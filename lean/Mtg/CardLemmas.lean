@@ -186,8 +186,8 @@ theorem Ability.sorted_perm {first second : List Ability} (perm : first.Perm sec
     rcases Std.lt_trichotomy (a.cost.map Component.key) (b.cost.map Component.key) with
       less | same | more
     · exact .inl (.inl less)
-    · rcases (Std.le_total : a.effect.key ≤ b.effect.key ∨ b.effect.key ≤ a.effect.key) with
-        one | two
+    · rcases (Std.le_total : a.effects.map Effect.key ≤ b.effects.map Effect.key ∨
+        b.effects.map Effect.key ≤ a.effects.map Effect.key) with one | two
       · exact .inl (.inr ⟨same, one⟩)
       · exact .inr (.inr ⟨same.symm, two⟩)
     · exact .inr (.inl more)
@@ -210,16 +210,27 @@ theorem Ability.sorted_perm {first second : List Ability} (perm : first.Perm sec
           simp only [List.map_cons, List.cons.injEq]
           exact fun same => ⟨Component.key_injective same.1, ih y same.2⟩
     have both : a.cost.map Component.key = b.cost.map Component.key ∧
-        a.effect.key = b.effect.key := by
+        a.effects.map Effect.key = b.effects.map Effect.key := by
       rcases one with less | ⟨same, effects⟩ <;> rcases two with less' | ⟨same', effects'⟩
       · exact absurd (Std.lt_trans less less') (Std.lt_irrefl)
       · exact absurd (same' ▸ less) (Std.lt_irrefl)
       · exact absurd (same ▸ less') (Std.lt_irrefl)
       · exact ⟨same, Std.le_antisymm effects effects'⟩
+    have effects : ∀ x y : List Effect, x.map Effect.key = y.map Effect.key → x = y := by
+      intro x
+      induction x with
+      | nil => intro y; cases y <;> simp
+      | cons effect x ih =>
+        intro y
+        cases y with
+        | nil => simp
+        | cons other y =>
+          simp only [List.map_cons, List.cons.injEq]
+          exact fun same => ⟨Effect.key_injective same.1, ih y same.2⟩
     obtain ⟨cost, effect, _⟩ := a
     obtain ⟨cost', effect', _⟩ := b
     obtain rfl := costs _ _ both.1
-    obtain rfl := Effect.key_injective both.2
+    obtain rfl := effects _ _ both.2
     rfl
 
 /-! ## Reading tables written in another order -/
@@ -362,17 +373,15 @@ theorem Effect.ofData?_same {first second : Data} (same : Spec.SameItem first se
     fields.same (key := "nonartifact") rfl, fields.same (key := "max_toughness") rfl, fields.only]
 
 /-- Spec: CARDS-2.1, "effects happen in the order written".
-Why: a list of effects whose keys are reordered holds the same effect. -/
-theorem oneEffect?_same {first second : Data} (same : Spec.InOrder Spec.SameItem first second) :
-    oneEffect? first = oneEffect? second := by
+Why: a list of effects whose keys are reordered holds the same effects. -/
+theorem effects?_same {first second : Data} (same : Spec.InOrder Spec.SameItem first second) :
+    effects? first = effects? second := by
   rcases same with rfl | ⟨items, others, rfl, rfl, each⟩
   · rfl
-  cases each with
-  | nil => rfl
-  | cons one rest =>
-    cases rest with
-    | nil => simp [oneEffect?, Data.list?, Effect.ofData?_same one]
-    | cons => rfl
+  have read : items.mapM Effect.ofData? = others.mapM Effect.ofData? := by
+    rw [each.mapM fun _ _ same => Effect.ofData?_same same]
+  have empty : items = [] ↔ others = [] := by cases each <;> simp
+  simp [effects?, Data.list?, empty, read]
 
 /-- Spec: CARDS-2.1.
 Why: a list in any order is read as the same things, in some order. -/
@@ -417,7 +426,7 @@ theorem Ability.ofData?_same {first second : Data} (same : Spec.SameAbility firs
     cases related with
     | none => exact .none
     | some alike => exact AnyOrder.read (fun _ _ h => Component.ofData?_same h) alike
-  have effects : field? x "effect" >>= oneEffect? = field? y "effect" >>= oneEffect? := by
+  have effects : field? x "effect" >>= effects? = field? y "effect" >>= effects? := by
     have related := fields.field "effect"
     simp only [String.reduceEq, ↓reduceIte] at related
     revert related
@@ -426,7 +435,7 @@ theorem Ability.ofData?_same {first second : Data} (same : Spec.SameAbility firs
     intro related
     cases related with
     | none => rfl
-    | some alike => exact oneEffect?_same alike
+    | some alike => exact effects?_same alike
   have assoc : ∀ (items : Option (List Data)) (rest : List Component → Option Ability),
       (items.bind fun l => (l.mapM Component.ofData?).bind rest)
         = (items.bind (·.mapM Component.ofData?)).bind rest := by
@@ -466,7 +475,7 @@ theorem Card.ofData?_same {first second : Data} (same : Spec.SameCard first seco
     cases related with
     | none => exact .some .nil
     | some alike => exact AnyOrder.read (fun _ _ h => Ability.ofData?_same h) alike
-  have effects : field? x "effect" >>= oneEffect? = field? y "effect" >>= oneEffect? := by
+  have effects : field? x "effect" >>= effects? = field? y "effect" >>= effects? := by
     have related := fields.field "effect"
     simp only [String.reduceEq, ↓reduceIte] at related
     revert related
@@ -475,7 +484,7 @@ theorem Card.ofData?_same {first second : Data} (same : Spec.SameCard first seco
     intro related
     cases related with
     | none => rfl
-    | some alike => exact oneEffect?_same alike
+    | some alike => exact effects?_same alike
   have assoc : ∀ (items : Option (List Data)) (rest : List Ability → Option Card),
       (items.bind fun l => (l.mapM Ability.ofData?).bind rest)
         = (items.bind (·.mapM Ability.ofData?)).bind rest := by

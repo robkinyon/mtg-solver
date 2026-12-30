@@ -133,9 +133,14 @@ inductive Effect where
   | grant (trait : Keyword)
 deriving DecidableEq
 
+/-- Whether an effect is aimed: every one but adding mana. -/
+def Effect.targeted : Effect → Bool
+  | .addMana _ => false
+  | _ => true
+
 structure Ability where
   cost : Cost
-  effect : Effect
+  effects : List Effect
   /-- So that a turn ends: every use takes a permanent's tap or the permanent itself. -/
   spends : cost.uses = true
 deriving DecidableEq
@@ -145,8 +150,11 @@ def Effect.adds : Effect → List Color
   | .addMana colors => colors
   | _ => []
 
-/-- One whose effect adds mana does not use the stack. -/
-def Ability.isMana (ability : Ability) : Bool := ability.effect matches .addMana _
+/-- Whether all the effects only add mana. -/
+@[noinline] def manaOnly (effects : List Effect) : Bool := effects.all (!·.targeted)
+
+/-- One whose effects only add mana does not use the stack. -/
+def Ability.isMana (ability : Ability) : Bool := manaOnly ability.effects
 
 /-! The order of cost items and abilities: by cost items and then effects, in the order of the
 specification's tables, smaller numbers and earlier letters first. -/
@@ -169,7 +177,7 @@ def Component.le (first second : Component) : Bool := decide (first.key ≤ seco
 def Ability.le (first second : Ability) : Bool :=
   decide (first.cost.map Component.key < second.cost.map Component.key ∨
     (first.cost.map Component.key = second.cost.map Component.key ∧
-      first.effect.key ≤ second.effect.key))
+      first.effects.map Effect.key ≤ second.effects.map Effect.key))
 
 /-! ## Cards -/
 
@@ -189,8 +197,8 @@ structure Card where
   colors : List Color
   /-- A land's or creature's, in order. -/
   abilities : List Ability
-  /-- What an instant does. -/
-  effect : Option Effect
+  /-- What an instant does, in written order. -/
+  effects : List Effect
   keywords : List Keyword
   basic : Bool
   legendary : Bool
@@ -202,9 +210,12 @@ def Card.isLand (card : Card) : Bool := card.kind matches .land
 
 def Card.isCreature (card : Card) : Bool := card.kind matches .creature
 
-/-- The colours of mana it can make, each once: those of its mana abilities and its effect. -/
+/-- The mana the card's own effects add. -/
+def Card.spellMana (card : Card) : List Color := card.effects.flatMap Effect.adds
+
+/-- The colours of mana it can make, each once: those of its abilities and its effects. -/
 def Card.makes (card : Card) : List Color :=
-  Color.set (card.abilities.flatMap (·.effect.adds) ++ card.effect.elim [] Effect.adds)
+  Color.set (card.abilities.flatMap (·.effects.flatMap Effect.adds) ++ card.spellMana)
 
 /-! ## Card order -/
 
@@ -342,19 +353,19 @@ def Effect.ofData? (data : Data) : Option Effect := do
       | some value => value.amount?.map some
     return .destroy nonblack nonartifact.isSome limit
 
-/-- A list of exactly one effect. -/
-def oneEffect? (data : Data) : Option Effect := do
-  match ← data.list? with
-  | [effect] => Effect.ofData? effect
-  | _ => none
+/-- A list of effects, at least one. -/
+def effects? (data : Data) : Option (List Effect) := do
+  let items ← data.list?
+  guard (items ≠ [])
+  items.mapM Effect.ofData?
 
 def Ability.ofData? (data : Data) : Option Ability := do
   let entries ← data.entries? ["cost", "effect"]
   let items ← field? entries "cost" >>= Data.list?
   let costs ← items.mapM Component.ofData?
-  let effect ← field? entries "effect" >>= oneEffect?
+  let effects ← field? entries "effect" >>= effects?
   if spends : Cost.uses (costs.mergeSort Component.le) = true then
-    some ⟨costs.mergeSort Component.le, effect, spends⟩
+    some ⟨costs.mergeSort Component.le, effects, spends⟩
   else none
 
 /-- The keys a card of this type may have besides those every card may have. -/
@@ -398,7 +409,7 @@ def Card.ofData? (data : Data) : Option Card := do
   let types ← ((field? entries "supertypes").getD (.list [])).list? >>= List.mapM Data.text?
   guard (types.Nodup ∧ ∀ t ∈ types, t = "Basic" ∨ t = "Legendary")
   let discount ← discount? (field? entries "discount")
-  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, none, [],
+  let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, [], [],
     types.contains "Basic", types.contains "Legendary", typeName == "Artifact Creature", discount⟩
   match kind with
   | .land => return card
@@ -410,8 +421,8 @@ def Card.ofData? (data : Data) : Option Card := do
     guard keywords.Nodup
     return { card with power, toughness, keywords }
   | .instant =>
-    let effect ← field? entries "effect" >>= oneEffect?
-    return { card with effect := some effect }
+    let effects ← field? entries "effect" >>= effects?
+    return { card with effects }
 
 /-- The cards of a file, in card order; `none` if the file is refused. A file with no `card` key
 holds none. -/

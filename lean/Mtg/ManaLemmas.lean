@@ -381,12 +381,11 @@ structure Ready (state : State) : Prop where
     permanent.number < state.number
   sturdy : ∀ card ∈ (state.player state.acting).hand, card.isCreature = true →
     card.toughness ≠ 0
-  inert : ∀ card ∈ (state.player state.acting).hand, card.effect.elim [] Effect.adds = []
+  inert : ∀ card ∈ (state.player state.acting).hand, card.spellMana = []
   harmless : ∀ card ∈ (state.player state.acting).hand
       ++ (state.player state.acting).battlefield.map (·.card),
-    ∀ amount, (card.effect = some (.damage amount) ∨
-      ∃ ability ∈ card.abilities, ability.effect = .damage amount) →
-        amount < (state.player state.acting.other).life
+    ∀ effects, (effects = card.effects ∨ ∃ ability ∈ card.abilities, effects = ability.effects) →
+      0 < damageTotal effects → damageTotal effects < (state.player state.acting.other).life
 
 /-- Spec: chapter 6, "the strategy".
 Why: holding nothing, every move keeps what is held payable. -/
@@ -426,40 +425,37 @@ theorem choice_wanted {own : List Card} {state : State}
 Why: in such a second main nothing comes before the land. -/
 theorem Ready.urgent {state : State} (ready : Ready state) : urgent state.view = [] := by
   have opponent : state.view.theirLife = (state.player state.acting.other).life := rfl
-  have harmless : ∀ card : Card, card ∈ state.view.hand
-        ++ state.view.battlefield.map (·.card) → ∀ amount,
-      (card.effect = some (.damage amount) ∨
-        ∃ ability ∈ card.abilities, ability.effect = .damage amount) →
-      ¬state.view.theirLife ≤ amount := by
-    intro card member amount has
-    have := ready.harmless card member amount has
+  have alive : state.view.theirLife ≠ 0 := by
     rw [opponent]
+    cases state.acting
+    · exact ready.alive.2
+    · exact ready.alive.1
+  have harmless : ∀ card : Card, card ∈ state.view.hand
+        ++ state.view.battlefield.map (·.card) → ∀ effects,
+      (effects = card.effects ∨ ∃ ability ∈ card.abilities, effects = ability.effects) →
+      ¬state.view.theirLife ≤ damageTotal effects := by
+    intro card member effects has lethal
+    have := ready.harmless card member effects has (by omega)
+    rw [← opponent] at this
     omega
   have finish : finishes state.view = [] := by
     unfold finishes
     simp only
-    rw [List.append_eq_nil_iff, List.map_eq_nil_iff, List.map_eq_nil_iff,
-      List.filter_eq_nil_iff, List.filter_eq_nil_iff]
+    rw [List.append_eq_nil_iff, List.filterMap_eq_nil_iff, List.filterMap_eq_nil_iff]
     constructor
-    · intro card member kills
+    · intro card member
       have held : card ∈ state.view.hand := by
         simp only [instants, List.mem_mergeSort, List.mem_filter] at member
         exact member.1
-      split at kills
-      · rename_i amount effect
-        exact harmless card (List.mem_append_left _ held) amount (.inl effect)
-          (of_decide_eq_true kills)
-      · cases kills
-    · rintro ⟨permanent, ability⟩ member kills
+      rw [ite_eq_right (harmless card (List.mem_append_left _ held) _ (.inl rfl))]
+      rfl
+    · rintro ⟨permanent, ability⟩ member
       simp only [abilitiesOf, List.mem_flatMap, List.mem_map, inCardOrder,
         List.mem_mergeSort, Prod.mk.injEq] at member
       obtain ⟨owner, on, used, has, rfl, rfl⟩ := member
-      split at kills
-      · rename_i amount effect
-        exact harmless owner.card
-          (List.mem_append_right _ (List.mem_map_of_mem on)) amount
-          (.inr ⟨used, has, Option.some.inj effect⟩) (of_decide_eq_true kills)
-      · cases kills
+      rw [ite_eq_right (harmless owner.card
+        (List.mem_append_right _ (List.mem_map_of_mem on)) _ (.inr ⟨used, has, rfl⟩))]
+      rfl
   have calm : threatened state.view = false := by
     have stack : state.view.stack = [] := ready.stack
     have own : state.view.active = state.view.side := ready.own.symm
@@ -485,12 +481,27 @@ theorem Ready.aim {own : List Card} {state : State} {card : Card} {rest : List C
   have early : pumps state.view = [] := by simp [pumps, phase]
   have unready : readying .nothing state.view = none := by simp [readying, phase]
   have quiet : manaSpells .nothing state.view = [] := by
-    have none : (instants state.view).filter (fun spell => !spell.spellMana.isEmpty) = [] := by
-      refine List.filter_eq_nil_iff.mpr fun spell member => ?_
-      simp only [instants, List.mem_mergeSort, List.mem_filter] at member
-      have : spell.spellMana = [] := ready.inert spell member.1
-      simp [this]
-    simp [manaSpells, none]
+    have own : state.view.active = state.view.side := ready.own.symm
+    have stack : state.view.stack = [] := ready.stack
+    unfold manaSpells
+    rw [ite_eq_left (by simp [phase, own, stack])]
+    refine List.filterMap_eq_nil_iff.mpr fun spell member =>
+        List.findSome?_eq_none_iff.mpr fun creature _ => ?_
+    simp only [instants, List.mem_filter, List.mem_mergeSort] at member
+    have empty : spell.spellMana = [] := ready.inert spell member.1.1
+    have same : still creature.cost [] = creature.cost := by simp [still]
+    refine ite_eq_right ?_
+    simp only [empty, same, ManaCost.add_nothing, Bool.and_eq_true, Bool.not_eq_true', not_and,
+      Bool.not_eq_true]
+    intro cannot
+    refine Bool.eq_false_iff.mpr fun can => ?_
+    have both : combined [spell, creature] = spell.cost.add creature.cost := by
+      simp [combined, ManaCost.add]
+    have alone : combined [creature] = creature.cost := by simp [combined]
+    have := counts_prefix (front := [creature]) (back := [spell])
+      (counts_listed (second := [creature] ++ [spell]) (.swap _ _ _) (both ▸ can))
+    rw [alone, cannot] at this
+    cases this
   simp [Mtg.aim, stage, priorityAim, idle, ready.urgent, attempt, unready, early, quiet, first]
 
 /-- Spec: chapter 6, "7. Creatures".
@@ -548,6 +559,17 @@ theorem lookup_of_mem {battlefield : List Permanent}
       have := ih distinct.2 later
       simp only [lookup, List.find?_cons, differs, decide_false] at this ⊢
       exact this
+
+/-- Spec: chapter 6, "a mana ability has no target".
+Why: so there is one way to aim it. -/
+theorem aims_mana (state : State) {effects : List Effect} (mana : manaOnly effects = true) :
+    state.aims effects = [[]] := by
+  induction effects with
+  | nil => rfl
+  | cons effect rest ih =>
+    simp only [manaOnly, List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at mana
+    simp only [State.aims, List.foldr_cons, mana.1, Bool.false_eq_true, ↓reduceIte]
+    exact ih mana.2
 
 /-! ## Making mana -/
 
@@ -663,14 +685,14 @@ still chosen. -/
 theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : List Card}
     {paid left : List Color}
     (ready : Ready state) (first : chosen .nothing state.view = card :: rest)
-    (wanted : aim own .nothing state.view state.moves = .perform (.spell card none) paid)
+    (wanted : aim own .nothing state.view state.moves = .perform (.spell card []) paid)
     (pays : Spec.Pays card.cost (state.player state.acting).pool paid)
     (split : (paid ++ left).Perm (state.player state.acting).pool)
     (can : payable (combined rest) left
       (offers (sources (state.player state.acting).battlefield)) = true) :
     ∃ spent put passed next,
-      Spec.played own state = .cast card spent none ∧
-      state.apply (.cast card spent none) = .next put ∧ Spec.played own put = .pass ∧
+      Spec.played own state = .cast card spent [] ∧
+      state.apply (.cast card spent []) = .next put ∧ Spec.played own put = .pass ∧
       put.apply .pass = .next passed ∧ passed.apply .pass = .next next ∧ Ready next ∧
       chosen .nothing next.view = rest ∧
       payable (combined rest) (next.player next.acting).pool
@@ -695,7 +717,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   have sorcery : (decide (state.acting = state.active) && state.phase.isMain &&
       state.stack.isEmpty) = true := by
     simp [ready.own, ready.phase, ready.stack, Phase.isMain]
-  have legal : .cast card listed none ∈ state.moves := by
+  have legal : .cast card listed [] ∈ state.moves := by
     unfold State.moves
     rw [stage]
     refine State.mem_priorityMoves.mpr (.inr (.inl ⟨card, held.1, notLand, ?_⟩))
@@ -703,7 +725,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     simp only [held.2, sorcery, ↓reduceIte]
     exact List.mem_map.mpr ⟨listed, among, rfl⟩
   have next : ∀ move, (aim own .nothing state.view state.moves).is move = true →
-      ∃ spent, move = .cast card spent none ∧ Color.sorted spent = Color.sorted paid := by
+      ∃ spent, move = .cast card spent [] ∧ Color.sorted spent = Color.sorted paid := by
     intro move suits
     rw [wanted] at suits
     cases move <;> simp [Aim.is] at suits
@@ -714,7 +736,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   have chosen_move := choice_wanted (own := own) (state := state)
     ⟨_, legal, by rw [wanted]; simp [Aim.is, sorted]⟩
   obtain ⟨spent, choice, spentSorted⟩ := next _ chosen_move.2
-  have member : .cast card spent none ∈ state.moves := choice ▸ chosen_move.1
+  have member : .cast card spent [] ∈ state.moves := choice ▸ chosen_move.1
   obtain ⟨_, _, _, casting⟩ := State.cast_mem member
   obtain ⟨_, _, same, spending, _⟩ := State.casts_shape casting
   cases same
@@ -731,7 +753,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     hand := (state.player state.acting).hand.erase card, pool := remaining }
   let cast : State := state.update state.acting fun _ => me
   let put : State := { cast with
-    stack := [.spell state.acting card none], stage := .priority false }
+    stack := [.spell state.acting card []], stage := .priority false }
   let passed : State := { put with acting := state.acting.other, stage := .priority true }
   let arrived : Player := { me with
     battlefield := (state.player state.acting).battlefield ++ [.entering state.number card] }
@@ -779,7 +801,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     simp only [cast]
     cases side : state.acting <;> simp [State.update, State.player, Side.other, side]
   obtain ⟨_, castPhase, castActive, castActing, castStack, castNumber, castMine, castTheirs⟩ := shape
-  have applied : state.apply (.cast card spent none) = .next put := by
+  have applied : state.apply (.cast card spent []) = .next put := by
     have replaced : (state.update state.acting fun player => { player with
           hand := player.hand.erase card
           pool := spent.foldl List.erase player.pool }) = cast := by
@@ -787,16 +809,16 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
       cases side : state.acting <;> rfl
     simp only [State.apply]
     rw [replaced, ready.stack]
-    rw [State.grant_quiet (state := { cast with stack := [.spell state.acting card none] })
+    rw [State.grant_quiet (state := { cast with stack := [.spell state.acting card []] })
       stillCast.2 stillCast.1]
     exact congrArg (fun side => Outcome.next { cast with
-      stack := [.spell state.acting card none], acting := side, stage := .priority false })
+      stack := [.spell state.acting card []], acting := side, stage := .priority false })
       castActing.symm
   have putActing : put.acting = state.acting := castActing
   have idle : Spec.played own put = .pass := by
     have waits : waiting put.view = true := by
       unfold waiting
-      show (match [Object.spell state.acting card none] with
+      show (match [Object.spell state.acting card []] with
         | .spell controller .. :: _ | .ability controller .. :: _ =>
           decide (controller = put.view.side)
         | [] => false) = true
@@ -814,7 +836,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   have first_pass : put.apply .pass = .next passed := by
     show put.grant put.acting.other true = _
     rw [State.grant_quiet (state := put) stillCast.2 stillCast.1, putActing]
-  have resolved : ({ passed with stack := [] } : State).resolve (.spell state.acting card none)
+  have resolved : ({ passed with stack := [] } : State).resolve (.spell state.acting card [])
       = { entered with
           number := state.number + 1, stack := [], acting := state.acting.other,
           stage := .priority true } := by
@@ -825,7 +847,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     cases side : state.acting <;> simp only [State.player, side] at unique <;>
       simp [State.update, ready.stack, side, me, State.player, Player.enter, unique, -List.mem_map]
   have second_pass : passed.apply .pass = .next done := by
-    show (({ passed with stack := [] } : State).resolve (.spell state.acting card none)).grant
+    show (({ passed with stack := [] } : State).resolve (.spell state.acting card [])).grant
       passed.active false = _
     rw [resolved, show passed.active = state.active from castActive,
       State.grant_quiet (state := { entered with
@@ -991,7 +1013,7 @@ theorem setAside_spec (others cost : ManaCost) (from_ : List Permanent) (use : U
     (∃ source ∈ from_, ∃ ability ∈ source.card.abilities, ∃ added,
         ability.tapped? = some added ∧
         setAside others from_ use letters generic pool spent
-          = .make (.activate source.number ability [] none) ∧
+          = .make (.activate source.number ability [] []) ∧
         payable (cost.add others) (pool0 ++ added) (offers (from_.erase source)) = true) ∨
       (∃ paid left, setAside others from_ use letters generic pool spent = .perform use paid ∧
         Spec.Pays cost pool0 paid ∧ (paid ++ left).Perm pool0 ∧
@@ -1126,27 +1148,24 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     {ability : Ability} (has : ability ∈ source.card.abilities) {added : List Color}
     (taps : ability.tapped? = some added)
     (wanted : aim own .nothing state.view state.moves
-      = .make (.activate source.number ability [] none))
+      = .make (.activate source.number ability [] []))
     (can : payable (combined (card :: rest)) ((state.player state.acting).pool ++ added)
       (offers ((sources (state.player state.acting).battlefield).erase source)) = true) :
     ∃ next,
-      Spec.played own state = .activate source.number ability [] none ∧
-      state.apply (.activate source.number ability [] none) = .next next ∧ Ready next ∧
+      Spec.played own state = .activate source.number ability [] [] ∧
+      state.apply (.activate source.number ability [] []) = .next next ∧ Ready next ∧
       chosen .nothing next.view = card :: rest ∧
       (sources (next.player next.acting).battlefield).length
         < (sources (state.player state.acting).battlefield).length ∧
       payable (combined (card :: rest)) (next.player next.acting).pool
         (offers (sources (next.player next.acting).battlefield)) = true := by
-  have shaped : ability.cost = [.tap] ∧ ability.effect = .addMana added := by
-    revert taps
-    unfold Ability.tapped?
-    split
-    · rename_i cost effect
-      intro same
-      cases same
-      exact ⟨cost, effect⟩
-    · intro same
-      cases same
+  have shaped : ability.cost = [.tap] ∧ ability.isMana = true ∧
+      ability.effects.flatMap Effect.adds = added := by
+    unfold Ability.tapped? at taps
+    split at taps
+    · rename_i both
+      exact ⟨both.1, both.2, Option.some.inj taps⟩
+    · cases taps
   have suits := List.mem_filter.mp (List.mem_mergeSort.mp among)
   have facts := suits.2
   simp only [Bool.and_eq_true] at facts
@@ -1156,7 +1175,7 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
   have paid : pay ability.cost (some source) (state.player state.acting).pool
       = [⟨some { source with tapped := true }, (state.player state.acting).pool, []⟩] := by
     simp [shaped.1, pay, payFrom, Component.pay, can_tap, Option.filter]
-  have legal : .activate source.number ability [] none ∈ state.moves := by
+  have legal : .activate source.number ability [] [] ∈ state.moves := by
     obtain ⟨passed, now⟩ := ready.priority
     unfold State.moves
     rw [now]
@@ -1166,8 +1185,9 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     simp only [found]
     refine List.mem_flatMap.mpr ⟨_, has, List.mem_flatMap.mpr ⟨_, paid ▸ List.mem_singleton_self _,
       ?_⟩⟩
-    simp [Ability.isMana, shaped.2]
-  have choice : Spec.played own state = .activate source.number ability [] none := by
+    rw [aims_mana state shaped.2.1]
+    exact List.mem_map.mpr ⟨[], List.mem_singleton_self _, rfl⟩
+  have choice : Spec.played own state = .activate source.number ability [] [] := by
     have chosen := choice_wanted (own := own) (state := state)
       ⟨_, legal, by rw [wanted]; exact decide_eq_true rfl⟩
     rw [wanted] at chosen
@@ -1212,7 +1232,7 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     have := ready.alive
     cases side : state.acting <;> simp only [used, side, State.update, me, State.player] <;>
       exact this
-  have applied : state.apply (.activate source.number ability [] none) = .next next := by
+  have applied : state.apply (.activate source.number ability [] []) = .next next := by
     have use : useAbility (state.player state.acting).battlefield
           (state.player state.acting).pool source.number ability []
         = some ⟨before ++ tapped :: behind, [], Color.sorted
@@ -1222,17 +1242,17 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
           = before ++ tapped :: behind := by
         rw [at_, split, List.set_append_right _ _ (Nat.le_refl _)]
         simp
-      simp only [useAbility, found, paid, shaped.2, Option.bind_eq_bind, Option.bind_some,
+      simp only [useAbility, found, paid, shaped.2.1, shaped.2.2, Option.bind_eq_bind, Option.bind_some,
         List.find?_cons, decide_true]
-      show some (Used.mk _ _ _) = _
-      rw [← set]
+      rw [ite_eq_left trivial, ← set]
+      rfl
     have replaced : (state.update state.acting fun player => { player with
           battlefield := before ++ tapped :: behind
           graveyard := player.graveyard ++ []
           pool := Color.sorted (added ++ (state.player state.acting).pool) }) = used := by
       simp only [used, me]
       cases side : state.acting <;> rfl
-    simp only [State.apply, found, use]
+    simp only [State.apply, found, use, shaped.2.1, ↓reduceIte]
     rw [replaced, State.grant_quiet alive settled]
     have : used.acting = state.acting := by
       simp only [used]
@@ -1368,7 +1388,7 @@ theorem makes_and_casts {own : List Card} {card : Card} {rest : List Card}
       · exact absurd now cannot
     have wanted : aim own .nothing state.view state.moves
         = setAside (combined rest) (sources (state.player state.acting).battlefield)
-          (.spell card none) (Color.sorted card.cost.colored) card.cost.generic
+          (.spell card []) (Color.sorted card.cost.colored) card.cost.generic
           (state.player state.acting).pool [] := by
       rw [ready.aim first]
       unfold creatureAim
@@ -1386,7 +1406,7 @@ theorem makes_and_casts {own : List Card} {card : Card} {rest : List Card}
       refine payable_mono (fun color => ?_) ?_ can
       · simp only [List.count_append, (sorted_same _).count_eq, Nat.le_refl]
       · simp only [ManaCost.total, List.length_append, (sorted_same _).length_eq, Nat.le_refl]
-    rcases setAside_spec (combined rest) card.cost _ (.spell card none)
+    rcases setAside_spec (combined rest) card.cost _ (.spell card [])
         (state.player state.acting).pool _ _ _ [] [] 0 .rfl (sorted_same _)
         (fun _ => Nat.le_refl _) rfl (Nat.zero_add _) able with
       ⟨source, among, ability, has, added, taps, made, still⟩ |

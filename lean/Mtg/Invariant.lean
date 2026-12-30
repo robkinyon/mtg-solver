@@ -130,17 +130,17 @@ theorem Inv.move {state next : State} {move : Move} (inv : Inv state)
     obtain ⟨now, _⟩ := State.land_mem legal
     refine granted _ _ _ ?_ (priority now) moved
     cases state.acting <;> rfl
-  | cast card spent target =>
+  | cast card spent targets =>
     obtain ⟨now, _⟩ := State.cast_mem legal
     refine granted _ _ _ ?_ (priority now) moved
     cases state.acting <;> rfl
-  | activate number ability spent target =>
+  | activate number ability spent targets =>
     obtain ⟨now, _⟩ := State.activate_mem legal
     simp only [State.apply] at moved
     split at moved
     · rename_i permanent used _ _
       refine granted _ _ _ ?_ (priority now) moved
-      cases target <;> cases state.acting <;> rfl
+      cases ability.isMana <;> cases state.acting <;> rfl
     · cases moved
       exact inv
   | pass =>
