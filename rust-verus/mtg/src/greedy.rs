@@ -4263,14 +4263,14 @@ fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[
         held@.total() <= MOST_HELD,
         cost@.total() <= MOST_COST,
         mana_total(widen(mana)) <= 20,
-        cards_of(queue@) == candidates(state_of(seen.game).cards, mine(seen.sight()).hand),
+        cards_of(queue@) == candidates(seen.sight()),
         forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
     ensures
         match left {
             Some(left) => {
                 let v = seen.sight();
                 &&& unlocked(held@, v, cost@, widen(mana)) matches Some(i) && left@ == rest(
-                    v.game.cards[candidates(v.game.cards, mine(v).hand)[i] as int].cost,
+                    v.game.cards[candidates(v)[i] as int].cost,
                     widen(mana),
                 )
                 &&& left@.total() <= MOST_COST
@@ -4284,7 +4284,7 @@ fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[
     let ghost v = seen.sight();
     let ghost faces = v.game.cards;
     let cards = seen.game.catalog.cards.as_slice();
-    let ghost order = candidates(faces, mine(v).hand);
+    let ghost order = candidates(v);
     assert(order.len() == queue@.len());
     let ghost holds = |i: int| unlocks(held@, v, cost@, widen(mana), i);
     let mut marks: Vec<bool> = Vec::new();
@@ -4301,7 +4301,7 @@ fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[
             order == cards_of(queue@),
             order.len() == queue@.len(),
             faces == v.game.cards,
-            order == candidates(v.game.cards, mine(v).hand),
+            order == candidates(v),
             forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
             holds == (|i: int| unlocks(held@, v, cost@, widen(mana), i)),
             marks@.len() <= queue@.len(),
@@ -4359,7 +4359,7 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     }
     let cards = seen.game.catalog.cards.as_slice();
     let hand = seen.game.seats[k].hand.as_slice();
-    let queue = creatures_held(&seen.game.catalog, hand);
+    let queue = creatures_held(seen);
     let ghost holds = |c: int|
         faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
         faces[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
@@ -4386,7 +4386,7 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                     faces[c].cost,
                     mana,
                 ) is Some) && counts(held@, v, faces[c].cost, None)),
-            cards_of(queue@) == candidates(state_of(seen.game).cards, mine(v).hand),
+            cards_of(queue@) == candidates(v),
             forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
             marks@.len() <= cards@.len(),
             forall|c: int| 0 <= c < marks@.len() ==> #[trigger] marks@[c] == holds(c),

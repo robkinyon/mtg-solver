@@ -274,30 +274,6 @@ pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost
 }
 
 // Spec: HOLD-1.1
-// Why: an instant is wished for only if it can be paid with `held` left over.
-proof fn lemma_casting_holds(
-    s: State,
-    held: ManaCost,
-    suits: spec_fn(Effect) -> bool,
-    target: Option<Target<nat>>,
-)
-    requires
-        playable(s),
-        s.priority is Some,
-        can_hold(s, held),
-        instant(held, view(s), suits) is Some,
-        target_fits(s, s.cards[instant(held, view(s), suits)->0].effect->0, target),
-    ensures
-        keeps(s, held, casting(held, view(s), instant(held, view(s), suits)->0, target)),
-{
-    lemma_view(s);
-    let v = view(s);
-    let c = instant(held, v, suits)->0;
-    lemma_instant(held, v, suits);
-    lemma_paid_instant(s, held, c, target);
-}
-
-// Spec: HOLD-1.1
 // Why: nothing is owed when nothing is held, whatever is left to pay with.
 proof fn lemma_nothing_held(from: Seq<Seq<Five<nat>>>, cost: ManaCost)
     requires

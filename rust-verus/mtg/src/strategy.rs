@@ -936,14 +936,14 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
 /// Whether the creature at `i`, among those held in the order they are cast,
 /// does not count now but would after adding `mana` for `cost`.
 pub open spec fn unlocks(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>, i: int) -> bool {
-    let card = v.game.cards[candidates(v.game.cards, mine(v).hand)[i] as int];
+    let card = v.game.cards[candidates(v)[i] as int];
     !counts(held, v, card.cost, None) && counts(held, v, cost.add(rest(card.cost, mana)), None)
 }
 
 /// The first such creature.
 pub open spec fn unlocked(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> Option<int> {
     first(
-        candidates(v.game.cards, mine(v).hand).len(),
+        candidates(v).len(),
         |i: int| unlocks(held, v, cost, mana, i),
     )
 }
@@ -966,7 +966,7 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
         ) {
             Some(c) => {
                 let mana = cards[c].effect->0->AddMana_0;
-                let creature = candidates(cards, mine(v).hand)[unlocked(
+                let creature = candidates(v)[unlocked(
                     held,
                     v,
                     cards[c].cost,

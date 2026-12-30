@@ -914,7 +914,9 @@ pub open spec fn TURN_7_3() -> bool {
         let field = s.player(s.actor()).battlefield;
         let p = field[find(field, number)];
         &&& s.priority is None && s.phase is DeclareAttackers && on_field(field, number)
-        &&& is_creature(s.cards, p) && !p.tapped && p.since_turn_began && p.combat is Idle
+        &&& is_creature(s.cards, p) && !s.cards[p.card as int].keywords.defender
+        &&& !p.tapped && p.since_turn_began && p.combat is Idle
+        &&& supported(s, field, find(field, number))
     } ==> #[trigger] legal(s, Move::Attack(number))
 }
 

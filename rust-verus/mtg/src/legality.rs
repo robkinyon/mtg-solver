@@ -441,7 +441,7 @@ pub proof fn lemma_casting(
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
         target_fits(s, s.cards[c].effect->0, target),
     ensures
-        legal(s, toward(held, view(s), s.cards[c].cost, later, seq![c as nat], None, Use::Cast(c as nat, target))),
+        legal(s, toward(held, view(s), cast_price(s, c, target), later, seq![c as nat], None, Use::Cast(c as nat, target))),
 {
     lemma_view(s);
     lemma_toward(s, held, cast_price(s, c, target), later, seq![c as nat], None, Use::Cast(c as nat, target));
@@ -742,7 +742,7 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
             lemma_first(cards.len(), wants);
             let c = first(cards.len(), wants)->0;
             let mana = cards[c].effect->0->AddMana_0;
-            let order = candidates(cards, mine(v).hand);
+            let order = candidates(v);
             lemma_first(order.len(), |i: int| unlocks(held, v, cards[c].cost, mana, i));
             let creature = order[unlocked(held, v, cards[c].cost, mana)->0];
             lemma_paid_ritual(s, held, c, rest(cards[creature as int].cost, mana));
