@@ -15,16 +15,12 @@ noncomputable def Player.cards (player : Player) : List Card :=
   player.library.cards ++ player.hand ++ player.graveyard ++ player.battlefield.map (·.card)
 
 /-- Spec: DECK-3.1.
-Why: the arriving card is accounted for even when the legend rule puts it in the graveyard. -/
+Why: the arriving card is accounted for. -/
 theorem Player.enter_cards (p : Player) (n : Nat) (card : Card) :
     (p.enter n card).cards.Perm (card :: p.cards) := by
-  simp only [Player.cards, Player.enter]
-  split
-  · rw [← List.append_assoc, List.append_assoc _ [card], List.singleton_append]
-    exact List.perm_middle
-  · simp only [List.map_append, List.map_cons, List.map_nil, Permanent.entering,
-      ← List.append_assoc]
-    exact List.perm_append_singleton _ _
+  simp only [Player.cards, Player.enter, List.map_append, List.map_cons, List.map_nil,
+    Permanent.entering, ← List.append_assoc]
+  exact List.perm_append_singleton _ _
 
 /-- The cards of one side that are on the stack. -/
 noncomputable def stackCards (stack : List Object) (side : Side) : List Card :=
@@ -80,6 +76,67 @@ theorem Kept.sweep (player : Player) : Kept player player.sweep := by
   exact (List.filter_append_perm Permanent.dies player.battlefield).map _
 
 /-- Spec: DECK-3.1.
+Why: so does the legend rule. -/
+theorem Kept.keep (player : Player) (number : Nat) : Kept player (player.keep number) := by
+  unfold Player.keep
+  split
+  · exact .refl _
+  rename_i kept found
+  obtain ⟨front, back, split, at_, _⟩ := lookup_split found
+  have taken : player.battlefield.take (place player.battlefield number) = front := by
+    rw [at_, split, List.take_left]
+  have dropped : player.battlefield.drop (place player.battlefield number + 1) = back := by
+    rw [at_, split, List.drop_append]
+    simp [List.drop_of_length_le]
+  simp only [taken, dropped]
+  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+  · simp only [Player.cards, List.append_assoc]
+    refine .append_left _ (.append_left _ (.append_left _ ?_))
+    rw [← List.map_append]
+    refine .map _ ?_
+    rw [split]
+    have one := List.filter_append_perm (fun p : Permanent => decide (p.card ≠ kept.card)) front
+    have two := List.filter_append_perm (fun p : Permanent => decide (p.card ≠ kept.card)) back
+    generalize (fun p : Permanent => decide (p.card ≠ kept.card)) = other at one two ⊢
+    refine .trans ?_ (one.append (two.cons kept))
+    rw [List.perm_iff_count]
+    intro x
+    simp only [List.count_append, List.count_cons]
+    omega
+  · rw [split]
+    exact ((List.filter_sublist).append (List.filter_sublist.cons_cons _)).map _
+
+/-- Spec: KEY-1.10.
+Why: taking cards off a battlefield makes no legend shared. -/
+theorem Player.conflicted_sublist {first second : Player}
+    (fewer : (first.battlefield.map (·.card)).Sublist (second.battlefield.map (·.card)))
+    (clean : second.conflicted = false) : first.conflicted = false := by
+  simp only [Player.conflicted, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+    not_and] at clean ⊢
+  intro card member legendary many
+  exact clean card (fewer.subset member) legendary (Nat.lt_of_lt_of_le many (fewer.count_le card))
+
+/-- Spec: KEY-1.10.
+Why: using an ability brings no card in. -/
+theorem useAbility_cards {battlefield : List Permanent} {pool : List Color} {number : Nat}
+    {ability : Ability} {spent : List Color} {used : Used}
+    (done : useAbility battlefield pool number ability spent = some used) :
+    (used.battlefield.map (·.card)).Sublist (battlefield.map (·.card)) := by
+  obtain ⟨front, permanent, back, paid, split, _, among, _, _, cases⟩ := useAbility_some done
+  rw [split]
+  rcases cases with ⟨_, changed, _⟩ | ⟨now, source, changed, _⟩
+  · rw [changed]
+    exact ((List.sublist_cons_self ..).append_left _).map _
+  · have same : now.card = permanent.card := by
+      obtain ⟨_, _, _, _, _, _, _, shape⟩ := payFrom_parts _ _ _ among
+      rw [source] at shape
+      split at shape
+      · cases shape
+      · split at shape <;> (cases shape; rfl)
+    rw [changed]
+    exact .of_eq (by simp [same])
+
+/-- Spec: DECK-3.1.
 Why: destroying and sacrificing do the same for one permanent. -/
 theorem cards_bury (player : Player) {number : Nat} {permanent : Permanent}
     (found : lookup player.battlefield number = some permanent) :
@@ -127,24 +184,54 @@ theorem State.update_rest (state : State) (side : Side) (change : Player → Pla
       after.attackers = state.attackers ∧ after.number = state.number := by
   cases side <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- Spec: KEY-1.10.
+Why: with nobody to choose, neither player has two legends of a name. -/
+theorem State.unconflicted {state : State} (none : state.chooser = none) (side : Side) :
+    (state.player side).conflicted = false := by
+  unfold State.chooser at none
+  rw [List.find?_eq_none] at none
+  have both : side = state.active ∨ side = state.active.other := by
+    cases side <;> cases state.active <;> simp [Side.other]
+  refine Bool.eq_false_iff.mpr (none side ?_)
+  rcases both with h | h <;> simp [h]
+
 /-- Spec: chapter 6, "state-based actions: each time a player would receive priority".
 Why: everything giving priority does. -/
 theorem State.grant_next {state next : State} {side : Side} {passed : Bool}
     (moved : state.grant side passed = .next next) :
     next.turn = state.turn ∧ next.phase = state.phase ∧ next.active = state.active ∧
-      next.acting = side ∧ next.stage = .priority passed ∧ next.stack = state.stack ∧
+      ((next.acting = side ∧ next.stage = .priority passed ∧
+          ∀ s, (next.player s).conflicted = false) ∨ next.stage = .keeping side) ∧
+      next.stack = state.stack ∧
       next.blocks = state.blocks ∧ next.assigned = state.assigned ∧
       next.attackers = state.attackers ∧ next.number = state.number ∧
       ∀ s, next.player s = (state.player s).sweep := by
-  obtain ⟨rfl, _⟩ := State.granted moved
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun s => ?_⟩
-  cases s <;> rfl
+  obtain ⟨_, _, rfl, shape, _⟩ := State.granted moved
+  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, fun s => by cases s <;> rfl⟩
+  rcases shape with ⟨rfl, rfl, none⟩ | rfl
+  · exact .inl ⟨rfl, rfl, fun s => State.unconflicted none s⟩
+  · exact .inr rfl
+
+/-- Spec: KEY-1.10.
+Why: with no legend shared, priority goes where it was meant to. -/
+theorem State.grant_priority {state next : State} {side : Side} {passed : Bool}
+    (moved : state.grant side passed = .next next)
+    (none : (state.both Player.sweep).chooser = none) :
+    next.acting = side ∧ next.stage = .priority passed := by
+  obtain ⟨_, _, rfl, shape, _⟩ := State.granted moved
+  unfold State.grant at moved
+  split at moved
+  · cases moved
+  split at moved
+  · cases moved
+  simp only [none, Outcome.next.injEq] at moved
+  exact ⟨congrArg State.acting moved.symm, congrArg State.stage moved.symm⟩
 
 /-- Spec: COMBAT-3.1.
 Why: after state-based actions no creature is due to die. -/
 theorem State.grant_settled {state next : State} {side : Side} {passed : Bool}
     (moved : state.grant side passed = .next next) : Spec.Settled next := by
-  obtain ⟨rfl, _⟩ := State.granted moved
+  obtain ⟨_, _, rfl, _⟩ := State.granted moved
   intro permanent member
   have alive : ∀ player : Player, permanent ∈ player.sweep.battlefield → permanent.dies = false :=
     fun player inside => by simpa using (List.mem_filter.mp inside).2
@@ -200,7 +287,8 @@ structure Advanced (state next : State) : Prop where
   unpassed : next.stage ≠ .priority true
   turn : (next.turn = state.turn ∧ next.active = state.active ∧
         next.phase = Spec.following state ∧ state.phase ≠ .cleanup) ∨
-      (next.turn = state.turn + 1 ∧ next.active = state.active.other ∧ next.acting = next.active ∧
+      (next.turn = state.turn + 1 ∧ next.active = state.active.other ∧
+        (next.acting = next.active ∨ next.stage = .keeping next.active) ∧
         next.phase = .upkeep ∧ (state.phase = .ending ∨ state.phase = .cleanup))
   pool : ∀ s, (next.player s).pool = []
   allowance : ∀ s, (next.player s).allowance = (state.player s).allowance
@@ -226,7 +314,7 @@ theorem State.finishTurn_advanced {state before next : State}
     (kept : ∀ s, Kept { before.player s with pool := [] } { state.player s with pool := [] }) :
     Advanced before next := by
   unfold State.finishTurn at moved
-  obtain ⟨turned, phased, activated, acting, staged, stacked, _, _, _, _, players⟩ :=
+  obtain ⟨turned, phased, activated, shape, stacked, _, _, _, _, players⟩ :=
     State.grant_next moved
   have each : ∀ s, (next.player s).pool = [] ∧ (next.player s).hand = (before.player s).hand ∧
       (next.player s).library = (before.player s).library ∧
@@ -272,15 +360,16 @@ theorem State.finishTurn_advanced {state before next : State}
   have number : next.turn = before.turn + 1 := by rw [turned, ← turn]; rfl
   have upkeep : next.phase = .upkeep := phased
   have whose : next.active = before.active.other := by rw [activated, ← active]; rfl
-  refine ⟨?_, (by rw [staged]; nofun), .inr ⟨number, whose, ?_, upkeep, from_⟩,
+  refine ⟨?_, (by rcases shape with ⟨_, staged, _⟩ | staged <;> rw [staged] <;> nofun), .inr ⟨number, whose, ?_, upkeep, from_⟩,
     fun s => (each s).1, fun s => (each s).2.2.2.1,
     fun same => by omega, fun s => (each s).2.2.2.2.1, fun _ s => (each s).2.2.1,
     fun _ draw => (by rw [upkeep] at draw; cases draw), fun _ s => (each s).2.1,
     fun s => (each s).2.2.2.2.2⟩
   · rw [stacked, ← stack]
     cases side : state.active <;> rfl
-  · rw [acting, activated]
-    rfl
+  · rcases shape with ⟨acting, _⟩ | staged
+    · exact .inl (by rw [acting, activated]; rfl)
+    · exact .inr (by rw [staged, activated]; rfl)
 
 /-- Spec: chapter 6, "turns".
 Why: a step entered with no card drawn and no turn ended, waiting for the next move. -/
@@ -305,10 +394,10 @@ theorem State.granted_advanced {state before next : State} {side : Side}
     (during : state.phase ≠ .cleanup)
     (kept : ∀ s, Kept { state.player s with pool := [] } (before.player s)) :
     Advanced state next := by
-  obtain ⟨turned, phased, activated, _, staged, stacked, _, _, _, _, players⟩ :=
+  obtain ⟨turned, phased, activated, shape, stacked, _, _, _, _, players⟩ :=
     State.grant_next moved
   refine State.entered_advanced (turned.trans turn) (activated.trans active)
-    (phased.trans phase) (stacked.trans stack) (by rw [staged]; nofun) early during fun s => ?_
+    (phased.trans phase) (stacked.trans stack) (by rcases shape with ⟨_, staged, _⟩ | staged <;> rw [staged] <;> nofun) early during fun s => ?_
   rw [players]
   exact (kept s).trans (.sweep _)
 
@@ -381,7 +470,7 @@ theorem State.advance_advanced {state next : State} (moved : state.advance = .ne
     | cons card rest =>
       rw [Player.draw_cons { state.player state.active with pool := [] } card rest cards] at done
       cases done
-      obtain ⟨turned, phased, activated, _, staged, stacked, _, _, _, _, players⟩ :=
+      obtain ⟨turned, phased, activated, shape, stacked, _, _, _, _, players⟩ :=
         State.grant_next moved
       have updated := State.update_rest (state.enter .draw) (state.enter .draw).active
         fun _ => { state.player state.active with
@@ -417,7 +506,7 @@ theorem State.advance_advanced {state next : State} (moved : state.advance = .ne
         · have sweeping := Kept.sweep { state.player s with pool := [] }
           exact ⟨sweeping.pool, sweeping.allowance, sweeping.landsPlayed,
             sweeping.cards, sweeping.numbers⟩
-      refine ⟨stacked.trans updated.2.2.2.2.2.1, (by rw [staged]; nofun),
+      refine ⟨stacked.trans updated.2.2.2.2.2.1, (by rcases shape with ⟨_, staged, _⟩ | staged <;> rw [staged] <;> nofun),
         .inl ⟨turn, activated.trans updated.2.2.1, by rw [phase]; simp [Spec.following, now],
           during⟩,
         fun s => (kept s).1, fun s => (kept s).2.1,
@@ -514,7 +603,7 @@ Why: giving priority afterwards keeps what the move kept. -/
 theorem Within.granted {state before next : State} {landed : Nat} {legal : Prop} {side : Side}
     {passed : Bool} (within : Within state before landed legal)
     (moved : before.grant side passed = .next next) : Within state next landed legal := by
-  obtain ⟨turn, phase, active, _, _, stack, _, _, _, _, players⟩ := State.grant_next moved
+  obtain ⟨turn, phase, active, _, stack, _, _, _, _, players⟩ := State.grant_next moved
   have swept : ∀ s, Kept (before.player s) (next.player s) := fun s => by
     rw [players]
     exact .sweep _
@@ -980,11 +1069,27 @@ theorem State.apply_step {state next : State} {move : Move}
     exact declared _ rfl rfl rfl rfl rfl rfl
   | done =>
     simp only [State.apply] at moved
+    cases now : state.stage <;> rw [now] at moved <;> simp only at moved
+    case attacking => exact .inl (stays.granted moved)
+    case blocking => exact .inl (stays.granted moved)
+    case dividing => exact .inl (dealt stays moved)
+    case discarding => exact .inr ⟨state, moved, .inl ⟨rfl, .inr rfl⟩⟩
+    case keeping => exact .inr ⟨state, moved, .inl ⟨rfl, .inr rfl⟩⟩
+    case priority =>
+      cases moved
+      exact .inl stays
+  | keep number =>
+    simp only [State.apply] at moved
     split at moved
-    · exact .inl (stays.granted moved)
-    · exact .inl (stays.granted moved)
-    · exact .inl (dealt stays moved)
-    · exact .inr ⟨state, moved, .inl ⟨rfl, .inr rfl⟩⟩
+    · refine .inl (Within.granted ?_ moved)
+      obtain ⟨turn, phase, active, _, _, stack, _⟩ :=
+        State.update_rest state state.acting (·.keep number)
+      refine .of_kept turn phase active stack fun s => ?_
+      rw [State.update_player]
+      split
+      · subst s
+        exact .keep ..
+      · exact .refl _
     · cases moved
       exact .inl stays
   | assign blocker =>

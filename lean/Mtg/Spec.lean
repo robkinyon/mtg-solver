@@ -140,7 +140,8 @@ def DECK_1_2 : Prop :=
 def GAME_1_1 : Prop :=
   ∀ (state next : State) (move : Move), state.apply move = .next next →
     (next.turn = state.turn → next.active = state.active) ∧
-    (next.turn ≠ state.turn → next.active = state.active.other ∧ next.acting = next.active)
+    (next.turn ≠ state.turn → next.active = state.active.other ∧
+      (next.acting = next.active ∨ next.stage = .keeping next.active))
 
 /-- A turn after the first takes a card on the way to its draw step. -/
 def GAME_1_2 : Prop :=
@@ -370,6 +371,7 @@ structure CreaturesNext (state : State) : Prop where
   stack : state.stack = []
   alive : state.a.life ≠ 0 ∧ state.b.life ≠ 0
   settled : Settled state
+  single : ∀ side, (state.player side).conflicted = false
   pool : (state.player state.acting).pool = []
   names : ∀ first ∈ (state.player state.acting).hand,
     ∀ second ∈ (state.player state.acting).hand, first.name = second.name → first = second
@@ -418,7 +420,7 @@ def MANA_4_1 : Prop :=
       paid.spent.length = (Cost.mana cost).total ∧
       ∀ color, (Cost.mana cost).colored.count color ≤ paid.spent.count color) ∧
   (∀ (state next : State) (number : Nat) (ability : Ability) (spent : List Color)
-      (target : Option Target), Settled state →
+      (target : Option Target), Settled state → (∀ side, (state.player side).conflicted = false) →
     .activate number ability spent target ∈ state.moves →
     state.apply (.activate number ability spent target) = .next next →
       let me := state.player state.acting
@@ -491,7 +493,8 @@ def TURN_5_1 : Prop :=
       after.battlefield.length + 1 = me.battlefield.length ∨
       (∃ blocker, next.assigned = blocker :: state.assigned) ∨
       (∃ pair, next.blocks = pair :: state.blocks) ∨
-      ∃ number, number ∉ state.attackers ∧ next.attackers = number :: state.attackers
+      (∃ number, number ∉ state.attackers ∧ next.attackers = number :: state.attackers) ∨
+      ∃ number, move = .keep number
 
 def TURN_6_1 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨ .discard card ∈ state.moves ∨
@@ -612,12 +615,18 @@ def KEY_1_8 : Prop :=
   ∀ (player : Player) (p : Permanent), p ∈ player.battlefield →
     .indestructible ∈ p.keywords → 0 < p.toughness → p ∈ player.sweep.battlefield
 
-/-- CARDS-1 makes each name identify one card. Entry is the only operation
-that can increase its multiplicity on a player's battlefield. -/
+/-- CARDS-1 makes each name identify one card. Where a player has two legends of a name, they may
+keep any of them before anyone receives priority. -/
 def KEY_1_10 : Prop :=
-  ∀ (player : Player) (number : Nat) (incoming legend : Card), legend.legendary = true →
-    (player.battlefield.map (·.card)).count legend ≤ 1 →
-    ((player.enter number incoming).battlefield.map (·.card)).count legend ≤ 1
+  (∀ (first : Side) (mine theirs : List Card) (state : State),
+    Reachable (State.start first mine theirs) state → ∀ passed, state.stage = .priority passed →
+      ∀ (side : Side) (legend : Card), legend.legendary = true →
+        ((state.player side).battlefield.map (·.card)).count legend ≤ 1) ∧
+  ∀ (state : State) (side : Side) (permanent : Permanent), state.stage = .keeping side →
+    ((state.player state.acting).battlefield.map (·.number)).Nodup →
+    permanent ∈ (state.player state.acting).battlefield →
+    (state.player state.acting).shares permanent = true →
+      .keep permanent.number ∈ state.moves
 
 /-- A dependent creature can start only with a distinct partner available,
 and cannot finish a declaration while that partner remains to be declared. -/

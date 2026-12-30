@@ -328,7 +328,21 @@ def legendPlan : Bool :=
   let view := { (State.start .a [hero, bear, hero, bear] []).view with phase := .secondMain }
   let first := (Player.deal []).enter 0 hero
   let second := first.enter 1 hero
-  second.battlefield == first.battlefield && second.graveyard == [hero] &&
+  -- Two entering leaves both until the controller chooses, before anyone has priority.
+  let start := State.start .a [] []
+  let chooses : Bool := match ({ start with a := second } : State).grant .a false with
+    | .next state =>
+      state.moves == [.keep 0, .keep 1] &&
+        match state.apply (.keep 1) with
+        | .next kept => kept.moves.contains .pass && kept.a.battlefield == [.entering 1 hero]
+            && kept.a.graveyard == [hero]
+        | .won _ => false
+    | .won _ => false
+  -- The strategy keeps an untapped one, and among those the one that entered last.
+  let keeps := fun (field : List Permanent) number =>
+    (keepAim { view with battlefield := field }).is (.keep number)
+  chooses && keeps [.entering 0 hero, { Permanent.entering 1 hero with tapped := true }] 0 &&
+    keeps second.battlefield 1 &&
     chosen .nothing view == [bear, bear, hero] &&
     chosen .nothing { view with battlefield := [.entering 0 hero] } == [bear, bear]
 

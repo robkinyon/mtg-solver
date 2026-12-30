@@ -495,7 +495,7 @@ that. -/
 theorem mana_1_3 : Spec.MANA_1_3 := by
   intro own state next inert
   have ready : Ready state := ⟨next.phase, next.own, next.priority, next.stack, next.alive,
-    next.settled, next.names, next.distinct, next.numbered, next.sturdy, inert, next.harmless⟩
+    next.settled, next.single, next.names, next.distinct, next.numbered, next.sturdy, inert, next.harmless⟩
   rw [← ready.chosen_eq]
   have drained := next.pool
   clear next inert
@@ -528,7 +528,7 @@ Why: ties the spending of the clauses above to what casting does. -/
 theorem mana_2_1 : Spec.MANA_2_1 := by
   intro state next card spent target settled legal cast
   obtain ⟨⟨left, within⟩, _⟩ := mem_spends_sound (State.cast_spends legal)
-  obtain ⟨rfl, _⟩ := State.granted cast
+  obtain ⟨_, _, rfl, _⟩ := State.granted cast
   have swept : ∀ side : Side, ∀ player : Player, player.battlefield
         = (state.player side).battlefield → player.sweep.battlefield = player.battlefield := by
     intro side player same
@@ -638,7 +638,7 @@ theorem State.pool_shrinks {state next : State} {move : Move}
       before.grant to passed = .next next →
       (next.player side).pool.length ≤ (state.player side).pool.length := by
     intro before to passed less done
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
+    obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
     rw [players]
     exact less
   have ended : ∀ {before : State}, before.advance = .next next →
@@ -734,11 +734,23 @@ theorem State.pool_shrinks {state next : State} {move : Move}
     cases side <;> exact here
   | done =>
     simp only [State.apply] at moved
+    cases now : state.stage <;> rw [now] at moved <;> simp only at moved
+    case attacking => exact stays here moved
+    case blocking => exact stays here moved
+    case dividing => exact dealt rfl moved
+    case discarding => exact ended moved
+    case keeping => exact ended moved
+    case priority =>
+      cases moved
+      exact here
+  | keep number =>
+    simp only [State.apply] at moved
     split at moved
-    · exact stays here moved
-    · exact stays here moved
-    · exact dealt rfl moved
-    · exact ended moved
+    · refine stays ?_ moved
+      have := updated (·.keep number) fun player => by
+        rw [(Kept.keep player number).pool]
+        exact Nat.le_refl _
+      cases side <;> exact this
     · cases moved
       exact here
   | assign blocker =>
@@ -771,7 +783,7 @@ theorem State.aims_none (state : State) {effects : List Effect} {target : Option
 Why: mana from anywhere else, or for less than its cost, would be free. -/
 theorem mana_4_1 : Spec.MANA_4_1 := by
   refine ⟨pay_parts, ?_, ?_⟩
-  · intro state next number ability spent target settled legal moved me
+  · intro state next number ability spent target settled single legal moved me
     obtain ⟨_, used_⟩ := State.activate_mem legal
     obtain ⟨permanent, _, _, _, found, has, _, same, aimed⟩ := State.uses_shape used_
     injection same with _ sameAbility _ sameTarget
@@ -840,8 +852,7 @@ theorem mana_4_1 : Spec.MANA_4_1 := by
       battlefield := used.battlefield
       graveyard := me.graveyard ++ used.buried
       pool := used.pool }
-    obtain ⟨_, _, _, acting, _, stacked, _, _, _, _, players⟩ := State.grant_next moved
-    obtain ⟨turned, phased, _⟩ := State.grant_next moved
+    obtain ⟨turned, phased, _, _, stacked, _, _, _, _, players⟩ := State.grant_next moved
     have each : next.player state.acting = mine ∧
         next.player state.acting.other = state.player state.acting.other ∧
         next.turn = state.turn ∧ next.phase = state.phase := by
@@ -860,6 +871,22 @@ theorem mana_4_1 : Spec.MANA_4_1 := by
       · rw [phased]
         cases ability.isMana <;> exact (State.update_rest state _ _).2.1
     obtain ⟨ours, theirs, turn, phase⟩ := each
+    have acting : next.acting = state.acting := by
+      refine (State.grant_priority moved ?_).1
+      refine List.find?_eq_none.mpr fun side _ => Bool.not_eq_true _ ▸ ?_
+      have after : (next.player side).conflicted = false := by
+        have other : ∀ side : Side, side ≠ state.acting → side = state.acting.other := by
+          intro side
+          cases side <;> cases state.acting <;> simp [Side.other]
+        by_cases mine_ : side = state.acting
+        · rw [mine_, ours]
+          refine Player.conflicted_sublist ?_ (single state.acting)
+          show (used.battlefield.map (·.card)).Sublist _
+          exact useAbility_cards done
+        · rw [other side mine_, theirs]
+          exact single _
+      rw [players] at after
+      cases side <;> exact after
     refine ⟨permanent, paid, found, has, among, paid_spent, ?_, ?_, ?_, ?_, targeted, ?_, ?_,
       ?_, ?_, theirs, turn, phase, acting⟩
     · rw [ours]
@@ -942,7 +969,7 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
       (before.player state.acting).hand = me.hand.erase card →
       before.grant state.acting false = .next next → (card :: after.hand).Perm me.hand := by
     intro card before has erased done
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
+    obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
     show (card :: (next.player state.acting).hand).Perm me.hand
     rw [players]
     show (card :: (before.player state.acting).hand).Perm me.hand
@@ -950,6 +977,7 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
     exact (List.perm_cons_erase has).symm
   cases move with
   | pass => exact absurd rfl passes
+  | keep number => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨number, rfl⟩)))))
   | done => exact absurd rfl ‹_›
   | land card =>
     obtain ⟨_, _, _, _, _, has, _⟩ := State.land_mem legal
@@ -968,7 +996,7 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
     rw [found] at found'
     cases found'
     have now : after.battlefield = used.battlefield.filter (!·.dies) := by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, players⟩ := State.grant_next moved
+      obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next moved
       show (next.player state.acting).battlefield = _
       rw [players]
       show List.filter _ _ = _
@@ -1009,7 +1037,7 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
   | attack number =>
     obtain ⟨_, _, _, _, _, fresh⟩ := State.attack_mem legal
     cases moved
-    exact .inr (.inr (.inr (.inr (.inr ⟨number, fresh, rfl⟩))))
+    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨number, fresh, rfl⟩)))))
   | block blocker attacker =>
     cases moved
     exact .inr (.inr (.inr (.inr (.inl ⟨_, rfl⟩))))
@@ -1017,7 +1045,7 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
     simp only [State.apply] at moved
     refine .inr (.inr (.inr (.inl ⟨blocker, ?_⟩)))
     split at moved
-    · obtain ⟨_, _, _, _, _, _, _, assigned, _⟩ := State.grant_next moved
+    · obtain ⟨_, _, _, _, _, _, assigned, _⟩ := State.grant_next moved
       rw [assigned, (State.deal_next _).2.2.2.2.2.1]
     · cases moved
       rfl
@@ -1227,7 +1255,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
         before.grant to passed = .next next →
         ∀ side, next.player side = (before.player side).sweep := by
       intro before to passed done
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
+      obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
       exact players
     have fewer : ∀ {before : State} {to : Side} {passed : Bool},
         before.grant to passed = .next next →
@@ -1265,10 +1293,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       exact (players side).numbers
     have retained {player : Player} {p : Permanent} {number : Nat} {card : Card}
         (h : p ∈ player.battlefield) : p ∈ (player.enter number card).battlefield := by
-      simp only [Player.enter]
-      split
-      · exact h
-      · exact List.mem_append_left _ h
+      exact List.mem_append_left _ h
     cases move with
     | land card =>
       refine .inr (stay moved fun side p member => ?_)
@@ -1303,6 +1328,18 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
         simp only [State.update, State.player, acting, Bool.false_eq_true, ↓reduceIte]
           at numbers ⊢ <;>
         first | exact numbers | exact .refl _
+    | keep number =>
+      simp only [State.apply] at moved
+      split at moved
+      · refine .inl (fewer moved fun side => ?_)
+        rw [State.update_player]
+        split
+        · rename_i mine
+          rw [mine]
+          exact (Kept.keep _ number).numbers
+        · exact .refl _
+      · cases moved
+        exact .inl fun _ => .refl _
     | pass =>
       simp only [State.apply, State.pass] at moved
       split at moved
@@ -1363,12 +1400,14 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
       exact .inl fun side => by cases side <;> exact .refl _
     | done =>
       simp only [State.apply] at moved
-      split at moved
-      · exact .inl (fewer moved fun _ => .refl _)
-      · exact .inl (fewer moved fun _ => .refl _)
-      · exact .inl (dealt (fun _ => rfl) moved)
-      · exact .inl (ended (fun _ => rfl) moved)
-      · cases moved
+      cases now : state.stage <;> rw [now] at moved <;> simp only at moved
+      case attacking => exact .inl (fewer moved fun _ => .refl _)
+      case blocking => exact .inl (fewer moved fun _ => .refl _)
+      case dividing => exact .inl (dealt (fun _ => rfl) moved)
+      case discarding => exact .inl (ended (fun _ => rfl) moved)
+      case keeping => exact .inl (ended (fun _ => rfl) moved)
+      case priority =>
+        cases moved
         exact .inl fun _ => .refl _
     | assign blocker =>
       simp only [State.apply] at moved
@@ -1454,19 +1493,33 @@ theorem key_1_8 : Spec.KEY_1_8 := by
     simp [Permanent.dies, protectedCard, Nat.ne_of_gt positive]⟩
 
 /-- Spec: KEY-1.10.
-Why: the same entry action handles a played land and a resolving permanent spell. -/
+Why: priority is given only once nobody has two legends of a name, and whoever chooses may keep
+any of theirs. -/
 theorem key_1_10 : Spec.KEY_1_10 := by
-  intro player number incoming legend legendary unique
-  simp only [Player.enter]
-  split
-  · exact unique
-  · rename_i fresh
-    rw [List.map_append, List.count_append]
-    by_cases same : incoming = legend
-    · subst incoming
-      have absent : legend ∉ player.battlefield.map (·.card) := fun h => fresh ⟨legendary, h⟩
-      simp [List.count_eq_zero.mpr absent, Permanent.entering]
-    · simpa [Permanent.entering, List.count_cons, same] using unique
+  refine ⟨?_, ?_⟩
+  · intro first mine theirs state reached passed now side legend legendary
+    have clean := (Inv.reached reached).single ⟨passed, now⟩ side
+    simp only [Player.conflicted, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+      not_and] at clean
+    by_cases member : legend ∈ (state.player side).battlefield.map (·.card)
+    · have := clean legend member legendary
+      omega
+    · simp [List.count_eq_zero.mpr member]
+  · intro state side permanent now distinct member shared
+    have offered : permanent.number ∈ (state.player state.acting).keepable :=
+      List.mem_filter.mpr ⟨List.mem_map_of_mem member, by
+        rw [lookup_of_mem distinct member]
+        simpa using shared⟩
+    unfold State.moves
+    rw [now]
+    simp only
+    cases held : (state.player state.acting).keepable with
+    | nil =>
+      rw [held] at offered
+      cases offered
+    | cons first rest =>
+      rw [held] at offered
+      exact List.mem_map_of_mem (f := Move.keep) offered
 
 /-! ## Spells -/
 
@@ -1537,7 +1590,7 @@ theorem State.stack_moves {state next : State} {move : Move}
   have granted : ∀ {before : State} {side : Side} {passed : Bool},
       before.grant side passed = .next next → next.stack = before.stack := by
     intro before side passed done
-    obtain ⟨_, _, _, _, _, stack, _⟩ := State.grant_next done
+    obtain ⟨_, _, _, _, stack, _⟩ := State.grant_next done
     exact stack
   have dealt : ∀ {before : State} {side : Side} {passed : Bool},
       before.stack = state.stack → before.deal.grant side passed = .next next →
@@ -1581,11 +1634,19 @@ theorem State.stack_moves {state next : State} {move : Move}
     exact .inl rfl
   | done =>
     simp only [State.apply] at moved
+    cases now : state.stage <;> rw [now] at moved <;> simp only at moved
+    case attacking => exact .inl (granted moved)
+    case blocking => exact .inl (granted moved)
+    case dividing => exact .inl (dealt rfl moved)
+    case discarding => exact .inl (ended rfl moved)
+    case keeping => exact .inl (ended rfl moved)
+    case priority =>
+      cases moved
+      exact .inl rfl
+  | keep number =>
+    simp only [State.apply] at moved
     split at moved
-    · exact .inl (granted moved)
-    · exact .inl (granted moved)
-    · exact .inl (dealt rfl moved)
-    · exact .inl (ended rfl moved)
+    · exact .inl ((granted moved).trans (updated _ _))
     · cases moved
       exact .inl rfl
   | assign blocker =>
@@ -1630,9 +1691,8 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
   have granted : ∀ {before : State} {side : Side},
       before.grant side false = .next next → False := by
     intro before side done
-    obtain ⟨_, _, _, _, stage, _⟩ := State.grant_next done
-    rw [stage] at passed
-    cases passed
+    obtain ⟨_, _, _, shape, _⟩ := State.grant_next done
+    rcases shape with ⟨_, stage, _⟩ | stage <;> rw [stage] at passed <;> cases passed
   have ended : ∀ {before : State}, before.advance = .next next → False :=
     fun done => (State.advance_advanced done).unpassed passed
   have kept : state.stage ≠ .priority true → next.stage = state.stage → False :=
@@ -1652,8 +1712,11 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
     simp only [State.apply, State.pass, stage] at moved
     cases before with
     | false =>
-      obtain ⟨_, _, _, acting, _⟩ := State.grant_next moved
-      exact ⟨stage, acting⟩
+      obtain ⟨_, _, _, shape, _⟩ := State.grant_next moved
+      rcases shape with ⟨acting, _⟩ | staged
+      · exact ⟨stage, acting⟩
+      · rw [staged] at passed
+        cases passed
     | true =>
       simp only at moved
       split at moved
@@ -1670,14 +1733,16 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
     exact (kept (by rw [stage]; nofun) rfl).elim
   | done =>
     simp only [State.apply] at moved
-    split at moved
-    · exact (granted moved).elim
-    · exact (granted moved).elim
-    · exact (granted moved).elim
-    · exact (ended moved).elim
-    · rename_i priority stage
+    cases stage : state.stage <;> rw [stage] at moved <;> simp only at moved
+    case attacking => exact (granted moved).elim
+    case blocking => exact (granted moved).elim
+    case dividing => exact (granted moved).elim
+    case discarding => exact (ended moved).elim
+    case keeping => exact (ended moved).elim
+    case priority =>
       unfold State.moves at legal
       rw [stage] at legal
+      simp only at legal
       rcases State.mem_priorityMoves.mp legal with ⟨_, same, _⟩ | ⟨_, _, _, cast⟩ |
         ⟨_, _, used⟩ | pass
       · cases same
@@ -1686,6 +1751,11 @@ theorem spell_3_2 : Spec.SPELL_3_2 := by
       · obtain ⟨_, _, _, _, _, _, _, same, _⟩ := State.uses_shape used
         cases same
       · cases pass
+  | keep number =>
+    obtain ⟨⟨side, stage⟩, _⟩ := State.keep_mem legal
+    simp only [State.apply, stage] at moved
+    obtain ⟨_, _, _, shape, _⟩ := State.grant_next moved
+    rcases shape with ⟨_, later, _⟩ | later <;> rw [later] at passed <;> cases passed
   | assign blocker =>
     obtain ⟨stage, _⟩ := State.assign_mem legal
     simp only [State.apply] at moved
@@ -1761,7 +1831,7 @@ theorem hold_1_1 : Spec.HOLD_1_1 := by
       payable hold pool (offers (sources battlefield)) = true →
         payable hold after.pool (offers (sources after.battlefield)) = true := by
     intro before battlefield pool field pooled fine done can
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
+    obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next done
     have now : after = (before.player state.acting).sweep := players _
     have kept : (before.player state.acting).battlefield.filter (!·.dies) = battlefield := by
       rw [field]

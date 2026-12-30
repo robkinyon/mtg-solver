@@ -88,6 +88,16 @@ theorem State.division_mem {state : State} {move : Move} (legal : move ∈ state
   · obtain ⟨n, found, rfl⟩ := List.mem_map.mp extra
     exact .inr (List.mem_map.mpr ⟨n, (List.mem_filter.mp found).1, rfl⟩)
 
+/-- Spec: KEY-1.10.
+Why: while a legend is being chosen, nothing else is offered. -/
+theorem State.keeping_mem {numbers : List Nat} {move : Move}
+    (legal : move ∈ orDone (numbers.map .keep)) : move = .done ∨ ∃ number, move = .keep number := by
+  cases numbers with
+  | nil => exact .inl (by simpa [orDone] using legal)
+  | cons =>
+    obtain ⟨number, _, rfl⟩ := List.mem_map.mp legal
+    exact .inr ⟨number, rfl⟩
+
 /-- Spec: chapter 6, "legal moves".
 Why: what each legal move is one of, read by every clause about a kind of move. -/
 theorem State.priority_of_mem {state : State} {move : Move} (legal : move ∈ state.moves)
@@ -121,6 +131,10 @@ theorem State.priority_of_mem {state : State} {move : Move} (legal : move ∈ st
     have := none _ legal
     rcases kind with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | rfl <;>
       (simp at this; try (split at this <;> simp at this))
+  case keeping =>
+    exfalso
+    rcases State.keeping_mem legal with same | ⟨_, same⟩ <;> subst same <;>
+      rcases kind with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, _, _, h⟩ | h <;> cases h
 
 /-- Spec: chapter 6, "play a land: only on the player's own turn with the stack empty".
 Why: the casts and uses among the moves with priority are never land plays. -/
@@ -295,6 +309,7 @@ theorem State.attack_mem {state : State} {number : Nat} (legal : .attack number 
     · cases held : (state.player state.acting).hand.eraseDups <;>
         simp [held, orDone] at legal
     · simp [orDone] at legal
+  case keeping => rcases State.keeping_mem legal with same | ⟨_, same⟩ <;> cases same
 
 /-- Spec: COMBAT-1.1, "a block is legal only for an untapped creature of the defending player that
 blocks nothing yet, against an attacker".
@@ -341,6 +356,7 @@ theorem State.block_mem {state : State} {blocker attacker : Nat}
     · cases held : (state.player state.acting).hand.eraseDups <;>
         simp [held, orDone] at legal
     · simp [orDone] at legal
+  case keeping => rcases State.keeping_mem legal with same | ⟨_, same⟩ <;> cases same
 
 /-- Spec: chapter 6, "one move gives one point to one blocker".
 Why: exactly what being legal says of giving a point of damage. -/
@@ -373,6 +389,48 @@ theorem State.assign_mem {state : State} {blocker : Nat} (legal : .assign blocke
     · cases held : (state.player state.acting).hand.eraseDups <;>
         simp [held, orDone] at legal
     · simp [orDone] at legal
+  case keeping => rcases State.keeping_mem legal with same | ⟨_, same⟩ <;> cases same
+
+/-- Spec: KEY-1.10.
+Why: a legend is chosen only when one is shared, and only one of those. -/
+theorem State.keep_mem {state : State} {number : Nat} (legal : .keep number ∈ state.moves) :
+    (∃ side, state.stage = .keeping side) ∧ number ∈ (state.player state.acting).keepable := by
+  have priority : .keep number ∉ state.priorityMoves := by
+    rw [State.mem_priorityMoves]
+    rintro (⟨_, same, _⟩ | ⟨_, _, _, cast⟩ | ⟨_, _, used⟩ | pass)
+    · cases same
+    · obtain ⟨_, _, same, _⟩ := State.casts_shape cast
+      cases same
+    · obtain ⟨_, _, _, _, _, _, _, same, _⟩ := State.uses_shape used
+      cases same
+    · cases pass
+  unfold State.moves at legal
+  cases now : state.stage <;> rw [now] at legal <;> simp only at legal
+  case priority => exact absurd legal priority
+  case attacking =>
+    have := State.declare_mem legal
+    simp [State.attackOptions] at this
+  case blocking =>
+    have := State.declare_mem legal
+    simp [State.blockOptions] at this
+  case dividing =>
+    have := State.division_mem legal
+    simp at this
+  case discarding =>
+    split at legal
+    · cases held : (state.player state.acting).hand.eraseDups <;>
+        simp [held, orDone] at legal
+    · simp [orDone] at legal
+  case keeping side =>
+    refine ⟨⟨side, rfl⟩, ?_⟩
+    cases held : (state.player state.acting).keepable with
+    | nil => simp [held, orDone] at legal
+    | cons first rest =>
+      rw [held] at legal
+      have member : .keep number ∈ (first :: rest).map Move.keep := legal
+      obtain ⟨other, has, same⟩ := List.mem_map.mp member
+      cases same
+      exact has
 
 /-- Spec: chapter 6, "discarding: one move discards one card".
 Why: exactly what being legal says of a discard. -/
@@ -412,9 +470,9 @@ theorem State.discard_mem {state : State} {card : Card} (legal : .discard card �
         cases same
         exact List.mem_eraseDups.mp has
     · simp [orDone] at legal
+  case keeping => rcases State.keeping_mem legal with same | ⟨_, same⟩ <;> cases same
 
 /-! ## Paying -/
-
 /-- Spec: TURN-6.2, "a creature held may be cast exactly when the pool can pay its cost".
 Why: every choice the moves list is of the pool's mana, of the size asked. -/
 theorem choose_sound (n : Nat) (pool : List Color) :
@@ -675,6 +733,61 @@ theorem value_sweep (blocks : List (Nat × Nat)) (player : Player) :
   omega
 
 /-- Spec: PLAY-2.1.
+Why: keeping one legend puts at least one other into the graveyard. -/
+theorem value_keep (blocks : List (Nat × Nat)) (player : Player) (number : Nat)
+    (offered : number ∈ player.keepable) :
+    (player.keep number).value blocks < player.value blocks := by
+  obtain ⟨_, shared⟩ := List.mem_filter.mp offered
+  cases found : lookup player.battlefield number with
+  | none => simp [found] at shared
+  | some kept =>
+    rw [found] at shared
+    simp only [Option.any_some, Player.shares, Bool.and_eq_true, decide_eq_true_eq] at shared
+    obtain ⟨matched, front, back, split, early⟩ := List.find?_eq_some_iff_append.mp found
+    have at_ : place player.battlefield number = front.length := by
+      have none : front.findIdx (fun p => decide (p.number = number)) = front.length :=
+        List.findIdx_eq_length.mpr fun p member => by simpa using early p member
+      simp [place, split, List.findIdx_append, none, List.findIdx_cons, of_decide_eq_true matched]
+    have taken : player.battlefield.take front.length = front := by rw [split, List.take_left]
+    have dropped : player.battlefield.drop (front.length + 1) = back := by
+      rw [split, List.drop_append]
+      simp [List.drop_of_length_le]
+    have le : ∀ part : List Permanent,
+        ((part.filter fun p => decide (p.card ≠ kept.card)).map (Permanent.value blocks)).sum
+          ≤ (part.map (Permanent.value blocks)).sum :=
+      fun _ => sum_sublist _ List.filter_sublist
+    have lt : ∀ part : List Permanent, kept.card ∈ part.map (·.card) →
+        ((part.filter fun p => decide (p.card ≠ kept.card)).map (Permanent.value blocks)).sum
+          < (part.map (Permanent.value blocks)).sum := by
+      intro part member
+      obtain ⟨other, inside, same⟩ := List.mem_map.mp member
+      have perm := List.perm_cons_erase inside
+      have fewer := perm.filter fun p => decide (p.card ≠ kept.card)
+      rw [List.filter_cons_of_neg (by simp [same])] at fewer
+      rw [(fewer.map _).sum_nat, (perm.map _).sum_nat, List.map_cons, List.sum_cons]
+      have := le (part.erase other)
+      have : 0 < other.value blocks := by
+        simp only [Permanent.value]
+        omega
+      omega
+    have twice : kept.card ∈ front.map (·.card) ∨ kept.card ∈ back.map (·.card) := by
+      have many := shared.2
+      rw [split, List.map_append, List.map_cons, List.count_append, List.count_cons_self] at many
+      simp only [← List.count_pos_iff]
+      omega
+    simp only [Player.keep, found, at_, taken, dropped, Player.value]
+    have total : (player.battlefield.map (Permanent.value blocks)).sum
+        = (front.map (Permanent.value blocks)).sum + kept.value blocks
+          + (back.map (Permanent.value blocks)).sum := by
+      rw [split]
+      simp [List.sum_append_nat, Nat.add_assoc]
+    rw [total]
+    simp only [List.map_append, List.map_cons, List.sum_append_nat, List.sum_cons]
+    have := le front
+    have := le back
+    rcases twice with one | one <;> have := lt _ one <;> omega
+
+/-- Spec: PLAY-2.1.
 Why: a change that raises no permanent's value raises no player's. -/
 theorem value_change (blocks : List (Nat × Nat)) (player : Player) (number : Nat)
     (change : Permanent → Permanent)
@@ -732,15 +845,19 @@ theorem sum_lower {α : Type} (f g : α → Nat) (all : List α) (le : ∀ x ∈
 Why: what giving priority leaves, when the game goes on. -/
 theorem State.granted {state next : State} {side : Side} {passed : Bool}
     (moved : state.grant side passed = .next next) :
-    next = { state.both Player.sweep with acting := side, stage := .priority passed } ∧
+    ∃ acting stage, next = { state.both Player.sweep with acting, stage } ∧
+      ((acting = side ∧ stage = .priority passed ∧ (state.both Player.sweep).chooser = none) ∨
+        stage = .keeping side) ∧
       state.a.life ≠ 0 ∧ state.b.life ≠ 0 := by
   unfold State.grant at moved
   split at moved
   · cases moved
-  · split at moved
-    · cases moved
-    · cases moved
-      exact ⟨rfl, by assumption, by assumption⟩
+  split at moved
+  · cases moved
+  dsimp only at moved
+  split at moved <;> cases moved
+  · exact ⟨_, _, rfl, .inr rfl, by assumption, by assumption⟩
+  · exact ⟨_, _, rfl, .inl ⟨rfl, rfl, by assumption⟩, by assumption, by assumption⟩
 
 /-- Spec: PLAY-2.1.
 Why: after priority is given, what is left in the step is at most what was there. -/
@@ -750,12 +867,14 @@ theorem State.inStep_granted {state next : State} {side : Side} {passed : Bool}
       next.a.library = state.a.library ∧ next.b.library = state.b.library ∧
       next.inStep ≤ 4 * (state.a.value state.blocks + state.b.value state.blocks
         + (state.stack.map Object.value).sum) + 1 := by
-  obtain ⟨rfl, _⟩ := State.granted moved
-  refine ⟨rfl, rfl, rfl, rfl, ?_⟩
   have one := value_sweep state.blocks state.a
   have two := value_sweep state.blocks state.b
-  simp only [State.inStep, State.both, Nat.add_zero]
-  cases passed <;> simp only <;> omega
+  obtain ⟨_, _, rfl, shape, _⟩ := State.granted moved
+  refine ⟨rfl, rfl, rfl, rfl, ?_⟩
+  rcases shape with ⟨_, rfl, _⟩ | rfl <;>
+    simp only [State.inStep, State.both, Nat.add_zero]
+  · cases passed <;> simp only <;> omega
+  · omega
 
 /-- Spec: PLAY-2.1.
 Why: a move made with priority that goes on to give priority lowers the measure when what it
@@ -1095,7 +1214,6 @@ theorem State.resolve_keeps (state : State) (object : Object) :
           simp only [Permanent.value, Permanent.entering, Bool.false_eq_true, ↓reduceIte]
           split <;> omega
         simp only [Player.value, Player.enter]
-        split <;> try omega
         simp only [List.map_append, List.sum_append_nat, List.map_cons,
           List.map_nil, List.sum_cons, List.sum_nil] <;> omega
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cases controller <;>
@@ -1151,7 +1269,6 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
       rw [side] at length
       simp only [State.update, State.player] at length ⊢
       simp only [Player.value, Player.enter]
-      split <;> try omega
       simp only [List.map_append, List.sum_append_nat, List.map_cons,
         List.map_nil, List.sum_cons, List.sum_nil] <;> omega
   | cast card spent targets =>
@@ -1243,11 +1360,11 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
       simp only at moved
       obtain ⟨turn, phase, one, two, _⟩ := State.inStep_granted moved
       refine within next turn phase one two ?_
-      obtain ⟨rfl, _⟩ := State.granted moved
       have first := value_sweep state.blocks state.a
       have second := value_sweep state.blocks state.b
-      simp only [State.inStep, State.both, now, Nat.add_zero]
-      omega
+      obtain ⟨_, _, rfl, shape, _⟩ := State.granted moved
+      rcases shape with ⟨_, rfl, _⟩ | rfl <;>
+        simp only [State.inStep, State.both, now, Nat.add_zero] <;> omega
     | true =>
       simp only at moved
       split at moved
@@ -1336,36 +1453,27 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
     cases side : state.acting <;> rw [side] at mine <;> simp only [State.player] at mine <;> omega
   | done =>
     simp only [State.apply] at moved
-    split at moved
-    · rename_i now
-      obtain ⟨turn, phase, one, two, _⟩ := State.inStep_granted moved
-      refine within next turn phase one two ?_
-      obtain ⟨rfl, _⟩ := State.granted moved
-      have first := value_sweep state.blocks state.a
-      have second := value_sweep state.blocks state.b
-      simp only [State.inStep, State.both, now, Nat.add_zero]
-      omega
-    · rename_i now
-      obtain ⟨turn, phase, one, two, _⟩ := State.inStep_granted moved
-      refine within next turn phase one two ?_
-      obtain ⟨rfl, _⟩ := State.granted moved
-      have first := value_sweep state.blocks state.a
-      have second := value_sweep state.blocks state.b
-      simp only [State.inStep, State.both, now, Nat.add_zero]
-      omega
-    · rename_i now
-      obtain ⟨_, _, one, two, _⟩ := State.inStep_granted moved
+    have declared : ∀ now : state.stage = .attacking ∨ state.stage = .blocking,
+        state.grant state.active false = .next next → Lower next state := by
+      intro now moved
+      obtain ⟨turn, phase, one, two, bound⟩ := State.inStep_granted moved
+      refine within next turn phase one two (Nat.lt_of_le_of_lt bound ?_)
+      rcases now with now | now <;> simp only [State.inStep, now] <;> omega
+    cases now : state.stage <;> rw [now] at moved <;> simp only at moved
+    case attacking => exact declared (.inl now) moved
+    case blocking => exact declared (.inr now) moved
+    case dividing =>
+      obtain ⟨turn, phase, one, two, bound⟩ := State.inStep_granted moved
       have deal := State.deal_keeps state
-      refine within next ((State.inStep_granted moved).1.trans deal.1)
-        ((State.inStep_granted moved).2.1.trans deal.2.1) (one.trans deal.2.2.2.1)
-        (two.trans deal.2.2.2.2.1) ?_
-      refine Nat.lt_of_le_of_lt (State.inStep_granted moved).2.2.2.2 ?_
+      refine within next (turn.trans deal.1) (phase.trans deal.2.1) (one.trans deal.2.2.2.1)
+        (two.trans deal.2.2.2.2.1) (Nat.lt_of_le_of_lt bound ?_)
       rw [deal.2.2.1, deal.2.2.2.2.2.1, deal.2.2.2.2.2.2.1, deal.2.2.2.2.2.2.2]
       simp only [State.inStep, now]
       omega
-    · exact State.lower_advance moved
-    · cases moved
-      rename_i passed now
+    case discarding => exact State.lower_advance moved
+    case keeping => exact State.lower_advance moved
+    case priority passed =>
+      cases moved
       unfold State.moves at legal
       rw [now] at legal
       obtain ⟨_, member⟩ : True ∧ Move.done ∈ state.priorityMoves := ⟨trivial, legal⟩
@@ -1453,6 +1561,39 @@ theorem State.apply_lowers (state : State) (move : Move) (next : State)
       have same : after.wait = state.wait := by simp [State.wait, kept.1, kept.2.1]
       have below := within after kept.1 kept.2.1 kept.2.2.1 kept.2.2.2.1 kept.2.2.2.2
       exact lower.trans below
+  | keep number =>
+    simp only [State.apply] at moved
+    split at moved
+    · rename_i side now
+      have offered := (State.keep_mem legal).2
+      have less := value_keep state.blocks (state.player state.acting) number offered
+      obtain ⟨turn, phase, one, two, bound⟩ := State.inStep_granted moved
+      have rest : ∀ after : State, after = state.update state.acting (·.keep number) →
+          after.turn = state.turn ∧ after.phase = state.phase ∧
+            after.a.library = state.a.library ∧ after.b.library = state.b.library ∧
+            after.stack = state.stack ∧ after.blocks = state.blocks ∧
+            after.a.value state.blocks + after.b.value state.blocks
+              < state.a.value state.blocks + state.b.value state.blocks := by
+        rintro after rfl
+        have library : ∀ player : Player, (player.keep number).library = player.library := by
+          intro player
+          unfold Player.keep
+          split <;> rfl
+        cases acting : state.acting <;> rw [acting] at less <;> simp only [State.player] at less <;>
+          refine ⟨rfl, rfl, ?_, ?_, rfl, rfl, ?_⟩ <;>
+          first
+          | exact library _
+          | rfl
+          | (simp only [State.update]; omega)
+      obtain ⟨a, b, c, d, e, f, g⟩ := rest _ rfl
+      refine within next (turn.trans a) (phase.trans b) (one.trans c) (two.trans d)
+        (Nat.lt_of_le_of_lt bound ?_)
+      rw [e, f]
+      simp only [State.inStep, now]
+      omega
+    · rename_i other
+      obtain ⟨⟨side, now⟩, _⟩ := State.keep_mem legal
+      exact absurd now (other side)
 
 /-- Spec: PLAY-2, "every game of a turn game ends".
 Why: a number that every move lowers is what the layer asks for. Each state has finitely many

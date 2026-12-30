@@ -12,18 +12,25 @@ structure Inv (state : State) : Prop where
   untap : state.phase ≠ .untap
   cleanup : state.phase = .cleanup ↔ state.stage = .discarding
   blocking : state.stage = .blocking → state.acting = state.active.other
+  single : (∃ passed, state.stage = .priority passed) →
+    ∀ side, (state.player side).conflicted = false
 
 /-- Spec: chapter 6, "state-based actions: each time a player would receive priority".
 Why: given priority outside untap and cleanup, all of it holds. -/
 theorem Inv.granted {before next : State} {side : Side} {passed : Bool}
     (moved : before.grant side passed = .next next) (untap : before.phase ≠ .untap)
     (cleanup : before.phase ≠ .cleanup) : Inv next := by
-  obtain ⟨_, phased, _, _, staged, _⟩ := State.grant_next moved
-  refine ⟨State.grant_settled moved, phased ▸ untap, ?_, fun blocking => ?_⟩
-  · rw [phased, staged]
-    exact ⟨fun now => absurd now cleanup, nofun⟩
-  · rw [staged] at blocking
-    cases blocking
+  obtain ⟨_, phased, _, shape, _⟩ := State.grant_next moved
+  refine ⟨State.grant_settled moved, phased ▸ untap, ?_, fun blocking => ?_, fun priority => ?_⟩
+  · rw [phased]
+    rcases shape with ⟨_, staged, _⟩ | staged <;> rw [staged] <;>
+      exact ⟨fun now => absurd now cleanup, nofun⟩
+  · rcases shape with ⟨_, staged, _⟩ | staged <;> rw [staged] at blocking <;> cases blocking
+  · rcases shape with ⟨_, _, single⟩ | staged
+    · exact single
+    · obtain ⟨_, now⟩ := priority
+      rw [staged] at now
+      cases now
 
 /-- Spec: chapter 6, "turns".
 Why: every way a step or phase ends keeps it. -/
@@ -38,10 +45,10 @@ theorem Inv.advanced {state next : State} (settled : Spec.Settled state)
   have awaited : ∀ (phase : Phase) (side : Side) (stage : Stage),
       (state.enter phase).await side stage = .next next → phase ≠ .untap →
       (phase = .cleanup ↔ stage = .discarding) → (stage = .blocking → side = state.active.other) →
-      Inv next := by
-    intro phase side stage done untap cleanup blocking
+      (∀ passed, stage ≠ .priority passed) → Inv next := by
+    intro phase side stage done untap cleanup blocking declaring
     cases done
-    exact ⟨settled, untap, cleanup, blocking⟩
+    exact ⟨settled, untap, cleanup, blocking, fun ⟨passed, now⟩ => absurd now (declaring passed)⟩
   have damageStep : ∀ early, state.begin (.damage early) = .next next → Inv next := by
     intro early step
     simp only [State.begin] at step
@@ -49,7 +56,7 @@ theorem Inv.advanced {state next : State} (settled : Spec.Settled state)
     · have phase := (State.deal_next (state.enter (.damage early))).2.1
       exact Inv.granted step (by rw [phase]; exact (show Phase.damage early ≠ .untap by nofun))
         (by rw [phase]; exact (show Phase.damage early ≠ .cleanup by nofun))
-    · exact awaited (.damage early) _ _ step nofun ⟨nofun, nofun⟩ nofun
+    · exact awaited (.damage early) _ _ step nofun ⟨nofun, nofun⟩ nofun nofun
   unfold State.advance at moved
   split at moved
   · exact finished moved
@@ -78,12 +85,12 @@ theorem Inv.advanced {state next : State} (settled : Spec.Settled state)
   case firstMain =>
     exact granted (state.enter .beginCombat) _ (show Phase.beginCombat ≠ .untap by decide)
       (show Phase.beginCombat ≠ .cleanup by decide) moved
-  case beginCombat => exact awaited .attackers _ _ moved (by decide) ⟨nofun, nofun⟩ nofun
+  case beginCombat => exact awaited .attackers _ _ moved (by decide) ⟨nofun, nofun⟩ nofun nofun
   case attackers =>
     split at moved
     · exact granted (state.enter .endCombat) _ (show Phase.endCombat ≠ .untap by decide)
         (show Phase.endCombat ≠ .cleanup by decide) moved
-    · exact awaited .blockers _ _ moved (by decide) ⟨nofun, nofun⟩ fun _ => rfl
+    · exact awaited .blockers _ _ moved (by decide) ⟨nofun, nofun⟩ (fun _ => rfl) nofun
   case blockers =>
     split at moved
     · exact granted (state.enter .endCombat) _ (show Phase.endCombat ≠ .untap by decide)
@@ -103,7 +110,7 @@ theorem Inv.advanced {state next : State} (settled : Spec.Settled state)
   case ending =>
     simp only [State.begin] at moved
     split at moved
-    · exact awaited .cleanup _ _ moved (by decide) ⟨fun _ => rfl, fun _ => rfl⟩ nofun
+    · exact awaited .cleanup _ _ moved (by decide) ⟨fun _ => rfl, fun _ => rfl⟩ nofun nofun
     · exact Inv.granted moved (show Phase.upkeep ≠ .untap by decide)
         (show Phase.upkeep ≠ .cleanup by decide)
 
@@ -183,7 +190,7 @@ theorem Inv.move {state next : State} {move : Move} (inv : Inv state)
         exact same.trans (inv.settled old (List.mem_append_left _ has))
       · obtain ⟨old, has, same⟩ := changed .b inside
         exact same.trans (inv.settled old (List.mem_append_right _ has))
-    refine ⟨settled, ?_, ?_, ?_⟩
+    refine ⟨settled, ?_, ?_, ?_, ?_⟩
     · exact fun untap => inv.untap (phase.symm.trans untap)
     · show (state.update _ _).phase = .cleanup ↔ (state.update _ _).stage = .discarding
       rw [phase, stage]
@@ -192,21 +199,32 @@ theorem Inv.move {state next : State} {move : Move} (inv : Inv state)
         = (state.update _ _).active.other
       rw [stage, acting, active]
       exact inv.blocking
+    · rintro ⟨_, later⟩
+      rw [stage, now] at later
+      cases later
   | block blocker attacker =>
+    obtain ⟨now, _⟩ := State.block_mem legal
     cases moved
-    exact ⟨inv.settled, inv.untap, inv.cleanup, inv.blocking⟩
+    refine ⟨inv.settled, inv.untap, inv.cleanup, inv.blocking, fun ⟨_, later⟩ => ?_⟩
+    change state.stage = _ at later
+    rw [now] at later
+    cases later
   | done =>
     simp only [State.apply] at moved
-    split at moved
-    · rename_i now
-      exact granted _ _ _ rfl (open_ (by rw [now]; nofun)) moved
-    · rename_i now
-      exact granted _ _ _ rfl (open_ (by rw [now]; nofun)) moved
-    · rename_i now
-      exact dealt _ _ _ rfl (open_ (by rw [now]; nofun)) moved
-    · exact Inv.advanced inv.settled moved
-    · cases moved
+    cases now : state.stage <;> rw [now] at moved <;> simp only at moved
+    case attacking => exact granted _ _ _ rfl (open_ (by rw [now]; nofun)) moved
+    case blocking => exact granted _ _ _ rfl (open_ (by rw [now]; nofun)) moved
+    case dividing => exact dealt _ _ _ rfl (open_ (by rw [now]; nofun)) moved
+    case discarding => exact Inv.advanced inv.settled moved
+    case keeping => exact Inv.advanced inv.settled moved
+    case priority =>
+      cases moved
       exact inv
+  | keep number =>
+    obtain ⟨⟨_, now⟩, _⟩ := State.keep_mem legal
+    simp only [State.apply, now] at moved
+    refine granted _ _ _ ?_ (open_ (by rw [now]; nofun)) moved
+    exact (State.update_rest state _ _).2.1
   | assign blocker =>
     obtain ⟨now, _⟩ := State.assign_mem legal
     have cleanup := open_ (by rw [now]; nofun)
@@ -214,8 +232,12 @@ theorem Inv.move {state next : State} {move : Move} (inv : Inv state)
     split at moved
     · exact dealt { state with assigned := blocker :: state.assigned } _ _ rfl cleanup moved
     · cases moved
-      exact ⟨inv.settled, inv.untap, inv.cleanup, inv.blocking⟩
+      refine ⟨inv.settled, inv.untap, inv.cleanup, inv.blocking, fun ⟨_, later⟩ => ?_⟩
+      change state.stage = _ at later
+      rw [now] at later
+      cases later
   | discard card =>
+    have discarding := (State.discard_mem legal).1
     simp only [State.apply] at moved
     obtain ⟨_, phase, active, acting, stage, _⟩ := State.update_rest state state.acting
       fun player => { player with
@@ -228,20 +250,25 @@ theorem Inv.move {state next : State} {move : Move} (inv : Inv state)
       cases state.acting <;> exact id
     split at moved
     · cases moved
-      refine ⟨settled, fun untap => inv.untap (phase.symm.trans untap), ?_, ?_⟩
+      refine ⟨settled, fun untap => inv.untap (phase.symm.trans untap), ?_, ?_, ?_⟩
       · rw [phase, stage]
         exact inv.cleanup
       · rw [stage, acting, active]
         exact inv.blocking
+      · rintro ⟨_, later⟩
+        rw [stage, discarding] at later
+        cases later
     · exact Inv.advanced settled moved
 
 /-- Spec: chapter 6, "the deal".
 Why: it holds at the start. -/
 theorem Inv.start (first : Side) (mine theirs : List Card) :
     Inv (State.start first mine theirs) := by
-  refine ⟨fun permanent member => ?_, show Phase.upkeep ≠ .untap by decide, ?_, nofun⟩
+  refine ⟨fun permanent member => ?_, show Phase.upkeep ≠ .untap by decide, ?_, nofun, ?_⟩
   · cases first <;> cases member
   · exact ⟨nofun, nofun⟩
+  · intro _ side
+    cases first <;> cases side <;> rfl
 
 /-- Spec: COMBAT-3.1, "reached from the deal".
 Why: so it holds of every state reached. -/

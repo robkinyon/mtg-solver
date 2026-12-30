@@ -172,12 +172,36 @@ structure Player where
   /-- In the order the cards arrived. -/
   graveyard : List Card
 
-/-- The older legend stays. No player receives priority between entry and this action. -/
 def Player.enter (player : Player) (number : Nat) (card : Card) : Player :=
-  let duplicate := card.legendary ∧ card ∈ player.battlefield.map (·.card)
-  { player with
-    battlefield := if duplicate then player.battlefield else player.battlefield ++ [.entering number card]
-    graveyard := if duplicate then player.graveyard ++ [card] else player.graveyard }
+  { player with battlefield := player.battlefield ++ [.entering number card] }
+
+/-- A legendary permanent of which the player controls more than one. CARDS-1 gives each name
+one card. -/
+def Player.shares (player : Player) (permanent : Permanent) : Bool :=
+  permanent.card.legendary && decide (1 < (player.battlefield.map (·.card)).count permanent.card)
+
+def Player.conflicted (player : Player) : Bool :=
+  let cards := player.battlefield.map (·.card)
+  cards.any fun card => card.legendary && decide (1 < cards.count card)
+
+/-- The permanents the legend rule lets the player keep. -/
+def Player.keepable (player : Player) : List Nat :=
+  (player.battlefield.map (·.number)).filter fun number =>
+    (lookup player.battlefield number).any player.shares
+
+/-- Keep this one: the others with its name go to the graveyard. -/
+def Player.keep (player : Player) (number : Nat) : Player :=
+  match lookup player.battlefield number with
+  | none => player
+  | some kept =>
+    let at_ := place player.battlefield number
+    let before := player.battlefield.take at_
+    let after := player.battlefield.drop (at_ + 1)
+    let other := fun p : Permanent => decide (p.card ≠ kept.card)
+    { player with
+      battlefield := before.filter other ++ kept :: after.filter other
+      graveyard := player.graveyard
+        ++ (before.filter (!other ·) ++ after.filter (!other ·)).map (·.card) }
 
 def startingLife : Nat := 20
 
@@ -270,6 +294,8 @@ inductive Stage where
   | blocking
   | dividing
   | discarding
+  /-- A choice of which legend to keep; `side` receives priority after it. -/
+  | keeping (side : Side)
 
 /-- The game between two moves. -/
 structure State where
@@ -446,11 +472,20 @@ def State.deal (state : State) : State :=
 
 /-! ## Steps -/
 
-/-- Give priority: state-based actions first. A player with no life left has lost. -/
+/-- Who must choose a legend to keep: the player whose turn it is first. -/
+def State.chooser (state : State) : Option Side :=
+  [state.active, state.active.other].find? fun side => (state.player side).conflicted
+
+/-- Give priority: state-based actions first. A player with no life left has lost, and one with
+two legends of a name chooses before anyone receives priority. -/
 def State.grant (state : State) (side : Side) (passed : Bool) : Outcome State :=
   if state.a.life = 0 then .won .b
   else if state.b.life = 0 then .won .a
-  else .next { state.both Player.sweep with acting := side, stage := .priority passed }
+  else
+    let swept := state.both Player.sweep
+    match swept.chooser with
+    | some owner => .next { swept with acting := owner, stage := .keeping side }
+    | none => .next { swept with acting := side, stage := .priority passed }
 
 /-- A change of step or phase: both mana pools empty. -/
 def State.enter (state : State) (phase : Phase) : State :=
@@ -604,6 +639,8 @@ inductive Move where
   /-- One point of combat damage to this blocker. -/
   | assign (blocker : Nat)
   | discard (card : Card)
+  /-- The legend kept. -/
+  | keep (number : Nat)
 deriving DecidableEq
 
 /-- Tapped targets save generic mana only. Both players' battlefields are visible. -/
@@ -705,6 +742,7 @@ def State.moves (state : State) : List Move :=
   | .dividing => state.divisionMoves
   | .discarding =>
     orDone (if handSize < player.hand.length then player.hand.eraseDups.map .discard else [])
+  | .keeping _ => orDone (player.keepable.map .keep)
 
 /-- Passing: priority goes to the other player; when both have passed, the top of the stack
 resolves, or with nothing there the step ends. -/
@@ -757,7 +795,7 @@ def State.apply (state : State) : Move → Outcome State
     match state.stage with
     | .attacking | .blocking => state.grant state.active false
     | .dividing => state.deal.grant state.active false
-    | .discarding => state.advance
+    | .discarding | .keeping _ => state.advance
     | .priority _ => .next state
   | .assign blocker =>
     let next := { state with assigned := blocker :: state.assigned }
@@ -766,6 +804,10 @@ def State.apply (state : State) : Move → Outcome State
     let next := state.update state.acting fun player =>
       { player with hand := player.hand.erase card, graveyard := player.graveyard ++ [card] }
     if handSize < (next.player state.acting).hand.length then .next next else next.advance
+  | .keep number =>
+    match state.stage with
+    | .keeping side => (state.update state.acting (·.keep number)).grant side false
+    | _ => .next state
 
 /-! ## What the player to move sees -/
 
@@ -855,7 +897,7 @@ noncomputable def State.inStep (state : State) : Nat :=
         | .dividing => (state.attacking.map state.owed).sum
         | _ => 0)
     + match state.stage with
-      | .priority true => 0
+      | .priority true | .keeping _ => 0
       | .priority false => 1
       | _ => 2
 

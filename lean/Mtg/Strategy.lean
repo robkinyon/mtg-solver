@@ -536,6 +536,18 @@ def discardAim (view : View) : Aim :=
   | some card => .make (.discard card)
   | none => .make .done
 
+/-- Keep an untapped legend if there is one, and among those the one that entered last. -/
+def keepAim (view : View) : Aim :=
+  let shares := fun p : Permanent =>
+    p.card.legendary && decide (1 < (view.battlefield.map (·.card)).count p.card)
+  match view.battlefield.find? shares with
+  | none => .make .done
+  | some first =>
+    let same := view.battlefield.filter (·.card = first.card)
+    let untapped := same.filter (!·.tapped)
+    let pick := if untapped.isEmpty then same else untapped
+    .make (.keep (pick.foldl (fun best p => max best p.number) 0))
+
 /-- Finish assigning when possible, otherwise take the first required assignment. -/
 def aim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : Aim :=
   match view.stage with
@@ -544,6 +556,7 @@ def aim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : 
   | .blocking => blockAim view
   | .discarding => discardAim view
   | .dividing => .make .done
+  | .keeping _ => keepAim view
 
 /-- Whether `hold`, if it can be paid before the move, can be paid after it. -/
 def keeps (hold : ManaCost) (view : View) (move : Move) : Bool :=
