@@ -25,6 +25,13 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | PLAY-1 | 4 | A game only ever makes a move that is legal where it is made. |
 | PLAY-2 | 4 | Every game of a turn game ends with one winner. |
 | PLAY-3 | 4 | A strategy's choice depends only on what its player can see. |
+| LOG-1 | 3 | Applying a record's events gives the game's state after every move. |
+| LOG-2 | 3 | A game's record holds every move, in order, from the deal to the winner. |
+| LOG-3 | 3 | The rules audit accepts a record exactly when it is a game the rules allow, from the shuffle its seed gives. |
+| LOG-4 | 3 | Recording changes no winner. |
+| LOG-5 | 3 | A game gives the same record, byte for byte, in every version. |
+| STRAT-1 | 3 | The strategy audit accepts a record exactly when every move is its recorded strategy's choice. |
+| PLAY-4 | 4 | The moves offered are exactly those the rules allow. |
 | CARDS-1 | 5 | Card names in a catalog are non-empty and unique. |
 | CARDS-2 | 5 | The order of the catalog's rows changes nothing. |
 | CARDS-3 | 5 | The order a card's colors are written in changes nothing. |
@@ -49,6 +56,11 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | SPELL-4 | 6 | A spell or ability whose target is no longer legal changes nothing but its own place. |
 | DECK-3 | 6 | Every card of a deck is in exactly one place: library, hand, stack, battlefield or graveyard. |
 | HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
+| GAME-4 | 6 | A player with no life left loses when a player would next receive priority. |
+| GAME-5 | 3 | Each player starts at 20 life. |
+| TURN-8 | 6 | Untapping, the end of combat and cleanup do what the chapter says, and nothing else. |
+| COMBAT-4 | 6 | Combat damage is dealt as the chapter says. |
+| SPELL-5 | 6 | A spell or ability that resolves with a legal target, or none to choose, does exactly what it says. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
 | SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |

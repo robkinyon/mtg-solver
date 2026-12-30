@@ -52,6 +52,16 @@ prints one line of 40 letters, the winner of games 0 to 39 in order, each `A` or
 - All numbers are decimal digits only. All four options are required.
 - Errors are handled as in `shuffle`.
 
+## Record
+
+`mtg record` takes the options of `play`, with `--game N` for `--games`, and
+prints the [record](audit.md) of game N. `--cards` is as from milestone 5.
+`mtg audit-rules` and `mtg audit-strategy` are defined there.
+Recording changes no winner.
+
+This chapter's part of a record is the draw, the attack, damage, the loser and
+the winner.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), whose winners come from the

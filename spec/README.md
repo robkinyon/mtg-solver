@@ -10,6 +10,10 @@ hinders an agent turning a specification into correct, fast code.
 
 ## Milestones
 
+[audit.md](audit.md) defines game records and their audits, which milestones 3
+to 6 each add to, and [rules.md](rules.md) sets the chapters against the
+Comprehensive Rules.
+
 Every version finishes milestone N before any starts milestone N+1. Each
 milestone has a chapter here, merged before the work starts.
 

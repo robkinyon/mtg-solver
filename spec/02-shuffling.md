@@ -62,6 +62,12 @@ prints `0 0 2 2 1 0 1`.
 - A missing, repeated or malformed option, or a value out of range, names the
   problem on standard error, prints nothing on standard output and exits 2.
 
+## Record
+
+A [record](audit.md) carries the seed, the game number and both shuffled
+libraries. The rules audit computes the shuffles again and refuses any other
+order.
+
 ## Checks
 
 - Every line of [vectors/shuffle.txt](vectors/shuffle.txt) is reproduced by the

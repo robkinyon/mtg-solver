@@ -200,6 +200,12 @@ is held.
 `--cards` is required and names a card file; a file that cannot be read or is
 refused is an error like any other bad value. The output is unchanged.
 
+## Record
+
+This chapter's part of a [record](audit.md) is untapping, land plays, tapping,
+mana made and emptied, casting and permanents entering. A record holds the
+strategy's held cost, so the strategy audit can tell a hold from a mistake.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with

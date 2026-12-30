@@ -40,6 +40,14 @@ the turn. A player sees both life totals, both battlefields' total power, the
 sizes of both libraries and their own hand: not the order of a library, and not
 what the opponent holds.
 
+## Record
+
+The layer also records and audits. A game gives it, for each move, the
+[events](audit.md#events) the move makes; the layer writes a
+game out, and checks a written game against the legal moves and against given
+strategies. It knows nothing of cards, and its tests do this with their other
+game.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt) and

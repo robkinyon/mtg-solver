@@ -321,9 +321,22 @@ pays for everything else only in ways that leave the held cost payable.
 
 `--cards` names a TOML card file. The rest is unchanged.
 
+## Record
+
+This chapter's part of a [record](audit.md) is priority, the stack, targets,
+resolving, blocks, divided damage, deaths, discards and cleanup. The first
+permanent of a game is numbered 0 and each later one the next number, whoever
+controls it. 
+[rules.md](rules.md) lists each rule this chapter covers.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with
   [vectors/cards.toml](vectors/cards.toml), is reproduced. These are recomputed for
   this milestone's rules, and between them use instants and abilities.
+- Every line of play.txt, recorded, passes both audits. The same record is byte
+  for byte the same from every version.
+- A record with a move, event or library altered is refused. One with a
+  legal move the strategy would not make passes the rules audit and fails the
+  strategy audit.
 - `check.sh` holds milestone 6.

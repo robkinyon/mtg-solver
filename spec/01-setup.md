@@ -60,3 +60,9 @@ Compiler and `clippy` warnings are errors. `check.sh` fails on `assume`,
 check, such as reading arguments and printing, is marked `external` or
 `external_body`, kept in the program crate, and listed by name in a file that
 `check.sh` compares against the source.
+
+## Record
+
+[audit.md](audit.md) defines game records and two audits of them, from
+milestone 3. An audit that refuses a record exits 1; a bad command line still
+exits 2.

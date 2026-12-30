@@ -60,7 +60,7 @@ one.
 
 - **G1.1 Games follow the rules.** The GAME, DECK, CARDS, MANA, TURN, COMBAT and
   SPELL and PLAY guarantees. Proved or tested against these chapters; that the chapters
-  match the real game is checked by examples and rulings only.
+  match the real game is checked by a person against [rules.md](rules.md).
 - **G1.2 Each game is a fair, independent sample.** SHUFFLE-1 to 4, SAMPLE-1.
   Given that the generator's draws behave as uniform and independent.
 - **G1.3 The error bar covers the true rate at least as often as stated.**
@@ -69,6 +69,9 @@ one.
   yet.
 - **G1.5 Threads and machines do not change the result.** PARALLEL-1, SAMPLE-2
   and 3.
+
+- **G1.6 A game can be audited.** LOG-1 to 5 and STRAT-1: see
+  [audit.md](audit.md).
 
 ### G2. A strategy reported as better for one deck against another is better
 
@@ -174,6 +177,32 @@ The game's rules, which sampling and exact solving both rest on.
 | DECK-3.1 | 6 | In every state reached from the deal, each player's library, hand, spells on the stack, permanents and graveyard together hold each card as often as their deck. | proved | none |
 | HOLD-1.1 | 6 | If a held cost can be paid before the strategy casts or activates, it can be paid after. | proved | none |
 
+The clauses of [audit.md](audit.md):
+
+| ID | From | Claim | Lean | Dafny |
+|---|---|---|---|---|
+| LOG-1.1 | 3 | Applying the events of a game's moves in order to its start gives each state the game passes through, and its winner. | to do | none |
+| LOG-2.1 | 3 | A record's move lines are the game's moves, in order, and its last line is the game's winner. | to do | none |
+| LOG-3.1 | 3 | The rules audit accepts a text exactly when it is the record of some sequence of legal moves, to a winner, from the opening its header gives. | to do | none |
+| LOG-4.1 | 3 | The winner in a game's record is the winner `play` reports. | to do | none |
+| LOG-5.1 | 3 | Every version writes the same bytes for the same decks, seed and game. | to do | none |
+| STRAT-1.1 | 3 | The strategy audit accepts a record exactly when each of its moves is legal and is the choice of the mover's recorded strategy. | to do | none |
+| GAME-4.1 | 6 | Priority is given to no one once a player has no life left: the game is won by the other. | to do | none |
+| GAME-5.1 | 3 | Both players start at 20 life. | to do | none |
+| PLAY-4.1 | 5 | Each land held can be played exactly when the chapter allows a land play. | to do | none |
+| PLAY-4.2 | 6 | Each instant held can be cast, on each legal target with each way of paying, exactly when the player has priority. | to do | none |
+| PLAY-4.3 | 6 | Each ability can be activated, on each legal target with each way of paying, exactly when its cost can be paid and 302.6 allows. | to do | none |
+| PLAY-4.4 | 6 | Each creature that may attack can be declared, and only those. | to do | none |
+| PLAY-4.5 | 6 | Each untapped creature of the defender that blocks nothing can block each attacker. | to do | none |
+| PLAY-4.6 | 6 | Each point of divided damage can go to each blocker of its attacker. | to do | none |
+| PLAY-4.7 | 6 | A player with priority can always pass, and a declaration can always be ended with done. | to do | none |
+| PLAY-4.8 | 6 | In cleanup with more than seven cards, each card held can be discarded. | to do | none |
+| TURN-8.1 | 6 | Cleanup discards to seven, then removes marked damage and bonuses, and changes nothing else. | to do | none |
+| TURN-8.2 | 5 | Untapping untaps the active player's permanents, marks them held since the turn began and resets lands played. | to do | none |
+| TURN-8.3 | 6 | Leaving the end of combat, no creature is attacking or blocking. | to do | none |
+| COMBAT-4.1 | 6 | Combat damage is each attacker's and blocker's power, dealt at once, to the recipients the chapter names. | to do | none |
+| SPELL-5.1 | 6 | Resolving with a legal target, or with none to choose, changes exactly what the effect says, then moves the spell to its zone. | to do | none |
+
 ### Sampling
 
 | ID | From | Claim | Lean | Dafny |
@@ -206,7 +235,7 @@ checked by machine.
 
 - `spec/`, apart from `metrics.md`.
 - Lean statements: `lean/Mtg/Spec.lean`.
-- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean`, `Game.lean` and
+- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean`, `Game.lean`, `Strategy.lean`, the record and audit definitions, and
   `lean/packages/turn-game/TurnGame.lean`. They hold the few proofs the
   definitions cannot be written without.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.
