@@ -331,9 +331,9 @@ class Choice {
     }
 
     [[nodiscard]] std::optional<std::size_t> first_creature() const {
-        for (const auto& p : all_permanents()) {
-            if (is_creature(catalog_.at(p.card))) {
-                return p.number;
+        for (const auto& permanent : all_permanents()) {
+            if (is_creature(catalog_.at(permanent.card))) {
+                return permanent.number;
             }
         }
         return std::nullopt;
@@ -419,8 +419,8 @@ class Choice {
                 }
                 if (goal == Goal::remove &&
                     (!std::ranges::contains(ability.cost, CostPart{SacrificeThis{}}) ||
-                     !std::ranges::any_of(ability.effects, [](const auto& e) {
-                         return std::holds_alternative<Damage>(e);
+                     !std::ranges::any_of(ability.effects, [](const auto& effect) {
+                         return std::holds_alternative<Damage>(effect);
                      }))) {
                     continue;
                 }

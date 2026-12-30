@@ -720,7 +720,7 @@ inline void lose_target(Position& position) {
     mtg::State& state = position.rest;
     const auto& choices = state.stack.back().targets;
     const auto* target = choices.empty() ? nullptr : &choices.front();
-    if (!target || !std::holds_alternative<std::size_t>(*target) || between(0, 1) == 0) {
+    if (target == nullptr || !std::holds_alternative<std::size_t>(*target) || between(0, 1) == 0) {
         return;
     }
     for (mtg::Side& side : state.sides) {

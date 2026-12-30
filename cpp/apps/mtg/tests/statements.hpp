@@ -1271,11 +1271,12 @@ inline bool KEY_1_6(const Rules& rules, const State& state, const Permanent& att
     const auto& blockers = side_of(state, mtg::opponent(state.active)).battlefield;
     std::size_t assigned = 0;
     bool lethal = true;
-    for (const auto& p : blockers) {
-        if (p.blocking == attacker.number) {
-            assigned += p.assigned;
-            lethal = lethal && (p.damage + p.assigned >= mtg::toughness_of(rules.catalog(), p) ||
-                                (traits.deathtouch && p.assigned > 0));
+    for (const auto& blocker : blockers) {
+        if (blocker.blocking == attacker.number) {
+            assigned += blocker.assigned;
+            lethal = lethal && (blocker.damage + blocker.assigned >=
+                                    mtg::toughness_of(rules.catalog(), blocker) ||
+                                (traits.deathtouch && blocker.assigned > 0));
         }
     }
     return assigned >= mtg::power_of(rules.catalog(), attacker) || lethal ||
@@ -1294,8 +1295,8 @@ inline bool KEY_1_8(const Side& after, const Permanent& target) {
 inline bool KEY_1_10(const Catalog& catalog, const State& state) {
     return std::ranges::all_of(state.sides, [&](const Side& side) {
         std::set<Card> seen;
-        for (const auto& p : side.battlefield) {
-            if (catalog.at(p.card).legendary && !seen.insert(p.card).second) {
+        for (const auto& permanent : side.battlefield) {
+            if (catalog.at(permanent.card).legendary && !seen.insert(permanent.card).second) {
                 return false;
             }
         }
@@ -1307,9 +1308,10 @@ inline bool KEY_1_11(const Rules& rules, const State& state) {
     if (!is_legal(rules, state, Done{})) {
         return true;
     }
-    auto participants = acting(state).battlefield | std::views::filter([](const Permanent& p) {
-                            return p.attacking || p.blocking.has_value();
-                        });
+    auto participants =
+        acting(state).battlefield | std::views::filter([](const Permanent& permanent) {
+            return permanent.attacking || permanent.blocking.has_value();
+        });
     return std::ranges::distance(participants) != 1 ||
            !rules.catalog().at(participants.begin()->card).needs_companion;
 }
@@ -1389,9 +1391,9 @@ inline mtg::Targets move_targets(const Move& move) {
 inline bool KEY_1_9(const Rules& rules, const State& state) {
     const auto& opponent = side_of(state, mtg::opponent(to_move(state)));
     const auto protected_target = [&](const Target& target) {
-        const auto* n = std::get_if<std::size_t>(&target);
-        const auto* p = n == nullptr ? nullptr : on_battlefield(opponent, *n);
-        return p != nullptr && mtg::traits_of(rules.catalog(), *p).hexproof;
+        const auto* number = std::get_if<std::size_t>(&target);
+        const auto* found = number == nullptr ? nullptr : on_battlefield(opponent, *number);
+        return found != nullptr && mtg::traits_of(rules.catalog(), *found).hexproof;
     };
     return std::ranges::all_of(rules.legal_moves(state), [&](const Move& move) {
         return std::ranges::none_of(move_targets(move), protected_target);
@@ -1465,10 +1467,10 @@ inline bool SPELL_4_1(const Rules& rules, const State& state) {
         return true;
     }
     const auto& effects = top.ability ? info.abilities.at(*top.ability).effects : info.effects;
-    std::size_t i = 0;
+    std::size_t slot = 0;
     for (const auto& effect : effects) {
         if (!mtg::adds_mana(effect) &&
-            legal_target(rules.catalog(), state, effect, top.targets.at(i++), top.controller)) {
+            legal_target(rules.catalog(), state, effect, top.targets.at(slot++), top.controller)) {
             return true;
         }
     }
