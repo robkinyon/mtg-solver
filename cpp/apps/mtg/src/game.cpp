@@ -565,7 +565,8 @@ void affect(const Catalog& catalog, State& state, StackObject& object, const Tar
     if (const auto* pump = std::get_if<Pump>(&effect)) {
         recipient.power_bonus += pump->power;
         recipient.toughness_bonus += pump->toughness;
-        recipient.granted = recipient.granted | pump->traits;
+    } else if (const auto* grant = std::get_if<Grant>(&effect)) {
+        recipient.granted = recipient.granted | grant->traits;
         if (object.source == number) {
             object.granted = recipient.granted;
         }

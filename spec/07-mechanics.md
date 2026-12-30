@@ -69,6 +69,9 @@ New effects, each on the target creature:
 - `{ destroy = true }`, which may now also say `nonartifact = true` or
   `max_toughness = N`.
 
+Where abilities are put in order, a grant comes after a pump and before a
+destroy, and grants are ordered as their keywords are listed above.
+
 `discount` lowers a spell's generic cost by `N` when its target is tapped.
 
 **Strategy.** An instant that pumps or grants is a pump spell. Removal is a

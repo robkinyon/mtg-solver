@@ -115,7 +115,8 @@ data Kind = Land | Creature | ArtifactCreature | Instant [Effect]
 data Supertype = Basic | Legendary
   deriving (Eq, Ord)
 
-data Keyword = Flying | Reach | Defender | Vigilance | Hexproof | Indestructible | Deathtouch | FirstStrike | DoubleStrike | Lifelink | Trample | NeedsCompanion
+-- | Those that can be granted come first, in the order grants are compared by.
+data Keyword = FirstStrike | Trample | Indestructible | Hexproof | Deathtouch | Lifelink | Vigilance | Flying | Reach | Defender | DoubleStrike | NeedsCompanion
   deriving (Eq, Ord)
 
 data Card = Card

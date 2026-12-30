@@ -236,10 +236,10 @@ pub open spec fn effect_key(e: Effect) -> Seq<int> {
     match e {
         Effect::AddMana(m) => seq![0int] + letters(m),
         Effect::Damage(n) => seq![1int, n as int],
-        Effect::Grant(g) => seq![4int, grant_rank(g)],
+        Effect::Grant(g) => seq![3int, grant_rank(g)],
         Effect::Pump(p, t) => seq![2int, p as int, t as int],
         Effect::Destroy(nonblack, nonartifact, limit) =>
-            seq![3int, flag(nonblack), flag(nonartifact)] + match limit {
+            seq![4int, flag(nonblack), flag(nonartifact)] + match limit {
                 Some(n) => seq![n as int],
                 None => seq![-1int],
             },

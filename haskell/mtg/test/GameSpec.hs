@@ -121,6 +121,19 @@ cardFile = do
           ]
         ]
 
+  it "puts grants between pumps and destroys, in the order chapter 7 lists them" $ do
+    let written = "destroy = true" : reverse grants ++ ["pump = [1, 1]"]
+        grants = ["grant = '" <> name <> "'" | name <- ["first_strike", "trample", "indestructible", "hexproof", "deathtouch", "lifelink", "vigilance"]]
+        ability effect = "[[card.ability]]\ncost = [{tap = true}]\neffect = [{" <> effect <> ", target = 'creature'}]\n"
+        file = "[[card]]\nname = 'x'\ntype = 'Land'\nmana_cost = '0'\n" <> concatMap ability written
+    fmap (map abilities . catalogCards) (read' file)
+      `shouldBe` Right
+        [ map (Ability [TapSelf] . pure) $
+            Pump 1 1
+              : map Grant [FirstStrike, Trample, Indestructible, Hexproof, Deathtouch, Lifelink, Vigilance]
+                ++ [Destroy False False Nothing]
+        ]
+
   it "accepts distinct supertypes on any card" $ do
     let parse names = map supertypes . catalogCards <$> read'
           ("[[card]]\nname='Peak'\ntype='Land'\nmana_cost='0'\nsupertypes=" <> names)

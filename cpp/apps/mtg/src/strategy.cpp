@@ -282,7 +282,9 @@ class Choice {
    private:
     enum class Goal : std::uint8_t { finish, remove, pump, burn };
 
-    static bool boosts(const Effect& effect) { return std::holds_alternative<Pump>(effect); }
+    static bool boosts(const Effect& effect) {
+        return std::holds_alternative<Pump>(effect) || std::holds_alternative<Grant>(effect);
+    }
 
     // The target for a plan, which every effect of the list that takes one
     // shares: nothing if no target serves the goal.

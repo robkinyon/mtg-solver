@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <concepts>
 #include <cstddef>
@@ -219,9 +220,14 @@ Effect read_effect(const toml::table& table) {
     if (const toml::node* grant = table.get("grant")) {
         allow(table, {"grant", "target"});
         require_target(table, "creature");
-        Pump pump;
-        grantable(pump.traits, text_of(*grant)) = true;
-        return pump;
+        static constexpr std::array<std::string_view, 7> names{
+            "first_strike", "trample",  "indestructible", "hexproof",
+            "deathtouch",   "lifelink", "vigilance"};
+        const std::string_view name = text_of(*grant);
+        Grant given{.rank =
+                        static_cast<std::size_t>(std::ranges::find(names, name) - names.begin())};
+        grantable(given.traits, name) = true;
+        return given;
     }
     if (const toml::node* pump = table.get("pump")) {
         allow(table, {"pump", "target"});
@@ -268,7 +274,7 @@ Effects read_effects(const toml::node& node) {
     // two clauses, which would need two targets.
     const auto hits = [](const Effect& effect) { return std::holds_alternative<Damage>(effect); };
     const auto marks = [](const Effect& effect) {
-        return std::holds_alternative<Pump>(effect) || std::holds_alternative<Destroy>(effect);
+        return !std::holds_alternative<AddMana>(effect) && !std::holds_alternative<Damage>(effect);
     };
     if (std::ranges::any_of(result, hits) && std::ranges::any_of(result, marks)) {
         throw std::invalid_argument{"an effect list names one target"};

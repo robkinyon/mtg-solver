@@ -124,8 +124,15 @@ struct Pump {
     std::size_t power = 0;
     std::size_t toughness = 0;
 
-    Traits traits{};
     friend auto operator<=>(const Pump&, const Pump&) = default;
+};
+
+// A keyword a creature has until end of turn.
+struct Grant {
+    std::size_t rank = 0;  // the keyword's place among those that can be granted
+    Traits traits{};
+
+    friend auto operator<=>(const Grant&, const Grant&) = default;
 };
 
 // Destroying a creature.
@@ -137,7 +144,7 @@ struct Destroy {
     friend auto operator<=>(const Destroy&, const Destroy&) = default;
 };
 
-using Effect = std::variant<AddMana, Damage, Pump, Destroy>;
+using Effect = std::variant<AddMana, Damage, Pump, Grant, Destroy>;
 
 using Effects = std::vector<Effect>;
 

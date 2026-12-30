@@ -107,18 +107,19 @@ def Cost.mana : Cost → ManaCost
 /-- Whether paying the cost takes something from the permanent that has it. -/
 def Cost.uses (cost : Cost) : Bool := decide (.tap ∈ cost ∨ .sacrifice ∈ cost)
 
+/-- Those that can be granted come first, in the order grants are compared by. -/
 inductive Keyword where
+  | firstStrike
+  | trample
+  | indestructible
+  | hexproof
+  | deathtouch
+  | lifelink
+  | vigilance
   | flying
   | reach
   | defender
-  | vigilance
-  | hexproof
-  | indestructible
-  | deathtouch
-  | firstStrike
   | doubleStrike
-  | lifelink
-  | trample
   | needsCompanion
 deriving DecidableEq
 
@@ -168,9 +169,9 @@ def Effect.key : Effect → List Nat
   | .addMana colors => 0 :: colors.map Color.rank
   | .damage amount => [1, amount]
   | .pump power toughness => [2, power, toughness]
+  | .grant trait => [3, trait.ctorIdx]
   | .destroy nonblack nonartifact limit =>
-    3 :: nonblack.toNat :: nonartifact.toNat :: limit.toList
-  | .grant trait => [4, trait.ctorIdx]
+    4 :: nonblack.toNat :: nonartifact.toNat :: limit.toList
 
 def Component.le (first second : Component) : Bool := decide (first.key ≤ second.key)
 

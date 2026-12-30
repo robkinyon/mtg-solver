@@ -1,10 +1,12 @@
 // What a card file may hold, and the order its cards are kept in.
 #include <algorithm>
+#include <array>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <mtg/cards.hpp>
 #include <mtg/reading.hpp>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -135,6 +137,26 @@ TEST_CASE("the order abilities are written in changes nothing") {
     };
     CHECK(read("trample", "lifelink") == read("lifelink", "trample"));
     CHECK(read("trample", "trample").front().abilities.size() == 2);
+}
+
+TEST_CASE("grants sort between pumps and destroys, in the order chapter 7 lists them") {
+    const std::array<std::string_view, 9> ordered{
+        "pump=[1,1]",       "grant='first_strike'", "grant='trample'",  "grant='indestructible'",
+        "grant='hexproof'", "grant='deathtouch'",   "grant='lifelink'", "grant='vigilance'",
+        "destroy=true"};
+    std::string file = "[[card]]\nname='Guide'\ntype='Land'\nmana_cost='0'\n";
+    for (const std::string_view effect : ordered | std::views::reverse) {
+        file += "[[card.ability]]\ncost=[{tap=true}]\neffect=[{";
+        file += effect;
+        file += ",target='creature'}]\n";
+    }
+    const auto abilities = mtg::read_catalog(file).front().abilities;
+    REQUIRE(abilities.size() == ordered.size());
+    CHECK(std::holds_alternative<mtg::Pump>(abilities.front().effects.front()));
+    for (std::size_t rank = 0; rank < 7; ++rank) {
+        CHECK(std::get<mtg::Grant>(abilities[rank + 1].effects.front()).rank == rank);
+    }
+    CHECK(std::holds_alternative<mtg::Destroy>(abilities.back().effects.front()));
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {

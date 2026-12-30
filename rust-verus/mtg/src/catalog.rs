@@ -999,7 +999,7 @@ fn push_effect_key(key: &mut Vec<i128>, effect: crate::load::Deed)
             push(key, n as i128);
         },
         crate::load::Deed::Grant(g) => {
-            push(key, 4);
+            push(key, 3);
             push(key, match g {
                 Grant::FirstStrike => 0,
                 Grant::Trample => 1,
@@ -1016,7 +1016,7 @@ fn push_effect_key(key: &mut Vec<i128>, effect: crate::load::Deed)
             push(key, t as i128);
         },
         crate::load::Deed::Destroy(nonblack, nonartifact, limit) => {
-            push(key, 3);
+            push(key, 4);
             push(key, if nonblack { 1 } else { 0 });
             push(key, if nonartifact { 1 } else { 0 });
             push(
