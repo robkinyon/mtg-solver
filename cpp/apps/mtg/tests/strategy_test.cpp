@@ -220,6 +220,7 @@ struct Words {
     std::string operator()(const mtg::Discard& discard) const {
         return "discard " + catalog.at(discard.card).name;
     }
+    std::string operator()(const mtg::Keep& keep) const { return "keep " + name(keep.number); }
     std::string operator()(const mtg::Done& /*move*/) const { return "done"; }
 };
 
@@ -540,4 +541,23 @@ TEST_CASE("the program divides damage among blockers it did not choose") {
     const std::vector<mtg::Move> moves = rules.legal_moves(state);
     const mtg::Program program{catalog, mtg::Cards(catalog.size())};
     CHECK(std::holds_alternative<mtg::Assign>(moves.at(program(rules.view(state), moves))));
+}
+
+// Spec: KEY-1.10. Why: the newer copy is kept while it is untapped, the older one otherwise.
+TEST_CASE("the program keeps an untapped legend, and among those the one that entered last") {
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Shrine'\nsupertypes = ['Legendary']\ntype = 'Land'\n"
+        "mana_cost = '0'\n");
+    const mtg::Rules rules{catalog};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.awaits = mtg::Awaits::legend_a;
+    state.sides.at(0).battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 0}};
+    const mtg::Program program{catalog, mtg::Cards(catalog.size())};
+    const auto kept = [&] {
+        const std::vector<mtg::Move> moves = rules.legal_moves(state);
+        return std::get<mtg::Keep>(moves.at(program(rules.view(state), moves))).number;
+    };
+    CHECK(kept() == 1);
+    state.sides.at(0).battlefield.back().tapped = true;
+    CHECK(kept() == 0);
 }

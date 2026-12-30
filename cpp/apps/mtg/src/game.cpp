@@ -21,6 +21,17 @@ bool duplicate_legend(const Catalog& catalog, const View& view, Card card) {
            std::ranges::contains(view.own.battlefield, card, &Permanent::card);
 }
 
+std::vector<std::size_t> keepable(const Catalog& catalog, const Battlefield& own) {
+    std::vector<std::size_t> result;
+    for (const Permanent& permanent : own) {
+        if (catalog.at(permanent.card).legendary &&
+            std::ranges::count(own, permanent.card, &Permanent::card) > 1) {
+            result.push_back(permanent.number);
+        }
+    }
+    return result;
+}
+
 std::vector<Card> in_card_order(const Cards& cards) {
     std::vector<Card> result;
     for (Card card = 0; card < cards.size(); ++card) {
@@ -359,13 +370,8 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
         }
     }
     for (Side& side : state.sides) {
-        // Catalog names are unique. Keep the oldest copy on each side.
-        std::set<Card> legends;
         bury(side, [&](const Permanent& permanent) {
             const CardInfo& card = catalog.at(permanent.card);
-            if (card.legendary && !legends.insert(permanent.card).second) {
-                return true;
-            }
             const auto toughness = toughness_of(catalog, permanent);
             return is_creature(card) &&
                    (toughness == 0 || (!traits_of(catalog, permanent).indestructible &&
@@ -375,6 +381,14 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
     }
     state.awaits = Awaits::priority;
     state.priority = player;
+    // Two legends of a name are chosen between before anyone has priority, the
+    // player whose turn it is first.
+    for (const Player chooser : {state.active, opponent(state.active)}) {
+        if (!keepable(catalog, side_of(state, chooser).battlefield).empty()) {
+            state.awaits = chooser == Player::a ? Awaits::legend_a : Awaits::legend_b;
+            break;
+        }
+    }
     return state;
 }
 
@@ -734,6 +748,16 @@ struct Doing {
         return next_turn(catalog, std::move(state));
     }
 
+    turn_game::Outcome<State> operator()(const Keep& move) {
+        Side& own = side_of(state, state.awaits == Awaits::legend_a ? Player::a : Player::b);
+        const Card card = std::ranges::find(own.battlefield, move.number, &Permanent::number)->card;
+        bury(own, [&](const Permanent& permanent) {
+            return permanent.card == card && permanent.number != move.number;
+        });
+        const Player player = state.priority;
+        return give_priority(catalog, std::move(state), player);
+    }
+
     turn_game::Outcome<State> operator()(const Done& /*move*/) {
         if (state.awaits == Awaits::damage) {
             return deal_damage(catalog, std::move(state));
@@ -749,6 +773,9 @@ struct Doing {
 Player Rules::to_move(const State& state) {
     if (state.awaits == Awaits::priority) {
         return state.priority;
+    }
+    if (state.awaits == Awaits::legend_a || state.awaits == Awaits::legend_b) {
+        return state.awaits == Awaits::legend_a ? Player::a : Player::b;
     }
     return state.awaits == Awaits::blockers ? opponent(state.active) : state.active;
 }
@@ -776,6 +803,11 @@ std::vector<Move> Rules::legal_moves(const State& state) const {
         offer_done(catalog(), state, moves);
     } else if (state.awaits == Awaits::damage) {
         add_assignments(catalog(), state, moves);
+    } else if (state.awaits != Awaits::discard) {
+        const Side& own = side_of(state, to_move(state));
+        for (const std::size_t number : keepable(catalog(), own.battlefield)) {
+            moves.emplace_back(Keep{number});
+        }
     } else {
         const std::vector<bool> holds = held(catalog(), side_of(state, state.active));
         for (Card card = 0; card < catalog().size(); ++card) {

@@ -638,6 +638,21 @@ std::size_t with_priority(const Catalog& catalog, const Cards& deck, const Mana&
     return move ? index_of(*move) : pass;
 }
 
+// Keeps an untapped copy of a shared legend, and among those the one that
+// entered last.
+Move kept(const Catalog& catalog, const View& view) {
+    const Battlefield& own = view.own.battlefield;
+    const auto shared = keepable(catalog, own);
+    const auto first = std::ranges::find(own, shared.front(), &Permanent::number);
+    const auto better = [&](const Permanent& left, const Permanent& right) {
+        return std::pair{!left.tapped, left.number} < std::pair{!right.tapped, right.number};
+    };
+    auto same = own | std::views::filter([&](const Permanent& permanent) {
+                    return permanent.card == first->card;
+                });
+    return Keep{std::ranges::max(same, better).number};
+}
+
 }  // namespace
 
 std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view, const Mana& held) {
@@ -681,6 +696,9 @@ std::size_t Program::operator()(const View& view, std::span<const Move> moves) c
         case Awaits::damage:
             // Necessary assignments come first, then Done before any excess.
             return 0;
+        case Awaits::legend_a:
+        case Awaits::legend_b:
+            return index_of(kept(catalog, view));
         case Awaits::discard:
             break;
     }

@@ -699,7 +699,8 @@ TEST_CASE("KEY_1_6") {
 }
 
 // Spec: KEY-1.10 "After state-based actions no player controls two legendary permanents of one
-// name." Why: the older copy survives and the opponent's copy is independent.
+// name." Why: its controller chooses before anyone has priority, and the opponent's copy is
+// independent.
 TEST_CASE("KEY_1_10") {
     const auto hero = guard("['indestructible']");
     const auto catalog = mtg::read_catalog(hero + "supertypes = ['Legendary']\n");
@@ -715,8 +716,11 @@ TEST_CASE("KEY_1_10") {
     state = statements::following(rules, state, mtg::Cast{.card = 0});
     pass_twice(rules, state);
     CHECK(statements::KEY_1_10(catalog, state));
+    CHECK(rules.legal_moves(state) == std::vector<mtg::Move>{mtg::Keep{0}, mtg::Keep{2}});
+    state = statements::following(rules, state, mtg::Keep{2});
+    CHECK(statements::KEY_1_10(catalog, state));
     REQUIRE(state.sides.front().battlefield.size() == 1);
-    CHECK(state.sides.front().battlefield.front().number == 0);
+    CHECK(state.sides.front().battlefield.front().number == 2);
     CHECK(state.sides.front().graveyard.size() == 1);
     CHECK(state.sides.back().battlefield.size() == 1);
 }

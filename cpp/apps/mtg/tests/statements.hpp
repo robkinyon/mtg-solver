@@ -1291,6 +1291,14 @@ inline bool KEY_1_8(const Side& after, const Permanent& target) {
 }
 
 inline bool KEY_1_10(const Catalog& catalog, const State& state) {
+    if (state.awaits != Awaits::priority) {
+        // While choosing, every permanent of a shared name may be kept.
+        const Rules rules{catalog};
+        const auto& own = side_of(state, Rules::to_move(state)).battlefield;
+        return std::ranges::all_of(mtg::keepable(catalog, own), [&](std::size_t number) {
+            return is_legal(rules, state, mtg::Keep{number});
+        });
+    }
     return std::ranges::all_of(state.sides, [&](const Side& side) {
         std::set<Card> seen;
         for (const auto& permanent : side.battlefield) {

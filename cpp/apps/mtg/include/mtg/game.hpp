@@ -112,7 +112,17 @@ constexpr bool is_main(Phase phase) {
 
 // The kind of move the game waits for: one with priority, or one of a
 // declaration, of dividing combat damage or of discarding.
-enum class Awaits : std::uint8_t { priority, attackers, blockers, damage, discard };
+// legend_a and legend_b: that player chooses a legend to keep, and then the one
+// named as having priority receives it.
+enum class Awaits : std::uint8_t {
+    priority,
+    attackers,
+    blockers,
+    damage,
+    discard,
+    legend_a,
+    legend_b
+};
 
 // A player, or the number of a permanent.
 using Target = std::variant<Player, std::size_t>;
@@ -198,12 +208,20 @@ struct Discard {
     friend bool operator==(const Discard&, const Discard&) = default;
 };
 
+// Keeping one of the mover's legends over the others of its name.
+struct Keep {
+    std::size_t number = 0;
+
+    friend bool operator==(const Keep&, const Keep&) = default;
+};
+
 // The end of a declaration.
 struct Done {
     friend bool operator==(const Done&, const Done&) = default;
 };
 
-using Move = std::variant<Pass, PlayLand, Activate, Cast, Attack, Block, Assign, Discard, Done>;
+using Move =
+    std::variant<Pass, PlayLand, Activate, Cast, Attack, Block, Assign, Discard, Keep, Done>;
 
 // Whether the parts of a cost other than mana can be paid with the permanent: a
 // creature taps only if its player has had it since their turn began (302.6).
@@ -247,6 +265,9 @@ struct View {
 
 // A second copy may be played, but the strategy declines it.
 bool duplicate_legend(const Catalog& catalog, const View& view, Card card);
+
+// The permanents the legend rule lets their player keep (704.5j).
+std::vector<std::size_t> keepable(const Catalog& catalog, const Battlefield& own);
 
 // The rules, as turn_game takes them, over the cards of a catalog. The catalog
 // must outlive them.
