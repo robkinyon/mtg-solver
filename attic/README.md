@@ -1,7 +1,9 @@
 # Attic
 
 Earlier implementations of the solver, kept for reference. They are no longer
-developed; the current one is in [`dafny/`](../dafny/README.md).
+developed. The solver is now specified in [`spec/`](../spec/README.md) and built
+from it in `lean/`, `haskell/`, `cpp/` and `rust-verus/`, alongside the
+[`dafny/`](../dafny/README.md) version that preceded the specification.
 
 In the order they were built:
 
