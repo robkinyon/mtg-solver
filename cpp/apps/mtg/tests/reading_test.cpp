@@ -140,23 +140,28 @@ TEST_CASE("the order abilities are written in changes nothing") {
 }
 
 TEST_CASE("grants sort between pumps and destroys, in the order chapter 7 lists them") {
-    const std::array<std::string_view, 9> ordered{
-        "pump=[1,1]",       "grant='first_strike'", "grant='trample'",  "grant='indestructible'",
-        "grant='hexproof'", "grant='deathtouch'",   "grant='lifelink'", "grant='vigilance'",
-        "destroy=true"};
-    std::string file = "[[card]]\nname='Guide'\ntype='Land'\nmana_cost='0'\n";
-    for (const std::string_view effect : ordered | std::views::reverse) {
-        file += "[[card.ability]]\ncost=[{tap=true}]\neffect=[{";
-        file += effect;
-        file += ",target='creature'}]\n";
+    const std::array ordered{
+        std::string_view{"pump=[1,1]"},       std::string_view{"grant='first_strike'"},
+        std::string_view{"grant='trample'"},  std::string_view{"grant='indestructible'"},
+        std::string_view{"grant='hexproof'"}, std::string_view{"grant='deathtouch'"},
+        std::string_view{"grant='lifelink'"}, std::string_view{"grant='vigilance'"},
+        std::string_view{"destroy=true"},
+    };
+    const auto read = [](const auto& effects) {
+        std::string file = "[[card]]\nname='Guide'\ntype='Land'\nmana_cost='0'\n";
+        for (const std::string_view effect : effects) {
+            file += "[[card.ability]]\ncost=[{tap=true}]\neffect=[{";
+            file += effect;
+            file += ",target='creature'}]\n";
+        }
+        return mtg::read_catalog(file).front().abilities;
+    };
+    std::vector<mtg::Ability> expected;
+    expected.reserve(ordered.size());
+    for (const std::string_view effect : ordered) {
+        expected.push_back(read(std::array{effect}).front());
     }
-    const auto abilities = mtg::read_catalog(file).front().abilities;
-    REQUIRE(abilities.size() == ordered.size());
-    CHECK(std::holds_alternative<mtg::Pump>(abilities.front().effects.front()));
-    for (std::size_t rank = 0; rank < 7; ++rank) {
-        CHECK(std::get<mtg::Grant>(abilities[rank + 1].effects.front()).rank == rank);
-    }
-    CHECK(std::holds_alternative<mtg::Destroy>(abilities.back().effects.front()));
+    CHECK(read(ordered | std::views::reverse) == expected);
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {

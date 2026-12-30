@@ -222,10 +222,12 @@ Effect read_effect(const toml::table& table) {
         require_target(table, "creature");
         static constexpr std::array<std::string_view, 7> names{
             "first_strike", "trample",  "indestructible", "hexproof",
-            "deathtouch",   "lifelink", "vigilance"};
+            "deathtouch",   "lifelink", "vigilance",
+        };
         const std::string_view name = text_of(*grant);
-        Grant given{.rank =
-                        static_cast<std::size_t>(std::ranges::find(names, name) - names.begin())};
+        Grant given{
+            .rank = static_cast<std::size_t>(std::ranges::find(names, name) - names.begin()),
+        };
         grantable(given.traits, name) = true;
         return given;
     }
