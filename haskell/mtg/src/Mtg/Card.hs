@@ -144,9 +144,8 @@ targeted (AddMana _) = False
 targeted _ = True
 
 manaOnly :: [Effect] -> Maybe [Colour]
-manaOnly effects
-  | any targeted effects = Nothing
-  | otherwise = Just (concat [made | AddMana made <- effects])
+manaOnly effects =
+  if any targeted effects then Nothing else Just (concat [made | AddMana made <- effects])
 
 -- | All colours the card can produce, even as part of a longer spell.
 makes :: Card -> Set Colour

@@ -79,12 +79,13 @@ intent held own seen = case seenWindow seen of
 
     -- Choose a complete set of targets before pricing the spell. A missing
     -- creature for any instruction rules the whole plan out.
-    aimed traits lethal recipients = traverse pick . filter targeted
+    aimed harm recipients = traverse pick . filter targeted
       where
-        pick (Damage _) | lethal = Just (AtPlayer them)
-        pick effect@(Damage _) = Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims traits effect)))
-        pick effect@Destroy {} = AtPermanent . number <$> listToMaybe (victims traits effect)
+        pick effect@(Damage _) = Just (harm effect)
+        pick effect@Destroy {} = AtPermanent . number <$> listToMaybe (breakable effect)
         pick _ = AtPermanent . number <$> listToMaybe recipients
+    -- Damage goes to the creature it gets rid of, else to the opponent.
+    hurting traits effect = maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims traits effect))
     allies = filter (isCreature . permanentCard) mine
     damageTotal effects = sum [points | Damage points <- effects]
     -- 1. Damage that takes the opponent's life to 0.
@@ -92,12 +93,12 @@ intent held own seen = case seenWindow seen of
       [ spell card aim
       | (card, effects) <- instants
       , damageTotal effects >= theirLife seen
-      , Just aim <- [aimed (keywords card) True allies effects]
+      , Just aim <- [aimed (const (AtPlayer them)) allies effects]
       ]
         <> [ ability source used aim
            | (source, used, effects) <- abilitiesOf mine
            , damageTotal effects >= theirLife seen
-           , Just aim <- [aimed (effective source) True allies effects]
+           , Just aim <- [aimed (const (AtPlayer them)) allies effects]
            ]
 
     -- 2. Destroy or kill a creature, with an instant or else by sacrificing.
@@ -130,20 +131,20 @@ intent held own seen = case seenWindow seen of
            , damageTotal effects > 0
            , Just aim <- [removal (effective source) effects]
            ]
-    removal traits effects
-      | not (all (null . victims traits) effects) = aimed traits False allies effects
-      | otherwise = Nothing
-    -- The opponent's creatures the effect gets rid of, the strongest first.
-    victims traits effect =
-      [ there
-      | there <- strongest (theirBattlefield seen)
-      , destructible there
-      , mayAffect True effect there
-      , case effect of
-          Destroy {} -> True
-          Damage points -> Set.member Deathtouch traits || points + damage there >= endurance there
-          _ -> False
-      ]
+    removal traits effects =
+      if all (null . victims traits) effects then Nothing else aimed (hurting traits) allies effects
+    -- The opponent's creatures the effect may destroy, the strongest first.
+    breakable effect =
+      [there | there <- strongest (theirBattlefield seen), destructible there, mayAffect True effect there]
+    -- Those it gets rid of.
+    victims traits effect = case effect of
+      Destroy {} -> breakable effect
+      Damage points ->
+        [ there
+        | there <- breakable effect
+        , Set.member Deathtouch traits || points + damage there >= endurance there
+        ]
+      _ -> []
 
     -- 4. The lands for a pump, before attacking.
     pumps = [(card, effects) | (card, effects) <- instants, any boosts effects]
@@ -164,7 +165,7 @@ intent held own seen = case seenWindow seen of
         then
           [ spell card aim
           | (card, effects) <- pumps
-          , Just aim <- [aimed (keywords card) False (filter (if myTurn seen then attacking else blocking) mine) effects]
+          , Just aim <- [aimed (hurting (keywords card)) (filter (if myTurn seen then attacking else blocking) mine) effects]
           ]
         else []
 
@@ -209,7 +210,7 @@ intent held own seen = case seenWindow seen of
           [ spell card aim
           | (card, effects) <- instants
           , damageTotal effects > 0
-          , Just aim <- [aimed (keywords card) False allies effects]
+          , Just aim <- [aimed (hurting (keywords card)) allies effects]
           ]
         else []
 

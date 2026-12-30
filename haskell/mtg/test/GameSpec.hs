@@ -254,6 +254,7 @@ cardFile = do
 rules :: Spec
 rules = do
   let traits = [Deathtouch, Defender, DoubleStrike, FirstStrike, Flying, Hexproof, Indestructible, Lifelink, NeedsCompanion, Reach, Trample, Vigilance]
+  let each = [AddMana [Red], Damage 1, Pump 1 1, Grant Flying, Destroy False False Nothing]
   prop "compares keywords, colours, costs, cards, permanents' states and targets consistently" $
     forAll (vectorOf 2 anyCard) $ \case
       [a, b] ->
@@ -267,6 +268,8 @@ rules = do
           , conjoin [agree x y | x <- abilities a, y <- abilities b]
           , conjoin [agree x y | Ability p _ <- abilities a, Ability q _ <- abilities b, x <- p, y <- q]
           , conjoin [agree x y | Ability _ x <- abilities a, Ability _ y <- abilities b]
+          , conjoin [agree x y | Ability _ xs <- abilities a, Ability _ ys <- abilities b, x <- xs, y <- ys]
+          , conjoin [agree x y | x <- each, y <- each]
           , conjoin [agree x y | x <- [Unknown, Known a], y <- [Unknown, Known b]]
           , conjoin [agree x y | x <- phases, y <- phases]
           , conjoin [agree x y | x <- combats, y <- combats]
@@ -522,10 +525,52 @@ rules = do
     map damage (battlefield (active saved)) `shouldBe` [2]
     pool (active saved) `shouldBe` [Red]
 
+  it "aims the pump and the damage of one spell separately at every step" $ do
+    let both first second = (instantCard "both" [] first) {kind = Instant [first, second]}
+        bolt = both (Damage 3) (Pump 1 1)
+        bear = onField 0 (creature "bear" 2 2)
+        dying state = state {inactive = (inactive state) {life = 3}}
+        flare = Ability [SacrificeSelf] [Damage 3, Pump 1 1]
+        source = onField 1 ((creature "source" 1 1) {abilities = [flare]})
+        wall = onField 9 (creature "wall" 3 3)
+    choose' (dying (board [bolt] [bear] [])) `shouldBe` Cast bolt [] [AtPlayer B, AtPermanent 0]
+    choose' (dying (board [] [bear, source] [])) `shouldBe` Activate 1 flare [] [AtPlayer B, AtPermanent 0]
+    -- B has the spell while A's wall attacks: it removes the wall or waits.
+    let facing spell = do
+          let state = attacking [wall] [bear]
+          declared <- after [Attack 9, Done, Pass]
+            state {inactive = (inactive state) {hand = [Known spell]}}
+          pure (choose' declared)
+    facing bolt >>= (`shouldBe` Cast bolt [] [AtPermanent 9, AtPermanent 0])
+    facing (both (Damage 1) (Pump 1 1)) >>= (`shouldBe` Pass)
+    let jab = both (Pump 2 2) (Damage 1)
+    blocked <- after [Attack 0, Done, Pass, Pass, Block 9 0, Done] (attacking [bear] [wall])
+    let fighting = blocked {active = (active blocked) {hand = [Known jab]}}
+    choose' fighting `shouldBe` Cast jab [] [AtPermanent 0, AtPlayer B]
+
+  it "resolves effects in order, each seeing what the earlier ones granted" $ do
+    let effects = [AddMana [Red], Damage 1, Pump 1 1, Destroy True False Nothing, Grant Lifelink, Damage 1]
+        spell = (instantCard "all" [] (Damage 1)) {kind = Instant effects}
+        bear = onField 0 (creature "bear" 2 2)
+        other' = onField 9 (creature "other" 2 2)
+        zap = Ability [TapSelf] [Grant Lifelink, Damage 1]
+        source = onField 1 ((creature "source" 1 1) {abilities = [zap]})
+        chosen = [AtPermanent 9, AtPermanent 0, AtPermanent 9, AtPermanent 0, AtPlayer B]
+    resolved <- after [Cast spell [] chosen, Pass, Pass] (board [spell] [bear] [other'])
+    life (inactive resolved) `shouldBe` 19
+    life (active resolved) `shouldBe` 20
+    map number (battlefield (inactive resolved)) `shouldBe` []
+    pool (active resolved) `shouldBe` [Red]
+    let activating on = after [Activate 1 zap [] [AtPermanent on, AtPlayer B], Pass, Pass] (board [] [bear, source] [])
+    own <- activating 1
+    life (active own) `shouldBe` 21
+    given <- activating 0
+    life (active given) `shouldBe` 20
+
   it "skips only illegal targets and skips untargeted instructions when every target is gone" $ do
     let source = onField 0 ((creature "source" 1 1) {abilities = [fling]})
         spell = (instantCard "split" [] (Damage 1)) {kind = Instant [Damage 1, Damage 2, AddMana [Red]]}
-        start = board [spell] [source] []
+        start = board [spell] [source, onField 2 (creature "bystander" 2 2)] []
         sacrifice = Activate 0 fling [] [AtPlayer B]
         resolveWith second = after [Cast spell [] [AtPermanent 0, second], sacrifice, Pass, Pass, Pass, Pass] start
     partial <- resolveWith (AtPlayer B)
