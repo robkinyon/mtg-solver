@@ -334,9 +334,11 @@ controls it.
 - Every line of [vectors/play.txt](vectors/play.txt), played with
   [vectors/cards.toml](vectors/cards.toml), is reproduced. These are recomputed for
   this milestone's rules, and between them use instants and abilities.
-- Every line of play.txt, recorded, passes both audits. The same record is byte
-  for byte the same from every version.
-- A record with a move, event or library altered is refused. One with a
+- Every line of play.txt, logged, passes both audits. The log is byte for byte
+  the same from every version, as are the metrics but for the duration.
+- The metrics equal counts made by the test from the log.
+- A log that cannot be written fails the run.
+- A log with a move, event or library altered is refused. One with a
   legal move the strategy would not make passes the rules audit and fails the
   strategy audit.
 - `check.sh` holds milestone 6.

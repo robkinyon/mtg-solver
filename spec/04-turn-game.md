@@ -42,11 +42,13 @@ what the opponent holds.
 
 ## Record
 
-The layer also records and audits. A game gives it, for each move, the
-[events](audit.md#events) the move makes; the layer writes a
-game out, and checks a written game against the legal moves and against given
-strategies. It knows nothing of cards, and its tests do this with their other
-game.
+What a move does is returned with its [events](audit.md#events). Every function
+of the rules that changes the state returns the events of its change with its
+result, and applying them to the state it was given yields that result.
+
+The layer also logs and audits: it hands a game's events to a writer, and checks
+a written game against the legal moves and against given strategies. It knows
+nothing of cards, and its tests do this with their other game.
 
 ## Checks
 

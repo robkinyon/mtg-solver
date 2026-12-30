@@ -25,11 +25,13 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | PLAY-1 | 4 | A game only ever makes a move that is legal where it is made. |
 | PLAY-2 | 4 | Every game of a turn game ends with one winner. |
 | PLAY-3 | 4 | A strategy's choice depends only on what its player can see. |
-| LOG-1 | 3 | Applying a record's events gives the game's state after every move. |
-| LOG-2 | 3 | A game's record holds every move, in order, from the deal to the winner. |
-| LOG-3 | 3 | The rules audit accepts a record exactly when it is a game the rules allow, from the shuffle its seed gives. |
-| LOG-4 | 3 | Recording changes no winner. |
-| LOG-5 | 3 | A game gives the same record, byte for byte, in every version. |
+| LOG-1 | 3 | Every change to the state comes with events that reproduce it. |
+| LOG-2 | 3 | A run's log holds every game asked for, each with every move, in order, from the deal to the winner. |
+| LOG-3 | 3 | The rules audit accepts a log exactly when its games are ones the rules allow, from the shuffles their seed gives. |
+| LOG-4 | 3 | Logging and metrics change no winner. |
+| LOG-5 | 3 | A run gives the same log, byte for byte, in every version. |
+| LOG-6 | 3 | Every event is handed to the writer once, in order. |
+| METRIC-1 | 3 | Each count in the metrics is that count over the run's events. |
 | STRAT-1 | 3 | The strategy audit accepts a record exactly when every move is its recorded strategy's choice. |
 | PLAY-4 | 4 | The moves offered are exactly those the rules allow. |
 | CARDS-1 | 5 | Card names in a catalog are non-empty and unique. |

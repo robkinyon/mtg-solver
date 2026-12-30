@@ -1,6 +1,7 @@
-# Game records and audits
+# Logs, audits and metrics
 
-A game can be written out as a record, and the record checked twice: once that
+**The log of a run accurately and completely describes the games played.** It
+holds a record of each game, and can be checked twice: once that
 the rules were followed, and once that each player followed a stated strategy.
 
 A record holds the seed, both libraries and every hand, so it is not for a
@@ -21,9 +22,12 @@ permanent. Steps are `untap`, `upkeep`, `draw`, `main1`, `combat_begin`,
 
 ## Lines
 
-The first line is the header:
+A log is the records of a run's games, in game order, one after another. The
+first line of a record is its header:
 
-    {"record":"mtg/1","seed":"42","game":7,"a":SIDE,"b":SIDE}
+    {"record":"mtg/1","seed":"42","games":40,"game":7,"a":SIDE,"b":SIDE}
+
+`games` is how many the run played, so a log cut short shows.
 
 `SIDE` is `{"deck":[["Mountain",20],…],"library":["Mountain",…],"strategy":STRATEGY}`:
 the deck in card order and the library as shuffled, front first, before the
@@ -37,9 +41,9 @@ Then one line for each move:
 
     {"by":"A","move":MOVE,"events":[EVENT,…]}
 
-The last line is `{"winner":"A"}`.
+The last line of a record is `{"winner":"A"}`.
 
-The record names cards. Whoever keeps a record keeps the card file with it.
+The log names cards. Whoever keeps a log keeps the card file with it.
 
 ## Moves
 
@@ -128,13 +132,59 @@ A move's events come in the order things happen.
 - **Combat damage**: each attacker in the order it entered, to the player or to
   its blockers in the order they entered; then each blocker. No `damage` of 0.
 
+## Writing
+
+    mtg play … --log games.jsonl --metrics mtg.prom
+
+Both options are optional, and `play` prints the same winners with or without
+them.
+
+- The rules return events with every result. No other code describes what
+  happened.
+- One outer function takes those events and hands each to a writer, once, in
+  order. It is written over any writer, so that the claim can be proved against
+  one that only collects.
+- If a file cannot be written, `play` names the problem on standard error,
+  prints no winners and exits 1.
+
+That the writer puts what it is handed into the file is not proved. The
+end-to-end tests read the file back and audit it.
+
+## Metrics
+
+The metrics file is in the
+[Prometheus text format](https://prometheus.io/docs/instrumenting/exposition_formats/),
+written once, when the run ends. Every metric but the last is a count over the
+events of the whole run, so it can be recomputed from the log.
+
+| Metric | Labels | Counts |
+|---|---|---|
+| `mtg_games_total` | `winner` | games, by their winner |
+| `mtg_turns_total` | `player` | turns begun, the first included |
+| `mtg_lands_played_total` | `player` | `land` events |
+| `mtg_creatures_cast_total` | `player` | `cast` events of a creature |
+| `mtg_instants_cast_total` | `player` | `cast` events of an instant |
+| `mtg_abilities_activated_total` | `player` | `activate` events |
+| `mtg_cards_drawn_total` | `player` | `draw` events |
+| `mtg_cards_discarded_total` | `player` | `discard` events |
+| `mtg_creatures_died_total` | `player` | `die` events |
+| `mtg_damage_total` | `to`: `A`, `B` or `creature` | the amounts of `damage` events |
+| `mtg_run_duration_seconds` | | a gauge: wall-clock time of the run |
+
+A `_total` is a counter. In the order of the table, each metric has a `# TYPE`
+line and then a line for every label value, `A` before `B` before `creature`,
+zeros included, such as `mtg_lands_played_total{player="A"} 12`. The duration is
+a decimal number of seconds: it is measured, not proved, and is the only line
+that differs between two runs of the same games.
+
 ## The rules audit
 
-    mtg audit-rules --cards cards.toml --record game.jsonl
+    mtg audit-rules --cards cards.toml --log games.jsonl
 
-It accepts a record exactly when the record is, byte for byte, what writing this
-game gives:
+It accepts a log exactly when it is, byte for byte, what writing its games
+gives:
 
+- it holds games 0 to `games` - 1, with one seed, pair of decks and `games`;
 - the decks are legal, and the libraries are the shuffle of the seed and game
   number in the header;
 - every move is one of the legal moves where it is made, by the player named;
@@ -145,11 +195,11 @@ It does not care who chose the moves or why.
 
 ## The strategy audit
 
-    mtg audit-strategy --cards cards.toml --record game.jsonl
+    mtg audit-strategy --cards cards.toml --log games.jsonl
 
 It accepts exactly when every move is the one the mover's recorded strategy
 chooses from what that player could see, with the legal moves there. It replays
-the record to find those, so it also fails on a move that is not legal. It does
+the log to find those, so it also fails on a move that is not legal. It does
 not replace the rules audit: it does not compare events.
 
 Both print `ok` and exit 0, or name the first failing line on standard error,
@@ -161,4 +211,4 @@ exits 2.
 - That these chapters are the game's rules. [rules.md](rules.md) sets them side
   by side for a person to judge.
 - That the strategy's code means what its chapter says. A person reviews it.
-- Who wrote a record, or that it is the only game that was played.
+- Who wrote a log, or that it is the only run there was.

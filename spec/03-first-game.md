@@ -54,10 +54,9 @@ prints one line of 40 letters, the winner of games 0 to 39 in order, each `A` or
 
 ## Record
 
-`mtg record` takes the options of `play`, with `--game N` for `--games`, and
-prints the [record](audit.md) of game N. `--cards` is as from milestone 5.
-`mtg audit-rules` and `mtg audit-strategy` are defined there.
-Recording changes no winner.
+`play` also takes `--log FILE` and `--metrics FILE`, defined with `mtg
+audit-rules` and `mtg audit-strategy` in [audit.md](audit.md). Neither option
+changes a winner.
 
 This chapter's part of a record is the draw, the attack, damage, the loser and
 the winner.

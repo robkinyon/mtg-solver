@@ -70,9 +70,6 @@ one.
 - **G1.5 Threads and machines do not change the result.** PARALLEL-1, SAMPLE-2
   and 3.
 
-- **G1.6 A game can be audited.** LOG-1 to 5 and STRAT-1: see
-  [audit.md](audit.md).
-
 ### G2. A strategy reported as better for one deck against another is better
 
 The search for strategies may be any heuristic. Nothing it claims is reported
@@ -110,6 +107,18 @@ The clauses are kept so that a way around that can be held to them.
 - **G6.2** A solver reports it, or true bounds on it. EXACT-2.
 
 Sampled games estimate this rate; no clause says so yet.
+
+### G7. The log of a run accurately and completely describes the games played
+
+See [audit.md](audit.md).
+
+- **G7.1 The events reproduce the game.** LOG-1.
+- **G7.2 Every one of them is logged.** LOG-2 and 6. That the file holds what
+  the writer was handed is tested end to end.
+- **G7.3 A log can be checked without trusting what wrote it.** LOG-3 and
+  STRAT-1.
+- **G7.4 What happened can be watched.** METRIC-1.
+- **G7.5 Watching changes nothing.** LOG-4 and 5.
 
 ## Terms
 
@@ -181,11 +190,13 @@ The clauses of [audit.md](audit.md):
 
 | ID | From | Claim | Lean | Dafny |
 |---|---|---|---|---|
-| LOG-1.1 | 3 | Applying the events of a game's moves in order to its start gives each state the game passes through, and its winner. | to do | none |
-| LOG-2.1 | 3 | A record's move lines are the game's moves, in order, and its last line is the game's winner. | to do | none |
-| LOG-3.1 | 3 | The rules audit accepts a text exactly when it is the record of some sequence of legal moves, to a winner, from the opening its header gives. | to do | none |
-| LOG-4.1 | 3 | The winner in a game's record is the winner `play` reports. | to do | none |
-| LOG-5.1 | 3 | Every version writes the same bytes for the same decks, seed and game. | to do | none |
+| LOG-1.1 | 3 | Every function of the rules that changes the state returns events that, applied to the state it was given, give its result. | to do | none |
+| LOG-2.1 | 3 | A run's log holds a record of each game from 0 to the last asked for, whose move lines are the game's moves in order and whose last line is its winner. | to do | none |
+| LOG-3.1 | 3 | The rules audit accepts a text exactly when it is the records, in order, of the announced number of games, each some sequence of legal moves to a winner from the opening its header gives. | to do | none |
+| LOG-4.1 | 3 | The winners `play` reports are the same with and without a log or metrics. | to do | none |
+| LOG-5.1 | 3 | Every version writes the same log for the same decks, seed and number of games. |
+| LOG-6.1 | 3 | Whatever the writer, a run hands it the header, each move with its events and the winner of every game, once each, in order. |
+| METRIC-1.1 | 3 | Every counter written equals that count over the events of the run. | to do | none |
 | STRAT-1.1 | 3 | The strategy audit accepts a record exactly when each of its moves is legal and is the choice of the mover's recorded strategy. | to do | none |
 | GAME-4.1 | 6 | Priority is given to no one once a player has no life left: the game is won by the other. | to do | none |
 | GAME-5.1 | 3 | Both players start at 20 life. | to do | none |
