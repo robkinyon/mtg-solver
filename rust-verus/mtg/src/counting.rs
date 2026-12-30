@@ -234,7 +234,7 @@ proof fn lemma_filter_len<A>(v: Seq<A>, w: Seq<A>, holds: spec_fn(A) -> bool)
 // Why: what an effect does adds nothing to what there is to use up.
 proof fn lemma_affect_counts(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
-        legal_target(s, effect, target),
+        still_there(s, target),
         s.priority is Some,
     ensures
         resources(affect(s, item, effect, target)) <= resources(s),
@@ -275,6 +275,31 @@ proof fn lemma_affect_counts(s: State, item: StackItem<nat>, effect: Effect, tar
 }
 
 // Spec: PLAY-2, every game ends.
+// Why: nor does a list of effects.
+proof fn lemma_run_counts(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    requires
+        s.priority is Some,
+    ensures
+        resources(run_effects(s, item, effects)) <= resources(s),
+        run_effects(s, item, effects).phase == s.phase,
+        run_effects(s, item, effects).turn == s.turn,
+        run_effects(s, item, effects).priority == s.priority,
+        run_effects(s, item, effects).passed == s.passed,
+        run_effects(s, item, effects).stack == s.stack,
+        run_effects(s, item, effects).a.library == s.a.library,
+        run_effects(s, item, effects).b.library == s.b.library,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_counts(s, item, effects.drop_last());
+        let x = run_effects(s, item, effects.drop_last());
+        if !(effects.last() is AddMana) && item.target is Some && still_there(x, item.target->0) {
+            lemma_affect_counts(x, item, effects.last(), item.target->0);
+        }
+    }
+}
+
+// Spec: PLAY-2, every game ends.
 // Why: resolving takes an object off the stack, which outweighs what it leaves.
 proof fn lemma_resolve_counts(s: State)
     requires
@@ -302,14 +327,13 @@ proof fn lemma_resolve_counts(s: State)
         lemma_sum_push(p.battlefield, arriving(u.next, item.card), weights());
         assert(resources(t) <= resources(u) + 5);
     } else {
-        let after = if has_legal_target(u, item) {
-            affect(u, item, effect_of_item(u.cards, item), item.target->0)
+        let effects = effects_of_item(u.cards, item);
+        let after = if mana_only(effects) || has_legal_target(u, item) {
+            run_effects(u, item, effects)
         } else {
             u
         };
-        if has_legal_target(u, item) {
-            lemma_affect_counts(u, item, effect_of_item(u.cards, item), item.target->0);
-        }
+        lemma_run_counts(u, item, effects);
         assert(resources(t) == resources(after));
     }
 }
@@ -387,7 +411,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
             ));
             assert(p.battlefield.map_values(|p: Permanent<nat>| weight(p))
                 =~= p.battlefield.map_values(weights()));
-            if !(used.effect is AddMana) {
+            if !mana_only(used.effects) {
                 let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
                 lemma_sum_push(s.stack, item, stack_weights());
                 assert(t.stack.map_values(|x: StackItem<nat>| stack_weight(x))

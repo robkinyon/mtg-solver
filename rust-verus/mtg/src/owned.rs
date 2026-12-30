@@ -322,7 +322,7 @@ proof fn lemma_advanced(s: State)
 // Why: an effect marks a creature or moves it to the graveyard.
 proof fn lemma_affected(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
-        legal_target(s, effect, target),
+        still_there(s, target),
     ensures
         same_cards(s, affect(s, item, effect, target)),
 {
@@ -354,6 +354,29 @@ proof fn lemma_affected(s: State, item: StackItem<nat>, effect: Effect, target: 
 }
 
 // Spec: DECK-3.1
+// Why: a list of effects moves no card to anyone else.
+proof fn lemma_run_cards(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    ensures
+        same_cards(s, run_effects(s, item, effects)),
+        run_effects(s, item, effects).stack == s.stack,
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        lemma_same_players(s, s);
+    } else {
+        lemma_run_cards(s, item, effects.drop_last());
+        let x = run_effects(s, item, effects.drop_last());
+        let t = act(x, item, effects.last());
+        if !(effects.last() is AddMana) && item.target is Some && still_there(x, item.target->0) {
+            lemma_affected(x, item, effects.last(), item.target->0);
+        } else {
+            lemma_same_players(x, t);
+        }
+        assert(t.stack == x.stack);
+    }
+}
+
+// Spec: DECK-3.1
 // Why: a spell leaves the stack for the battlefield or the graveyard.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
@@ -366,13 +389,16 @@ proof fn lemma_resolved_cards(s: State)
     let item = s.stack.last();
     let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
     assert(s.stack =~= popped.stack.push(item));
-    let after = if !creature_spell(s.cards, item) && has_legal_target(popped, item) {
-        affect(popped, item, effect_of_item(s.cards, item), item.target->0)
+    let effects = effects_of_item(s.cards, item);
+    let runs = !creature_spell(s.cards, item) && (mana_only(effects) || has_legal_target(popped, item));
+    let after = if runs {
+        run_effects(popped, item, effects)
     } else {
         popped
     };
-    if !creature_spell(s.cards, item) && has_legal_target(popped, item) {
-        lemma_affected(popped, item, effect_of_item(s.cards, item), item.target->0);
+    lemma_run_cards(popped, item, effects);
+    if !runs {
+        lemma_same_players(popped, popped);
     }
     assert(same_cards(popped, after));
     assert(after.stack == popped.stack);

@@ -89,7 +89,7 @@ pub enum Part {
     Sacrifice,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Structural)]
 pub enum Grant {
     FirstStrike,
     Trample,
@@ -126,7 +126,7 @@ pub enum Effect {
 
 pub struct Ability {
     pub cost: Seq<Part>,
-    pub effect: Effect,
+    pub effects: Seq<Effect>,
 }
 
 #[derive(Clone, Copy)]
@@ -193,7 +193,7 @@ pub struct Face {
     /// In ability order.
     pub abilities: Seq<Ability>,
     /// An instant's.
-    pub effect: Option<Effect>,
+    pub effects: Seq<Effect>,
 }
 
 // ---- Orders. ----
@@ -241,7 +241,7 @@ pub open spec fn effect_key(e: Effect) -> Seq<int> {
         Effect::Destroy(nonblack, nonartifact, limit) =>
             seq![3int, flag(nonblack), flag(nonartifact)] + match limit {
                 Some(n) => seq![n as int],
-                None => seq![],
+                None => seq![-1int],
             },
     }
 }
@@ -257,9 +257,20 @@ pub open spec fn cost_key(cost: Seq<Part>) -> Seq<int>
     }
 }
 
+/// The keys of a list's effects one after another, ended as a cost's are.
+pub open spec fn effects_key(effects: Seq<Effect>) -> Seq<int>
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        seq![-1int]
+    } else {
+        effect_key(effects[0]) + effects_key(effects.drop_first())
+    }
+}
+
 /// Abilities compare by their cost items and then their effects.
 pub open spec fn ability_key(a: Ability) -> Seq<int> {
-    cost_key(a.cost) + effect_key(a.effect)
+    cost_key(a.cost) + effects_key(a.effects)
 }
 
 pub open spec fn part_order() -> spec_fn(Part, Part) -> bool {
@@ -274,9 +285,72 @@ pub open spec fn ability_order() -> spec_fn(Ability, Ability) -> bool {
 /// by its effect.
 pub open spec fn can_make(c: Face, k: int) -> bool {
     ||| exists|i: int|
-        0 <= i < c.abilities.len() && (#[trigger] c.abilities[i].effect matches Effect::AddMana(m)
-            && m.at(k) > 0)
-    ||| c.effect matches Some(Effect::AddMana(m)) && m.at(k) > 0
+        0 <= i < c.abilities.len() && makes(#[trigger] c.abilities[i].effects, k)
+    ||| makes(c.effects, k)
+}
+
+/// Whether some effect of the list adds mana of colour `k`.
+pub open spec fn makes(effects: Seq<Effect>, k: int) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && (#[trigger] effects[j] matches Effect::AddMana(m) && m.at(k) > 0)
+}
+
+/// Whether the effect takes the list's target.
+pub open spec fn targeted(e: Effect) -> bool {
+    !(e is AddMana)
+}
+
+/// Whether all the effects only add mana: such a list takes no target.
+pub open spec fn mana_only(effects: Seq<Effect>) -> bool {
+    forall|j: int| 0 <= j < effects.len() ==> !targeted(#[trigger] effects[j])
+}
+
+/// The mana all the effects add.
+pub open spec fn added(effects: Seq<Effect>) -> Five<nat>
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        five(|k: int| 0nat)
+    } else {
+        let before = added(effects.drop_last());
+        match effects.last() {
+            Effect::AddMana(mana) => five(|k: int| before.at(k) + mana.at(k)),
+            _ => before,
+        }
+    }
+}
+
+/// The damage all the effects do.
+pub open spec fn damage_total(effects: Seq<Effect>) -> nat
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        0
+    } else {
+        damage_total(effects.drop_last()) + match effects.last() {
+            Effect::Damage(n) => n,
+            _ => 0,
+        }
+    }
+}
+
+pub open spec fn destroys(effects: Seq<Effect>) -> bool {
+    exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is Destroy
+}
+
+/// Damage takes any target and every other targeted effect a creature, so a
+/// list with both would name two targets.
+pub open spec fn two_targets(effects: Seq<Effect>) -> bool {
+    has_damage(effects) && has_creature_effect(effects)
+}
+
+pub open spec fn has_damage(effects: Seq<Effect>) -> bool {
+    exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is Damage
+}
+
+pub open spec fn has_creature_effect(effects: Seq<Effect>) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && targeted(#[trigger] effects[j]) && !(effects[j] is Damage)
 }
 
 pub open spec fn kind_rank(kind: Kind) -> int {
@@ -555,13 +629,16 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
     }
 }
 
-/// A list of exactly one effect.
-pub open spec fn one_effect(v: Option<Toml>) -> Option<Effect> {
+/// A list of one to six effects with one target at most, in written order.
+pub open spec fn effects_of(v: Option<Toml>) -> Option<Seq<Effect>> {
     match v {
-        Some(Toml::List(l)) => if l.len() == 1 {
-            effect_of(l[0])
-        } else {
-            None
+        Some(Toml::List(l)) => match all_read(l, |item: Toml| effect_of(item)) {
+            Some(effects) => if 1 <= l.len() <= MOST_PARTS && !two_targets(effects) {
+                Some(effects)
+            } else {
+                None
+            },
+            None => None,
         },
         _ => None,
     }
@@ -574,11 +651,11 @@ pub open spec fn ability_of(v: Toml) -> Option<Ability> {
         Some(t) => match field(t, "cost"@) {
             Some(Toml::List(l)) => match (
                 all_read(l, |item: Toml| part_of(item)),
-                one_effect(field(t, "effect"@)),
+                effects_of(field(t, "effect"@)),
             ) {
-                (Some(cost), Some(effect)) => if l.len() <= MOST_PARTS && (cost.contains(Part::Tap)
+                (Some(cost), Some(effects)) => if l.len() <= MOST_PARTS && (cost.contains(Part::Tap)
                     || cost.contains(Part::Sacrifice)) {
-                    Some(Ability { cost: in_order(cost, part_order()), effect })
+                    Some(Ability { cost: in_order(cost, part_order()), effects })
                 } else {
                     None
                 },
@@ -750,7 +827,7 @@ pub open spec fn typed(
             power: 0,
             toughness: 0,
             abilities: Seq::empty(),
-            effect: None,
+            effects: Seq::empty(),
         };
         match kind {
             Kind::Land => match abilities_of(field(t, "ability"@)) {
@@ -772,8 +849,8 @@ pub open spec fn typed(
                 ),
                 _ => None,
             },
-            Kind::Instant => match (one_effect(field(t, "effect"@)), discount_of(field(t, "discount"@))) {
-                (Some(effect), Some(discount)) => Some(Face { effect: Some(effect), discount, ..bare }),
+            Kind::Instant => match (effects_of(field(t, "effect"@)), discount_of(field(t, "discount"@))) {
+                (Some(effects), Some(discount)) => Some(Face { effects, discount, ..bare }),
                 _ => None,
             },
         }

@@ -116,6 +116,5 @@ A card file or request outside these is refused.
 | a seed or stream | 0 to 2^64 - 1 | all |
 | one mana cost, all symbols together | at most 10000 | all |
 | power, toughness, damage, a bonus or mana added, on a card | at most 20 | all |
-| effects in one list | 1 to 6 | Lean, Haskell, C++ |
-| effects in one list | 1 | Rust |
+| effects in one list | 1 to 6 | all |
 | items in one ability's cost | at most 6 | all |

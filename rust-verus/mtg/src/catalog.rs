@@ -5,6 +5,8 @@
 use crate::cards::*;
 use crate::cards::{Five, Grant, Kind};
 use crate::load::{Card, Item, Skill};
+#[cfg(verus_only)]
+use crate::load::deeds;
 use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::relations::*;
@@ -697,6 +699,63 @@ pub proof fn lemma_part_order()
 }
 
 // Spec: CARDS-2, abilities are put in order.
+// Why: an effect's key ends itself, so what follows it is told apart.
+proof fn lemma_effect_apart(a: Effect, b: Effect, x: Seq<int>, y: Seq<int>)
+    requires
+        effect_key(a) + x == effect_key(b) + y,
+    ensures
+        a == b,
+        x == y,
+{
+    let p = effect_key(a) + x;
+    let q = effect_key(b) + y;
+    assert(p[0] == q[0]);
+    match (a, b) {
+        (Effect::AddMana(m), Effect::AddMana(n)) => {
+            assert(p.skip(1) =~= letters(m) + x);
+            assert(q.skip(1) =~= letters(n) + y);
+            lemma_letters_apart(m, n, x, y);
+        },
+        _ => {
+            assert(p[1] == q[1]);
+            if effect_key(a).len() > 2 {
+                assert(p[2] == q[2]);
+            }
+            if effect_key(a).len() > 3 {
+                assert(p[3] == q[3]);
+            }
+            assert(a == b);
+            assert(x =~= p.skip(effect_key(a).len() as int));
+            assert(y =~= q.skip(effect_key(b).len() as int));
+        },
+    }
+}
+
+// Spec: CARDS-2, abilities are put in order.
+// Why: two lists with one key are one.
+proof fn lemma_effects_apart(a: Seq<Effect>, b: Seq<Effect>)
+    requires
+        effects_key(a) == effects_key(b),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    let p = effects_key(a);
+    let q = effects_key(b);
+    assert(p[0] == q[0]);
+    assert(a.len() == 0 <==> p[0] == -1);
+    assert(b.len() == 0 <==> q[0] == -1);
+    if a.len() > 0 && b.len() > 0 {
+        lemma_effect_apart(a[0], b[0], effects_key(a.drop_first()), effects_key(b.drop_first()));
+        lemma_effects_apart(a.drop_first(), b.drop_first());
+        assert(a =~= seq![a[0]] + a.drop_first());
+        assert(b =~= seq![b[0]] + b.drop_first());
+    } else {
+        assert(a =~= b);
+    }
+}
+
+// Spec: CARDS-2, abilities are put in order.
 // Why: two abilities with one key are one.
 pub proof fn lemma_ability_order()
     ensures
@@ -705,26 +764,8 @@ pub proof fn lemma_ability_order()
 {
     assert forall|a: Ability, b: Ability|
         #[trigger] ability_key(a) == #[trigger] ability_key(b) implies a == b by {
-        lemma_cost_apart(a.cost, b.cost, effect_key(a.effect), effect_key(b.effect));
-        match (a.effect, b.effect) {
-            (Effect::AddMana(m), Effect::AddMana(n)) => {
-                assert(effect_key(a.effect).skip(1) =~= letters(m) + Seq::<int>::empty());
-                assert(effect_key(b.effect).skip(1) =~= letters(n) + Seq::<int>::empty());
-                lemma_letters_apart(m, n, Seq::empty(), Seq::empty());
-            },
-            _ => {
-                let x = effect_key(a.effect);
-                let y = effect_key(b.effect);
-                assert(x[0] == y[0]);
-                assert(x[1] == y[1]);
-                if x.len() > 2 {
-                    assert(x[2] == y[2]);
-                }
-                if x.len() > 3 {
-                    assert(x[3] == y[3]);
-                }
-            },
-        }
+        lemma_cost_apart(a.cost, b.cost, effects_key(a.effects), effects_key(b.effects));
+        lemma_effects_apart(a.effects, b.effects);
     }
 }
 
@@ -942,6 +983,54 @@ proof fn lemma_cost_key_push(cost: Seq<Part>, part: Part)
     }
 }
 
+fn push_effect_key(key: &mut Vec<i128>, effect: crate::load::Deed)
+    requires
+        effect.small(),
+    ensures
+        ints(final(key)@) == ints(old(key)@) + effect_key(effect@),
+{
+    match effect {
+        crate::load::Deed::AddMana(mana) => {
+            push(key, 0);
+            push_letters(key, crate::load::Cost { generic: 0, pips: mana });
+        },
+        crate::load::Deed::Damage(n) => {
+            push(key, 1);
+            push(key, n as i128);
+        },
+        crate::load::Deed::Grant(g) => {
+            push(key, 4);
+            push(key, match g {
+                Grant::FirstStrike => 0,
+                Grant::Trample => 1,
+                Grant::Indestructible => 2,
+                Grant::Hexproof => 3,
+                Grant::Deathtouch => 4,
+                Grant::Lifelink => 5,
+                Grant::Vigilance => 6,
+            });
+        },
+        crate::load::Deed::Pump(p, t) => {
+            push(key, 2);
+            push(key, p as i128);
+            push(key, t as i128);
+        },
+        crate::load::Deed::Destroy(nonblack, nonartifact, limit) => {
+            push(key, 3);
+            push(key, if nonblack { 1 } else { 0 });
+            push(key, if nonartifact { 1 } else { 0 });
+            push(
+                key,
+                match limit {
+                    Some(n) => n as i128,
+                    None => -1,
+                },
+            );
+        },
+    }
+    assert(ints(key@) =~= ints(old(key)@) + effect_key(effect@));
+}
+
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
 pub fn ability_key_of(skill: &Skill) -> (key: Vec<i128>)
@@ -979,43 +1068,107 @@ pub fn ability_key_of(skill: &Skill) -> (key: Vec<i128>)
     }
     push(&mut key, -1);
     assert(ints(key@) =~= cost_key(cost));
-    match skill.effect {
-        crate::load::Deed::AddMana(mana) => {
-            push(&mut key, 0);
-            push_letters(&mut key, crate::load::Cost { generic: 0, pips: mana });
-        },
-        crate::load::Deed::Damage(n) => {
-            push(&mut key, 1);
-            push(&mut key, n as i128);
-        },
-        crate::load::Deed::Grant(g) => {
-            push(&mut key, 4);
-            push(&mut key, match g {
-                Grant::FirstStrike => 0,
-                Grant::Trample => 1,
-                Grant::Indestructible => 2,
-                Grant::Hexproof => 3,
-                Grant::Deathtouch => 4,
-                Grant::Lifelink => 5,
-                Grant::Vigilance => 6,
-            });
-        },
-        crate::load::Deed::Pump(p, t) => {
-            push(&mut key, 2);
-            push(&mut key, p as i128);
-            push(&mut key, t as i128);
-        },
-        crate::load::Deed::Destroy(nonblack, nonartifact, limit) => {
-            push(&mut key, 3);
-            push(&mut key, if nonblack { 1 } else { 0 });
-            push(&mut key, if nonartifact { 1 } else { 0 });
-            if let Some(n) = limit {
-                push(&mut key, n as i128);
-            }
-        },
+    let ghost all = deeds(skill.effects@);
+    let ghost before = ints(key@);
+    let mut e = 0;
+    proof {
+        assert(all.skip(0) =~= all);
+    }
+    while e < skill.effects.len()
+        invariant
+            e <= skill.effects@.len() <= MOST_PARTS,
+            all == deeds(skill.effects@),
+            forall|j: int|
+                0 <= j < skill.effects@.len() ==> (#[trigger] skill.effects@[j]).small(),
+            ints(key@) + effects_key(all.skip(e as int)) == before + effects_key(all),
+        decreases skill.effects@.len() - e,
+    {
+        let ghost held = ints(key@);
+        push_effect_key(&mut key, skill.effects[e]);
+        proof {
+            let rest = all.skip(e as int);
+            assert(rest[0] == skill.effects@[e as int]@);
+            assert(rest.drop_first() =~= all.skip(e + 1));
+            assert(ints(key@) + effects_key(all.skip(e + 1)) =~= held + effects_key(rest));
+        }
+        e += 1;
+    }
+    let ghost held = ints(key@);
+    push(&mut key, -1);
+    proof {
+        assert(all.skip(e as int) =~= Seq::empty());
+        assert(ints(key@) =~= held + effects_key(all.skip(e as int)));
     }
     assert(ints(key@) =~= ability_key(skill@));
     key
+}
+
+/// `made` with the colours the effects add.
+fn also_made(made: Five<bool>, effects: &[crate::load::Deed]) -> (all: Five<bool>)
+    ensures
+        forall|k: int|
+            0 <= k < 5 ==> #[trigger] all.at(k) == (made.at(k) || makes(deeds(effects@), k)),
+{
+    let mut all = made;
+    let ghost listed = deeds(effects@);
+    let mut j = 0;
+    while j < effects.len()
+        invariant
+            j <= effects@.len(),
+            listed == deeds(effects@),
+            forall|k: int|
+                0 <= k < 5 ==> #[trigger] all.at(k) == (made.at(k) || makes(listed.take(j as int), k)),
+        decreases effects@.len() - j,
+    {
+        let ghost before = all;
+        if let crate::load::Deed::AddMana(m) = effects[j] {
+            all = Five {
+                w: all.w || m.w > 0,
+                u: all.u || m.u > 0,
+                b: all.b || m.b > 0,
+                r: all.r || m.r > 0,
+                g: all.g || m.g > 0,
+            };
+        }
+        assert forall|k: int| 0 <= k < 5 implies #[trigger] all.at(k) == (made.at(k) || makes(
+            listed.take(j + 1),
+            k,
+        )) by {
+            let now = listed[j as int] matches Effect::AddMana(m) && m.at(k) > 0;
+            assert(before.at(k) == before.at(k));
+            assert(listed[j as int] == effects@[j as int]@);
+            assert(all.at(k) == (before.at(k) || now));
+            lemma_makes_push(listed.take(j as int), listed[j as int], k);
+            assert(listed.take(j + 1) =~= listed.take(j as int).push(listed[j as int]));
+        }
+        j += 1;
+    }
+    assert(listed.take(j as int) =~= listed);
+    all
+}
+
+// Spec: CARDS-2, what a card can make orders it.
+// Why: a list makes what one effect more of it does.
+proof fn lemma_makes_push(effects: Seq<Effect>, e: Effect, k: int)
+    ensures
+        makes(effects.push(e), k) == (makes(effects, k) || (e matches Effect::AddMana(m) && m.at(k)
+            > 0)),
+{
+    let all = effects.push(e);
+    assert(all[effects.len() as int] == e);
+    if makes(effects, k) {
+        let j = choose|j: int|
+            0 <= j < effects.len() && (#[trigger] effects[j] matches Effect::AddMana(m) && m.at(k)
+                > 0);
+        assert(all[j] == effects[j]);
+    }
+    if makes(all, k) {
+        let j = choose|j: int|
+            0 <= j < all.len() && (#[trigger] all[j] matches Effect::AddMana(m) && m.at(k) > 0);
+        if j < effects.len() {
+            assert(effects[j] == all[j]);
+        }
+    }
 }
 
 /// Whether some ability or the effect of the card adds mana of each colour.
@@ -1030,45 +1183,25 @@ pub fn made_by(card: &Card) -> (made: Five<bool>)
             i <= card.abilities@.len(),
             forall|k: int|
                 0 <= k < 5 ==> (#[trigger] made.at(k) <==> exists|j: int|
-                    0 <= j < i && (#[trigger] card@.abilities[j].effect matches Effect::AddMana(m)
-                        && m.at(k) > 0)),
+                    0 <= j < i && makes(#[trigger] card@.abilities[j].effects, k)),
         decreases card.abilities@.len() - i,
     {
-        let ghost old_made = made;
         assert(card@.abilities[i as int] == card.abilities@[i as int]@);
-        if let crate::load::Deed::AddMana(m) = card.abilities[i].effect {
-            made = Five {
-                w: made.w || m.w > 0,
-                u: made.u || m.u > 0,
-                b: made.b || m.b > 0,
-                r: made.r || m.r > 0,
-                g: made.g || m.g > 0,
-            };
-        }
+        let ghost had = made;
+        made = also_made(made, card.abilities[i].effects.as_slice());
         assert forall|k: int| 0 <= k < 5 implies (#[trigger] made.at(k) <==> exists|j: int|
-            0 <= j < i + 1 && (#[trigger] card@.abilities[j].effect matches Effect::AddMana(m)
-                && m.at(k) > 0)) by {
-            assert(old_made.at(k) == old_made.at(k));
-            let now = card@.abilities[i as int].effect matches Effect::AddMana(m) && m.at(k) > 0;
-            assert(made.at(k) == (old_made.at(k) || now));
+            0 <= j < i + 1 && makes(#[trigger] card@.abilities[j].effects, k)) by {
+            assert(made.at(k) == (had.at(k) || makes(card@.abilities[i as int].effects, k)));
+            if had.at(k) {
+                let j = choose|j: int|
+                    0 <= j < i && makes(#[trigger] card@.abilities[j].effects, k);
+                assert(makes(card@.abilities[j].effects, k));
+            }
         }
         i += 1;
     }
     assert(card@.abilities.len() == i);
-    let ghost from_abilities = made;
-    if let Some(crate::load::Deed::AddMana(m)) = card.effect {
-        made = Five {
-            w: made.w || m.w > 0,
-            u: made.u || m.u > 0,
-            b: made.b || m.b > 0,
-            r: made.r || m.r > 0,
-            g: made.g || m.g > 0,
-        };
-    }
-    assert forall|k: int| 0 <= k < 5 implies #[trigger] made.at(k) == can_make(card@, k) by {
-        let spell = card@.effect matches Some(Effect::AddMana(m)) && m.at(k) > 0;
-        assert(made.at(k) == (from_abilities.at(k) || spell));
-    }
+    made = also_made(made, card.effects.as_slice());
     made
 }
 

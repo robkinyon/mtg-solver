@@ -31,6 +31,12 @@ pub open spec fn small(e: Effect) -> bool {
     }
 }
 
+/// The sizes a card file keeps a list of effects to.
+pub open spec fn small_list(effects: Seq<Effect>) -> bool {
+    &&& effects.len() <= MOST_PARTS
+    &&& forall|j: int| 0 <= j < effects.len() ==> small(#[trigger] effects[j])
+}
+
 /// The sizes a card file keeps its cards to.
 pub open spec fn tame(cards: Seq<Face>) -> bool {
     forall|c: int|
@@ -40,16 +46,20 @@ pub open spec fn tame(cards: Seq<Face>) -> bool {
             &&& cards[c].cost.total() <= MOST_COST
             &&& forall|a: int|
                 0 <= a < cards[c].abilities.len() ==> {
-                    &&& small((#[trigger] cards[c].abilities[a]).effect)
+                    &&& small_list((#[trigger] cards[c].abilities[a]).effects)
                     &&& mana_in(cards[c].abilities[a].cost).total() <= 1_000_000_000
                 }
-            &&& cards[c].effect matches Some(e) ==> small(e)
+            &&& small_list(cards[c].effects)
         }
 }
 
+/// The most one spell or ability adds: each of its effects at most 20.
+#[cfg(verus_only)]
+pub const MOST_ADDED: usize = 20 * MOST_PARTS;
+
 /// No creature's power passes this, so no point of damage divided does.
 #[cfg(verus_only)]
-pub const MOST_POWER: usize = 1_200_020;
+pub const MOST_POWER: usize = 7_200_020;
 
 pub open spec fn tapped_one() -> spec_fn(Permanent<nat>) -> nat {
     |p: Permanent<nat>|
@@ -100,9 +110,10 @@ pub open spec fn zones(s: State, side: Side) -> nat {
 #[cfg(verus_only)]
 pub const STEP_DAMAGE: usize = MOST_CARDS * MOST_POWER;
 
-/// In addition to combat, each spell or activation can mark at most 20 damage.
+/// In addition to combat, each spell or activation can mark at most
+/// `MOST_ADDED` damage.
 #[cfg(verus_only)]
-pub const MOST_DAMAGE: usize = 2 * STEP_DAMAGE + 20 * 6 * MOST_CARDS;
+pub const MOST_DAMAGE: usize = 2 * STEP_DAMAGE + MOST_ADDED * 6 * MOST_CARDS;
 
 /// Reserve one field of damage per step, only after damage is dealt.
 pub open spec fn combat_limit(s: State) -> nat {
@@ -121,16 +132,16 @@ pub open spec fn combat_limit(s: State) -> nat {
 pub const MOST_LIFE: usize = usize::MAX / 2;
 
 /// Each completed turn allows combat and ability damage. This turn, reserve
-/// 20 life for each activation or spell still waiting to resolve.
+/// `MOST_ADDED` life for each activation or spell still waiting to resolve.
 pub open spec fn life_limit(s: State) -> nat {
     (STARTING_LIFE + s.turn * MOST_DAMAGE + combat_limit(s)
-        + 20 * budget(s) - 20 * s.stack.len()) as nat
+        + MOST_ADDED * budget(s) - MOST_ADDED * s.stack.len()) as nat
 }
 
 pub open spec fn permanent_bounded(cards: Seq<Face>, cap: nat, p: Permanent<nat>, b: nat, waiting: nat) -> bool {
-    &&& p.damage + 20 * waiting <= cap + 20 * b
-    &&& p.bonus_power + 20 * waiting <= 20 * b
-    &&& p.bonus_toughness + 20 * waiting <= 20 * b
+    &&& p.damage + MOST_ADDED * waiting <= cap + MOST_ADDED * b
+    &&& p.bonus_power + MOST_ADDED * waiting <= MOST_ADDED * b
+    &&& p.bonus_toughness + MOST_ADDED * waiting <= MOST_ADDED * b
     &&& assigned(p) <= MOST_POWER
     &&& !is_creature(cards, p) ==> p.damage == 0 && p.combat is Idle
 }
@@ -140,8 +151,8 @@ pub open spec fn item_ok(cards: Seq<Face>, x: StackItem<nat>) -> bool {
     &&& x.card < cards.len()
     &&& match x.ability {
         Some(a) => a < cards[x.card as int].abilities.len()
-            && !(cards[x.card as int].abilities[a as int].effect is AddMana),
-        None => cards[x.card as int].kind is Creature || cards[x.card as int].effect is Some,
+            && !mana_only(cards[x.card as int].abilities[a as int].effects),
+        None => cards[x.card as int].kind is Creature || cards[x.card as int].kind is Instant,
     }
 }
 
@@ -161,7 +172,8 @@ pub open spec fn bounded(s: State) -> bool {
     &&& s.a.lands_played <= 1 && s.b.lands_played <= 1
     &&& s.stack.len() <= budget(s)
     &&& forall|i: int| 0 <= i < s.stack.len() ==> item_ok(s.cards, #[trigger] s.stack[i])
-    &&& mana_total(s.a.pool) <= 20 * budget(s) && mana_total(s.b.pool) <= 20 * budget(s)
+    &&& mana_total(s.a.pool) + MOST_ADDED * s.stack.len() <= MOST_ADDED * budget(s)
+    &&& mana_total(s.b.pool) + MOST_ADDED * s.stack.len() <= MOST_ADDED * budget(s)
     &&& forall|i: int|
         0 <= i < s.a.battlefield.len() ==> permanent_bounded(
             s.cards, combat_limit(s),
@@ -223,6 +235,11 @@ pub proof fn lemma_budget(s: State)
     assert(budget(s) <= 6 * MOST_CARDS);
     assert(s.turn <= 2 * MOST_CARDS + 2);
     assert(combat_limit(s) <= 2 * STEP_DAMAGE);
+    assert(MOST_ADDED == 120) by (compute);
+    assert(s.turn * MOST_DAMAGE <= (2 * MOST_CARDS + 2) * MOST_DAMAGE) by (nonlinear_arith)
+        requires
+            s.turn <= 2 * MOST_CARDS + 2,
+    ;
 }
 
 // Spec: SAFE-1, no number overflows.
@@ -379,36 +396,88 @@ proof fn lemma_without_one(
     }
 }
 
+/// A permanent with room for `extra` more damage and bonus.
+pub open spec fn roomy(cap: nat, p: Permanent<nat>, b: nat, waiting: nat, extra: nat) -> bool {
+    &&& p.damage + MOST_ADDED * waiting + extra <= cap + MOST_ADDED * b
+    &&& p.bonus_power + MOST_ADDED * waiting + extra <= MOST_ADDED * b
+    &&& p.bonus_toughness + MOST_ADDED * waiting + extra <= MOST_ADDED * b
+}
+
+/// Within the bounds, with room for `left` effects more: what an object that is
+/// part way through resolving may still add.
+pub open spec fn spare(s: State, left: nat) -> bool {
+    &&& bounded(s)
+    &&& s.a.life + 20 * left <= life_limit(s) && s.b.life + 20 * left <= life_limit(s)
+    &&& mana_total(s.a.pool) + MOST_ADDED * s.stack.len() + 20 * left <= MOST_ADDED * budget(s)
+    &&& mana_total(s.b.pool) + MOST_ADDED * s.stack.len() + 20 * left <= MOST_ADDED * budget(s)
+    &&& forall|i: int|
+        0 <= i < s.a.battlefield.len() ==> roomy(
+            combat_limit(s), #[trigger] s.a.battlefield[i], budget(s), s.stack.len(), 20 * left)
+    &&& forall|i: int|
+        0 <= i < s.b.battlefield.len() ==> roomy(
+            combat_limit(s), #[trigger] s.b.battlefield[i], budget(s), s.stack.len(), 20 * left)
+}
+
+/// Every permanent the target names is a creature.
+pub open spec fn names_creature(s: State, target: Target<nat>) -> bool {
+    target matches Target::Creature(c) ==> {
+        &&& forall|i: int|
+            0 <= i < s.a.battlefield.len() && (#[trigger] s.a.battlefield[i]).number == c
+                ==> is_creature(s.cards, s.a.battlefield[i])
+        &&& forall|i: int|
+            0 <= i < s.b.battlefield.len() && (#[trigger] s.b.battlefield[i]).number == c
+                ==> is_creature(s.cards, s.b.battlefield[i])
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: a target legal for an effect names only creatures.
+proof fn lemma_names_creature(s: State, effect: Effect, target: Target<nat>)
+    requires
+        legal_target(s, effect, target),
+        apart(s),
+    ensures
+        names_creature(s, target),
+{
+    if let Target::Creature(c) = target {
+        lemma_find(s.a.battlefield, c);
+        lemma_find(s.b.battlefield, c);
+        let side = if on_field(s.a.battlefield, c) && can_target(
+            s.cards,
+            effect,
+            s.a.battlefield[find(s.a.battlefield, c)],
+        ) {
+            Side::A
+        } else {
+            Side::B
+        };
+        let field = s.player(side).battlefield;
+        lemma_on_one_side(s, c, side);
+        lemma_find(s.player(side.spec_other()).battlefield, c);
+        // A number names one permanent of a side.
+        assert forall|i: int| 0 <= i < field.len() && (#[trigger] field[i]).number == c implies i
+            == find(field, c) by {
+            assert(numbers(field)[i] == c);
+            assert(numbers(field)[find(field, c)] == c);
+        }
+    }
+}
+
 // Spec: SAFE-1, no number overflows.
 // Why: an effect adds no more than a card file allows one to.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(30)]
-proof fn lemma_affect_bounded(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
+#[verifier::rlimit(100)]
+proof fn lemma_affect_bounded(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>, left: nat)
     requires
-        bounded(s),
-        legal_target(s, effect, target),
+        spare(s, left + 1),
+        still_there(s, target),
+        names_creature(s, target),
         apart(s),
         small(effect),
-        s.a.life + 20 <= life_limit(s) && s.b.life + 20 <= life_limit(s),
-        // One effect fewer waits than the permanents have allowed for.
-        s.stack.len() + 1 <= budget(s),
-        forall|i: int|
-            0 <= i < s.a.battlefield.len() ==> permanent_bounded(
-                s.cards, combat_limit(s),
-                #[trigger] s.a.battlefield[i],
-                budget(s),
-                s.stack.len() + 1,
-            ),
-        forall|i: int|
-            0 <= i < s.b.battlefield.len() ==> permanent_bounded(
-                s.cards, combat_limit(s),
-                #[trigger] s.b.battlefield[i],
-                budget(s),
-                s.stack.len() + 1,
-            ),
     ensures
-        bounded(affect(s, item, effect, target)),
-        budget(affect(s, item, effect, target)) >= budget(s),
+        spare(affect(s, item, effect, target), left),
+        forall|t: Target<nat>|
+            #[trigger] names_creature(s, t) ==> names_creature(affect(s, item, effect, target), t),
 {
     let t = affect(s, item, effect, target);
     if t == s {
@@ -443,13 +512,26 @@ proof fn lemma_affect_bounded(s: State, item: StackItem<nat>, effect: Effect, ta
                     lemma_sum_remove(field, i, tapped_one());
                     assert(used(destroyed(p, c)) >= used(p));
                     assert(budget(t) >= b);
-                    lemma_without_one(s.cards, combat_limit(s), field, i, b, budget(t), n, n);
-                    let other = if in_a {
-                        s.b.battlefield
-                    } else {
-                        s.a.battlefield
-                    };
-                    lemma_carried(s.cards, combat_limit(s), other, other, b, n, budget(t), n);
+                    assert forall|k: int| 0 <= k < t.a.battlefield.len() implies exists|j: int|
+                        0 <= j < s.a.battlefield.len() && #[trigger] s.a.battlefield[j]
+                            == #[trigger] t.a.battlefield[k] by {
+                        let j = if t.a.battlefield == s.a.battlefield || k < i {
+                            k
+                        } else {
+                            k + 1
+                        };
+                        assert(s.a.battlefield[j] == t.a.battlefield[k]);
+                    }
+                    assert forall|k: int| 0 <= k < t.b.battlefield.len() implies exists|j: int|
+                        0 <= j < s.b.battlefield.len() && #[trigger] s.b.battlefield[j]
+                            == #[trigger] t.b.battlefield[k] by {
+                        let j = if t.b.battlefield == s.b.battlefield || k < i {
+                            k
+                        } else {
+                            k + 1
+                        };
+                        assert(s.b.battlefield[j] == t.b.battlefield[k]);
+                    }
                 },
                 _ => {
                     let after = if in_a {
@@ -459,19 +541,62 @@ proof fn lemma_affect_bounded(s: State, item: StackItem<nat>, effect: Effect, ta
                     };
                     lemma_sum_same(field, after, tapped_one());
                     assert(budget(t) == b);
-                    assert(permanent_bounded(s.cards, combat_limit(s), field[i], b, n + 1));
                     assert(is_creature(s.cards, field[i]));
-                    assert forall|k: int| 0 <= k < after.len() implies permanent_bounded(
-                        s.cards, combat_limit(s),
-                        #[trigger] after[k],
-                        b,
-                        n,
-                    ) by {
-                        assert(permanent_bounded(s.cards, combat_limit(s), field[k], b, n + 1));
-                    }
                 },
             }
         },
+    }
+    assert forall|k: int| 0 <= k < t.a.battlefield.len() implies {
+        &&& permanent_bounded(t.cards, combat_limit(t), #[trigger] t.a.battlefield[k], budget(t), n)
+        &&& roomy(combat_limit(t), t.a.battlefield[k], budget(t), n, 20 * left)
+    } by {
+        if effect is Destroy {
+            let j = choose|j: int|
+                0 <= j < s.a.battlefield.len() && #[trigger] s.a.battlefield[j] == t.a.battlefield[k];
+            assert(roomy(combat_limit(s), s.a.battlefield[j], b, n, 20 * (left + 1)));
+            assert(permanent_bounded(s.cards, combat_limit(s), s.a.battlefield[j], b, n));
+        } else {
+            assert(roomy(combat_limit(s), s.a.battlefield[k], b, n, 20 * (left + 1)));
+            assert(permanent_bounded(s.cards, combat_limit(s), s.a.battlefield[k], b, n));
+        }
+    }
+    assert forall|k: int| 0 <= k < t.b.battlefield.len() implies {
+        &&& permanent_bounded(t.cards, combat_limit(t), #[trigger] t.b.battlefield[k], budget(t), n)
+        &&& roomy(combat_limit(t), t.b.battlefield[k], budget(t), n, 20 * left)
+    } by {
+        if effect is Destroy {
+            let j = choose|j: int|
+                0 <= j < s.b.battlefield.len() && #[trigger] s.b.battlefield[j] == t.b.battlefield[k];
+            assert(roomy(combat_limit(s), s.b.battlefield[j], b, n, 20 * (left + 1)));
+            assert(permanent_bounded(s.cards, combat_limit(s), s.b.battlefield[j], b, n));
+        } else {
+            assert(roomy(combat_limit(s), s.b.battlefield[k], b, n, 20 * (left + 1)));
+            assert(permanent_bounded(s.cards, combat_limit(s), s.b.battlefield[k], b, n));
+        }
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: one effect of a list uses up one share of the room.
+proof fn lemma_act_bounded(s: State, item: StackItem<nat>, effect: Effect, left: nat)
+    requires
+        spare(s, left + 1),
+        apart(s),
+        small(effect),
+        targeted(effect) && item.target is Some ==> names_creature(s, item.target->0),
+    ensures
+        spare(act(s, item, effect), left),
+        forall|t: Target<nat>|
+            #[trigger] names_creature(s, t) ==> names_creature(act(s, item, effect), t),
+{
+    if let Effect::AddMana(mana) = effect {
+        let t = add_mana(s, item.controller, mana);
+        assert(mana_total(t.a.pool) <= mana_total(s.a.pool) + mana_total(mana));
+        assert(mana_total(t.b.pool) <= mana_total(s.b.pool) + mana_total(mana));
+        assert(t.a.battlefield == s.a.battlefield && t.b.battlefield == s.b.battlefield);
+        assert(budget(t) == budget(s));
+    } else if item.target is Some && still_there(s, item.target->0) {
+        lemma_affect_bounded(s, item, effect, item.target->0, left);
     }
 }
 
@@ -523,41 +648,79 @@ proof fn lemma_resolve_bounded(s: State)
             }
         }
     } else {
-        // What is spent raises the budget by what leaving the stack lowered it.
-        let effect = effect_of_item(s.cards, item);
-        assert(item_ok(s.cards, s.stack[s.stack.len() - 1]));
-        assert(s.cards[item.card as int].power <= 20);
-        assert(small(effect));
-        assert forall|i: int| 0 <= i < u.stack.len() implies item_ok(u.cards, #[trigger] u.stack[i]) by {
-            assert(u.stack[i] == s.stack[i]);
+        lemma_ready_to_run(s);
+        let effects = effects_of_item(s.cards, item);
+        if mana_only(effects) || has_legal_target(u, item) {
+            lemma_run_bounded(u, item, effects, MOST_PARTS as nat);
         }
-        let spell = item.ability is None;
-        let owner = u.player(item.controller);
-        // Count the spell in its graveyard first.
-        let v = spent(u, item);
-        assert(budget(v) >= budget(s));
-        let has = budget(v);
-        let n = s.stack.len();
-        lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, budget(s), n, has, n);
-        lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, budget(s), n, has, n);
-        assert(bounded(v));
-        if let Effect::AddMana(mana) = effect {
-            let filled = add_mana(v, item.controller, mana);
-            assert(mana_total(mana) <= 20);
-            assert(budget(v) >= budget(s) + 1) by {
-                if item.ability is Some {
-                    assert(!(effect is AddMana));
-                }
-            }
-            assert(budget(filled) == budget(v));
-            assert(t == filled);
-        } else if has_legal_target(u, item) {
-            assert(legal_target(v, effect, item.target->0));
-            lemma_parts(s);
-            assert(apart(v));
-            lemma_affect_bounded(v, item, effect, item.target->0);
-            lemma_spent_order(u, item, effect, item.target->0);
-        }
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: what is spent raises the budget by what leaving the stack lowered it,
+// which makes room for a whole list.
+pub proof fn lemma_ready_to_run(s: State)
+    requires
+        bounded(s),
+        playable(s),
+        tame(s.cards),
+        s.stack.len() > 0,
+        !creature_spell(s.cards, s.stack.last()),
+    ensures
+        ({
+            let item = s.stack.last();
+            let u = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+            let effects = effects_of_item(s.cards, item);
+            &&& item.card < s.cards.len()
+            &&& item.ability matches Some(a) ==> a < s.cards[item.card as int].abilities.len()
+            &&& formed(u)
+            &&& small_list(effects)
+            &&& spare(spent(u, item), MOST_PARTS as nat)
+            &&& (mana_only(effects) || has_legal_target(u, item)) ==> forall|j: int|
+                0 <= j < effects.len() && targeted(#[trigger] effects[j]) && item.target is Some
+                    ==> names_creature(u, item.target->0)
+        }),
+{
+    let item = s.stack.last();
+    let u = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+    let rest = s.stack.drop_last();
+    assert(s.stack =~= rest.push(item));
+    lemma_sum_push(rest, item, spell_one());
+    lemma_sum_push(rest, item, spell_of(Side::A));
+    lemma_sum_push(rest, item, spell_of(Side::B));
+    assert(budget(u) + spell_one()(item) == budget(s));
+    let effects = effects_of_item(s.cards, item);
+    assert(item_ok(s.cards, s.stack[s.stack.len() - 1]));
+    assert(s.cards[item.card as int].power <= 20);
+    assert(small_list(effects));
+    assert forall|i: int| 0 <= i < u.stack.len() implies item_ok(u.cards, #[trigger] u.stack[i]) by {
+        assert(u.stack[i] == s.stack[i]);
+    }
+    // Count the spell in its graveyard first.
+    let v = spent(u, item);
+    assert(budget(v) >= budget(s));
+    let has = budget(v);
+    let n = s.stack.len();
+    lemma_carried(s.cards, combat_limit(s), s.a.battlefield, s.a.battlefield, budget(s), n, has, n);
+    lemma_carried(s.cards, combat_limit(s), s.b.battlefield, s.b.battlefield, budget(s), n, has, n);
+    assert(bounded(v));
+    assert forall|i: int| 0 <= i < v.a.battlefield.len() implies roomy(
+        combat_limit(v), #[trigger] v.a.battlefield[i], budget(v), v.stack.len(), 20 * MOST_PARTS as nat) by {
+        assert(permanent_bounded(s.cards, combat_limit(s), s.a.battlefield[i], budget(s), n));
+    }
+    assert forall|i: int| 0 <= i < v.b.battlefield.len() implies roomy(
+        combat_limit(v), #[trigger] v.b.battlefield[i], budget(v), v.stack.len(), 20 * MOST_PARTS as nat) by {
+        assert(permanent_bounded(s.cards, combat_limit(s), s.b.battlefield[i], budget(s), n));
+    }
+    assert(spare(v, MOST_PARTS as nat));
+    lemma_rearranged(s, u);
+    lemma_parts(s);
+    assert(apart(u));
+    if has_legal_target(u, item) && exists|j: int|
+        0 <= j < effects.len() && targeted(#[trigger] effects[j]) {
+        let j = choose|j: int| 0 <= j < effects.len() && targeted(#[trigger] effects[j]);
+        assert(targetable(u, item.controller, effects[j], item.target->0));
+        lemma_names_creature(u, effects[j], item.target->0);
     }
 }
 
@@ -570,18 +733,71 @@ pub open spec fn but_order(p: Player, q: Player) -> bool {
 // Why: the bounds ask how many cards are there, not their order.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
+proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, left: nat)
     requires
-        legal_target(u, effect, target),
-        bounded(affect(spent(u, item), item, effect, target)),
+        spare(act(spent(u, item), item, effect), left),
     ensures
-        bounded(spent(affect(u, item, effect, target), item)),
+        spare(spent(act(u, item, effect), item), left),
 {
-    let x = affect(spent(u, item), item, effect, target);
-    let y = spent(affect(u, item, effect, target), item);
+    let x = act(spent(u, item), item, effect);
+    let y = spent(act(u, item, effect), item);
     assert(but_order(x.a, y.a));
     assert(but_order(x.b, y.b));
     assert(y == (State { a: y.a, b: y.b, ..x }));
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: a list adds its effects' shares one after another. The spell is counted
+// in its graveyard from the start.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub proof fn lemma_run_bounded(u: State, item: StackItem<nat>, effects: Seq<Effect>, room: nat)
+    requires
+        formed(u),
+        spare(spent(u, item), room),
+        effects.len() <= room,
+        forall|j: int| 0 <= j < effects.len() ==> small(#[trigger] effects[j]),
+        forall|j: int|
+            0 <= j < effects.len() && targeted(#[trigger] effects[j]) && item.target is Some
+                ==> names_creature(u, item.target->0),
+    ensures
+        spare(spent(run_effects(u, item, effects), item), (room - effects.len()) as nat),
+        forall|t: Target<nat>|
+            #[trigger] names_creature(u, t) ==> names_creature(run_effects(u, item, effects), t),
+    decreases effects.len(),
+{
+    // The room is handed from lemma to lemma without being opened.
+    hide(spare);
+    if effects.len() > 0 {
+        let before = effects.drop_last();
+        let e = effects.last();
+        assert forall|j: int| 0 <= j < before.len() implies #[trigger] before[j] == effects[j] by {}
+        lemma_run_bounded(u, item, before, room);
+        let x = run_effects(u, item, before);
+        let y = spent(x, item);
+        let left = (room - effects.len()) as nat;
+        lemma_run_formed(u, item, before);
+        lemma_parts(x);
+        assert(apart(y));
+        assert(small(effects[effects.len() - 1]));
+        if targeted(e) && item.target is Some {
+            assert(targeted(effects[effects.len() - 1]));
+            assert(names_creature(x, item.target->0));
+            assert(names_creature(y, item.target->0));
+        }
+        lemma_act_bounded(y, item, e, left);
+        lemma_spent_order(x, item, e, left);
+        assert forall|t: Target<nat>| #[trigger] names_creature(u, t) implies names_creature(
+            run_effects(u, item, effects),
+            t,
+        ) by {
+            assert(names_creature(x, t));
+            assert(names_creature(y, t));
+            assert(names_creature(act(y, item, e), t));
+            assert(act(x, item, e).a.battlefield == act(y, item, e).a.battlefield);
+            assert(act(x, item, e).b.battlefield == act(y, item, e).b.battlefield);
+        }
+    }
 }
 
 // Spec: SAFE-1, no number overflows.
@@ -637,8 +853,12 @@ proof fn lemma_end_turn_bounded(s: State)
 {
     lemma_budget(s);
     let t = end_turn(s);
-    assert(combat_limit(s) + 20 * budget(s) <= MOST_DAMAGE);
+    assert(combat_limit(s) + MOST_ADDED * budget(s) <= MOST_DAMAGE);
     assert(t.stack.len() == 0 && t.turn == s.turn + 1);
+    assert(t.turn * MOST_DAMAGE == s.turn * MOST_DAMAGE + MOST_DAMAGE) by (nonlinear_arith)
+        requires
+            t.turn == s.turn + 1,
+    ;
     assert(life_limit(s) <= life_limit(t));
     assert forall|i: int| 0 <= i < t.a.battlefield.len() implies permanent_bounded(
         t.cards, combat_limit(t),
@@ -997,6 +1217,25 @@ proof fn lemma_bounded_cast(s: State, card: nat, spend: Five<nat>, target: Optio
 }
 
 // Spec: SAFE-1, no number overflows.
+// Why: a list adds at most 20 mana an effect.
+pub proof fn lemma_added(effects: Seq<Effect>)
+    requires
+        forall|j: int| 0 <= j < effects.len() ==> small(#[trigger] effects[j]),
+    ensures
+        mana_total(added(effects)) <= 20 * effects.len(),
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        let before = effects.drop_last();
+        assert forall|j: int| 0 <= j < before.len() implies small(#[trigger] before[j]) by {
+            assert(before[j] == effects[j]);
+        }
+        lemma_added(before);
+        assert(small(effects[effects.len() - 1]));
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
 // Why: this move keeps the numbers within bounds.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
@@ -1027,7 +1266,8 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     let used_ability = s.cards[card as int].abilities[ability as int];
     assert(taps_in(used_ability.cost) > 0 || sacrifices_in(used_ability.cost) > 0);
     assert(s.cards[card as int].power <= 20);
-    assert(small(used_ability.effect));
+    assert(small_list(used_ability.effects));
+    lemma_added(used_ability.effects);
     let p = pay(me, used_ability.cost, i, spend);
     if sacrifices_in(used_ability.cost) > 0 {
         lemma_sum_remove(me.battlefield, i, tapped_one());
@@ -1041,13 +1281,13 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     }
     assert(used(p) >= used(me) + 1);
     assert(mana_total(p.pool) <= mana_total(me.pool));
-    let waits: nat = if used_ability.effect is AddMana {
+    let waits: nat = if mana_only(used_ability.effects) {
         n
     } else {
         n + 1
     };
     let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
-    if !(used_ability.effect is AddMana) {
+    if !mana_only(used_ability.effects) {
         lemma_sum_push(s.stack, item, spell_one());
         lemma_sum_push(s.stack, item, spell_of(Side::A));
         lemma_sum_push(s.stack, item, spell_of(Side::B));
@@ -1275,7 +1515,7 @@ proof fn lemma_bounded_pass(s: State)
     ensures
         ({
             let t = effect_of_move(s, Move::Pass)->Next_0;
-            bounded(t)
+            bounded(t) && t.cards == s.cards
         }),
 {
     let m = Move::Pass;
@@ -1286,6 +1526,9 @@ proof fn lemma_bounded_pass(s: State)
     if !s.passed {
         lemma_kept(s, t);
     } else if n > 0 {
+        let item = s.stack.last();
+        let u = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+        lemma_run_in_step(u, item, effects_of_item(s.cards, item));
         lemma_resolve_bounded(s);
     } else {
         lemma_advance_bounded(s);

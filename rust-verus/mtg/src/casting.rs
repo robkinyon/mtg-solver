@@ -1062,7 +1062,7 @@ proof fn lemma_in_offer(card: Face, a: int)
         0 <= a < card.abilities.len(),
         taps_mana(card.abilities[a]),
     ensures
-        yields(card).contains(card.abilities[a].effect->AddMana_0),
+        yields(card).contains(added(card.abilities[a].effects)),
 {
     let keep = |ability: Ability| taps_mana(ability);
     let all = card.abilities;
@@ -1070,7 +1070,7 @@ proof fn lemma_in_offer(card: Face, a: int)
     assert(all.contains(all[a]));
     all.lemma_filter_contains(keep, a);
     let i = choose|i: int| 0 <= i < offer.len() && offer[i] == all[a];
-    assert(yields(card)[i] == all[a].effect->AddMana_0);
+    assert(yields(card)[i] == added(all[a].effects));
 }
 
 // Spec: MANA-1.3
@@ -1095,7 +1095,7 @@ proof fn lemma_available(v: Sight, cost: ManaCost, other: ManaCost, k: Option<in
     card.abilities.lemma_filter_contains_rev(keep, a);
     let n = choose|n: int| 0 <= n < card.abilities.len() && card.abilities[n] == a;
     lemma_first_some(card.abilities.len(), |x: int| from[i].len() > 0 && taps_mana(card.abilities[x])
-        && fits_payment(from, mine(v).pool, cost, other, k, i, card.abilities[x].effect->AddMana_0), n);
+        && fits_payment(from, mine(v).pool, cost, other, k, i, added(card.abilities[x].effects)), n);
 }
 
 // Spec: MANA-1.3
@@ -1175,11 +1175,11 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     let card = s.cards[field[i].card as int];
     let abilities = card.abilities;
     lemma_first(abilities.len(), |j: int| from[i].len() > 0 && taps_mana(abilities[j])
-        && fits_payment(from, mine(v).pool, cost, other, k, i, abilities[j].effect->AddMana_0));
+        && fits_payment(from, mine(v).pool, cost, other, k, i, added(abilities[j].effects)));
     assert(abilities[a].cost == seq![Part::Tap]);
     assert(abilities[a].cost.drop_last() =~= Seq::empty());
     reveal_with_fuel(sacrifices_in, 2);
-    let mana = abilities[a].effect->AddMana_0;
+    let mana = added(abilities[a].effects);
     lemma_in_offer(card, a);
     assert(from[i] == yields(card));
     let j = choose|j: int| 0 <= j < from[i].len() && from[i][j] == mana;

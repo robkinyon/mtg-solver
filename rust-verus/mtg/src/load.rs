@@ -128,7 +128,7 @@ impl View for Deed {
 /// An [`Ability`].
 pub struct Skill {
     pub cost: Vec<Item>,
-    pub effect: Deed,
+    pub effects: Vec<Deed>,
 }
 
 pub open spec fn parts(items: Seq<Item>) -> Seq<Part> {
@@ -139,7 +139,7 @@ impl View for Skill {
     type V = Ability;
 
     open spec fn view(&self) -> Ability {
-        Ability { cost: parts(self.cost@), effect: self.effect@ }
+        Ability { cost: parts(self.cost@), effects: deeds(self.effects@) }
     }
 }
 
@@ -156,7 +156,17 @@ pub struct Card {
     pub power: usize,
     pub toughness: usize,
     pub abilities: Vec<Skill>,
-    pub effect: Option<Deed>,
+    pub effects: Vec<Deed>,
+}
+
+pub open spec fn deeds(effects: Seq<Deed>) -> Seq<Effect> {
+    viewed(effects)
+}
+
+/// What a card file keeps a list of effects to.
+pub open spec fn deeds_limited(effects: Seq<Deed>) -> bool {
+    &&& effects.len() <= MOST_PARTS
+    &&& forall|j: int| 0 <= j < effects.len() ==> (#[trigger] effects[j]).small()
 }
 
 pub open spec fn skills(abilities: Seq<Skill>) -> Seq<Ability> {
@@ -179,10 +189,7 @@ impl View for Card {
             power: self.power as nat,
             toughness: self.toughness as nat,
             abilities: skills(self.abilities@),
-            effect: match self.effect {
-                Some(deed) => Some(deed@),
-                None => None,
-            },
+            effects: deeds(self.effects@),
         }
     }
 }
@@ -741,33 +748,112 @@ impl Deed {
     }
 }
 
-fn read_one_effect(value: Option<&Node>) -> (effect: Option<Deed>)
+#[verifier::loop_isolation(false)]
+fn read_effects(value: Option<&Node>) -> (effects: Option<Vec<Deed>>)
     ensures
         ({
             let v = match value {
                 Some(node) => Some(tree(*node)),
                 None => None,
             };
-            match effect {
-                Some(effect) => one_effect(v) == Some(effect@) && effect.small(),
-                None => one_effect(v) is None,
+            match effects {
+                Some(effects) => effects_of(v) == Some(deeds(effects@)) && deeds_limited(effects@),
+                None => effects_of(v) is None,
             }
         }),
 {
-    match value {
-        Some(Node::List(l)) => if l.len() == 1 {
-            assert(tree(*value->0)->List_0[0] == tree(l@[0]));
-            read_effect(&l[0])
-        } else {
-            None
-        },
-        _ => None,
+    let list = match value {
+        Some(Node::List(list)) => list,
+        _ => return None,
+    };
+    let ghost items = tree(Node::List(*list))->List_0;
+    assert(items =~= trees(list@));
+    if list.is_empty() || list.len() > MOST_PARTS {
+        return None;
+    }
+    let ghost read = |item: Toml| effect_of(item);
+    let mut effects: Vec<Deed> = Vec::new();
+    let mut damage = false;
+    let mut other = false;
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            effects@.len() == i,
+            forall|j: int| 0 <= j < i ==> read(#[trigger] items[j]) == Some(deeds(effects@)[j]),
+            forall|j: int| 0 <= j < i ==> (#[trigger] effects@[j]).small(),
+            damage == has_damage(deeds(effects@)),
+            other == has_creature_effect(deeds(effects@)),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        let effect = match read_effect(&list[i]) {
+            Some(effect) => effect,
+            None => {
+                assert(read(items[i as int]) is None);
+                return None;
+            },
+        };
+        let ghost before = deeds(effects@);
+        match effect {
+            Deed::Damage(_) => damage = true,
+            Deed::AddMana(_) => {},
+            _ => other = true,
+        }
+        effects.push(effect);
+        proof {
+            let after = deeds(effects@);
+            assert(after =~= before.push(effect@));
+            assert(after[i as int] == effect@);
+            assert(forall|j: int| 0 <= j < i ==> #[trigger] after[j] == before[j]);
+            lemma_listed(before, effect@);
+        }
+        i += 1;
+    }
+    proof {
+        lemma_all_read(items, read, deeds(effects@));
+    }
+    if damage && other {
+        return None;
+    }
+    Some(effects)
+}
+
+// Spec: CARDS-1
+// Why: whether a list names two targets is found as it is read, effect by effect.
+proof fn lemma_listed(before: Seq<Effect>, effect: Effect)
+    ensures
+        has_damage(before.push(effect)) == (has_damage(before) || effect is Damage),
+        has_creature_effect(before.push(effect)) == (has_creature_effect(before) || (targeted(effect)
+            && !(effect is Damage))),
+{
+    let after = before.push(effect);
+    let n = before.len() as int;
+    assert(after[n] == effect);
+    assert forall|j: int| 0 <= j < n implies #[trigger] after[j] == before[j] by {}
+    if has_damage(before) {
+        let j = choose|j: int| 0 <= j < n && #[trigger] before[j] is Damage;
+        assert(after[j] is Damage);
+    }
+    if has_creature_effect(before) {
+        let j = choose|j: int|
+            0 <= j < n && targeted(#[trigger] before[j]) && !(before[j] is Damage);
+        assert(targeted(after[j]));
+    }
+    if has_damage(after) && !(effect is Damage) {
+        let j = choose|j: int| 0 <= j < after.len() && #[trigger] after[j] is Damage;
+        assert(before[j] is Damage);
+    }
+    if has_creature_effect(after) && !(targeted(effect) && !(effect is Damage)) {
+        let j = choose|j: int|
+            0 <= j < after.len() && targeted(#[trigger] after[j]) && !(after[j] is Damage);
+        assert(targeted(before[j]));
     }
 }
 
 /// What a card file keeps an ability to.
 pub open spec fn skill_limited(skill: Skill) -> bool {
-    &&& skill.effect.small()
+    &&& deeds_limited(skill.effects@)
     &&& skill.cost@.len() <= MOST_PARTS
     &&& forall|i: int|
         0 <= i < skill.cost@.len() ==> (#[trigger] skill.cost@[i] matches Item::Mana(cost)
@@ -841,7 +927,7 @@ fn read_ability(node: &Node) -> (ability: Option<Skill>)
     proof {
         lemma_all_read(items, read, seen);
     }
-    let effect = read_one_effect(find_field(entries.as_slice(), "effect"))?;
+    let effects = read_effects(find_field(entries.as_slice(), "effect"))?;
     if !ends {
         return None;
     }
@@ -857,7 +943,7 @@ fn read_ability(node: &Node) -> (ability: Option<Skill>)
         assert(parts(cost@).len() == parts(cost@).to_multiset().len());
         assert(seen.len() == seen.to_multiset().len());
     }
-    Some(Skill { cost, effect })
+    Some(Skill { cost, effects })
 }
 
 #[verifier::loop_isolation(false)]
@@ -938,7 +1024,7 @@ pub open spec fn card_limited(card: Card) -> bool {
     &&& card.cost@.total() <= MOST_COST
     &&& card.power <= 20 && card.toughness <= 20
     &&& forall|j: int| 0 <= j < card.abilities@.len() ==> skill_limited(#[trigger] card.abilities@[j])
-    &&& card.effect matches Some(effect) ==> effect.small()
+    &&& deeds_limited(card.effects@)
 }
 
 fn read_kind(entries: &[(Vec<char>, Node)]) -> (kind: Option<Kind>)
@@ -1124,7 +1210,7 @@ fn read_discount(value: Option<&Node>) -> (result: Option<usize>)
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(80)]
 fn read_card(node: &Node) -> (card: Option<Card>)
     ensures
         match card {
@@ -1158,6 +1244,30 @@ fn read_card(node: &Node) -> (card: Option<Card>)
         _ => return None,
     };
     let name = read_name(name.as_slice())?;
+    assert(entries_tree(entries@) == entries_tree(all@));
+    read_typed(entries, name, kind, cost, colors)
+}
+
+/// The rest of a card, once what every type has is read.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(80)]
+fn read_typed(
+    entries: &[(Vec<char>, Node)],
+    name: Vec<char>,
+    kind: Kind,
+    cost: Cost,
+    colors: Five<bool>,
+) -> (card: Option<Card>)
+    requires
+        cost@.total() <= MOST_COST,
+        text_of(field(entries_tree(entries@), "type"@)) is Some,
+    ensures
+        match card {
+            Some(card) => typed(entries_tree(entries@), name@, kind, cost@, colors) == Some(card@)
+                && card_limited(card),
+            None => typed(entries_tree(entries@), name@, kind, cost@, colors) is None,
+        },
+{
     let artifact = is_word(text_field(entries, "type")?.as_slice(), "Artifact Creature");
     let supertypes = read_supertypes(find_field(entries, "supertypes"))?;
     match kind {
@@ -1165,6 +1275,8 @@ fn read_card(node: &Node) -> (card: Option<Card>)
             Some(abilities) => {
                 let p = cost.pips;
                 if cost.generic == 0 && p.w == 0 && p.u == 0 && p.b == 0 && p.r == 0 && p.g == 0 {
+                    let effects: Vec<Deed> = Vec::new();
+                    assert(deeds(effects@) =~= Seq::empty());
                     Some(
                         Card {
                             name,
@@ -1175,7 +1287,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                             power: 0,
                             toughness: 0,
                             abilities,
-                            effect: None,
+                            effects,
                         },
                     )
                 } else {
@@ -1190,13 +1302,17 @@ fn read_card(node: &Node) -> (card: Option<Card>)
             read_keywords(find_field(entries, "keywords")),
             read_abilities(find_field(entries, "ability")),
         ) {
-            (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
-                Card { name, kind, cost, colors, power, toughness, discount: 0, artifact, supertypes, keywords, abilities, effect: None },
-            ),
+            (Some(power), Some(toughness), Some(keywords), Some(abilities)) => {
+                let effects: Vec<Deed> = Vec::new();
+                assert(deeds(effects@) =~= Seq::empty());
+                Some(
+                    Card { name, kind, cost, colors, power, toughness, discount: 0, artifact, supertypes, keywords, abilities, effects },
+                )
+            },
             _ => None,
         },
-        Kind::Instant => match read_one_effect(find_field(entries, "effect")) {
-            Some(effect) => {
+        Kind::Instant => match read_effects(find_field(entries, "effect")) {
+            Some(effects) => {
                 let abilities: Vec<Skill> = Vec::new();
                 assert(skills(abilities@) =~= Seq::empty());
                 Some(
@@ -1210,7 +1326,7 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                         power: 0,
                         toughness: 0,
                         abilities,
-                        effect: Some(effect),
+                        effects,
                     },
                 )
             },

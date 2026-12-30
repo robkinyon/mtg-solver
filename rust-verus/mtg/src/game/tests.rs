@@ -214,7 +214,7 @@ ability = [{{cost = [{{tap = true}}], effect = [{{grant = "{name}", target = "cr
         }
         let cards = Rc::new(Catalog::new(cards.unwrap()));
         let a = seat(&[], vec![creature(&cards, 0, "Trainer")]);
-        let effect = cards.cards[0].abilities[0].effect;
+        let effect = cards.cards[0].abilities[0].effects[0];
         let mut state = table(Phase::EarlyDamage, cards, a, seat(&[], vec![]));
         let target = Target::Creature(0);
         let item = StackItem { controller: Side::A, card: 0, ability: Some(0), source: 0, target: Some(target) };
@@ -542,14 +542,15 @@ fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
     }
 }
 
-/// PLAY-1: with nothing to declare or choose, the strategy passes.
+/// PLAY-1: with nothing to declare or choose, the strategy passes, or says it
+/// is done where damage is waiting to be assigned.
 #[test]
 fn nothing_is_declared_outside_the_steps_that_declare() {
     let (mut table, _) = declaring();
-    for phase in [Phase::Untap, Phase::CombatDamage] {
-        table.phase = phase;
-        assert!(matches!(chosen(&table), Action::Pass));
-    }
+    table.phase = Phase::Untap;
+    assert!(matches!(chosen(&table), Action::Pass));
+    table.phase = Phase::CombatDamage;
+    assert!(matches!(chosen(&table), Action::Done));
 }
 
 /// COMBAT-3: a blocker whose attacker has left deals no damage, and a creature
@@ -666,7 +667,8 @@ fn two_legendary_lands_make_only_one_source() {
     let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
     let bear = named(&catalog, "Grizzly Bears");
     let forest = named(&catalog, "Forest");
-    let mut first = seat(&[bear, forest, forest], Vec::new());
+    let other = creature(&catalog, 0, "Test Goblin Raider");
+    let mut first = seat(&[bear, forest, forest], vec![other]);
     first.land_allowance = 2;
     let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
     state.priority = Some(Side::A);
@@ -790,4 +792,97 @@ supertypes = ["Legendary"]
     let cast = chosen(&state);
     let next = after(after(after(state, cast), Action::Pass), Action::Pass);
     assert!(matches!(chosen(&next), Action::Cast(0, _, None)));
+}
+
+/// Every effect of a list happens, in written order: a spell may damage its
+/// target and add mana, and an ability may add mana twice.
+#[test]
+fn a_list_does_all_its_effects() {
+    let text = b"[[card]]\nname = \"Jolt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ damage = 2, target = \"any\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Spring\"\ntype = \"Land\"\nmana_cost = \"0\"\n\
+                 [[card.ability]]\ncost = [{ tap = true }]\n\
+                 effect = [{ add_mana = \"R\" }, { add_mana = \"G\" }]\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let jolt = named(&catalog, "Jolt");
+    let spring = creature(&catalog, 0, "Spring");
+    let first = seat(&[jolt, jolt], vec![spring]);
+    let mut table = table(Phase::FirstMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let table = after(table, Action::Activate(0, 0, Five { w: 0, u: 0, b: 0, r: 0, g: 0 }, None));
+    assert_eq!((table.seats[0].pool.r, table.seats[0].pool.g), (1, 1));
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let cast = Action::Cast(jolt, none, Some(Target::Player(Side::B)));
+    let table = after(table, cast);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert_eq!(table.seats[1].life, 18);
+    assert_eq!(table.seats[0].pool.r, 2);
+}
+
+/// A list shares one target: with that gone, nothing in the list happens.
+#[test]
+fn a_list_with_no_target_left_adds_no_mana() {
+    let text = b"[[card]]\nname = \"Jolt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ damage = 2, target = \"any\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                 power = 1\ntoughness = 1\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let jolt = named(&catalog, "Jolt");
+    let imp = creature(&catalog, 0, "Imp");
+    let first = seat(&[jolt, jolt], vec![imp]);
+    let mut table = table(Phase::FirstMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let cast = || Action::Cast(jolt, none, Some(Target::Creature(0)));
+    let table = after(after(table, cast()), cast());
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert_eq!(table.seats[0].pool.r, 1);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.stack.is_empty());
+    assert_eq!(table.seats[0].pool.r, 1);
+}
+
+/// An instant that pumps and destroys is aimed at what it destroys, and not at
+/// a creature its restriction rules out.
+#[test]
+fn a_pump_that_destroys_is_aimed_at_the_opponent() {
+    let text = b"[[card]]\nname = \"Curse\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ pump = [1, 1], target = \"creature\" }, \
+                 { destroy = true, target = \"creature\", nonblack = true }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                 power = 1\ntoughness = 1\n\
+                 [[card]]\nname = \"Shade\"\ntype = \"Creature\"\nmana_cost = \"B\"\n\
+                 power = 3\ntoughness = 3\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let curse = named(&catalog, "Curse");
+    let mut attacker = creature(&catalog, 0, "Imp");
+    attacker.combat = Combat::Attacking { blocked: false };
+    attacker.tapped = true;
+    let others = vec![creature(&catalog, 1, "Shade"), creature(&catalog, 2, "Imp")];
+    let first = seat(&[curse], vec![attacker]);
+    let mut table = table(Phase::DeclareBlockers, catalog, first, seat(&[], others));
+    table.priority = Some(Side::A);
+    table.attacked = true;
+    assert!(matches!(chosen(&table), Action::Cast(_, _, Some(Target::Creature(2)))));
+}
+
+/// With the target destroyed by one effect, the next one finds nothing.
+#[test]
+fn an_effect_after_its_target_is_gone_does_nothing() {
+    let text = b"[[card]]\nname = \"Wilt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ destroy = true, target = \"creature\" }, \
+                 { pump = [1, 1], target = \"creature\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                 power = 1\ntoughness = 1\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let wilt = named(&catalog, "Wilt");
+    let imp = creature(&catalog, 0, "Imp");
+    let first = seat(&[wilt], vec![imp]);
+    let mut table = table(Phase::FirstMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let table = after(table, Action::Cast(wilt, none, Some(Target::Creature(0))));
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.seats[0].battlefield.is_empty());
+    assert_eq!(table.seats[0].graveyard.len(), 2);
 }

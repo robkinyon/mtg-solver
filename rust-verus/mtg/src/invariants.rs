@@ -315,7 +315,7 @@ pub proof fn lemma_same_to_give(s: State, t: State)
 
 /// The parts of [`playable`] that hold before state-based actions too.
 pub open spec fn formed(s: State) -> bool {
-    &&& abilities_run_out(s.cards)
+    &&& cards_sound(s.cards)
     &&& !(s.phase is Untap) && s.turn >= 1
     &&& cards_known(s.cards.len(), s.a) && cards_known(s.cards.len(), s.b)
     &&& forall|i: int| 0 <= i < s.stack.len() ==> (#[trigger] s.stack[i]).card < s.cards.len()
@@ -331,7 +331,7 @@ pub open spec fn same_field(a: Seq<Permanent<nat>>, b: Seq<Permanent<nat>>) -> b
 
 // Spec: PLAY-2, every game ends.
 // Why: rearranged things are as well numbered and as well known as before.
-proof fn lemma_rearranged(s: State, t: State)
+pub proof fn lemma_rearranged(s: State, t: State)
     requires
         formed(s),
         t.cards == s.cards && t.next == s.next,
@@ -480,7 +480,7 @@ proof fn lemma_settled(t: State)
 proof fn lemma_affect_formed(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         formed(s),
-        legal_target(s, effect, target),
+        still_there(s, target),
     ensures
         formed(affect(s, item, effect, target)),
         affect(s, item, effect, target).phase == s.phase,
@@ -507,6 +507,49 @@ proof fn lemma_affect_formed(s: State, item: StackItem<nat>, effect: Effect, tar
             }
         },
         _ => {},
+    }
+}
+
+// Spec: SPELL-1.1
+// Why: no effect of a list ends a step or a turn, draws, or touches the stack
+// or the card list.
+pub proof fn lemma_run_in_step(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    ensures
+        run_effects(s, item, effects).turn == s.turn,
+        run_effects(s, item, effects).phase == s.phase,
+        run_effects(s, item, effects).cards == s.cards,
+        run_effects(s, item, effects).active == s.active,
+        run_effects(s, item, effects).stack == s.stack,
+        run_effects(s, item, effects).passed == s.passed,
+        run_effects(s, item, effects).attacked == s.attacked,
+        run_effects(s, item, effects).a.library == s.a.library,
+        run_effects(s, item, effects).b.library == s.b.library,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_in_step(s, item, effects.drop_last());
+    }
+}
+
+// Spec: PLAY-2, every game ends.
+// Why: a list of effects keeps a state well formed, effect by effect.
+pub proof fn lemma_run_formed(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    requires
+        formed(s),
+    ensures
+        formed(run_effects(s, item, effects)),
+        run_effects(s, item, effects).phase == s.phase,
+        run_effects(s, item, effects).priority == s.priority,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_formed(s, item, effects.drop_last());
+        let x = run_effects(s, item, effects.drop_last());
+        if effects.last() is AddMana {
+            lemma_rearranged(x, act(x, item, effects.last()));
+        } else if item.target is Some && still_there(x, item.target->0) {
+            lemma_affect_formed(x, item, effects.last(), item.target->0);
+        }
     }
 }
 
@@ -602,14 +645,13 @@ proof fn lemma_resolve(s: State)
     if creature_spell(s.cards, item) {
         lemma_arrives(u, item.controller, item.card);
     } else {
-        let after = if has_legal_target(u, item) {
-            affect(u, item, effect_of_item(u.cards, item), item.target->0)
+        let effects = effects_of_item(u.cards, item);
+        let after = if mana_only(effects) || has_legal_target(u, item) {
+            run_effects(u, item, effects)
         } else {
             u
         };
-        if has_legal_target(u, item) {
-            lemma_affect_formed(u, item, effect_of_item(u.cards, item), item.target->0);
-        }
+        lemma_run_formed(u, item, effects);
         if item.ability is None {
             lemma_rearranged(after, spent(after, item));
         }

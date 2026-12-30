@@ -183,8 +183,8 @@ proof fn lemma_toward_holds(
                     assert(from[i].len() == 0);
                     lemma_skip(from, rest(held, left), i);
                 }
-                if let Effect::AddMana(mana) = ability.effect {
-                    lemma_more(after, held, left, mana);
+                if mana_only(ability.effects) {
+                    lemma_more(after, held, left, added(ability.effects));
                 }
             }
         } else {
@@ -195,8 +195,8 @@ proof fn lemma_toward_holds(
             let abilities = s.cards[field[i].card as int].abilities;
             let a = mana_ability(v, from, cost, other, k, i)->0;
             lemma_first(abilities.len(), |j: int| from[i].len() > 0 && taps_mana(abilities[j])
-                && fits_payment(from, pool, cost, other, k, i, abilities[j].effect->AddMana_0));
-            let mana = abilities[a].effect->AddMana_0;
+                && fits_payment(from, pool, cost, other, k, i, added(abilities[j].effects)));
+            let mana = added(abilities[a].effects);
             let filled = plus_mana(pool, mana);
             let remaining = from.update(i, Seq::empty());
             let reserved = set_aside(remaining, filled, cost, other);
@@ -234,9 +234,8 @@ pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option
         s.priority is Some,
         0 <= c < s.cards.len(),
         s.cards[c].kind is Instant,
-        s.cards[c].effect is Some,
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
-        target_fits(s, s.cards[c].effect->0, target),
+        target_fits(s, s.cards[c].effects, target),
         counts(held, view(s), cast_price(s, c, target), None),
     ensures
         legal(s, casting(held, view(s), c, target)),
@@ -257,7 +256,7 @@ pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost
         s.priority is Some,
         0 <= c < s.cards.len(),
         s.cards[c].kind is Instant,
-        s.cards[c].effect matches Some(Effect::AddMana(_)),
+        mana_only(s.cards[c].effects),
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
         counts(held, view(s), s.cards[c].cost.add(later), None),
     ensures
@@ -307,8 +306,8 @@ proof fn lemma_using_holds(
         s.player(s.actor()).battlefield[i].card < s.cards.len(),
         usable(held, view(s), i, suits) is Some,
         ({
-            let e = s.cards[s.player(s.actor()).battlefield[i].card as int].abilities[usable(held, view(s), i, suits)->0].effect;
-            !(e is AddMana) && targetable(s, s.actor(), e, target)
+            let es = s.cards[s.player(s.actor()).battlefield[i].card as int].abilities[usable(held, view(s), i, suits)->0].effects;
+            !mana_only(es) && legal_aim(s, s.actor(), es, target)
         }),
     ensures
         keeps(s, held, using(held, view(s), i, usable(held, view(s), i, suits)->0, target)),
@@ -366,13 +365,14 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
     lemma_view(s);
     let v = view(s);
     let life = theirs(v).life;
-    let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
+    let kills = |es: Seq<Effect>| damage_total(es) > 0 && damage_total(es) >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
     lemma_instant(held, v, Wish::Kills);
     if instant(held, v, Wish::Kills) is Some {
+        lemma_face(s, s.cards[instant(held, v, Wish::Kills)->0].effects);
         lemma_paid_instant(s, held, instant(held, v, Wish::Kills)->0, Some(face));
     } else {
-        let suits = |_: int, a: Ability| kills(a.effect);
+        let suits = |_: int, a: Ability| kills(a.effects);
         let field = mine(v).battlefield;
         lemma_least(
             Seq::new(
@@ -387,6 +387,7 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
         );
         if let Some(i) = source(held, v, suits) {
             lemma_usable(held, v, i, suits);
+            lemma_face(s, v.game.cards[field[i].card as int].abilities[usable(held, v, i, suits)->0].effects);
             lemma_using_holds(s, held, i, suits, face);
         }
     }
@@ -408,12 +409,12 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     lemma_instant(held, v, Wish::Removes);
     if instant(held, v, Wish::Removes) is Some {
         let c = instant(held, v, Wish::Removes)->0;
-        lemma_victim(s, cards[c].effect->0, false);
+        lemma_victim(s, cards[c].effects, false);
         lemma_paid_instant(
             s,
             held,
             c,
-            Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0, false)->0)),
+            Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effects, false)->0)),
         );
     } else {
         let suits = throws(v);
@@ -430,7 +431,7 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
         lemma_least(keys);
         if let Some(i) = least(keys) {
             let a = usable(held, v, i, suits)->0;
-            let effect = cards[field[i].card as int].abilities[a].effect;
+            let effect = cards[field[i].card as int].abilities[a].effects;
             lemma_usable(held, v, i, suits);
             lemma_victim(s, effect, deadly(v, i));
             lemma_using_holds(

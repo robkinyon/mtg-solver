@@ -27,6 +27,30 @@ fn cards_read_from_a_document() {
     let read = |text: &str| read_catalog(&parse(text.as_bytes()).unwrap());
     assert!(read(&instant("Zap", "1")).is_none());
     assert!(read(&instant("Zap", "{ flying = true }")).is_none());
+    // A grant is aimed at a creature and names one keyword.
+    assert!(read(&instant("Zap", "{ grant = \"trample\" }")).is_none());
+    assert!(read(&instant("Zap", "{ grant = \"trample\", target = \"creature\" }")).is_some());
+    // Damage takes any target and a pump a creature: two targets.
+    let damage = "{ damage = 1, target = \"any\" }";
+    let pump = "{ pump = [1, 1], target = \"creature\" }";
+    assert!(read(&instant("Zap", &format!("{damage}, {pump}"))).is_none());
+    assert!(read(&instant("Zap", &[damage; 7].join(", "))).is_none());
+    assert!(read(&instant("Zap", &[damage; 6].join(", "))).is_some());
+    // Each effect with a value, a target or a shape it may not have.
+    for effect in [
+        "{ add_mana = \"X\" }",
+        "{ add_mana = 1 }",
+        "{ damage = 1 }",
+        "{ damage = 0, target = \"any\" }",
+        "{ pump = [1, 21], target = \"creature\" }",
+        "{ pump = [1, 1] }",
+        "{ pump = 1, target = \"creature\" }",
+        "{ destroy = true }",
+    ] {
+        assert!(read(&instant("Zap", effect)).is_none(), "{effect}");
+    }
+    let bare = "[[card]]\nname = \"Zap\"\ntype = \"Instant\"\nmana_cost = \"B\"\neffect = 1\n";
+    assert!(read(bare).is_none());
     let destroy = "destroy = true, target = \"creature\"";
     for filter in ["nonblack = 1", "nonartifact = false", "max_toughness = 21"] {
         assert!(read(&instant("Kill", &format!("{{ {destroy}, {filter} }}"))).is_none());
@@ -59,10 +83,13 @@ discount = {discount}
 fn removal_order() {
     let key = |limit| crate::catalog::ability_key_of(&Skill {
         cost: vec![Item::Tap],
-        effect: Deed::Destroy(false, true, limit),
+        effects: vec![Deed::Destroy(false, true, limit)],
     });
     assert!(key(None) < key(Some(0)));
     assert!(key(Some(0)) < key(Some(1)));
+    // A pump and a grant each have a place in the order too.
+    let of = |effect| crate::catalog::ability_key_of(&Skill { cost: vec![Item::Tap], effects: vec![effect] });
+    assert!(of(Deed::Pump(1, 1)) < of(Deed::Grant(crate::cards::Grant::Trample)));
 }
 
 /// CARDS-1: malformed and repeated keywords invalidate the entire list.

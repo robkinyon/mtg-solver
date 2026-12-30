@@ -29,6 +29,8 @@ use crate::load::Skill;
 #[cfg(verus_only)]
 use crate::load::{card_limited, faces_of, parts, skill_limited, widen};
 #[cfg(verus_only)]
+use crate::load::{deeds, deeds_limited};
+#[cfg(verus_only)]
 use crate::mana::*;
 #[cfg(verus_only)]
 use crate::choices::*;
@@ -242,19 +244,21 @@ pub proof fn lemma_tame(cards: Seq<Card>)
         &&& faces[c].cost.total() <= MOST_COST
         &&& forall|a: int|
             0 <= a < faces[c].abilities.len() ==> {
-                &&& small((#[trigger] faces[c].abilities[a]).effect)
+                &&& small_list((#[trigger] faces[c].abilities[a]).effects)
                 &&& mana_in(faces[c].abilities[a].cost).total() <= 1_000_000_000
             }
-        &&& faces[c].effect matches Some(e) ==> small(e)
+        &&& small_list(faces[c].effects)
     } by {
         assert(card_limited(cards[c]));
         assert(faces[c] == cards[c]@);
+        lemma_small_deeds(cards[c].effects@);
         assert forall|a: int| 0 <= a < faces[c].abilities.len() implies {
-            &&& small((#[trigger] faces[c].abilities[a]).effect)
+            &&& small_list((#[trigger] faces[c].abilities[a]).effects)
             &&& mana_in(faces[c].abilities[a].cost).total() <= 1_000_000_000
         } by {
             let skill = cards[c].abilities@[a];
             assert(skill_limited(skill));
+            lemma_small_deeds(skill.effects@);
             assert(faces[c].abilities[a] == skill@);
             let cost = skill@.cost;
             assert forall|i: int| 0 <= i < cost.len() implies (#[trigger] cost[i] matches Part::Mana(m)
@@ -408,7 +412,7 @@ impl Catalog {
 
 /// No player's pool holds more than this.
 #[cfg(verus_only)]
-pub const MOST_POOL: usize = 1_200_000;
+pub const MOST_POOL: usize = 7_200_000;
 
 /// What the code may rely on of what it sees: every number is in range.
 pub open spec fn ready(seen: Seen) -> bool {
@@ -621,14 +625,177 @@ pub open spec fn modest(from: Seq<Vec<Five<usize>>>) -> bool {
     forall|i: int, a: int|
         0 <= i < from.len() && 0 <= a < from[i]@.len() ==> mana_total(
             widen(#[trigger] from[i]@[a]),
-        ) <= 20
+        ) <= MOST_ADDED
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: the effects a card file allows are small as the rules see them.
+proof fn lemma_small_deeds(effects: Seq<Deed>)
+    requires
+        deeds_limited(effects),
+    ensures
+        small_list(deeds(effects)),
+{
+    assert forall|j: int| 0 <= j < deeds(effects).len() implies small(#[trigger] deeds(effects)[j]) by {
+        assert(deeds(effects)[j] == effects[j]@);
+        assert(effects[j].small());
+    }
+}
+
+/// Whether the list only adds mana.
+fn adds_only(effects: &[Deed]) -> (only: bool)
+    ensures
+        only == mana_only(deeds(effects@)),
+{
+    let ghost all = deeds(effects@);
+    let mut j = 0;
+    while j < effects.len()
+        invariant
+            j <= effects@.len(),
+            all == deeds(effects@),
+            forall|i: int| 0 <= i < j ==> !targeted(#[trigger] all[i]),
+        decreases effects@.len() - j,
+    {
+        assert(all[j as int] == effects@[j as int]@);
+        if !matches!(effects[j], Deed::AddMana(_)) {
+            assert(targeted(all[j as int]));
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// The mana all the effects add.
+fn added_of(effects: &[Deed]) -> (made: Five<usize>)
+    requires
+        small_list(deeds(effects@)),
+    ensures
+        widen(made) == added(deeds(effects@)),
+        mana_total(widen(made)) <= MOST_ADDED,
+{
+    let ghost all = deeds(effects@);
+    let mut made = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let mut j = 0;
+    proof {
+        assert(all.take(0) =~= Seq::empty());
+    }
+    while j < effects.len()
+        invariant
+            j <= effects@.len() <= MOST_PARTS,
+            all == deeds(effects@),
+            small_list(all),
+            widen(made) == added(all.take(j as int)),
+            mana_total(widen(made)) <= 20 * j,
+        decreases effects@.len() - j,
+    {
+        proof {
+            assert(all.take(j + 1).drop_last() =~= all.take(j as int));
+            assert(all.take(j + 1).last() == effects@[j as int]@);
+            assert(small(all[j as int]));
+        }
+        // Callers ask only about lists that only add mana.
+        if let Deed::AddMana(m) = effects[j] { made = Five { w: made.w + m.w, u: made.u + m.u, b: made.b + m.b, r: made.r + m.r, g: made.g + m.g }; }
+        assert(widen(made) =~= added(all.take(j + 1)));
+        j += 1;
+    }
+    assert(all.take(j as int) =~= all);
+    made
+}
+
+/// The damage all the effects do.
+fn damage_of(effects: &[Deed]) -> (total: usize)
+    requires
+        small_list(deeds(effects@)),
+    ensures
+        total == damage_total(deeds(effects@)),
+        total <= MOST_ADDED,
+{
+    let ghost all = deeds(effects@);
+    let mut total: usize = 0;
+    let mut j = 0;
+    proof {
+        assert(all.take(0) =~= Seq::empty());
+    }
+    while j < effects.len()
+        invariant
+            j <= effects@.len() <= MOST_PARTS,
+            all == deeds(effects@),
+            small_list(all),
+            total == damage_total(all.take(j as int)),
+            total <= 20 * j,
+        decreases effects@.len() - j,
+    {
+        proof {
+            assert(all.take(j + 1).drop_last() =~= all.take(j as int));
+            assert(all.take(j + 1).last() == effects@[j as int]@);
+            assert(small(all[j as int]));
+        }
+        if let Deed::Damage(n) = effects[j] {
+            total += n;
+        }
+        j += 1;
+    }
+    assert(all.take(j as int) =~= all);
+    total
+}
+
+/// Whether some effect destroys.
+fn destroying(effects: &[Deed]) -> (does: bool)
+    ensures
+        does == destroys(deeds(effects@)),
+{
+    let ghost all = deeds(effects@);
+    let mut j = 0;
+    while j < effects.len()
+        invariant
+            j <= effects@.len(),
+            all == deeds(effects@),
+            forall|i: int| 0 <= i < j ==> !(#[trigger] all[i] is Destroy),
+        decreases effects@.len() - j,
+    {
+        assert(all[j as int] == effects@[j as int]@);
+        if let Deed::Destroy(..) = effects[j] {
+            assert(all[j as int] is Destroy);
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// Whether some effect pumps or grants.
+fn boosting(effects: &[Deed]) -> (does: bool)
+    ensures
+        does == boosts(deeds(effects@)),
+{
+    let ghost all = deeds(effects@);
+    let mut j = 0;
+    while j < effects.len()
+        invariant
+            j <= effects@.len(),
+            all == deeds(effects@),
+            forall|i: int| 0 <= i < j ==> !(#[trigger] all[i] is Pump || all[i] is Grant),
+        decreases effects@.len() - j,
+    {
+        assert(all[j as int] == effects@[j as int]@);
+        if matches!(effects[j], Deed::Pump(..) | Deed::Grant(_)) {
+            assert(all[j as int] is Pump || all[j as int] is Grant);
+            return true;
+        }
+        j += 1;
+    }
+    false
 }
 
 /// What an ability adds, if its one cost is tapping.
 fn tapped_for(skill: &Skill) -> (made: Option<Five<usize>>)
+    requires
+        small_list(skill@.effects),
     ensures
         match made {
-            Some(m) => taps_mana(skill@) && skill@.effect->AddMana_0 == widen(m),
+            Some(m) => taps_mana(skill@) && added(skill@.effects) == widen(m) && mana_total(widen(m))
+                <= MOST_ADDED,
             None => !taps_mana(skill@),
         },
 {
@@ -646,20 +813,24 @@ fn tapped_for(skill: &Skill) -> (made: Option<Five<usize>>)
     }
     assert(cost[0] == skill.cost@[0]@);
     assert(cost =~= seq![Part::Tap]);
-    match skill.effect {
-        Deed::AddMana(m) => Some(m),
-        _ => None,
+    if adds_only(skill.effects.as_slice()) {
+        Some(added_of(skill.effects.as_slice()))
+    } else {
+        None
     }
 }
 
 /// What the tap-only mana abilities of a card add, in the card's order.
 fn yields_of(card: &Card) -> (made: Vec<Five<usize>>)
+    requires
+        forall|a: int|
+            0 <= a < card@.abilities.len() ==> small_list((#[trigger] card@.abilities[a]).effects),
     ensures
         wides(made@) == yields(card@),
 {
     let ghost all = card@.abilities;
     let ghost keep = |a: Ability| taps_mana(a);
-    let ghost out = |a: Ability| a.effect->AddMana_0;
+    let ghost out = |a: Ability| added(a.effects);
     let mut made: Vec<Five<usize>> = Vec::new();
     let mut i = 0;
     proof {
@@ -669,10 +840,12 @@ fn yields_of(card: &Card) -> (made: Vec<Five<usize>>)
     }
     while i < card.abilities.len()
         invariant
+            forall|a: int|
+                0 <= a < card@.abilities.len() ==> small_list((#[trigger] card@.abilities[a]).effects),
             i <= card.abilities@.len(),
             all == card@.abilities,
             keep == (|a: Ability| taps_mana(a)),
-            out == (|a: Ability| a.effect->AddMana_0),
+            out == (|a: Ability| added(a.effects)),
             wides(made@) == all.take(i as int).filter(keep).map_values(out),
         decreases card.abilities@.len() - i,
     {
@@ -683,6 +856,7 @@ fn yields_of(card: &Card) -> (made: Vec<Five<usize>>)
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
         }
         let ghost had = made@;
+        assert(small_list(all[i as int].effects));
         if let Some(m) = tapped_for(&card.abilities[i]) {
             made.push(m);
             assert(wides(made@) =~= wides(had).push(widen(m)));
@@ -770,7 +944,7 @@ fn sources_of(seen: &Seen, without: Option<usize>) -> (from: Vec<Vec<Five<usize>
         assert(wides(made@) =~= sources(v, gone)[i as int]);
         assert(tame(faces));
         assert forall|a: int| 0 <= a < made@.len() implies mana_total(widen(#[trigger] made@[a]))
-            <= 20 by {
+            <= MOST_ADDED by {
             lemma_yields_small(faces, p.card as int, a);
             assert(wides(made@)[a] == widen(made@[a]));
         }
@@ -803,14 +977,15 @@ proof fn lemma_yields_small(cards: Seq<Face>, c: int, a: int)
         0 <= c < cards.len(),
         0 <= a < yields(cards[c]).len(),
     ensures
-        mana_total(yields(cards[c])[a]) <= 20,
+        mana_total(yields(cards[c])[a]) <= MOST_ADDED,
 {
     let keep = |x: Ability| taps_mana(x);
     let kept = cards[c].abilities.filter(keep);
     cards[c].abilities.lemma_filter_pred(keep, a);
     cards[c].abilities.lemma_filter_contains_rev(keep, kept[a]);
     let j = choose|j: int| 0 <= j < cards[c].abilities.len() && cards[c].abilities[j] == kept[a];
-    assert(small(cards[c].abilities[j].effect));
+    assert(small_list(cards[c].abilities[j].effects));
+    lemma_added(cards[c].abilities[j].effects);
 }
 
 /// The most mana a cost the program asks about may come to.
@@ -992,7 +1167,7 @@ fn payable_of(from: &[Vec<Five<usize>>], cost: Cost) -> (can: bool)
                             ),
                 decreases source@.len() - a,
             {
-                assert(mana_total(widen(from@[i as int]@[a as int])) <= 20);
+                assert(mana_total(widen(from@[i as int]@[a as int])) <= MOST_ADDED);
                 let left = left_over(front[j], source[a]);
                 let ghost had = next@;
                 next = add_new(next, left);
@@ -1655,7 +1830,7 @@ fn pays_of(seen: &Seen, from: &[Vec<Five<usize>>], lands: &[usize], due: Cost) -
         let made = yields_of(&seen.game.catalog.cards[c]);
         assert(tame(faces));
         assert forall|a: int| 0 <= a < made@.len() implies mana_total(widen(#[trigger] made@[a]))
-            <= 20 by {
+            <= MOST_ADDED by {
             lemma_yields_small(faces, c as int, a);
             assert(wides(made@)[a] == widen(made@[a]));
         }
@@ -2148,7 +2323,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
     requires
         later@.total() <= 2 * MOST_HELD,
         cost@.total() <= MOST_HELD,
-        mana_total(widen(pool)) <= MOST_POOL + 20,
+        mana_total(widen(pool)) <= MOST_POOL + MOST_ADDED,
         modest(from@),
     ensures
         widen(aside) == set_aside(sourced(from@), widen(pool), cost@, later@),
@@ -2215,7 +2390,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
             mana_total(widen(taken)) + n == cost.generic,
             forall|k: int|
                 0 <= k < 5 ==> #[trigger] widen(taken).at(k) + widen(left).at(k) == widen(free).at(k),
-            mana_total(widen(free)) <= MOST_POOL + 20,
+            mana_total(widen(free)) <= MOST_POOL + MOST_ADDED,
         ensures
             widen(taken) =~= spend_generic(sources, want_free, cost.generic as nat, other@),
         decreases n,
@@ -2236,7 +2411,7 @@ fn set_aside_of(from: &[Vec<Five<usize>>], pool: Five<usize>, cost: Cost, later:
                 sources == sourced(from@),
                 n <= cost.generic,
                 n > 0,
-                mana_total(widen(left)) <= MOST_POOL + 20,
+                mana_total(widen(left)) <= MOST_POOL + MOST_ADDED,
                 under == (|k: int| five(|i: int| (widen(left).at(i) - one(k).at(i)) as nat)),
                 keeps == (|k: int|
                     widen(left).at(k) > 0 && payable(
@@ -2353,7 +2528,7 @@ fn mana_ability_of(
                     later@,
                     k,
                     i as int,
-                    v.game.cards[card].abilities[a as int].effect->AddMana_0,
+                    added(v.game.cards[card].abilities[a as int].effects),
                 ),
                 None => mana_ability(v, sourced(from@), cost@, later@, k, i as int) is None,
             }
@@ -2386,7 +2561,7 @@ fn mana_ability_of(
             later@,
             kind,
             i as int,
-            abilities[a].effect->AddMana_0,
+            added(abilities[a].effects),
         );
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < card.abilities.len()
@@ -2416,7 +2591,7 @@ fn mana_ability_of(
                     later@,
                     kind,
                     i as int,
-                    abilities[a].effect->AddMana_0,
+                    added(abilities[a].effects),
                 )),
             marks@.len() <= card.abilities@.len(),
             forall|a: int| 0 <= a < marks@.len() ==> #[trigger] marks@[a] == good(a),
@@ -2426,7 +2601,7 @@ fn mana_ability_of(
         let skill = &card.abilities[a];
         assert(abilities[a as int] == skill@);
         assert(tame(faces));
-        assert(small(faces[p.card as int].abilities[a as int].effect));
+        assert(small_list(faces[p.card as int].abilities[a as int].effects));
         let mut mark = false;
         assert(sources[i as int].len() == from@[i as int]@.len());
         if let (false, Some(output)) = (from[i].is_empty(), tapped_for(skill)) {
@@ -2505,7 +2680,7 @@ fn mana_ability_of(
 /// [`left_over`] of a pool an ability has just added to.
 fn left_over_more(cost: Cost, pool: Five<usize>) -> (left: Cost)
     requires
-        mana_total(widen(pool)) <= MOST_POOL + 20,
+        mana_total(widen(pool)) <= MOST_POOL + MOST_ADDED,
         cost@.total() <= usize::MAX,
     ensures
         left@ == rest(cost@, widen(pool)),
@@ -2719,32 +2894,55 @@ pub enum Need {
 
 pub open spec fn needed_by(v: Sight, need: Need, i: int, a: Ability) -> bool {
     match need {
-        Need::Kills(life) => a.effect matches Effect::Damage(n) && n >= life,
+        Need::Kills(life) => damage_total(a.effects) > 0 && damage_total(a.effects) >= life,
         Need::Throws => throws(v)(i, a),
     }
 }
 
-/// Whether the effect destroys or can kill the permanent.
-fn hits_it(seen: &Seen, effect: Deed, p: Permanent<usize>, touch: bool) -> (does: bool)
+/// Whether the list destroys or can kill the permanent.
+fn hits_it(seen: &Seen, effects: &[Deed], p: Permanent<usize>, touch: bool) -> (does: bool)
     requires
         ready(*seen),
         p.damage <= MOST_DAMAGE,
         p.bonus_toughness <= MOST_POWER,
-        small(effect@),
+        small_list(deeds(effects@)),
         p.card < seen.game.catalog.cards@.len(),
     ensures
-        does == hits(state_of(seen.game).cards, effect@, permanent(p), touch),
+        does == hits(state_of(seen.game).cards, deeds(effects@), permanent(p), touch),
 {
     let cards = seen.game.catalog.cards.as_slice();
     let card = &cards[p.card];
     assert(faces_of(cards@)[p.card as int] == card@);
-    let may = !(card.keywords.hexproof || p.granted.hexproof) && !(card.keywords.indestructible || p.granted.indestructible) &&
-        seen.game.targets(effect, p);
-    may && match effect {
-        Deed::Damage(n) => (touch && n > 0) || p.damage + n >= card.toughness + p.bonus_toughness,
-        Deed::Destroy(..) => true,
-        _ => false,
+    let destroys = destroying(effects);
+    let damage = damage_of(effects);
+    if card.keywords.hexproof || p.granted.hexproof || card.keywords.indestructible || p.granted.indestructible
+        || !matches!(card.kind, Kind::Creature) || !(destroys || damage > 0) {
+        return false;
     }
+    let ghost all = deeds(effects@);
+    let mut j = 0;
+    while j < effects.len()
+        invariant
+            ready(*seen),
+            j <= effects@.len(),
+            all == deeds(effects@),
+            p.card < seen.game.catalog.cards@.len(),
+            forall|i: int|
+                0 <= i < j && #[trigger] all[i] is Destroy ==> can_target(
+                    state_of(seen.game).cards,
+                    all[i],
+                    permanent(p),
+                ),
+        decreases effects@.len() - j,
+    {
+        assert(all[j as int] == effects@[j as int]@);
+        if matches!(effects[j], Deed::Destroy(..)) && !seen.game.targets(effects[j], p) {
+            assert(all[j as int] is Destroy);
+            return false;
+        }
+        j += 1;
+    }
+    destroys || touch || p.damage + damage >= card.toughness + p.bonus_toughness
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -2777,17 +2975,17 @@ proof fn lemma_pick(
     ) =~= wanted);
 }
 
-/// The place of the strongest creature of the opponent that the effect hits.
-fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
+/// The place of the strongest creature of the opponent that the list hits.
+fn victim_of(seen: &Seen, effects: &[Deed], touch: bool) -> (found: Option<usize>)
     requires
         ready(*seen),
-        small(effect@),
+        small_list(deeds(effects@)),
     ensures
         match found {
-            Some(i) => victim(seen.sight(), effect@, touch) == Some(i as int) && i < theirs(
+            Some(i) => victim(seen.sight(), deeds(effects@), touch) == Some(i as int) && i < theirs(
                 seen.sight(),
             ).battlefield.len(),
-            None => victim(seen.sight(), effect@, touch) is None,
+            None => victim(seen.sight(), deeds(effects@), touch) is None,
         },
 {
     proof {
@@ -2801,7 +2999,7 @@ fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
     let ghost wanted = Seq::new(
         other.len(),
         |i: int|
-            if hits(cards, effect@, other[i], touch) {
+            if hits(cards, deeds(effects@), other[i], touch) {
                 Some(strongest_first(cards)(other[i]))
             } else {
                 None
@@ -2811,7 +3009,7 @@ fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
     while keys.len() < field.len()
         invariant
             ready(*seen),
-            small(effect@),
+            small_list(deeds(effects@)),
             j == 1 - place(seen.me),
             field@ == seen.game.seats@[j as int].battlefield@,
             other == field_of(field@),
@@ -2819,7 +3017,7 @@ fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
             wanted == Seq::new(
                 other.len(),
                 |i: int|
-                    if hits(cards, effect@, other[i], touch) {
+                    if hits(cards, deeds(effects@), other[i], touch) {
                         Some(strongest_first(cards)(other[i]))
                     } else {
                         None
@@ -2834,7 +3032,7 @@ fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
         assert(other[i as int] == permanent(p));
         assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[i as int]));
         assert(seen.game.seats@[j as int].battlefield@[i as int].damage <= MOST_DAMAGE);
-        let key = if hits_it(seen, effect, p, touch) {
+        let key = if hits_it(seen, effects, p, touch) {
             let power = seen.game.catalog.cards[p.card].power + p.bonus_power;
             assert(state_of(seen.game).cards[p.card as int] == seen.game.catalog.cards@[p.card as int]@);
             let key = vec![-(power as i128), p.card as i128, p.number as i128];
@@ -2852,26 +3050,30 @@ fn victim_of(seen: &Seen, effect: Deed, touch: bool) -> (found: Option<usize>)
     assert(wanted.take(keys@.len() as int) =~= wanted);
     proof {
         lemma_least(wanted);
-        let effect = effect@;
-        let holds = |p: Permanent<nat>| hits(cards, effect, p, touch);
+        let all = deeds(effects@);
+        let holds = |p: Permanent<nat>| hits(cards, all, p, touch);
         lemma_pick(other, holds, strongest_first(cards), wanted);
     }
     least_of(keys.as_slice())
 }
 
 /// Choose the permanent before checking whether the spell is affordable.
-fn price_target_of(seen: &Seen, wish: Wish, effect: Deed) -> (target: Option<Target<usize>>)
+fn price_target_of(seen: &Seen, wish: Wish, effects: &[Deed]) -> (target: Option<Target<usize>>)
     requires
         ready(*seen),
-        small(effect@),
+        small_list(deeds(effects@)),
     ensures
-        target_in(target) == price_target(seen.sight(), wish, effect@),
+        target_in(target) == price_target(seen.sight(), wish, deeds(effects@)),
 {
     proof { lemma_mine(*seen); }
     let (mine, theirs) = seen.seats();
     let (seat, i) = match wish {
-        Wish::Pumps => (mine, fighting_of(seen)?),
-        Wish::Removes | Wish::Damages => (theirs, victim_of(seen, effect, false)?),
+        Wish::Pumps => if destroying(effects) {
+            (theirs, victim_of(seen, effects, false)?)
+        } else {
+            (mine, fighting_of(seen)?)
+        },
+        Wish::Removes | Wish::Damages => (theirs, victim_of(seen, effects, false)?),
         _ => return None,
     };
     Some(creature_in(seen, seat, i))
@@ -2924,17 +3126,19 @@ fn instant_of(
         assert(faces[c as int] == card@);
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
-        let mark = if let (Kind::Instant, true, Some(effect)) = (card.kind, copies_held(hand, c) > 0, card.effect) {
-            assert(small(effect@));
-            let target = price_target_of(seen, wish, effect);
+        let mark = if let (Kind::Instant, true) = (card.kind, copies_held(hand, c) > 0) {
+            let effects = card.effects.as_slice();
+            assert(small_list(faces[c as int].effects));
+            let target = price_target_of(seen, wish, effects);
             let suitable = match wish {
-                Wish::Kills => match effect {
-                    Deed::Damage(n) => n >= seen.game.seats[j].life,
-                    _ => false,
+                Wish::Kills => {
+                    let damage = damage_of(effects);
+                    damage > 0 && damage >= seen.game.seats[j].life
                 },
                 Wish::Removes => target.is_some(),
-                Wish::Prepare | Wish::Pumps => matches!(effect, Deed::Pump(..) | Deed::Grant(_)),
-                Wish::Damages => matches!(effect, Deed::Damage(_)),
+                Wish::Prepare => boosting(effects),
+                Wish::Pumps => boosting(effects) && target.is_some(),
+                Wish::Damages => damage_of(effects) > 0,
             };
             suitable && counts_of(held, seen, price_of(seen, c, target), None)
         } else {
@@ -3171,17 +3375,19 @@ fn usable_of(
         let skill = &card.abilities[a];
         assert(abilities[a as int] == skill@);
         assert(tame(faces));
-        assert(small(faces[p.card as int].abilities[a as int].effect));
+        assert(small_list(faces[p.card as int].abilities[a as int].effects));
         assert(mana_in(faces[p.card as int].abilities[a as int].cost).total() <= 1_000_000_000);
         let wanted = match need {
-            Need::Kills(life) => match skill.effect {
-                Deed::Damage(n) => n >= life,
-                _ => false,
+            Need::Kills(life) => {
+                let damage = damage_of(skill.effects.as_slice());
+                damage > 0 && damage >= life
             },
-            Need::Throws => asks_sacrifice(skill.cost.as_slice()) && matches!(
-                skill.effect,
-                Deed::Damage(_)
-            ) && victim_of(seen, skill.effect, card.keywords.deathtouch || p.granted.deathtouch).is_some(),
+            Need::Throws => asks_sacrifice(skill.cost.as_slice()) && damage_of(skill.effects.as_slice()) > 0
+                && victim_of(
+                seen,
+                skill.effects.as_slice(),
+                card.keywords.deathtouch || p.granted.deathtouch,
+            ).is_some(),
         };
         assert(wanted == suits(i as int, abilities[a as int]));
         let mark = wanted && gives_it(seen, skill.cost.as_slice(), i) && counts_of(
@@ -3464,12 +3670,12 @@ fn finish_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let (_, j) = seen.seats();
     let life = seen.game.seats[j].life;
     let ghost last = theirs(v).life;
-    let ghost kills = |e: Effect| e matches Effect::Damage(n) && n >= last;
+    let ghost kills = |es: Seq<Effect>| damage_total(es) > 0 && damage_total(es) >= last;
     let face: Target<usize> = Target::Player(seen.me.other());
     match instant_of(held, seen, Wish::Kills) {
         Some(c) => Some(casting_of(held, seen, c, Some(face))),
         None => {
-            let ghost suits = |_: int, a: Ability| kills(a.effect);
+            let ghost suits = |_: int, a: Ability| kills(a.effects);
             let found = source_of(held, seen, Need::Kills(life), false, Ghost(suits));
             proof {
                 let cards = v.game.cards;
@@ -3522,8 +3728,8 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
             proof {
                 lemma_instant(held@, v, Wish::Removes);
             }
-            let effect = card.effect.unwrap();
-            let i = victim_of(seen, effect, false).unwrap();
+            assert(small_list(faces[c as int].effects));
+            let i = victim_of(seen, card.effects.as_slice(), false).unwrap();
             Some(casting_of(held, seen, c, Some(creature_in(seen, j, i))))
         },
         None => {
@@ -3554,9 +3760,9 @@ fn remove_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
                     assert(faces[p.card as int] == card@);
                     assert(card@.abilities[a as int] == card.abilities@[a as int]@);
                     assert(tame(faces));
-                    assert(small(faces[p.card as int].abilities[a as int].effect));
-                    let effect = card.abilities[a].effect;
-                    let at = victim_of(seen, effect, card.keywords.deathtouch || p.granted.deathtouch).unwrap();
+                    assert(small_list(faces[p.card as int].abilities[a as int].effects));
+                    let effects = card.abilities[a].effects.as_slice();
+                    let at = victim_of(seen, effects, card.keywords.deathtouch || p.granted.deathtouch).unwrap();
                     Some(using_of(held, seen, i, a, creature_in(seen, j, at)))
                 },
                 None => None,
@@ -3969,7 +4175,7 @@ fn worth_of(seen: &Seen, land: usize) -> (worth: usize)
     let made = yields_of(&cards[land]);
     assert(tame(faces));
     assert forall|a: int| 0 <= a < made@.len() implies mana_total(widen(#[trigger] made@[a]))
-        <= 20 by {
+        <= MOST_ADDED by {
         lemma_yields_small(faces, land as int, a);
         assert(wides(made@)[a] == widen(made@[a]));
     }
@@ -4102,7 +4308,7 @@ proof fn lemma_count_bound(counts: Seq<nat>, hand: Seq<HandCard<nat>>)
         power: 0,
         toughness: 0,
         abilities: Seq::empty(),
-        effect: None,
+        effects: Seq::empty(),
     };
     let every = Seq::new(n, |c: int| blank);
     lemma_copies_bound(every, hand, order);
@@ -4262,7 +4468,7 @@ fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[
         ready(*seen),
         held@.total() <= MOST_HELD,
         cost@.total() <= MOST_COST,
-        mana_total(widen(mana)) <= 20,
+        mana_total(widen(mana)) <= MOST_ADDED,
         cards_of(queue@) == candidates(seen.sight()),
         forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
     ensures
@@ -4294,7 +4500,7 @@ fn unlocked_of(held: Cost, seen: &Seen, cost: Cost, mana: Five<usize>, queue: &[
             v == seen.sight(),
             held@.total() <= MOST_HELD,
             cost@.total() <= MOST_COST,
-            mana_total(widen(mana)) <= 20,
+            mana_total(widen(mana)) <= MOST_ADDED,
             faces == faces_of(cards@),
             faces == state_of(seen.game).cards,
             cards@ == seen.game.catalog.cards@,
@@ -4362,11 +4568,11 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     let queue = creatures_held(seen);
     let ghost holds = |c: int|
         faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-        faces[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
+        mana_only(faces[c].effects) && unlocked(
             held@,
             v,
             faces[c].cost,
-            mana,
+            added(faces[c].effects),
         ) is Some) && counts(held@, v, faces[c].cost, None);
     let mut marks: Vec<bool> = Vec::new();
     while marks.len() < cards.len()
@@ -4380,11 +4586,11 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
             hand_of(hand@) == mine(v).hand,
             holds == (|c: int|
                 faces[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                faces[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
+                mana_only(faces[c].effects) && unlocked(
                     held@,
                     v,
                     faces[c].cost,
-                    mana,
+                    added(faces[c].effects),
                 ) is Some) && counts(held@, v, faces[c].cost, None)),
             cards_of(queue@) == candidates(v),
             forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < cards@.len(),
@@ -4397,12 +4603,13 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
         assert(tame(faces));
         assert(faces[c as int].cost.total() <= MOST_COST);
         let mut mark = false;
-        if let (Kind::Instant, true, Some(Deed::AddMana(mana))) =
-            (cards[c].kind, copies_held(hand, c) > 0, cards[c].effect)
-        {
-            assert(small(faces[c as int].effect->0));
-            mark = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice()).is_some()
-                && counts_of(held, seen, cards[c].cost, None);
+        if let (Kind::Instant, true) = (cards[c].kind, copies_held(hand, c) > 0) {
+            assert(small_list(faces[c as int].effects));
+            if adds_only(cards[c].effects.as_slice()) {
+                let mana = added_of(cards[c].effects.as_slice());
+                mark = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice()).is_some()
+                    && counts_of(held, seen, cards[c].cost, None);
+            }
         }
         marks.push(mark);
     }
@@ -4414,8 +4621,8 @@ fn ritual_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     assert(faces[c as int] == cards@[c as int]@);
     assert(tame(faces));
     assert(faces[c as int].cost.total() <= MOST_COST);
-    let Some(Deed::AddMana(mana)) = cards[c].effect else { return unreached() };
-    assert(small(faces[c as int].effect->0));
+    assert(small_list(faces[c as int].effects));
+    let mana = added_of(cards[c].effects.as_slice());
     let later = unlocked_of(held, seen, cards[c].cost, mana, queue.as_slice())?;
     let used = vec![c];
     assert(cards_of(used@) =~= seq![c as nat]);
@@ -4583,12 +4790,19 @@ fn pump_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
     if !(matches!(seen.game.phase, Phase::DeclareBlockers) && seen.game.stack.is_empty()) {
         return None;
     }
-    let (k, _) = seen.seats();
-    let fighting = fighting_of(seen);
-    let instant = instant_of(held, seen, Wish::Pumps);
-    match (fighting, instant) {
-        (Some(i), Some(c)) => Some(casting_of(held, seen, c, Some(creature_in(seen, k, i)))),
-        _ => None,
+    match instant_of(held, seen, Wish::Pumps) {
+        Some(c) => {
+            let card = &seen.game.catalog.cards[c];
+            assert(v.game.cards[c as int] == card@);
+            assert(tame(v.game.cards));
+            assert(small_list(v.game.cards[c as int].effects));
+            proof {
+                lemma_instant(held@, v, Wish::Pumps);
+            }
+            let target = price_target_of(seen, Wish::Pumps, card.effects.as_slice());
+            Some(casting_of(held, seen, c, target))
+        },
+        None => None,
     }
 }
 
@@ -4671,8 +4885,8 @@ fn burn_of(held: Cost, seen: &Seen) -> (m: Option<Action>)
             proof {
                 lemma_instant(held@, v, Wish::Damages);
             }
-            let effect = card.effect.unwrap();
-            let target = match victim_of(seen, effect, false) {
+            assert(small_list(faces[c as int].effects));
+            let target = match victim_of(seen, card.effects.as_slice(), false) {
                 Some(i) => creature_in(seen, j, i),
                 None => Target::Player(seen.me.other()),
             };
@@ -5024,9 +5238,8 @@ fn paired_of(seen: &Seen, proposed: Action) -> (m: Action)
     proof { lemma_marked(marks@, all.len(), |i: int| !(all[i].combat is Idle)); }
     let i = if let Some(n) = number {
         let index = find_on(field, n);
-        if index == field.len() {
-            return Action::Done;
-        }
+        // A proposed creature is on the field.
+        if index == field.len() { return Action::Done; }
         index
     } else {
         match first_of(marks.as_slice()) {
@@ -5059,9 +5272,8 @@ fn paired_of(seen: &Seen, proposed: Action) -> (m: Action)
     }
     let q = field[j];
     assert(all[j as int] == permanent(q));
-    if matches!(seen.game.phase, Phase::DeclareAttackers) {
-        return Action::Attack(q.number);
-    }
+    // The ordinary choice of attacker already takes any partner there is.
+    if matches!(seen.game.phase, Phase::DeclareAttackers) { return Action::Attack(q.number); }
     assert(fine(v.game.cards, q));
     let Some(a) = partner_target(seen, q) else { return unreached(); };
     let active = seat_index(seen.game.active);
@@ -5228,7 +5440,7 @@ proof fn lemma_seen(seen: Seen)
         assert(cards_known(s.cards.len(), s.player(side)));
         assert(p.card < s.cards.len());
         assert(s.cards[p.card as int].power <= 20);
-        assert(field[i].damage <= combat_limit(s) + 20 * budget(s));
+        assert(field[i].damage <= combat_limit(s) + MOST_ADDED * budget(s));
     }
     assert(g.a.battlefield.len() <= zones(g, turn_game::Side::A));
     assert(g.b.battlefield.len() <= zones(g, turn_game::Side::B));

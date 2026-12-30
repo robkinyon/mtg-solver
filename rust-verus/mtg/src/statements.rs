@@ -590,9 +590,10 @@ pub open spec fn after_using(
     Player {
         pool: five(
             |k: int|
-                (p.pool.at(k) - spend.at(k) + match used.effect {
-                    Effect::AddMana(mana) => mana.at(k) as int,
-                    _ => 0,
+                (p.pool.at(k) - spend.at(k) + if mana_only(used.effects) {
+                    added(used.effects).at(k) as int
+                } else {
+                    0
                 }) as nat,
         ),
         battlefield: if gone {
@@ -614,8 +615,8 @@ pub open spec fn after_using(
 /// MANA-4.1: an ability is legal only when every part of its cost can be paid;
 /// activating it pays exactly those parts and, for a mana ability, adds its
 /// mana, changing nothing else; another goes on the stack. No other move adds
-/// mana, but for the pass that resolves a mana spell, which adds it to its
-/// caster's pool.
+/// mana, but for the pass that resolves a spell or ability that adds some, which
+/// adds it to its controller's pool unless its target has become illegal.
 pub open spec fn MANA_4_1() -> bool {
     &&& forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>|
         playable(s) && #[trigger] legal(s, Move::Activate(number, ability, spend, target)) ==> {
@@ -630,7 +631,7 @@ pub open spec fn MANA_4_1() -> bool {
             &&& apply(s, Move::Activate(number, ability, spend, target)) matches Step::Next(t)
             &&& t == State {
                 passed: false,
-                stack: if used.effect is AddMana {
+                stack: if mana_only(used.effects) {
                     s.stack
                 } else {
                     s.stack.push(
@@ -648,25 +649,34 @@ pub open spec fn MANA_4_1() -> bool {
         ))
     &&& forall|s: State, side: Side, k: int|
         #![trigger apply(s, Move::Pass), s.player(side).pool.at(k)]
-        playable(s) && legal(s, Move::Pass) && resolves_mana(s, Move::Pass) && 0 <= k < 5 ==> (apply(
+        playable(s) && legal(s, Move::Pass) && resolves_mana(s, Move::Pass) && 0 <= k < 5
+            // Always true. It shows the verifier the pool it has to speak of even
+            // when the step moves on and empties it.
+            && s.player(side).pool.at(k) >= 0 ==> (apply(
             s,
             Move::Pass,
         ) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase != s.phase {
             0
-        } else if side == s.stack.last().controller {
-            s.player(side).pool.at(k) + effect_of_item(s.cards, s.stack.last())->AddMana_0.at(k)
+        } else if side == s.stack.last().controller && (mana_only(
+            effects_of_item(s.cards, s.stack.last()),
+        ) || has_legal_target(s, s.stack.last())) {
+            s.player(side).pool.at(k) + added(effects_of_item(s.cards, s.stack.last())).at(k)
         } else {
             s.player(side).pool.at(k)
         })
 }
 
-/// Whether the move is the pass on which a mana spell resolves.
+/// Whether the move is the pass on which something that adds mana resolves.
 pub open spec fn resolves_mana(s: State, m: Move) -> bool {
     &&& m is Pass
     &&& s.passed
     &&& s.stack.len() > 0
     &&& !creature_spell(s.cards, s.stack.last())
-    &&& effect_of_item(s.cards, s.stack.last()) is AddMana
+    &&& exists|j: int|
+        0 <= j < effects_of_item(s.cards, s.stack.last()).len() && #[trigger] effects_of_item(
+            s.cards,
+            s.stack.last(),
+        )[j] is AddMana
 }
 
 /// What the move towards the first creature of a plan leaves, once a creature
@@ -1164,7 +1174,7 @@ pub open spec fn SPELL_3_2() -> bool {
 pub open spec fn SPELL_4_1() -> bool {
     forall|s: State, m: Move|
         playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
-            && !has_legal_target(s, s.stack.last()) && !(effect_of_item(s.cards, s.stack.last()) is AddMana) ==> {
+            && !has_legal_target(s, s.stack.last()) && !mana_only(effects_of_item(s.cards, s.stack.last())) ==> {
             let item = s.stack.last();
             let owner = s.player(item.controller);
             let popped = State {

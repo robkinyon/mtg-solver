@@ -490,11 +490,23 @@ pub open spec fn targetable(s: State, controller: Side, effect: Effect, target: 
         !(s.cards[other[find(other, n)].card as int].keywords.hexproof || other[find(other, n)].granted.hexproof)
 }
 
-/// A mana effect takes no target; every other takes one, legal for it.
-pub open spec fn target_fits(s: State, effect: Effect, target: Option<Target<nat>>) -> bool {
+/// Whether the target is legal for every effect that takes one.
+pub open spec fn legal_aim(s: State, controller: Side, effects: Seq<Effect>, target: Target<nat>) -> bool {
+    forall|j: int|
+        0 <= j < effects.len() && targeted(#[trigger] effects[j]) ==> targetable(
+            s,
+            controller,
+            effects[j],
+            target,
+        )
+}
+
+/// A list that only adds mana takes no target; every other takes one, legal for
+/// all of its effects that take one.
+pub open spec fn target_fits(s: State, effects: Seq<Effect>, target: Option<Target<nat>>) -> bool {
     match target {
-        None => effect is AddMana,
-        Some(target) => !(effect is AddMana) && targetable(s, s.actor(), effect, target),
+        None => mana_only(effects),
+        Some(target) => !mana_only(effects) && legal_aim(s, s.actor(), effects, target),
     }
 }
 
@@ -580,11 +592,7 @@ pub open spec fn legal(s: State, m: Move) -> bool {
             &&& match s.cards[card as int].kind {
                 Kind::Land => false,
                 Kind::Creature => own_main(s, side) && target is None,
-                Kind::Instant => s.cards[card as int].effect is Some && target_fits(
-                    s,
-                    s.cards[card as int].effect->0,
-                    target,
-                ),
+                Kind::Instant => target_fits(s, s.cards[card as int].effects, target),
             }
         },
         Move::Activate(number, ability, spend, target) => {
@@ -596,7 +604,7 @@ pub open spec fn legal(s: State, m: Move) -> bool {
                 let used = s.cards[me.battlefield[i].card as int].abilities[ability as int];
                 &&& pays_mana(me.pool, spend, mana_in(used.cost))
                 &&& gives(s.cards, me.battlefield, i, used.cost)
-                &&& target_fits(s, used.effect, target)
+                &&& target_fits(s, used.effects, target)
             }
         },
         Move::Attack(number) => {
@@ -818,11 +826,11 @@ pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: 
     }
 }
 
-/// What an object on the stack does: a spell's or an ability's effect.
-pub open spec fn effect_of_item(cards: Seq<Face>, item: StackItem<nat>) -> Effect {
+/// What an object on the stack does: a spell's or an ability's effects.
+pub open spec fn effects_of_item(cards: Seq<Face>, item: StackItem<nat>) -> Seq<Effect> {
     match item.ability {
-        Some(a) => cards[item.card as int].abilities[a as int].effect,
-        None => cards[item.card as int].effect->0,
+        Some(a) => cards[item.card as int].abilities[a as int].effects,
+        None => cards[item.card as int].effects,
     }
 }
 
@@ -832,7 +840,12 @@ pub open spec fn creature_spell(cards: Seq<Face>, item: StackItem<nat>) -> bool 
 
 /// Whether an object on the stack still has a legal target.
 pub open spec fn has_legal_target(s: State, item: StackItem<nat>) -> bool {
-    item.target matches Some(target) && targetable(s, item.controller, effect_of_item(s.cards, item), target)
+    item.target matches Some(target) && legal_aim(
+        s,
+        item.controller,
+        effects_of_item(s.cards, item),
+        target,
+    )
 }
 
 /// A spell that has resolved goes to its owner's graveyard; an ability ceases to
@@ -852,6 +865,41 @@ pub open spec fn add_mana(s: State, side: Side, mana: Five<nat>) -> State {
     s.with(side, Player { pool: five(|k: int| p.pool.at(k) + mana.at(k)), ..p })
 }
 
+/// Whether a target is still there to be affected: a creature destroyed earlier
+/// in the same resolution is not.
+pub open spec fn still_there(s: State, target: Target<nat>) -> bool {
+    match target {
+        Target::Player(_) => true,
+        Target::Creature(n) => on_field(s.a.battlefield, n) || on_field(s.b.battlefield, n),
+    }
+}
+
+/// One effect of a list, on the target its aimed effects share.
+pub open spec fn act(s: State, item: StackItem<nat>, effect: Effect) -> State {
+    match effect {
+        Effect::AddMana(mana) => add_mana(s, item.controller, mana),
+        _ => match item.target {
+            Some(target) => if still_there(s, target) {
+                affect(s, item, effect, target)
+            } else {
+                s
+            },
+            None => s,
+        },
+    }
+}
+
+/// The effects in written order.
+pub open spec fn run_effects(s: State, item: StackItem<nat>, effects: Seq<Effect>) -> State
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        s
+    } else {
+        act(run_effects(s, item, effects.drop_last()), item, effects.last())
+    }
+}
+
 /// The object put on the stack last resolves, and the player whose turn it is
 /// receives priority.
 pub open spec fn resolve(s: State) -> State {
@@ -860,14 +908,11 @@ pub open spec fn resolve(s: State) -> State {
     if creature_spell(s.cards, item) {
         arrive(s, item.controller, item.card)
     } else {
-        let after = match effect_of_item(s.cards, item) {
-            // A mana spell: the mana goes into its caster's pool.
-            Effect::AddMana(mana) => add_mana(s, item.controller, mana),
-            effect => if has_legal_target(s, item) {
-                affect(s, item, effect, item.target->0)
-            } else {
-                s
-            },
+        // The target is checked once: if it is no longer legal, nothing happens.
+        let after = if mana_only(effects_of_item(s.cards, item)) || has_legal_target(s, item) {
+            run_effects(s, item, effects_of_item(s.cards, item))
+        } else {
+            s
         };
         spent(after, item)
     }
@@ -1188,13 +1233,12 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
             let card = me.battlefield[i].card;
             let used = s.cards[card as int].abilities[ability as int];
             let p = pay(me, used.cost, i, spend);
-            match used.effect {
-                // A mana ability does not use the stack.
-                Effect::AddMana(mana) => Step::Next(add_mana(kept.with(side, p), side, mana)),
-                _ => {
-                    let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
-                    Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
-                },
+            // A mana ability does not use the stack.
+            if mana_only(used.effects) {
+                Step::Next(add_mana(kept.with(side, p), side, added(used.effects)))
+            } else {
+                let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
+                Step::Next(State { stack: kept.stack.push(item), ..kept.with(side, p) })
             }
         },
         Move::Attack(number) => {
@@ -1265,14 +1309,16 @@ pub open spec fn apply(s: State, m: Move) -> Step<State> {
 
 // ---- The states play can come to. ----
 
-/// Every ability taps or sacrifices, so abilities run out. A card file gives no
-/// other kind.
-pub open spec fn abilities_run_out(cards: Seq<Face>) -> bool {
-    forall|c: int, a: int|
+/// What a card file guarantees: every ability taps or sacrifices, so that a
+/// turn ends, and no list of effects names two targets.
+pub open spec fn cards_sound(cards: Seq<Face>) -> bool {
+    &&& forall|c: int, a: int|
         0 <= c < cards.len() && 0 <= a < cards[c].abilities.len() ==> {
-            let cost = (#[trigger] cards[c].abilities[a]).cost;
-            taps_in(cost) > 0 || sacrifices_in(cost) > 0
+            let ability = #[trigger] cards[c].abilities[a];
+            &&& taps_in(ability.cost) > 0 || sacrifices_in(ability.cost) > 0
+            &&& !two_targets(ability.effects)
         }
+    &&& forall|c: int| 0 <= c < cards.len() ==> !two_targets((#[trigger] cards[c]).effects)
 }
 
 /// Every card of a player is a card of the file, and they know their own hand.
@@ -1319,7 +1365,7 @@ pub open spec fn standing(s: State) -> bool {
 
 /// What holds of every state that play with a card file's cards can come to.
 pub open spec fn playable(s: State) -> bool {
-    &&& abilities_run_out(s.cards)
+    &&& cards_sound(s.cards)
     &&& !(s.phase is Untap) && s.turn >= 1
     &&& cards_known(s.cards.len(), s.a) && cards_known(s.cards.len(), s.b)
     &&& forall|i: int| 0 <= i < s.stack.len() ==> (#[trigger] s.stack[i]).card < s.cards.len()

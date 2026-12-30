@@ -120,12 +120,12 @@ pub open spec fn strongest_first(cards: Seq<Face>) -> spec_fn(Permanent<nat>) ->
 
 /// A mana ability the program uses: its one cost is tapping.
 pub open spec fn taps_mana(a: Ability) -> bool {
-    a.cost == seq![Part::Tap] && a.effect is AddMana
+    a.cost == seq![Part::Tap] && mana_only(a.effects)
 }
 
 /// What each of those abilities of a card adds, in the card's order.
 pub open spec fn yields(c: Face) -> Seq<Five<nat>> {
-    c.abilities.filter(|a: Ability| taps_mana(a)).map_values(|a: Ability| a.effect->AddMana_0)
+    c.abilities.filter(|a: Ability| taps_mana(a)).map_values(|a: Ability| added(a.effects))
 }
 
 /// What the permanent at each place could add now; one that cannot tap, and the
@@ -478,7 +478,7 @@ pub open spec fn mana_ability(
                 later,
                 colour,
                 i,
-                abilities[a].effect->AddMana_0,
+                added(abilities[a].effects),
             ),
     )
 }
@@ -568,23 +568,42 @@ pub open spec fn fighter(v: Sight) -> Option<int> {
         }, by_card())
 }
 
-pub open spec fn wished(v: Sight, wish: Wish, effect: Effect) -> bool {
+/// Whether the list pumps a creature or grants it something.
+pub open spec fn boosts(effects: Seq<Effect>) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && (#[trigger] effects[j] is Pump || effects[j] is Grant)
+}
+
+/// What a pump list is aimed at: what it destroys, else my fighter.
+pub open spec fn pumped(v: Sight, effects: Seq<Effect>) -> Option<Target<nat>> {
+    if destroys(effects) {
+        match victim(v, effects, false) {
+            Some(i) => Some(creature_at(theirs(v).battlefield, i)),
+            None => None,
+        }
+    } else {
+        match fighter(v) {
+            Some(i) => Some(creature_at(mine(v).battlefield, i)),
+            None => None,
+        }
+    }
+}
+
+pub open spec fn wished(v: Sight, wish: Wish, effects: Seq<Effect>) -> bool {
     match wish {
-        Wish::Kills => effect matches Effect::Damage(n) && n >= theirs(v).life,
-        Wish::Removes => victim(v, effect, false) is Some,
-        Wish::Prepare | Wish::Pumps => effect is Pump || effect is Grant,
-        Wish::Damages => effect is Damage,
+        Wish::Kills => damage_total(effects) > 0 && damage_total(effects) >= theirs(v).life,
+        Wish::Removes => victim(v, effects, false) is Some,
+        Wish::Prepare => boosts(effects),
+        Wish::Pumps => boosts(effects) && pumped(v, effects) is Some,
+        Wish::Damages => damage_total(effects) > 0,
     }
 }
 
 /// Only a creature target can alter the price. No target is chosen while preparing.
-pub open spec fn price_target(v: Sight, wish: Wish, effect: Effect) -> Option<Target<nat>> {
+pub open spec fn price_target(v: Sight, wish: Wish, effects: Seq<Effect>) -> Option<Target<nat>> {
     match wish {
-        Wish::Pumps => match fighter(v) {
-            Some(i) => Some(creature_at(mine(v).battlefield, i)),
-            None => None,
-        },
-        Wish::Removes | Wish::Damages => match victim(v, effect, false) {
+        Wish::Pumps => pumped(v, effects),
+        Wish::Removes | Wish::Damages => match victim(v, effects, false) {
             Some(i) => Some(creature_at(theirs(v).battlefield, i)),
             None => None,
         },
@@ -596,8 +615,8 @@ pub open spec fn wanted_instant(held: ManaCost, v: Sight, wish: Wish, c: int) ->
     let card = v.game.cards[c];
     &&& card.kind is Instant
     &&& copies_in(mine(v).hand, c as nat) > 0
-    &&& card.effect matches Some(e) && wished(v, wish, e)
-    &&& counts(held, v, cast_price(v.game, c, price_target(v, wish, card.effect->0)), None)
+    &&& wished(v, wish, card.effects)
+    &&& counts(held, v, cast_price(v.game, c, price_target(v, wish, card.effects)), None)
 }
 
 /// First suitable, affordable instant in card order.
@@ -692,22 +711,24 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
 
 // ---- The steps with priority. ----
 
-/// Whether an effect destroys or can kill the creature.
-pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>, touch: bool) -> bool {
+/// Whether the list destroys or can kill the creature.
+pub open spec fn hits(cards: Seq<Face>, effects: Seq<Effect>, p: Permanent<nat>, touch: bool) -> bool {
     let keywords = cards[p.card as int].keywords;
-    !(keywords.hexproof || p.granted.hexproof) && !(keywords.indestructible || p.granted.indestructible) && can_target(cards, effect, p) && match effect {
-        Effect::Damage(n) => (touch && n > 0) || p.damage + n >= toughness(cards, p),
-        Effect::Destroy(..) => true,
-        _ => false,
-    }
+    &&& !(keywords.hexproof || p.granted.hexproof)
+    &&& !(keywords.indestructible || p.granted.indestructible)
+    &&& is_creature(cards, p)
+    &&& destroys(effects) || damage_total(effects) > 0
+    &&& forall|j: int|
+        0 <= j < effects.len() && #[trigger] effects[j] is Destroy ==> can_target(cards, effects[j], p)
+    &&& destroys(effects) || touch || p.damage + damage_total(effects) >= toughness(cards, p)
 }
 
-/// The place of the strongest creature of the opponent that the effect hits.
-pub open spec fn victim(v: Sight, effect: Effect, touch: bool) -> Option<int> {
+/// The place of the strongest creature of the opponent that the list hits.
+pub open spec fn victim(v: Sight, effects: Seq<Effect>, touch: bool) -> Option<int> {
     let cards = v.game.cards;
     pick(
         theirs(v).battlefield,
-        |p: Permanent<nat>| hits(cards, effect, p, touch),
+        |p: Permanent<nat>| hits(cards, effects, p, touch),
         strongest_first(cards),
     )
 }
@@ -719,12 +740,12 @@ pub open spec fn creature_at(field: Seq<Permanent<nat>>, i: int) -> Target<nat> 
 /// Damage the opponent to death, with an instant or else an ability.
 pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
     let life = theirs(v).life;
-    let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
+    let kills = |es: Seq<Effect>| damage_total(es) > 0 && damage_total(es) >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
     match instant(held, v, Wish::Kills) {
         Some(c) => Some(casting(held, v, c, Some(face))),
         None => {
-            let suits = |_: int, a: Ability| kills(a.effect);
+            let suits = |_: int, a: Ability| kills(a.effects);
             match source(held, v, suits) {
                 Some(i) => Some(using(held, v, i, usable(held, v, i, suits)->0, face)),
                 None => None,
@@ -739,8 +760,8 @@ pub open spec fn deadly(v: Sight, i: int) -> bool {
 
 /// Sacrifice only if this particular source can kill a legal target.
 pub open spec fn throws(v: Sight) -> spec_fn(int, Ability) -> bool {
-    |i: int, a: Ability| a.cost.contains(Part::Sacrifice) && a.effect is Damage
-        && victim(v, a.effect, deadly(v, i)) is Some
+    |i: int, a: Ability| a.cost.contains(Part::Sacrifice) && damage_total(a.effects) > 0
+        && victim(v, a.effects, deadly(v, i)) is Some
 }
 
 /// Destroy or kill the strongest creature that can be: with an instant, or else
@@ -753,7 +774,7 @@ pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
                 held,
                 v,
                 c,
-                Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0, false)->0)),
+                Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effects, false)->0)),
             ),
         ),
         None => {
@@ -773,14 +794,14 @@ pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
             match creature {
                 Some(i) => {
                     let a = usable(held, v, i, suits)->0;
-                    let effect = cards[field[i].card as int].abilities[a].effect;
+                    let effects = cards[field[i].card as int].abilities[a].effects;
                     Some(
                         using(
                             held,
                             v,
                             i,
                             a,
-                            creature_at(theirs(v).battlefield, victim(v, effect, deadly(v, i))->0),
+                            creature_at(theirs(v).battlefield, victim(v, effects, deadly(v, i))->0),
                         ),
                     )
                 },
@@ -957,15 +978,15 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
             cards.len(),
             |c: int|
                 cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                cards[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
+                mana_only(cards[c].effects) && unlocked(
                     held,
                     v,
                     cards[c].cost,
-                    mana,
+                    added(cards[c].effects),
                 ) is Some) && counts(held, v, cards[c].cost, None),
         ) {
             Some(c) => {
-                let mana = cards[c].effect->0->AddMana_0;
+                let mana = added(cards[c].effects);
                 let creature = candidates(v)[unlocked(
                     held,
                     v,
@@ -993,11 +1014,10 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
 
 /// Pump my first attacker, or on the opponent's turn my first blocker.
 pub open spec fn pump(held: ManaCost, v: Sight) -> Option<Move> {
-    let field = mine(v).battlefield;
     if v.game.phase is DeclareBlockers && v.game.stack.len() == 0 {
-        match (fighter(v), instant(held, v, Wish::Pumps)) {
-            (Some(i), Some(c)) => Some(casting(held, v, c, Some(creature_at(field, i)))),
-            _ => None,
+        match instant(held, v, Wish::Pumps) {
+            Some(c) => Some(casting(held, v, c, pumped(v, v.game.cards[c].effects))),
+            None => None,
         }
     } else {
         None
@@ -1029,7 +1049,7 @@ pub open spec fn burn(held: ManaCost, v: Sight) -> Option<Move> {
     if v.game.phase is SecondMain && v.game.stack.len() == 0 {
         match instant(held, v, Wish::Damages) {
             Some(c) => {
-                let target = match victim(v, v.game.cards[c].effect->0, false) {
+                let target = match victim(v, v.game.cards[c].effects, false) {
                     Some(i) => creature_at(theirs(v).battlefield, i),
                     None => Target::Player(v.me.spec_other()),
                 };
