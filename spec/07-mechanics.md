@@ -51,15 +51,17 @@ it cannot apply to refuses the file.
 | `needs_companion` | Cannot attack unless another creature also attacks, nor block unless another also blocks. |
 
 A creature with `first_strike` or `double_strike` fighting in combat adds an
-earlier combat damage step. A player who controls two `Legendary` permanents
-with one name keeps one and puts the other into the graveyard, as a state-based
-action (704.5j).
+earlier combat damage step. A player who controls two or more `Legendary`
+permanents with one name chooses one to keep, and the rest go to their owners'
+graveyards, as a state-based action (704.5j). The choice is one move, made
+before anything else happens.
 
 A list names one target at most, as a card's "target creature" does: every
 effect in it that has a `target` means that one. It must be legal for each of
 them, and is checked once as resolution begins (608.2b); if it has become
 illegal, nothing in the list happens. A list with both `target = "any"` and
-`target = "creature"` names two targets and refuses the file.
+`target = "creature"` names two targets and refuses the file. A list with
+`destroy` and also `pump` or `grant` refuses the file.
 
 New effects, each on the target creature:
 
@@ -70,7 +72,8 @@ New effects, each on the target creature:
   `max_toughness = N`.
 
 Where abilities are put in order, a grant comes after a pump and before a
-destroy, and grants are ordered as their keywords are listed above.
+destroy, and grants are ordered `first_strike`, `trample`, `indestructible`,
+`hexproof`, `deathtouch`, `lifelink`, `vigilance`.
 
 `discount` lowers a spell's generic cost by `N` when its target is tapped.
 
@@ -79,7 +82,19 @@ destroy, and grants are ordered as their keywords are listed above.
 any creature it can damage. Blocks pair attackers and blockers as before,
 skipping pairs the rules forbid. A trampling attacker gives its blocker lethal
 damage and the player the rest. The strategy never casts a second copy of a
-legendary card it controls.
+legendary card it controls. Of legendary permanents with one name it keeps an
+untapped one if there is one, and among those the one that entered last.
+
+Removal aims at the strongest creature among those against which it counts.
+Readying a pump assumes no discount. In steps 3 and 4, a creature with
+`needs_companion` can attack only if another creature can attack too.
+
+As many attackers as can be blocked are blocked. Where not all can be, those
+that would deal the most damage unblocked are blocked (power, twice with
+`double_strike`), a tie going to card order. Attackers are taken in that order,
+and each gets the first blocker in card order that can block it, one without
+`flying` or `reach` if any. Two creatures with `needs_companion` block the same
+attacker when that is the only way either blocks.
 
 ## 7B: lands, artifacts and mana
 

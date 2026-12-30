@@ -32,7 +32,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | MANA-1 | 5 | Casting spends exactly the cost's total, and only mana that was in the pool. |
 | MANA-2 | 5 | Mana and lands a payment does not use stay as they were. |
 | MANA-3 | 5 | A mana pool does not carry over from one phase to the next. |
-| MANA-4 | 5 | Mana is made only by paying an ability's cost. |
+| MANA-4 | 5 | Mana is made only by paying an ability's cost or by an effect that resolves. |
 | TURN-1 | 5 | A turn advances the turn number by exactly one. |
 | TURN-2 | 5 | Nothing raises a life total. Withdrawn at milestone 7, when cards gain life. |
 | TURN-3 | 5 | Playing cards never adds a card to the hand; only draws and returns do. |
