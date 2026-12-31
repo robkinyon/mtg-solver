@@ -1029,6 +1029,64 @@ strategy = do
         state = (board [] [onField 0 mountain, spent 1, spent 2] []) {window = Keeping A}
     choose' state `shouldBe` Keep 2
 
+  it "hands priority over before each damage step is followed" $ do
+    let early = onField 0 ((creature "quick" 1 9) {keywords = Set.singleton FirstStrike})
+    first <- after [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Pass] (attacking [early] [onField 1 (creature "slow" 1 9)])
+    phase first `shouldBe` EarlyDamage
+    passed <- after [Pass] first
+    (phase passed, toMove creatureGame passed) `shouldBe` (EarlyDamage, B)
+
+  -- The blocker did not strike in the first step, so it strikes in the second.
+  it "lets a blocker granted first strike between steps still hit" $ do
+    let early = onField 0 ((creature "quick" 1 9) {keywords = Set.singleton FirstStrike})
+        quicken = instantCard "quicken" [] (Grant FirstStrike)
+        start = attacking [early] [onField 1 (creature "slow" 3 9)]
+        held = start {inactive = (inactive start) {hand = [Known quicken]}}
+    done <-
+      after
+        [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Pass, Pass, Cast quicken [] (Just (AtPermanent 1)), Pass, Pass, Pass, Pass]
+        held
+    map damage (battlefield (active done)) `shouldBe` [3]
+
+  it "keeps a granted keyword through a later pump" $ do
+    let charge = instantCard "charge" [] (Grant Trample)
+        swell = instantCard "swell" [] (Pump 1 1)
+        aim = Just (AtPermanent 0)
+    grown <- after [Cast charge [] aim, Pass, Pass, Cast swell [] aim, Pass, Pass] (board [charge, swell] [onField 0 (creature "bear" 2 2)] [])
+    map granted (battlefield (active grown)) `shouldBe` [Set.singleton Trample]
+
+  it "does nothing with a spell whose target has since gained hexproof" $ do
+    let spark = instantCard "spark" [] (Damage 1)
+        veil = instantCard "veil" [] (Grant Hexproof)
+        start = board [spark] [] [onField 1 (creature "bear" 2 2)]
+        held = start {inactive = (inactive start) {hand = [Known veil]}}
+        aim = Just (AtPermanent 1)
+    done <- after [Cast spark [] aim, Pass, Cast veil [] aim, Pass, Pass, Pass, Pass] held
+    map damage (battlefield (inactive done)) `shouldBe` [0]
+
+  it "destroys with a limited spell unless the creature has grown past it" $ do
+    let fell = instantCard "fell" [] (Destroy False False (Just 2))
+        swell = instantCard "swell" [] (Pump 0 1)
+        start = board [fell, swell] [onField 0 (creature "bear" 2 2)] []
+        aim = Just (AtPermanent 0)
+    died <- after [Cast fell [] aim, Pass, Pass] start
+    map number (battlefield (active died)) `shouldBe` []
+    lived <- after [Cast fell [] aim, Cast swell [] aim, Pass, Pass, Pass, Pass] start
+    map number (battlefield (active lived)) `shouldBe` [0]
+
+  it "discounts an instant only against a tapped creature" $ do
+    let zap = (instantCard "zap" [Red] (Damage 1)) {manaCost = ManaCost 1 [Red], discount = 1}
+        bear = onField 1 (creature "bear" 2 2)
+        price aim there = generic (castingCost [there] zap (Just aim))
+    price (AtPermanent 1) bear {tapped = True} `shouldBe` 0
+    price (AtPermanent 1) bear `shouldBe` 1
+    price (AtPlayer B) bear {tapped = True} `shouldBe` 1
+
+  it "keeps the newest untapped of three legends" $ do
+    let shrine = (landCard "shrine" []) {supertypes = Set.singleton Legendary}
+        state = (board [] [onField 0 shrine, onField 1 shrine, (onField 2 shrine) {tapped = True}] []) {window = Keeping A}
+    choose' state `shouldBe` Keep 1
+
   it "has nothing to keep without two legends of a name" $ do
     let state = board [] [] []
         keeping = state {window = Keeping A}

@@ -345,11 +345,14 @@ class Choice {
                 targets.emplace_back(*boosted);
             }
         }
-        const bool fits = (goal != Goal::finish || damage >= view_.theirs.life) &&
-                          (goal != Goal::burn || damage > 0) &&
-                          (goal != Goal::remove || destroys || damage > 0) &&
-                          (goal != Goal::pump || pumps);
-        return fits ? targets : std::vector<Target>{};
+        return fits(goal, damage, destroys, pumps) ? targets : std::vector<Target>{};
+    }
+
+    // Whether effects that deal so much damage, destroy or pump serve the goal.
+    [[nodiscard]] bool fits(Goal goal, std::size_t damage, bool destroys, bool pumps) const {
+        return (goal != Goal::finish || damage >= view_.theirs.life) &&
+               (goal != Goal::burn || damage > 0) &&
+               (goal != Goal::remove || destroys || damage > 0) && (goal != Goal::pump || pumps);
     }
 
     [[nodiscard]] std::optional<std::size_t> first_creature() const {
