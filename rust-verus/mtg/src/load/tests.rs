@@ -86,9 +86,15 @@ discount = {discount}
 /// CARDS-1: casting a legendary instant is not supported, so it is refused.
 #[test]
 fn a_legendary_instant_is_refused() {
-    let text = "[[card]]\nname = \"Bolt\"\ntype = \"Instant\"\nmana_cost = \"R\"\n\
-                supertypes = [\"Legendary\"]\neffect = [{ add_mana = \"R\" }]\n";
-    assert!(read_catalog(&parse(text.as_bytes()).unwrap()).is_none());
+    let accepted = |supertypes: &str| {
+        let text = format!(
+            "[[card]]\nname = \"Bolt\"\ntype = \"Instant\"\nmana_cost = \"R\"\n\
+             supertypes = [{supertypes}]\neffect = [{{ damage = 1, target = \"any\" }}]\n"
+        );
+        read_catalog(&parse(text.as_bytes()).unwrap()).is_some()
+    };
+    assert!(accepted(""));
+    assert!(!accepted("\"Legendary\""));
 }
 
 /// CARDS-2: restrictions distinguish otherwise identical activated abilities.

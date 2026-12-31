@@ -96,6 +96,9 @@ What is not promised or not built, as of milestone 7A.
 - A proof is only as good as its statement, which a person has to review. It
   also trusts the prover, the compiler, the libraries and the code the prover
   does not check: reading arguments and files, and printing.
+- Lean proves MANA-1.3 only where no instant held adds mana, no creature held
+  has toughness 0, and nothing held or on the battlefield has damage enough to
+  finish the opponent. One example tests a mana spell that cannot be paid for.
 - [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
   their guarantee is a person's judgement.
 

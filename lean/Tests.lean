@@ -167,7 +167,7 @@ def refusedFiles : List String :=
     creature "A" "0" "1" "1" ["keywords = [\"unknown\"]"],
     creature "A" "0" "1" "1" ["keywords = [\"reach\", \"reach\"]"],
     card "A" "Land" "0" ["supertypes = [\"Legendary\", \"Legendary\"]"],
-    card "A" "Instant" "0" ["supertypes = [\"Legendary\"]", "effect = [{ add_mana = \"R\" }]"],
+    card "A" "Instant" "0" ["supertypes = [\"Legendary\"]", "effect = [{ damage = 1, target = \"any\" }]"],
     creature "A" "0" "1" "1" ["supertypes = [\"Unknown\"]"],
     -- A cost holds at most six items.
     card "A" "Land" "0" [ability (", ".intercalate (List.replicate 7 tap)) "{ add_mana = \"R\" }"],
@@ -393,6 +393,28 @@ def aimsAtEither : Bool :=
   let state := { State.start .a [bolt, land] [] with phase := .secondMain }
   [Side.a, .b].all fun side => state.moves.contains (.cast bolt [] (some (.player side)))
 
+/-- With a mana spell held that nothing can pay for, the creatures are still all cast. The proof
+of MANA-1.3 leaves such a hand out. -/
+def castsPastAnIdleRitual : Bool :=
+  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], [], [], false, false, false, 0⟩
+  let ritual : Card :=
+    ⟨"Ritual", .instant, ⟨0, [.red]⟩, 0, 0, [], [], [.addMana [.red, .red]], [], false, false, false, 0⟩
+  -- The default choice casts a bear, and two passes let it resolve.
+  let cast := fun (state : State) =>
+    if (aim [] .nothing state.view state.moves).is (.cast bear [] none) && state.moves.contains (.cast bear [] none) then
+      match state.apply (.cast bear [] none) with
+      | .next put => match put.apply .pass with
+        | .next passed => match passed.apply .pass with
+          | .next next => some next
+          | .won _ => none
+        | .won _ => none
+      | .won _ => none
+    else none
+  let state := { State.start .a [ritual, bear, bear] [] with phase := .secondMain }
+  match (cast state).bind cast with
+  | some done => done.a.battlefield.length == 2 && done.a.hand == [ritual]
+  | none => false
+
 /-- A creature about to be sacrificed still makes mana for its own ability, unless the ability
 taps it. -/
 def sacrificePaysOwn : Bool :=
@@ -493,6 +515,7 @@ def main (args : List String) : IO UInt32 := do
       itBool "gives the effects of a list one target between them" severalEffects
     describe "mana timing" do
       itBool "plans at most one legendary copy" legendPlan
+      itBool "casts its creatures past a mana spell it cannot pay for" castsPastAnIdleRitual
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap
       itBool "waits for the creature's controller to be active" ritualTiming
     describe "a pack of vigilant tramplers" do

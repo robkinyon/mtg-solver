@@ -181,7 +181,7 @@ TEST_CASE("a card file that breaks a rule is refused") {
         land("supertypes = ['Basic','Basic']"),
         land("supertypes = ['Unknown']"),
         card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"R\"",
-              "supertypes = ['Legendary']", "effect = [{ add_mana = \"R\" }]"}),
+              "supertypes = ['Legendary']", "effect = [{ damage = 1, target = 'any' }]"}),
         land("keywords = ['vigilance']"),
         creature("") + creature(""),
         card({"name = \"\"", "type = \"Land\"", "mana_cost = \"0\""}),
