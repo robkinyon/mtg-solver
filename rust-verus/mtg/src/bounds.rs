@@ -816,6 +816,19 @@ pub open spec fn but_order(p: Player, q: Player) -> bool {
 
 // Spec: SPELL-4, a spell that resolves goes to the graveyard.
 // Why: the bounds ask how many cards are there, not their order.
+proof fn lemma_reordered(x: State, y: State, left: nat)
+    requires
+        spare(x, left),
+        but_order(x.a, y.a),
+        but_order(x.b, y.b),
+        y == (State { a: y.a, b: y.b, ..x }),
+    ensures
+        spare(y, left),
+{
+}
+
+// Spec: SPELL-4, a spell that resolves goes to the graveyard.
+// Why: it gets there before or after its effects, and either way does the same.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
 proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, left: nat)
@@ -824,11 +837,14 @@ proof fn lemma_spent_order(u: State, item: StackItem<nat>, effect: Effect, left:
     ensures
         spare(spent(act(u, item, effect), item), left),
 {
+    // What the bounds ask is the other lemma's business.
+    hide(spare);
     let x = act(spent(u, item), item, effect);
     let y = spent(act(u, item, effect), item);
     assert(but_order(x.a, y.a));
     assert(but_order(x.b, y.b));
     assert(y == (State { a: y.a, b: y.b, ..x }));
+    lemma_reordered(x, y, left);
 }
 
 // Spec: SAFE-1, no number overflows.
