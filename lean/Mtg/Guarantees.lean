@@ -779,7 +779,8 @@ theorem State.aims_none (state : State) {effects : List Effect} {target : Option
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp aimed
     simp [found]
 
-/-- One effect adds its own mana to its controller's pool and touches no other. -/
+/-- Spec: MANA-4.1.
+Why: one effect adds its own mana to its controller alone, so a list adds the sum. -/
 private theorem State.act_pool (state : State) (controller side : Side) (traits : List Keyword)
     (target : Option Target) (effect : Effect) (color : Color) :
     ((State.act controller traits target state effect).player side).pool.count color =
@@ -1218,8 +1219,8 @@ theorem turn_7_3 : Spec.TURN_7_3 := by
 
 /-! ## Combat -/
 
-/-- A creature that asked for a companion and is the only one declared leaves the declaration
-open while another choice remains. -/
+/-- Spec: KEY-1.11.
+Why: a lone creature that asked for a companion leaves its declaration open. -/
 private theorem State.done_waits {state : State} {declared : Nat} {other : Move}
     {options : List Move} (shape : state.moves = state.declare [declared] options)
     (needs : state.needsCompanion declared = true) (member : other ∈ options)
@@ -1470,11 +1471,15 @@ private def Sound (view : View) (aim : Aim) : Prop :=
 private def Allowed (view : View) (use : Use) : Prop :=
   ∀ card target, use = .spell card target → Planned view card
 
+/-- Spec: KEY-1.16.
+Why: a move that casts nothing needs nothing shown. -/
 private theorem sound_make {view : View} {move : Move}
     (other : ∀ card spent target, move ≠ .cast card spent target) : Sound view (.make move) := by
   intro card spent target is
   exact absurd (of_decide_eq_true is).symm (other card spent target)
 
+/-- Spec: KEY-1.16.
+Why: the only cast a use performs is the spell it names. -/
 private theorem sound_perform {view : View} {use : Use} {spent : List Color}
     (allowed : Allowed view use) : Sound view (.perform use spent) := by
   intro card paid target is
@@ -1484,6 +1489,8 @@ private theorem sound_perform {view : View} {use : Use} {spent : List Color}
     simp only [Aim.is, decide_eq_true_eq] at is
     exact is.1 ▸ allowed held aimed rfl
 
+/-- Spec: KEY-1.16.
+Why: mana set aside first does not change what is cast. -/
 private theorem sound_setAside {view : View} {use : Use} (allowed : Allowed view use)
     (others : ManaCost) (from_ : List Permanent) (letters : List Color) (generic : Nat)
     (pool spent : List Color) :
@@ -1494,12 +1501,16 @@ private theorem sound_setAside {view : View} {use : Use} (allowed : Allowed view
     | exact sound_perform allowed
     | exact sound_make (fun _ _ _ same => by cases same)
 
+/-- Spec: KEY-1.16.
+Why: playing a land or making mana casts nothing else. -/
 private theorem sound_toward {view : View} {use : Use} (allowed : Allowed view use)
     (others : ManaCost) (lands : List Card) : Sound view (toward others view use lands) := by
   cases lands with
   | nil => simp only [toward]; exact sound_setAside allowed _ _ _ _ _ _
   | cons => exact sound_make (fun _ _ _ same => by cases same)
 
+/-- Spec: KEY-1.16.
+Why: an attempt casts only one of the uses it was given. -/
 private theorem sound_attempt {view : View} {hold : ManaCost} {uses : List Use} {aim : Aim}
     (found : attempt hold view uses = some aim) (allowed : ∀ use ∈ uses, Allowed view use) :
     Sound view aim := by
@@ -1508,12 +1519,16 @@ private theorem sound_attempt {view : View} {hold : ManaCost} {uses : List Use} 
   obtain ⟨lands, _, rfl⟩ := Option.map_eq_some_iff.mp done
   exact sound_toward (allowed use member) _ _
 
+/-- Spec: KEY-1.16.
+Why: each spell these steps offer is held in hand as an instant. -/
 private theorem allowed_instant {view : View} {card : Card} {target : Option Target}
     (held : card ∈ instants view) : Allowed view (.spell card target) := by
   intro other aimed same
   cases same
   exact .inl held
 
+/-- Spec: KEY-1.16.
+Why: the urgent steps cast only instants. -/
 private theorem allowed_urgent (view : View) : ∀ use ∈ urgent view, Allowed view use := by
   intro use member card target same
   subst same
@@ -1544,6 +1559,8 @@ private theorem allowed_urgent (view : View) : ∀ use ∈ urgent view, Allowed 
         · cases mapped
     · cases member
 
+/-- Spec: KEY-1.16.
+Why: pumping casts only instants. -/
 private theorem allowed_pumps (view : View) : ∀ use ∈ pumps view, Allowed view use := by
   intro use member card target same
   subst same
@@ -1554,6 +1571,8 @@ private theorem allowed_pumps (view : View) : ∀ use ∈ pumps view, Allowed vi
     cases same
     exact .inl (List.mem_filter.mp has).1
 
+/-- Spec: KEY-1.16.
+Why: burning casts only instants. -/
 private theorem allowed_burns (view : View) : ∀ use ∈ burns view, Allowed view use := by
   intro use member card target same
   subst same
@@ -1566,6 +1585,8 @@ private theorem allowed_burns (view : View) : ∀ use ∈ burns view, Allowed vi
       exact .inl has
     · cases mapped
 
+/-- Spec: KEY-1.16.
+Why: a mana spell is an instant. -/
 private theorem allowed_manaSpells {view : View} {hold keep : ManaCost} {use : Use}
     (member : (use, keep) ∈ manaSpells hold view) : Allowed view use := by
   unfold manaSpells at member
@@ -1579,6 +1600,8 @@ private theorem allowed_manaSpells {view : View} {hold keep : ManaCost} {use : U
       exact allowed_instant (List.mem_filter.mp has).1
     · cases chosen
 
+/-- Spec: KEY-1.16.
+Why: choosing creatures invents no card. -/
 private theorem pick_sub (can : ManaCost → Bool) (cards : List Card) :
     ∀ (before : List Card), ∀ card ∈ pick can before cards, card ∈ cards := by
   induction cards with
@@ -1592,6 +1615,8 @@ private theorem pick_sub (can : ManaCost → Bool) (cards : List Card) :
       · exact List.mem_cons_of_mem _ (ih _ card member)
     · exact List.mem_cons_of_mem _ (ih _ card member)
 
+/-- Spec: KEY-1.16.
+Why: each creature planned was one of those offered. -/
 private theorem planned_chosen {view : View} {hold : ManaCost} {card : Card}
     (member : card ∈ chosen hold view) : Planned view card := by
   unfold chosen at member
@@ -1601,6 +1626,8 @@ private theorem planned_chosen {view : View} {hold : ManaCost} {card : Card}
   · exact .inr (List.mem_filter.mp
       (List.mem_mergeSort.mp (pick_sub _ _ _ card member))).1
 
+/-- Spec: KEY-1.16.
+Why: every step with priority keeps to the cards allowed. -/
 private theorem sound_priority (own : List Card) (hold : ManaCost) (view : View)
     (moves : List Move) : Sound view (priorityAim own hold view moves) := by
   unfold priorityAim
@@ -1645,6 +1672,8 @@ private theorem sound_priority (own : List Card) (hold : ManaCost) (view : View)
       have member := List.mem_mergeSort.mp (List.mem_of_head? found)
       cases (List.mem_filter.mp member).2
 
+/-- Spec: KEY-1.16.
+Why: a legend already controlled is never offered for casting. -/
 private theorem available_unseen (cards : List Card) :
     ∀ (seen : List Card), ∀ card ∈ available seen cards, card.legendary = true → card ∉ seen := by
   induction cards with

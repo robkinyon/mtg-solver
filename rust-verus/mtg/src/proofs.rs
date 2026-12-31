@@ -2708,7 +2708,8 @@ pub proof fn mana_4_1()
     }
 }
 
-/// What the walk chooses it had already chosen or found in the queue.
+// Spec: KEY-1.16
+// Why: what the walk chooses it had already chosen or found in the queue.
 proof fn lemma_walk_from(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat>, i: int)
     requires
         0 <= i < walk(held, v, queue, chosen).len(),
@@ -2740,7 +2741,8 @@ proof fn lemma_walk_from(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<
     }
 }
 
-/// The first creature of the plan is one that can stay on the battlefield.
+// Spec: KEY-1.16
+// Why: the first creature of the plan is one that can stay on the battlefield.
 proof fn lemma_planned(held: ManaCost, v: Sight)
     requires
         plan(held, v).len() > 0,
@@ -2776,7 +2778,8 @@ pub open spec fn sound_step(v: Sight, m: Option<Move>) -> bool {
     m matches Some(x) ==> sound(v, x)
 }
 
-/// Making mana towards a sound use is sound.
+// Spec: KEY-1.16
+// Why: making mana towards a sound use casts nothing else.
 proof fn lemma_toward_sound(
     held: ManaCost,
     v: Sight,
@@ -2793,7 +2796,8 @@ proof fn lemma_toward_sound(
 {
 }
 
-/// An instant is no creature, so casting the one chosen for a wish is sound.
+// Spec: KEY-1.16
+// Why: an instant is no creature, so casting the one chosen is sound.
 proof fn lemma_instant_sound(held: ManaCost, v: Sight, wish: Wish, target: Option<Target<nat>>)
     ensures
         instant(held, v, wish) matches Some(c) ==> sound(v, casting(held, v, c, target)),
@@ -2815,7 +2819,8 @@ proof fn lemma_instant_sound(held: ManaCost, v: Sight, wish: Wish, target: Optio
     }
 }
 
-/// An ability casts nothing.
+// Spec: KEY-1.16
+// Why: an ability casts nothing.
 proof fn lemma_using_sound(held: ManaCost, v: Sight, i: int, ability: int, target: Target<nat>)
     ensures
         sound(v, using(held, v, i, ability, target)),
@@ -2834,6 +2839,8 @@ proof fn lemma_using_sound(held: ManaCost, v: Sight, i: int, ability: int, targe
     );
 }
 
+// Spec: KEY-1.16
+// Why: the finishing step casts only instants.
 proof fn lemma_finish_sound(held: ManaCost, v: Sight)
     ensures
         sound_step(v, finish(held, v)),
@@ -2850,6 +2857,8 @@ proof fn lemma_finish_sound(held: ManaCost, v: Sight)
     }
 }
 
+// Spec: KEY-1.16
+// Why: removal casts only instants.
 proof fn lemma_remove_sound(held: ManaCost, v: Sight)
     ensures
         sound_step(v, remove(held, v)),
@@ -2874,6 +2883,8 @@ proof fn lemma_remove_sound(held: ManaCost, v: Sight)
     }
 }
 
+// Spec: KEY-1.16
+// Why: answering, clearing and pumping cast only instants.
 proof fn lemma_attack_steps_sound(held: ManaCost, v: Sight)
     ensures
         sound_step(v, answer(held, v)),
@@ -2892,6 +2903,8 @@ proof fn lemma_attack_steps_sound(held: ManaCost, v: Sight)
     lemma_instant_sound(held, v, Wish::Pumps, pumped(v));
 }
 
+// Spec: KEY-1.16
+// Why: a mana spell is an instant.
 proof fn lemma_ritual_sound(held: ManaCost, v: Sight)
     ensures
         sound_step(v, ritual(held, v)),
@@ -2920,6 +2933,8 @@ proof fn lemma_ritual_sound(held: ManaCost, v: Sight)
     }
 }
 
+// Spec: KEY-1.16
+// Why: creatures are cast from the plan.
 proof fn lemma_creatures_sound(held: ManaCost, v: Sight)
     ensures
         sound_step(v, creatures(held, v)),
@@ -2941,6 +2956,8 @@ proof fn lemma_creatures_sound(held: ManaCost, v: Sight)
     }
 }
 
+// Spec: KEY-1.16
+// Why: burning casts instants, and playing a land casts nothing.
 proof fn lemma_burn_sound(held: ManaCost, v: Sight)
     ensures
         sound_step(v, burn(held, v)),
@@ -2960,6 +2977,8 @@ proof fn lemma_burn_sound(held: ManaCost, v: Sight)
     }
 }
 
+// Spec: KEY-1.16
+// Why: every step with priority is sound, so the first that applies is.
 proof fn lemma_priority_sound(held: ManaCost, v: Sight)
     ensures
         sound(v, with_priority(held, v)),
@@ -2980,10 +2999,10 @@ proof fn lemma_priority_sound(held: ManaCost, v: Sight)
     lemma_burn_sound(held, v);
 }
 
-/// A legendary creature already controlled is never the card cast.
+// Spec: KEY-1.16
+// Why: a legendary creature already controlled is never the card cast.
 pub proof fn key_1_16()
-    ensures
-        KEY_1_16(),
+    ensures KEY_1_16(),
 {
     hide(with_priority);
     hide(kept_legend);
