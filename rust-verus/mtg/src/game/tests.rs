@@ -793,6 +793,22 @@ supertypes = ["Legendary"]
     assert_eq!(game.seats[0].graveyard, vec![0]);
     assert_eq!(game.seats[1].battlefield.len(), 1);
 
+    // The player whose turn it is not chooses too, and a permanent of another
+    // name is none of the choice.
+    let squire = "[[card]]\nname = \"Squire\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                  power = 1\ntoughness = 1\n";
+    let cards = read_catalog(&parse(format!("{text}{squire}").as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let (hero, squire) = (named(&catalog, "Hero"), named(&catalog, "Squire"));
+    let copy = |n, name| creature(&catalog, n, name);
+    let theirs = vec![copy(0, "Squire"), copy(1, "Hero"), copy(2, "Hero")];
+    let mut state = table(Phase::SecondMain, catalog.clone(), seat(&[squire, hero], vec![]), seat(&[], theirs));
+    state.priority = Some(Side::A);
+    let cast = chosen(&state);
+    let state = after(after(after(state, cast), Action::Pass), Action::Pass);
+    assert!(matches!(state.priority, Some(Side::B)));
+    assert!(matches!(chosen(&state), Action::Keep(2)));
+
     // Zero toughness removes the first copy before the next cast.
     let fragile = text.replace("toughness = 1", "toughness = 0");
     let cards = read_catalog(&parse(fragile.as_bytes()).unwrap()).unwrap();
@@ -871,4 +887,36 @@ fn an_effect_after_its_target_is_gone_does_nothing() {
     let table = after(after(table, Action::Pass), Action::Pass);
     assert!(table.seats[0].battlefield.is_empty());
     assert_eq!(table.seats[0].graveyard.len(), 2);
+}
+
+// Spec: a mana spell makes a creature payable in the second main.
+// Why: one that does more aims as the rest of it asks, here at its own creature.
+#[test]
+fn a_mana_spell_that_pumps_aims_at_its_own_creature() {
+    let text = b"[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ pump = [1, 1], target = \"creature\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+                 power = 1\ntoughness = 1\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let (surge, imp) = (named(&catalog, "Surge"), named(&catalog, "Imp"));
+    let field = vec![creature(&catalog, 0, "Imp")];
+    let mut state = table(Phase::SecondMain, catalog, seat(&[surge, imp], field), seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::Cast(c, _, Some(Target::Creature(0))) if c == surge));
+}
+
+/// A declared companion that the planned blocks leave out, being tapped, is
+/// still given its partner.
+#[test]
+fn a_lone_declared_companion_is_given_a_partner() {
+    let cards = combat_catalog();
+    let mut attacker = creature(&cards, 0, "Soldier");
+    attacker.combat = Combat::Attacking { blocked: true };
+    let mut declared = creature(&cards, 1, "Pack");
+    declared.tapped = true;
+    declared.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+    let blockers = vec![declared, creature(&cards, 2, "Pack")];
+    let mut state = table(Phase::DeclareBlockers, cards, seat(&[], vec![attacker]), seat(&[], blockers));
+    state.attacked = true;
+    assert!(matches!(chosen(&state), Action::Block(2, 0)));
 }

@@ -1360,15 +1360,11 @@ impl Table {
             shaped(*self),
             k < 2,
             card < self.catalog.cards@.len(),
+            state_of(*self).cards[card as int].supertypes.legendary,
         ensures
             duplicate == duplicate_legend(state_of(*self).cards,
                 field_of(self.seats@[k as int].battlefield@), card as nat),
     {
-        let face = &self.catalog.cards[card];
-        assert(state_of(*self).cards[card as int] == face@);
-        if !face.supertypes.legendary {
-            return false;
-        }
         let field = &self.seats[k].battlefield;
         let ghost ps = field_of(field@);
         let mut i = 0;
