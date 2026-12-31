@@ -13,6 +13,8 @@ alone is not enough: a job that reaches one is OOM-killed, and that can take
 the whole terminal session with it. A verifier's resource limit (Verus
 `rlimit`, a Dafny time limit) does not bound memory. When `tools/capped`
 stops a job, run it in CI or split the work; do not raise the limit.
+[PHYSICAL_RECOMMENDATIONS.md](PHYSICAL_RECOMMENDATIONS.md) says what each
+activity needs.
 
 Before every commit, review the complete proposed change and the affected
 code for anything superfluous or unneeded. Remove unnecessary code before
