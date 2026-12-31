@@ -760,6 +760,12 @@ inline bool sources_can_pay(const Catalog& catalog, const Side& side, const mtg:
                                [&](const mtg::ManaPool& pool) { return covers(pool, cost); });
 }
 
+// Whether this is a legend the side already controls.
+inline bool legend_held(const Catalog& catalog, const Side& side, Card card) {
+    return catalog.at(card).legendary &&
+           std::ranges::contains(side.battlefield, card, &Permanent::card);
+}
+
 // Try the land combinations in hand order, including playing no land.
 // NOLINTNEXTLINE(misc-no-recursion)
 inline bool can_fund(const Catalog& catalog, Side side, const mtg::Mana& cost) {
@@ -772,7 +778,7 @@ inline bool can_fund(const Catalog& catalog, Side side, const mtg::Mana& cost) {
     ++side.lands_played;
     for (std::size_t i = 0; i < side.hand.size(); ++i) {
         const Card card = std::get<Card>(side.hand.at(i));
-        if (mtg::is_land(catalog.at(card))) {
+        if (mtg::is_land(catalog.at(card)) && !legend_held(catalog, side, card)) {
             Side next = side;
             next.hand.erase(next.hand.begin() + static_cast<std::ptrdiff_t>(i));
             next.battlefield.push_back({.card = card});
@@ -797,6 +803,11 @@ inline std::vector<Card> expected_creatures(const Catalog& catalog, const Side& 
     std::vector<Card> result;
     mtg::Mana due;
     for (const Card card : held) {
+        // KEY-1.16: no legend already controlled, and one copy of each.
+        if (legend_held(catalog, side, card) ||
+            (catalog.at(card).legendary && std::ranges::contains(result, card))) {
+            continue;
+        }
         auto more = due;
         mtg::add(more, catalog.at(card).cost);
         if (can_fund(catalog, side, more)) {
@@ -847,6 +858,9 @@ inline bool MANA_1_3(const Matchup& matchup, State state) {
             added = false;
         }
         move = choice(matchup, *now);
+        if (std::holds_alternative<mtg::Keep>(move)) {
+            break;  // step 9 has replaced a tapped legend: the choosing is over
+        }
         const auto* spell = std::get_if<Cast>(&move);
         if (spell != nullptr && now->priority == player) {
             if (!matchup.catalog.at(spell->card).effects.empty()) {

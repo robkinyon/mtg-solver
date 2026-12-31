@@ -4,6 +4,7 @@ module Checks (checks) where
 
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (isRight)
+import Data.Foldable (for_)
 import Data.List (delete, sort, sortOn)
 import Data.List.NonEmpty (toList)
 import Data.Set qualified as Set
@@ -213,6 +214,14 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
               cover 5 (landFirst own state) "a land is played first" $
                 cover 5 (any (isCreature . permanentCard) (battlefield (active state))) "a creature makes mana" $
                   mana_1_3 own state
+
+  -- Spec: "The default strategy casts no legendary card it already controls."
+  -- Why: MANA-1.3 chooses no second copy, so the cards chosen after it are still cast.
+  it "MANA-1.3: no second copy of a legend is chosen" $ do
+    let hero = (Example.creature "hero" 2 2) {supertypes = Set.singleton Legendary}
+        ox = Example.creature "ox" 3 3
+    for_ [[Example.onField 0 hero], []] $ \field ->
+      mana_1_3 [hero, ox] (Example.board [hero, hero, ox] field []) `shouldBe` True
 
   -- Spec: "The mana a cast does not spend stays in the pool, and a cast taps nothing."
   -- Why: MANA-2; what a payment does not use stays as it was.

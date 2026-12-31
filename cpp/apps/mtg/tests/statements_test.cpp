@@ -337,6 +337,31 @@ TEST_CASE("MANA_1_3") {
     }));
 }
 
+// Spec: KEY-1.16 "The default strategy casts no legendary card it already controls."
+// Why: MANA-1.3 chooses no second copy, so the cards chosen after it are still cast.
+TEST_CASE("MANA_1_3 chooses no second copy of a legend") {
+    const bool controlled = GENERATE(true, false);
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Hero'\nsupertypes = ['Legendary']\ntype = 'Creature'\n"
+        "mana_cost = '0'\npower = 2\ntoughness = 2\n"
+        "[[card]]\nname = 'Test Ox'\ntype = 'Creature'\nmana_cost = '0'\npower = 3\n"
+        "toughness = 3\n");
+    const Card hero = 0;
+    const Card ox = 1;
+    const Cards deck{2, 1};
+    const mtg::Matchup matchup{.catalog = catalog, .decks = {deck, deck}};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = mtg::Phase::second_main;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = mtg::Player::a;
+    if (controlled) {
+        state.sides.at(0).battlefield = {{.number = 0, .card = hero}};
+    }
+    state.sides.at(0).hand = {hero, hero, ox};
+    CHECK(statements::MANA_1_3(matchup, state));
+}
+
 // Spec: MANA-2.1 "The mana a cast does not spend stays in the pool, and a cast taps nothing."
 // Why: MANA-2 says mana and lands a payment does not use stay as they were.
 TEST_CASE("MANA_2_1") {

@@ -379,6 +379,8 @@ mana_1_3 own state = not (null (pool (active state))) || follows state
           move@(Cast card _ _)
             | isCreature card -> let (more, after) = continue move in (card : more, after)
             | Instant effects <- kind card, not (any targeted effects) -> ([], either (const Nothing) (Just . settle) (apply creatureGame move from))
+          -- Step 9 has replaced a tapped legend: the choosing is over.
+          Keep _ -> ([], Nothing)
           move -> continue move
       where
         continue move = either (const ([], Nothing)) casts (apply creatureGame move from)
@@ -389,13 +391,19 @@ mana_1_3 own state = not (null (pool (active state))) || follows state
       where
         player = active from
         held = [card | phase from == SecondMain, card <- knownCards (hand player), isCreature card]
-        lands = [card | card <- knownCards (hand player), kind card == Land, not (null (tapMana card))]
+        lands = once [card | card <- knownCards (hand player), kind card == Land, not (null (tapMana card))]
+        -- KEY-1.16: no legend already controlled, and one copy of each.
+        legendary = Set.member Legendary . supertypes
+        controlled card = legendary card && card `elem` map permanentCard (battlefield player)
+        once found = foldr (\card rest -> card : if legendary card then filter (/= card) rest else rest) []
+          (filter (not . controlled) found)
         plays = fromIntegral (allowance player) - fromIntegral (landsPlayed player) :: Int
         counts price =
           any
             (payable price (pool player) . (standing player <>))
             [some | some <- subsequences lands, length some <= plays]
         choose picked card
+          | controlled card || (legendary card && card `elem` picked) = picked
           | counts (combined (map manaCost (card : picked))) = picked <> [card]
           | otherwise = picked
 
