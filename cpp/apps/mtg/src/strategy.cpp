@@ -119,6 +119,14 @@ std::size_t land_score(const Catalog& catalog, const View& view, Card land) {
     return (affordable * (letters(held) + 1)) + matched;
 }
 
+// Whether an untapped copy of this legend is controlled.
+bool untapped_legend(const Catalog& catalog, const View& view, Card card) {
+    return catalog.at(card).legendary &&
+           std::ranges::any_of(view.own.battlefield, [card](const Permanent& permanent) {
+               return permanent.card == card && !permanent.tapped;
+           });
+}
+
 // The index of the move that plays the best land held, if the moves play one.
 std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
                                      std::span<const Move> moves) {
@@ -126,8 +134,9 @@ std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
     std::pair<std::size_t, std::size_t> best_rank;  // the score, then card order
     for (const auto& [index, move] : moves | std::views::enumerate) {
         const auto* play = std::get_if<PlayLand>(&move);
-        // A land with no ability that taps for mana is not played.
-        if (play == nullptr || duplicate_legend(catalog, view, play->card) ||
+        // A land with no ability that taps for mana is not played. A second copy of a legend
+        // is played only where the one controlled is tapped: the new one is kept.
+        if (play == nullptr || untapped_legend(catalog, view, play->card) ||
             taps_of(catalog.at(play->card)).empty()) {
             continue;
         }

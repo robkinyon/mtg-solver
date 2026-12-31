@@ -454,9 +454,11 @@ def betterLand (held : List Card) (untapped : List (List (List Color))) (first s
   | _, _ => true
 
 /-- Whether the move plays a land with a mana ability whose one cost is tapping; no other land is
-played. -/
+played. A second copy of a legend is played only where the one controlled is tapped: the new one
+is kept. -/
 def Move.playsSource (view : View) : Move → Bool
-  | .land card => !card.yields.isEmpty && !(card.legendary && (view.battlefield.map (·.card)).contains card)
+  | .land card => !card.yields.isEmpty
+      && !(card.legendary && view.battlefield.any fun p => p.card == card && !p.tapped)
   | _ => false
 
 /-- 9. The land play to make, if one is to be made, in the player's own second main with the stack

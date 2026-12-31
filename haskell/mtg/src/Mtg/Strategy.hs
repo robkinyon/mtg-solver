@@ -443,9 +443,13 @@ pay (ManaCost anyColour letters) colour =
     else ManaCost (anyColour - min 1 anyColour) letters
 
 usableLands :: View -> [Card]
-usableLands seen =
+usableLands seen = landsBeside (myBattlefield seen) seen
+
+-- | The lands held that tap for mana, but no legend among these permanents.
+landsBeside :: [Permanent] -> View -> [Card]
+landsBeside field seen =
   [ card | card <- knownCards (myHand seen), kind card == Land
-  , not (duplicateLegend (myBattlefield seen) card), not (null (tapMana card)) ]
+  , not (duplicateLegend field card), not (null (tapMana card)) ]
 
 -- | 9. In its own second main: the land to play, if one is wanted.
 land :: [Card] -> View -> [Move]
@@ -460,7 +464,8 @@ land own seen =
   where
     spells = filter ((/= Land) . kind)
     held = spells (knownCards (myHand seen))
-    usable = usableLands seen
+    -- A tapped legend does not bar its second copy: the new one is kept.
+    usable = landsBeside (filter (not . tapped) (myBattlefield seen)) seen
     letters = concatMap (pips . manaCost) held
     untapped = map snd (sources seen)
     canPay cost = payable (ManaCost 0 []) cost untapped []

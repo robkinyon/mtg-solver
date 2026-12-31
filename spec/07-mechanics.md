@@ -86,14 +86,18 @@ or done it uses something up.
 any creature it can damage. Blocks pair attackers and blockers as before,
 skipping pairs the rules forbid. A trampling attacker gives its blocker lethal
 damage and the player the rest. The strategy never casts a second copy of a
-legendary card it controls. Of legendary permanents with one name it keeps an
+legendary card it controls. It plays a second copy of a legendary land only in
+step 9, and only where the one it controls is tapped: the new one is untapped.
+Steps 1 to 8 count no such copy as playable. Of legendary permanents with one name it keeps an
 untapped one if there is one, and among those the one that entered last.
 
 A mana spell whose list also has a target is cast only where the rest cannot
 help the opponent. A pump or grant goes on the player's own first creature. A
 destroy or damage goes on a creature of the opponent's against which it counts:
 the strongest it gets rid of, else, for damage, the opponent, else, where the
-list also neither pumps nor grants, the strongest of their creatures.
+list also neither pumps nor grants, the strongest of their creatures. That last
+choice is made only in step 6. A pump or grant goes on the first creature even
+where only a later target would bring the cost within reach.
 
 In choosing which lands to play, the other spells held, and in step 9 every
 spell, cost what is printed: no discount is assumed.

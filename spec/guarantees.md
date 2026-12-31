@@ -110,6 +110,10 @@ What is not promised or not built, as of milestone 7A.
 - With one attacker and two creatures that could block it, the first in card
   order needing a companion, the chapters do not fix whether one blocks or both.
   This waits for lookahead too.
+- A creature cast can give a mana spell its first target, and casting that spell
+  next can strand another creature already chosen. This waits for lookahead.
+- A mana spell's pump or grant is aimed at the first creature even where only
+  another target would make it payable.
 
 ### The game
 

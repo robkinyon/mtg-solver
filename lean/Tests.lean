@@ -385,6 +385,19 @@ def manaAimsSafely : Bool :=
     aims [.grant .lifelink, .damage 1, .addMana [.red]] == [some (.player .b)] &&
     aims [.grant .lifelink, .addMana [.red]] == []
 
+/-- Step 9 plays a second legendary land where the one controlled is tapped, and not while it is
+untapped. -/
+def replacesTappedLegend : Bool :=
+  let taps : Ability := ⟨[.tap], [.addMana [.red]], rfl⟩
+  let shrine : Card := ⟨"Shrine", .land, .nothing, 0, 0, [], [taps], [], [], false, true, false, 0⟩
+  let goblin : Card :=
+    ⟨"Goblin", .creature, ⟨0, [.red]⟩, 1, 1, [], [], [], [], false, false, false, 0⟩
+  let state := { State.start .a [shrine, goblin] [] with phase := .secondMain }
+  let beside := fun tapped => { state.view with
+    battlefield := [{ Permanent.entering 0 shrine with tapped := tapped }] }
+  let plays := fun tapped => (aim [] .nothing (beside tapped) state.moves).is (.land shrine)
+  plays true && !plays false
+
 /-- A damage spell may be aimed at either player, the one casting it included. -/
 def aimsAtEither : Bool :=
   let taps : Ability := ⟨[.tap], [.addMana [.red]], rfl⟩
@@ -514,6 +527,7 @@ def main (args : List String) : IO UInt32 := do
       itBool "checks artifacts and current toughness" removalFilters
       itBool "gives the effects of a list one target between them" severalEffects
     describe "mana timing" do
+      itBool "replaces a tapped legendary land" replacesTappedLegend
       itBool "plans at most one legendary copy" legendPlan
       itBool "casts its creatures past a mana spell it cannot pay for" castsPastAnIdleRitual
       itBool "keeps clearing a blocker after tapping the only attacker" clearingAfterTap

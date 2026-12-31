@@ -589,6 +589,35 @@ TEST_CASE("the program counts every legend held when choosing a land") {
     CHECK(std::holds_alternative<mtg::PlayLand>(moves.at(program(rules.view(state), moves))));
 }
 
+// Spec: step 9 plays a second copy of a legendary land only where the one controlled is tapped.
+// Why: the new copy is untapped and is the one kept.
+TEST_CASE("the program replaces a legendary land only when it is tapped") {
+    const bool tapped = GENERATE(true, false);
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Shrine'\nsupertypes = ['Legendary']\ntype = 'Land'\n"
+        "mana_cost = '0'\n"
+        "[[card.ability]]\ncost = [{ tap = true }]\neffect = [{ add_mana = 'R' }]\n"
+        "[[card]]\nname = 'Test Giant'\ntype = 'Creature'\nmana_cost = 'RR'\n"
+        "power = 2\ntoughness = 2\n");
+    const mtg::Card shrine = card_named(catalog, "Test Shrine");
+    const mtg::Card giant = card_named(catalog, "Test Giant");
+    const mtg::Rules rules{catalog};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = mtg::Phase::second_main;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = mtg::Player::a;
+    state.sides.at(0).battlefield = {{.number = 0, .card = shrine, .tapped = tapped}};
+    state.sides.at(0).hand = {shrine, giant};
+    mtg::Cards deck(catalog.size());
+    deck.at(shrine) = 2;
+    deck.at(giant) = 1;
+    const mtg::Program program{catalog, deck};
+    const std::vector<mtg::Move> moves = rules.legal_moves(state);
+    CHECK(std::holds_alternative<mtg::PlayLand>(moves.at(program(rules.view(state), moves))) ==
+          tapped);
+}
+
 // Spec: "A mana spell whose list also has a target is cast only where the rest cannot help the
 // opponent." Why: damage may go on a creature that survives it, a keyword may not.
 TEST_CASE("the program aims a mana spell only where it cannot help the opponent") {

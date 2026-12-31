@@ -4406,7 +4406,42 @@ proof fn lemma_count_bound(counts: Seq<nat>, hand: Seq<HandCard<nat>>)
     );
 }
 
-/// The best land with a mana ability held; ties go to the earlier.
+/// Is an untapped copy of this legend controlled?
+fn untapped_legend_of(seen: &Seen, c: usize) -> (untapped: bool)
+    requires ready(*seen), c < seen.game.catalog.cards@.len(),
+    ensures untapped == untapped_legend(seen.sight(), c as nat),
+{
+    proof { lemma_mine(*seen); }
+    let (k, _) = seen.seats();
+    if !seen.game.catalog.cards[c].supertypes.legendary {
+        assert(seen.sight().game.cards[c as int] == seen.game.catalog.cards@[c as int]@);
+        return false;
+    }
+    assert(seen.sight().game.cards[c as int] == seen.game.catalog.cards@[c as int]@);
+    let field = &seen.game.seats[k].battlefield;
+    let ghost ps = mine(seen.sight()).battlefield;
+    let mut i = 0;
+    while i < field.len()
+        invariant
+            i <= field@.len(),
+            field@ == seen.game.seats@[k as int].battlefield@,
+            ps == mine(seen.sight()).battlefield,
+            ps == field_of(field@),
+            seen.sight().game.cards[c as int].supertypes.legendary,
+            forall|j: int| 0 <= j < i ==> (#[trigger] ps[j]).card != c || ps[j].tapped,
+        decreases field@.len() - i,
+    {
+        assert(ps[i as int] == permanent(field@[i as int]));
+        if field[i].card == c && !field[i].tapped {
+            assert(exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).card == c && !ps[j].tapped);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The best land step 9 may play; ties go to the earlier.
 // Verus cannot follow a closure without its specification.
 #[allow(clippy::manual_map)]
 fn best_land_of(seen: &Seen) -> (best: Option<usize>)
@@ -4448,7 +4483,11 @@ fn best_land_of(seen: &Seen) -> (best: Option<usize>)
         assert(faces[c as int] == card@);
         let made = yields_of(card);
         assert(wides(made@).len() == made@.len());
-        if matches!(card.kind, Kind::Land) && !made.is_empty() && available_of(seen, c) > 0 {
+        let (k, _) = seen.seats();
+        if matches!(card.kind, Kind::Land) && !made.is_empty() && copies_held(
+            seen.game.seats[k].hand.as_slice(),
+            c,
+        ) > 0 && !untapped_legend_of(seen, c) {
             let w = worth_of(seen, c);
             let better = match best {
                 None => true,

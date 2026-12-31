@@ -677,6 +677,25 @@ fn two_legendary_lands_make_only_one_source() {
     assert!(matches!(chosen(&next), Action::Pass));
 }
 
+// Spec: step 9 plays a second legendary land where the one controlled is tapped.
+// Why: the new copy is untapped and is the one kept.
+#[test]
+fn a_tapped_legendary_land_is_replaced() {
+    let text = vector("cards.toml").replace(
+        "name = \"Forest\"",
+        "name = \"Forest\"\nsupertypes = [\"Legendary\"]",
+    );
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let bear = named(&catalog, "Grizzly Bears");
+    let forest = named(&catalog, "Forest");
+    let mut spent = creature(&catalog, 0, "Forest");
+    spent.tapped = true;
+    let first = seat(&[bear, forest], vec![spent]);
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::PlayLand(card) if card == forest));
+}
+
 // Spec: a pump in first main calls for a land only when one is needed.
 // Why: an existing source suffices, so the player waits for combat.
 #[test]

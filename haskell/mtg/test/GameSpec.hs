@@ -1029,6 +1029,12 @@ strategy = do
         state = (board [] [onField 0 mountain, spent 1, spent 2] []) {window = Keeping A}
     choose' state `shouldBe` Keep 2
 
+  it "replaces a legendary land only when the one controlled is tapped" $ do
+    let shrine = (landCard "shrine" [Red]) {supertypes = Set.singleton Legendary}
+        goblin = creature' "goblin" (ManaCost 0 [Red]) 1
+        position field = board [shrine, goblin] [field] []
+    intentOf [] (position ((onField 0 shrine) {tapped = True})) `shouldBe` PlayLand shrine
+
   it "hands priority over before each damage step is followed" $ do
     let early = onField 0 ((creature "quick" 1 9) {keywords = Set.singleton FirstStrike})
     first <- after [Attack 0, Done, Pass, Pass, Block 1 0, Done, Pass, Pass] (attacking [early] [onField 1 (creature "slow" 1 9)])

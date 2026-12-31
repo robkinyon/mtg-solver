@@ -928,6 +928,21 @@ pub open spec fn worth(v: Sight, land: nat) -> nat {
     a * (d + 1) + m
 }
 
+/// Whether an untapped copy of this legend is controlled.
+pub open spec fn untapped_legend(v: Sight, c: nat) -> bool {
+    v.game.cards[c as int].supertypes.legendary && exists|i: int|
+        0 <= i < mine(v).battlefield.len() && (#[trigger] mine(v).battlefield[i]).card == c
+            && !mine(v).battlefield[i].tapped
+}
+
+/// Whether step 9 may play this card: a second copy of a legend only where the
+/// one controlled is tapped, since the new one is kept.
+pub open spec fn end_land(v: Sight, c: nat) -> bool {
+    let card = v.game.cards[c as int];
+    card.kind is Land && yields(card).len() > 0 && copies_in(mine(v).hand, c) > 0
+        && !untapped_legend(v, c)
+}
+
 /// The best land with a mana ability held among the first `upto` cards; ties go
 /// to the earlier.
 pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
@@ -938,7 +953,7 @@ pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
     } else {
         let c = (upto - 1) as nat;
         let best = best_land(v, c);
-        if land_copies(v, c) > 0 && (best is None || worth(v, c) > worth(v, best->0)) {
+        if end_land(v, c) && (best is None || worth(v, c) > worth(v, best->0)) {
             Some(c)
         } else {
             best
