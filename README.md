@@ -30,6 +30,8 @@ cards in the initial hand.
 I'm doing all this development in Termux on my Samsung S20+ using DeX via a
 portable touchscreen monitor and bluetooth keyboard (no mouse).
 
+The Ruby, Rust and Python implementations described below are in [attic/](attic/README.md).
+
 ## Ruby
 
 This is the implementation I started with because it was quickest to sketch out
@@ -55,6 +57,9 @@ They cover Dafny, Z3, Go, Rust, and the test dependencies for every `run.sh` mod
 
 ### Usage
 
+On a laptop or shared host, run these as `tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](AGENTS.md)).
+
 ```sh
 ./dafny/run.sh --deck decks/mountain-12-bolt-28.txt
 ./dafny/run.sh --deck decks/red-aggro-40.txt
@@ -75,5 +80,5 @@ architecture. See [historical backtesting](dafny/BACKTESTING.md) and
 
 ## Python
 
-The [Python implementation](python/README.md) is a standalone exact
+The [Python implementation](attic/python/README.md) is a standalone exact
 Mountain/Jackal Pup match solver using weighted turn layers.

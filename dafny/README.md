@@ -77,6 +77,9 @@ GOBIN="$HOME/.local/bin" go install golang.org/x/tools/cmd/goimports@v0.42.0
 From the repository root, check both toolchains by verifying, building and
 testing each target. The first Rust build downloads its Cargo dependencies.
 
+On a laptop or shared host, run these as `tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../AGENTS.md)).
+
 ```sh
 ./dafny/run.sh --target go all
 ./dafny/run.sh --target go test
@@ -300,7 +303,8 @@ A run also stops this way if the system itself runs out of free memory.
 
 The limit is checked every few milliseconds rather than enforced by the kernel:
 neither Go nor Rust can recover from a refused allocation. For a hard limit as
-well, run the built solver in a cgroup set somewhat above `--max-ram`. The kernel
+well, run the built solver in a cgroup set somewhat above `--max-ram`; on a host
+where nothing may be OOM-killed, use `tools/capped` instead. The kernel
 then kills the process rather than letting it grow. On a systemd system with
 cgroups v2 this needs no extra privileges:
 

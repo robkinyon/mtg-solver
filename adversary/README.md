@@ -70,3 +70,6 @@ paths below.
 | Specification and goals | `spec/`, above all `guarantees.md` and `goals.md` |
 | Statements | Lean `Spec.lean`, Verus `statements.rs`, Haskell and C++ tests |
 | Adversary model | Codex |
+
+Nothing may ever be OOM-killed: run anything heavy that must stay local
+through `tools/capped`.
