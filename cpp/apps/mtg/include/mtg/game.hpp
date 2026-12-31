@@ -121,7 +121,7 @@ enum class Awaits : std::uint8_t {
     damage,
     discard,
     legend_a,
-    legend_b
+    legend_b,
 };
 
 // A player, or the number of a permanent.

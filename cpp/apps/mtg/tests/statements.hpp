@@ -1211,13 +1211,17 @@ inline bool TURN_7_3(const Rules& rules, const State& state) {
 inline bool KEY_1_1(const Rules& rules, const State& state) {
     const auto moves = rules.legal_moves(state);
     for (const auto& attacker : mover(state).battlefield) {
-        if (!attacker.attacking || !rules.catalog().at(attacker.card).flying) {
+        if (!attacker.attacking) {
             continue;
         }
+        const bool flies = rules.catalog().at(attacker.card).flying;
         for (const auto& blocker : acting(state).battlefield) {
             const auto& card = rules.catalog().at(blocker.card);
             const bool eligible = mtg::is_creature(card) && !blocker.tapped && !blocker.blocking &&
-                                  (card.flying || card.reach);
+                                  (!flies || card.flying || card.reach);
+            if (card.needs_companion) {
+                continue;  // KEY-1.11 says when it may block
+            }
             const Move block = Block{.blocker = blocker.number, .attacker = attacker.number};
             if (std::ranges::contains(moves, block) != eligible) {
                 return false;
@@ -1320,6 +1324,70 @@ inline bool KEY_1_11(const Rules& rules, const State& state) {
         });
     return std::ranges::distance(participants) != 1 ||
            !rules.catalog().at(participants.begin()->card).needs_companion;
+}
+
+// A second combat damage step follows exactly when a creature in combat has first
+// or double strike, with priority between. The states are those after the blocks
+// and, where there is an early step, after the next two passes.
+inline bool KEY_1_12(bool early, const State& first, const std::optional<State>& second) {
+    const auto offers = [](const State& state, Phase phase) {
+        return state.phase == phase && state.awaits == Awaits::priority;
+    };
+    if (!early) {
+        return offers(first, Phase::combat_damage);
+    }
+    return offers(first, Phase::first_strike_damage) && second &&
+           offers(*second, Phase::combat_damage);
+}
+
+// A granted keyword acts until cleanup and is then gone; a printed one stays.
+// The creature is the granting player's, before and after their turn ends.
+inline bool KEY_1_13(const Catalog& catalog, const mtg::Traits& granted, const State& granting,
+                     const State& ended) {
+    const Permanent& before = granting.sides.front().battlefield.front();
+    const Permanent& after = ended.sides.front().battlefield.front();
+    return mtg::traits_of(catalog, before) == (catalog.at(before.card).traits | granted) &&
+           ended.turn == granting.turn + 1 && after.granted == mtg::Traits{};
+}
+
+// A destroy effect may be aimed only at a creature meeting its restrictions.
+inline bool KEY_1_14(const Rules& rules, const State& state, const mtg::Destroy& destroy,
+                     const Cast& cast) {
+    if (!cast.target) {
+        return false;
+    }
+    const Permanent* target =
+        on_battlefield(state.sides.back(), std::get<std::size_t>(*cast.target));
+    if (target == nullptr) {
+        return false;
+    }
+    const auto& card = rules.catalog().at(target->card);
+    const bool wrong_colour = destroy.nonblack && (card.colours & mtg::colour(2)) != 0;
+    const bool wrong_kind = destroy.nonartifact && card.artifact;
+    const bool too_tough = destroy.max_toughness &&
+                           mtg::toughness_of(rules.catalog(), *target) > *destroy.max_toughness;
+    const bool refused = wrong_colour || wrong_kind || too_tough;
+    return is_legal(rules, state, cast) != refused;
+}
+
+// A spell costs its printed cost, less its discount in generic mana while its
+// target is tapped.
+inline bool KEY_1_15(const mtg::CardInfo& spell, const Permanent& target) {
+    const auto paid = mtg::casting_cost(spell, mtg::Target{target.number}, {}, {target});
+    const auto less = target.tapped ? std::min(spell.cost.generic, spell.discount) : 0;
+    return paid.coloured == spell.cost.coloured && paid.generic == spell.cost.generic - less;
+}
+
+// The strategy casts no legendary creature it already controls.
+inline bool KEY_1_16(const Catalog& catalog, const State& state, const Move& move) {
+    const auto* cast = std::get_if<Cast>(&move);
+    if (cast == nullptr || !catalog.at(cast->card).legendary ||
+        !mtg::is_creature(catalog.at(cast->card))) {
+        return true;
+    }
+    return std::ranges::none_of(mover(state).battlefield, [&](const Permanent& permanent) {
+        return permanent.card == cast->card;
+    });
 }
 
 // A block is legal only for an untapped creature of the defending player that

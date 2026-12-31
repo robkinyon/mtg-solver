@@ -7,7 +7,6 @@
 #include <mtg/game.hpp>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <stdexcept>
 #include <turn_game/game.hpp>
 #include <utility>
