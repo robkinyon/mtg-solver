@@ -238,18 +238,25 @@ def damageTotal (effects : List Effect) : Nat :=
     | .damage amount => amount
     | _ => 0).sum
 
-/-- The creatures of the opponent that every aimed effect may affect, and that a destroy effect
-or the damage takes, the strongest first. -/
+/-- Whether an effect destroys or damages. -/
+def harmful (effects : List Effect) : Bool :=
+  effects.any (· matches .destroy ..) || decide (0 < damageTotal effects)
+
+/-- The creatures of the opponent that every aimed effect may affect, the strongest first. -/
+def exposed (view : View) (effects : List Effect) : List Permanent :=
+  byStrength ((creaturesAmong view.theirBattlefield).filter fun creature =>
+    decide (.hexproof ∉ creature.keywords) &&
+    effects.all fun effect => match effect with
+      | .destroy .. => effect.reaches creature
+      | _ => true)
+
+/-- Those that a destroy effect or the damage takes. -/
 def victims (view : View) (effects : List Effect) (deathtouch : Bool := false) :
     List Permanent :=
-  let destroys := effects.any (· matches .destroy ..)
-  if destroys || decide (0 < damageTotal effects) then
-    byStrength ((creaturesAmong view.theirBattlefield).filter fun creature =>
-      decide (.hexproof ∉ creature.keywords ∧ .indestructible ∉ creature.keywords) &&
-      (effects.all fun effect => match effect with
-        | .destroy .. => effect.reaches creature
-        | _ => true) &&
-      (destroys || deathtouch || killable (damageTotal effects) creature))
+  if harmful effects then
+    (exposed view effects).filter fun creature =>
+      decide (.indestructible ∉ creature.keywords) &&
+      (effects.any (· matches .destroy ..) || deathtouch || killable (damageTotal effects) creature)
   else []
 
 /-- The targets that get rid of a creature of theirs. -/
@@ -354,11 +361,20 @@ def castsFirst (first second : Card) : Bool :=
       (decide (first.cost.total < second.cost.total) ||
         (decide (first.cost.total = second.cost.total) && first.le second)))
 
-/-- Where a mana spell aims: nowhere if it only adds mana, else as a burn would. -/
+/-- Where a mana spell aims: nowhere if it only adds mana, a pump or grant at the first creature
+of the player's own, and a destroy or damage at a creature of theirs it takes, else for damage the
+opponent, else any creature of theirs. Never where the rest would help the opponent. -/
 def manaTargets (view : View) (card : Card) : List (Option Target) :=
   if manaOnly card.effects then [none]
-  else (aimed view (removals view (card.keywords.contains .deathtouch) card.effects)
-    (allies view) card.effects).map some
+  else
+    let boosts := card.effects.any fun
+      | .pump .. | .grant _ => true
+      | _ => false
+    let others := if harmful card.effects && !boosts then
+        (exposed view card.effects).map (.permanent ·.number)
+      else []
+    (aimed view (removals view (card.keywords.contains .deathtouch) card.effects)
+      (allies view) card.effects ++ others).map some
 
 /-- 6. In a second main with the stack empty, the instants that add mana, count, and after which
 some creature held that does not count now would. Each comes with what must stay payable while it

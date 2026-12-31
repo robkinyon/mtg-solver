@@ -167,6 +167,7 @@ def refusedFiles : List String :=
     creature "A" "0" "1" "1" ["keywords = [\"unknown\"]"],
     creature "A" "0" "1" "1" ["keywords = [\"reach\", \"reach\"]"],
     card "A" "Land" "0" ["supertypes = [\"Legendary\", \"Legendary\"]"],
+    card "A" "Instant" "0" ["supertypes = [\"Legendary\"]", "effect = [{ add_mana = \"R\" }]"],
     creature "A" "0" "1" "1" ["supertypes = [\"Unknown\"]"],
     -- A cost holds at most six items.
     card "A" "Land" "0" [ability (", ".intercalate (List.replicate 7 tap)) "{ add_mana = \"R\" }"],
@@ -371,6 +372,19 @@ def ritualKeeps : Bool :=
   | .make (.activate 1 ..) => true
   | _ => false
 
+/-- A mana spell whose damage kills nothing may still go on a creature of the opponent's, but
+not when it would also give that creature something. -/
+def manaAimsSafely : Bool :=
+  let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], [], [], false, false, false, 0⟩
+  let spark : Card :=
+    ⟨"Spark", .instant, .nothing, 0, 0, [], [], [.damage 1, .addMana [.red]], [], false, false, false, 0⟩
+  let start := State.start .a [] []
+  let state := { start with b := start.b.enter 0 bear, phase := .secondMain }
+  let aims (effects : List Effect) := manaTargets state.view { spark with effects }
+  aims spark.effects == [some (.player .b), some (.permanent 0)] &&
+    aims [.grant .lifelink, .damage 1, .addMana [.red]] == [some (.player .b)] &&
+    aims [.grant .lifelink, .addMana [.red]] == []
+
 /-- A damage spell may be aimed at either player, the one casting it included. -/
 def aimsAtEither : Bool :=
   let taps : Ability := ⟨[.tap], [.addMana [.red]], rfl⟩
@@ -485,6 +499,7 @@ def main (args : List String) : IO UInt32 := do
       itBool "finishes combat with paired attackers and blockers"
         (pack.exitCode == 0 && pack.stdout.length == 41)
       itBool "keeps what the creature needs when paying for a mana spell" ritualKeeps
+      itBool "aims a mana spell where it cannot help the opponent" manaAimsSafely
       itBool "lets a player aim damage at either player" aimsAtEither
       itBool "taps a creature for mana before sacrificing it" sacrificePaysOwn
     describe "a combat whose only attacker is gone" do

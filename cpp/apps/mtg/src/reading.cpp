@@ -407,6 +407,10 @@ CardInfo read_card(const toml::table& table) {
         card.toughness = number_of(required(table, "toughness"), 0);
     } else {
         allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "effect", "discount"});
+        // Casting one asks for a legendary creature, which is not supported.
+        if (card.legendary) {
+            throw std::invalid_argument{"a legendary instant"};
+        }
         if (const auto* entry = table.get("discount")) {
             const auto& discount = table_of(*entry);
             allow(discount, {"target", "generic"});

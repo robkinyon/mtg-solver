@@ -926,3 +926,29 @@ fn a_lone_declared_companion_is_given_a_partner() {
     state.attacked = true;
     assert!(matches!(chosen(&state), Action::Block(2, 0)));
 }
+
+// Spec: a mana spell is cast only where the rest cannot help the opponent.
+// Why: damage may go on a creature that survives it, a keyword may not.
+#[test]
+fn a_mana_spell_aims_only_where_it_cannot_help_the_opponent() {
+    for (effect, cast) in [("damage = 1, target = \"any\"", true), ("grant = \"lifelink\", target = \"creature\"", false)] {
+        let text = format!(
+            "[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"1\"\n\
+             discount = {{ target = \"tapped\", generic = 1 }}\n\
+             effect = [{{ {effect} }}, {{ add_mana = \"R\" }}]\n\
+             [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+             power = 1\ntoughness = 1\n\
+             [[card]]\nname = \"Ox\"\ntype = \"Creature\"\nmana_cost = \"G\"\n\
+             power = 2\ntoughness = 2\n"
+        );
+        let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+        let (surge, imp) = (named(&catalog, "Surge"), named(&catalog, "Imp"));
+        let mut ox = creature(&catalog, 1, "Ox");
+        ox.tapped = true;
+        let mut state = table(Phase::SecondMain, catalog, seat(&[surge, imp], vec![]), seat(&[], vec![ox]));
+        state.priority = Some(Side::A);
+        let choice = chosen(&state);
+        assert_eq!(matches!(choice, Action::Cast(c, _, Some(Target::Creature(1))) if c == surge), cast);
+        assert_eq!(matches!(choice, Action::Pass), !cast);
+    }
+}

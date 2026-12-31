@@ -418,6 +418,8 @@ def Card.ofData? (data : Data) : Option Card := do
   let abilities ← items.mapM Ability.ofData?
   let types ← ((field? entries "supertypes").getD (.list [])).list? >>= List.mapM Data.text?
   guard (types.Nodup ∧ ∀ t ∈ types, t = "Basic" ∨ t = "Legendary")
+  -- Casting one asks for a legendary creature, which is not supported.
+  guard (kind = .instant → "Legendary" ∉ types)
   let discount ← discount? (field? entries "discount")
   let card : Card := ⟨name, kind, cost, 0, 0, colors, abilities.mergeSort Ability.le, [], [],
     types.contains "Basic", types.contains "Legendary", typeName == "Artifact Creature", discount⟩

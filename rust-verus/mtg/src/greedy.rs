@@ -2906,24 +2906,19 @@ pub open spec fn needed_by(v: Sight, need: Need, i: int, a: Ability) -> bool {
     }
 }
 
-/// Whether the list destroys or can kill the permanent.
-fn hits_it(seen: &Seen, effects: &[Deed], p: Permanent<usize>, touch: bool) -> (does: bool)
+/// Whether every effect of the list with a target may affect the permanent.
+fn exposes_it(seen: &Seen, effects: &[Deed], p: Permanent<usize>) -> (does: bool)
     requires
         ready(*seen),
-        p.damage <= MOST_DAMAGE,
-        p.bonus_toughness <= MOST_POWER,
         small_list(deeds(effects@)),
         p.card < seen.game.catalog.cards@.len(),
     ensures
-        does == hits(state_of(seen.game).cards, deeds(effects@), permanent(p), touch),
+        does == exposed(state_of(seen.game).cards, deeds(effects@), permanent(p)),
 {
     let cards = seen.game.catalog.cards.as_slice();
     let card = &cards[p.card];
     assert(faces_of(cards@)[p.card as int] == card@);
-    let destroys = destroying(effects);
-    let damage = damage_of(effects);
-    if card.keywords.hexproof || p.granted.hexproof || card.keywords.indestructible || p.granted.indestructible
-        || !matches!(card.kind, Kind::Creature) || !(destroys || damage > 0) {
+    if card.keywords.hexproof || p.granted.hexproof || !matches!(card.kind, Kind::Creature) {
         return false;
     }
     let ghost all = deeds(effects@);
@@ -2948,6 +2943,29 @@ fn hits_it(seen: &Seen, effects: &[Deed], p: Permanent<usize>, touch: bool) -> (
             return false;
         }
         j += 1;
+    }
+    true
+}
+
+/// Whether the list destroys or can kill the permanent.
+fn hits_it(seen: &Seen, effects: &[Deed], p: Permanent<usize>, touch: bool) -> (does: bool)
+    requires
+        ready(*seen),
+        p.damage <= MOST_DAMAGE,
+        p.bonus_toughness <= MOST_POWER,
+        small_list(deeds(effects@)),
+        p.card < seen.game.catalog.cards@.len(),
+    ensures
+        does == hits(state_of(seen.game).cards, deeds(effects@), permanent(p), touch),
+{
+    let cards = seen.game.catalog.cards.as_slice();
+    let card = &cards[p.card];
+    assert(faces_of(cards@)[p.card as int] == card@);
+    let destroys = destroying(effects);
+    let damage = damage_of(effects);
+    if !exposes_it(seen, effects, p) || card.keywords.indestructible || p.granted.indestructible
+        || !(destroys || damage > 0) {
+        return false;
     }
     destroys || touch || p.damage + damage >= card.toughness + p.bonus_toughness
 }
@@ -4620,6 +4638,66 @@ fn works_of(held: Cost, seen: &Seen, c: usize, target: Option<Target<usize>>, qu
     unlocked_of(held, seen, price, mana, queue).is_some() && counts_of(held, seen, price, None)
 }
 
+/// The strongest creature of the opponent the mana spell serves at, whether or
+/// not it gets rid of it: `None` when there is none.
+#[verifier::loop_isolation(false)]
+fn surviving_target_of(held: Cost, seen: &Seen, c: usize, queue: &[usize]) -> (found: Option<Option<Target<usize>>>)
+    requires
+        ready(*seen),
+        held@.total() <= MOST_HELD,
+        c < seen.game.catalog.cards@.len(),
+        cards_of(queue@) == candidates(seen.sight()),
+        forall|i: int| 0 <= i < queue@.len() ==> #[trigger] queue@[i] < seen.game.catalog.cards@.len(),
+    ensures
+        ({
+            let v = seen.sight();
+            let cards = v.game.cards;
+            let effects = cards[c as int].effects;
+            let holds = |p: Permanent<nat>| exposed(cards, effects, p)
+                && works(held@, v, c as int, Some(Target::Creature(p.number)));
+            match found {
+                Some(target) => pick(theirs(v).battlefield, holds, strongest_first(cards)) matches Some(i)
+                    && target_in(target) == Some(creature_at(theirs(v).battlefield, i))
+                    && works(held@, v, c as int, target_in(target)),
+                None => pick(theirs(v).battlefield, holds, strongest_first(cards)) is None,
+            }
+        }),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let ghost faces = v.game.cards;
+    let (_, j) = seen.seats();
+    let card = &seen.game.catalog.cards[c];
+    assert(faces[c as int] == card@);
+    assert(tame(faces));
+    assert(small_list(faces[c as int].effects));
+    let effects = card.effects.as_slice();
+    let field = seen.game.seats[j].battlefield.as_slice();
+    let ghost all = field_of(field@);
+    let ghost holds = |p: Permanent<nat>| exposed(faces, faces[c as int].effects, p)
+        && works(held@, v, c as int, Some(Target::Creature(p.number)));
+    let mut marks: Vec<bool> = Vec::new();
+    while marks.len() < field.len()
+        invariant
+            marks@.len() <= field@.len(),
+            forall|i: int| 0 <= i < marks@.len() ==> #[trigger] marks@[i] == holds(all[i]),
+        decreases field@.len() - marks@.len(),
+    {
+        let i = marks.len();
+        let p = field[i];
+        assert(all[i as int] == permanent(p));
+        assert(fine(faces_of(seen.game.catalog.cards@), seen.game.seats@[j as int].battlefield@[i as int]));
+        marks.push(
+            p.card < seen.game.catalog.cards.len() && exposes_it(seen, effects, p)
+                && works_of(held, seen, c, Some(Target::Creature(p.number)), queue),
+        );
+    }
+    let i = pick_keyed(seen, j, marks.as_slice(), By::Strength, Ghost(holds))?;
+    Some(Some(creature_in(seen, j, i)))
+}
+
 /// What the mana spell is cast at, if it serves.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
@@ -4707,7 +4785,13 @@ fn ritual_target_of(held: Cost, seen: &Seen, c: usize, queue: &[usize]) -> (foun
             Some(i) => Some(Some(creature_in(seen, seat, i))),
             None => {
                 let face = Some(Target::Player(seen.me.other()));
-                if !removes && works_of(held, seen, c, face, queue) { Some(face) } else { None }
+                if !removes && works_of(held, seen, c, face, queue) {
+                    Some(face)
+                } else if !boosting(effects) {
+                    surviving_target_of(held, seen, c, queue)
+                } else {
+                    None
+                }
             },
         }
     } else {

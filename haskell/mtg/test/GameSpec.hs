@@ -141,6 +141,10 @@ cardFile = do
     parse "['Basic','Legendary']" `shouldBe` Right [Set.fromList [Basic, Legendary]]
     parse "['Basic','Basic']" `shouldBe` Left "card 1: repeated supertype"
     parse "['Rare']" `shouldBe` Left "card 1: unknown supertype"
+    ( catalogCards
+        <$> read' "[[card]]\nname='Bolt'\ntype='Instant'\nmana_cost='R'\nsupertypes=['Legendary']\neffect=[{add_mana='R'}]"
+      )
+      `shouldBe` Left "card 1: a legendary instant"
 
   it "accepts distinct creature keywords and rejects unknown or repeated names" $ do
     let parse names = map keywords . catalogCards <$> read'
@@ -1012,6 +1016,12 @@ strategy = do
     cast kill [] [onField 1 bear] `shouldBe` aimedAt kill (AtPermanent 1)
     cast (Damage 1) [] [] `shouldBe` aimedAt (Damage 1) (AtPlayer B)
     cast (Pump 1 1) [onField 0 bear] [] `shouldBe` aimedAt (Pump 1 1) (AtPermanent 0)
+
+  it "aims a mana spell only where it cannot help the opponent" $ do
+    let spark effect = (instantCard "spark" [] effect) {kind = Instant [effect, AddMana [Red, Red]], manaCost = ManaCost 1 [], discount = 1}
+        cast effect = choose' (board [spark effect, twoRed] [] [(onField 1 (creature "bear" 2 2)) {tapped = True}])
+    cast (Damage 1) `shouldBe` Cast (spark (Damage 1)) [] (Just (AtPermanent 1))
+    cast (Grant Lifelink) `shouldBe` Pass
 
   it "keeps a tapped legend when every copy is tapped, past other permanents" $ do
     let shrine = (landCard "shrine" []) {supertypes = Set.singleton Legendary}

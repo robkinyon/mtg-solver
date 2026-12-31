@@ -1342,6 +1342,9 @@ fn read_typed(
         },
         Kind::Instant => match read_effects(find_field(entries, "effect")) {
             Some(effects) => {
+                if supertypes.legendary {
+                    return None;
+                }
                 let abilities: Vec<Skill> = Vec::new();
                 assert(skills(abilities@) =~= Seq::empty());
                 Some(

@@ -20,7 +20,8 @@
 namespace mtg {
 namespace {
 
-// The cards held, each as often as it is held, in card order.
+// The cards held that could be played, each as often: a legend already
+// controlled not at all, any other legend once.
 std::vector<std::size_t> held_counts(const Catalog& catalog, const View& view) {
     std::vector<std::size_t> counts(catalog.size());
     for (const HandCard& card : view.own.hand) {
@@ -64,9 +65,10 @@ Mana unpaid(Mana cost, const AddMana& added) {
 
 // The spells held, each as often as it is held: every card but the lands.
 std::vector<std::size_t> held_spells(const Catalog& catalog, const View& view) {
-    std::vector<std::size_t> counts = held_counts(catalog, view);
-    for (Card card = 0; card < catalog.size(); ++card) {
-        counts.at(card) = is_land(catalog.at(card)) ? 0 : counts.at(card);
+    std::vector<std::size_t> counts(catalog.size());
+    for (const HandCard& card : view.own.hand) {
+        const Card index = std::get<Card>(card);
+        counts.at(index) += is_land(catalog.at(index)) ? 0U : 1U;
     }
     return counts;
 }
@@ -234,7 +236,7 @@ class Choice {
     // 6. The first instant held that adds mana and after which some creature
     // held that does not count now would. It is paid for so that what its mana
     // leaves of the first such creature stays payable. One that does more aims
-    // as a burn would.
+    // never aims where the rest would help the opponent.
     [[nodiscard]] std::optional<Move> mana_spell() const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
@@ -289,7 +291,7 @@ class Choice {
         const CardInfo& info = catalog_.at(card);
         const Mana cost =
             casting_cost(info, target, view_.own.battlefield, view_.theirs.battlefield);
-        for (const Card creature : casting_order(catalog_, hand_)) {
+        for (const Card creature : casting_order(catalog_, held_counts(catalog_, view_))) {
             Mana now = catalog_.at(creature).cost;
             add(now, held_);
             Mana also = held_;
@@ -333,6 +335,11 @@ class Choice {
             if (!destroys && goal != Goal::remove) {
                 targets.emplace_back(opponent(view_.player));
             }
+            if (goal == Goal::mana && !pumps) {
+                for (const Permanent& permanent : exposed(effects)) {
+                    targets.emplace_back(permanent.number);
+                }
+            }
         } else if (pumps) {
             if (const auto boosted = ally ? ally : first_creature()) {
                 targets.emplace_back(*boosted);
@@ -361,28 +368,33 @@ class Choice {
         return others;
     }
 
-    // The opponent's creatures that the effects destroy or can kill, the
+    // The opponent's creatures that every effect with a target may affect, the
     // strongest first: highest power, then card order, then lowest number.
-    [[nodiscard]] std::vector<Target> prey(const Effects& effects, std::size_t damage,
-                                           bool deathtouch) const {
+    [[nodiscard]] std::vector<Permanent> exposed(const Effects& effects) const {
         std::vector<Permanent> found = view_.theirs.battlefield;
         std::erase_if(found, [&](const Permanent& permanent) {
-            const bool allowed = std::ranges::all_of(effects, [&](const Effect& effect) {
+            return !std::ranges::all_of(effects, [&](const Effect& effect) {
                 return adds_mana(effect) || may_target(catalog_, permanent, effect, true);
             });
-            // Without damage it is a destroy effect that takes the creature.
-            const bool dies = deathtouch || damage == 0 ||
-                              damage + permanent.damage >= toughness_of(catalog_, permanent);
-            return traits_of(catalog_, permanent).indestructible || !allowed || !dies;
         });
         std::ranges::sort(found, {}, [this](const Permanent& permanent) {
             return std::tuple{SIZE_MAX - power_of(catalog_, permanent), permanent.card,
                               permanent.number};
         });
+        return found;
+    }
+
+    // Those of them that the effects destroy or can kill.
+    [[nodiscard]] std::vector<Target> prey(const Effects& effects, std::size_t damage,
+                                           bool deathtouch) const {
         std::vector<Target> targets;
-        targets.reserve(found.size());
-        for (const Permanent& permanent : found) {
-            targets.emplace_back(permanent.number);
+        for (const Permanent& permanent : exposed(effects)) {
+            // Without damage it is a destroy effect that takes the creature.
+            const bool dies = deathtouch || damage == 0 ||
+                              damage + permanent.damage >= toughness_of(catalog_, permanent);
+            if (!traits_of(catalog_, permanent).indestructible && dies) {
+                targets.emplace_back(permanent.number);
+            }
         }
         return targets;
     }

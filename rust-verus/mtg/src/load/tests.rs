@@ -83,6 +83,14 @@ discount = {discount}
     assert_eq!(read("{target=\"tapped\", generic=21}"), None);
 }
 
+/// CARDS-1: casting a legendary instant is not supported, so it is refused.
+#[test]
+fn a_legendary_instant_is_refused() {
+    let text = "[[card]]\nname = \"Bolt\"\ntype = \"Instant\"\nmana_cost = \"R\"\n\
+                supertypes = [\"Legendary\"]\neffect = [{ add_mana = \"R\" }]\n";
+    assert!(read_catalog(&parse(text.as_bytes()).unwrap()).is_none());
+}
+
 /// CARDS-2: restrictions distinguish otherwise identical activated abilities.
 #[test]
 fn removal_order() {

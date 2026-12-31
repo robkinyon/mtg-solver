@@ -48,7 +48,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | SPELL-3 | 6 | The stack resolves last in, first out, and only after both players pass one after the other. |
 | SPELL-4 | 6 | A spell or ability whose target is no longer legal changes nothing but its own place. |
 | DECK-3 | 6 | Every card of a deck is in exactly one place: library, hand, stack, battlefield or graveyard. |
-| HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
+| HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn keeps its cost payable: none of its other casts or abilities leaves it unpayable. |
 | KEY-1 | 7 | Each card ability changes what is legal, or what happens, exactly as its rule says. |
 | TRIG-1 | 7 | A triggered ability goes on the stack once for each time its event happens, before any player moves. |
 | LAND-1 | 7 | A permanent that entered tapped makes no mana before it untaps. |
@@ -98,6 +98,15 @@ What is not promised or not built, as of milestone 7A.
   does not check: reading arguments and files, and printing.
 - [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
   their guarantee is a person's judgement.
+
+### The default strategy
+
+- It may tap its only attacker for the mana to clear a blocker or to ready a
+  pump, and may then cast a second such spell with nothing left to attack with.
+  This waits for lookahead.
+- With one attacker and two creatures that could block it, the first in card
+  order needing a companion, the chapters do not fix whether one blocks or both.
+  This waits for lookahead too.
 
 ### The game
 

@@ -717,15 +717,20 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
 
 // ---- The steps with priority. ----
 
-/// Whether the list destroys or can kill the creature.
-pub open spec fn hits(cards: Seq<Face>, effects: Seq<Effect>, p: Permanent<nat>, touch: bool) -> bool {
-    let keywords = cards[p.card as int].keywords;
-    &&& !(keywords.hexproof || p.granted.hexproof)
-    &&& !(keywords.indestructible || p.granted.indestructible)
+/// Whether every effect of the list with a target may affect the creature of
+/// the opponent.
+pub open spec fn exposed(cards: Seq<Face>, effects: Seq<Effect>, p: Permanent<nat>) -> bool {
+    &&& !(cards[p.card as int].keywords.hexproof || p.granted.hexproof)
     &&& is_creature(cards, p)
-    &&& destroys(effects) || damage_total(effects) > 0
     &&& forall|j: int|
         0 <= j < effects.len() && #[trigger] effects[j] is Destroy ==> can_target(cards, effects[j], p)
+}
+
+/// Whether the list destroys or can kill the creature.
+pub open spec fn hits(cards: Seq<Face>, effects: Seq<Effect>, p: Permanent<nat>, touch: bool) -> bool {
+    &&& exposed(cards, effects, p)
+    &&& !(cards[p.card as int].keywords.indestructible || p.granted.indestructible)
+    &&& destroys(effects) || damage_total(effects) > 0
     &&& destroys(effects) || touch || p.damage + damage_total(effects) >= toughness(cards, p)
 }
 
@@ -990,7 +995,7 @@ pub open spec fn works(held: ManaCost, v: Sight, c: int, target: Option<Target<n
 }
 
 /// What the mana spell is cast at, if it serves: a list that does more than add
-/// mana aims as a burn would.
+/// mana never aims where the rest would help the opponent.
 pub open spec fn ritual_target(held: ManaCost, v: Sight, c: int) -> Option<Option<Target<nat>>> {
     let cards = v.game.cards;
     let effects = cards[c].effects;
@@ -1012,6 +1017,16 @@ pub open spec fn ritual_target(held: ManaCost, v: Sight, c: int) -> Option<Optio
                 let face = Some(Target::<nat>::Player(v.me.spec_other()));
                 if !destroys(effects) && works(held, v, c, face) {
                     Some(face)
+                } else if !boosts(effects) {
+                    match pick(
+                        theirs(v).battlefield,
+                        |p: Permanent<nat>| exposed(cards, effects, p)
+                            && works(held, v, c, Some(Target::Creature(p.number))),
+                        strongest_first(cards),
+                    ) {
+                        Some(i) => Some(Some(creature_at(theirs(v).battlefield, i))),
+                        None => None,
+                    }
                 } else {
                     None
                 }

@@ -126,14 +126,20 @@ intent held own seen = case seenWindow seen of
            , damageTotal effects > 0
            , aim <- Just <$> removal (effective source) effects
            ]
-    -- The creatures the effects get rid of, the strongest first: those that every
-    -- targeted effect may affect, and that a destroy effect or the damage takes.
+    harmful effects = any destroys effects || damageTotal effects > 0
+    -- The creatures of the opponent that every targeted effect may affect, the
+    -- strongest first.
+    exposed effects =
+      [ there
+      | there <- strongest (theirBattlefield seen)
+      , all (\effect -> mayAffect True effect there) (filter targeted effects)
+      ]
+    -- Those a destroy effect or the damage takes.
     removal traits effects =
       [ AtPermanent (number there)
-      | any destroys effects || damageTotal effects > 0
-      , there <- strongest (theirBattlefield seen)
+      | harmful effects
+      , there <- exposed effects
       , destructible there
-      , all (\effect -> mayAffect True effect there) (filter targeted effects)
       , Set.member Deathtouch traits
           || any destroys effects
           || damageTotal effects + damage there >= endurance there
@@ -170,7 +176,7 @@ intent held own seen = case seenWindow seen of
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
     -- it is paid with must leave so. The lands for both are played first. One
-    -- that does more aims as a burn would.
+    -- that does more never aims where the rest would help the opponent.
     manaSpells =
       [ plan {later = rest}
       | now == SecondMain && quiet && myTurn seen
@@ -179,7 +185,13 @@ intent held own seen = case seenWindow seen of
       , not (null made)
       , aim <-
           if any targeted effects
-            then Just <$> aimed (keywords card) effects
+            then
+            Just
+              <$> aimed (keywords card) effects
+                <> [ AtPermanent (number there)
+                   | harmful effects && not (any boosts effects)
+                   , there <- exposed effects
+                   ]
             else [Nothing]
       , let plan = spell card aim
       , rest <-

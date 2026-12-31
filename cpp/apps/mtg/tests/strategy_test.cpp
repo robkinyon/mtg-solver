@@ -252,8 +252,7 @@ mtg::State state_of(const mtg::Catalog& catalog, const Board& board) {
 // What player A, whose program holds what the board says, does on the board,
 // after tapping the sources it pays with: they are listed after the move, as in
 // "cast Ogre (Mountain Mountain Mountain)". The deck is what is out and held.
-std::string choice(const Board& board) {
-    const mtg::Catalog catalog = mtg::read_catalog(card_file);
+std::string choice_in(const mtg::Catalog& catalog, const Board& board) {
     const mtg::Rules rules{catalog};
     mtg::State state = state_of(catalog, board);
     const mtg::Side& side = state.sides.at(0);
@@ -279,6 +278,8 @@ std::string choice(const Board& board) {
         state = std::get<mtg::State>(rules.apply(state, move));
     }
 }
+
+std::string choice(const Board& board) { return choice_in(mtg::read_catalog(card_file), board); }
 
 struct Case {
     std::string_view says;
@@ -560,4 +561,50 @@ TEST_CASE("the program keeps an untapped legend, and among those the one that en
     CHECK(kept() == 1);
     state.sides.at(0).battlefield.back().tapped = true;
     CHECK(kept() == 0);
+}
+
+// Spec: "In choosing which lands to play, the other spells held, and in step 9 every spell, cost
+// what is printed." Why: a second copy of a legend is not cast, but it is still held.
+TEST_CASE("the program counts every legend held when choosing a land") {
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Mountain'\ntype = 'Land'\nmana_cost = '0'\n"
+        "[[card.ability]]\ncost = [{ tap = true }]\neffect = [{ add_mana = 'R' }]\n"
+        "[[card]]\nname = 'Test Hero'\nsupertypes = ['Legendary']\ntype = 'Creature'\n"
+        "mana_cost = 'R'\npower = 2\ntoughness = 2\n");
+    const mtg::Card mountain = card_named(catalog, "Mountain");
+    const mtg::Card hero = card_named(catalog, "Test Hero");
+    const mtg::Rules rules{catalog};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = mtg::Phase::second_main;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = mtg::Player::a;
+    state.sides.at(0).battlefield = {{.number = 0, .card = mountain}, {.number = 1, .card = hero}};
+    state.sides.at(0).hand = {hero, hero, mountain};
+    mtg::Cards deck(catalog.size());
+    deck.at(mountain) = 2;
+    deck.at(hero) = 3;
+    const mtg::Program program{catalog, deck};
+    const std::vector<mtg::Move> moves = rules.legal_moves(state);
+    CHECK(std::holds_alternative<mtg::PlayLand>(moves.at(program(rules.view(state), moves))));
+}
+
+// Spec: "A mana spell whose list also has a target is cast only where the rest cannot help the
+// opponent." Why: damage may go on a creature that survives it, a keyword may not.
+TEST_CASE("the program aims a mana spell only where it cannot help the opponent") {
+    const auto [effect, expected] = GENERATE(values<std::pair<std::string_view, std::string_view>>(
+        {{"{ damage = 1, target = 'any' }", "cast Test Spark > Test Bear"},
+         {"{ grant = 'lifelink', target = 'creature' }", "pass"}}));
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Spark'\ntype = 'Instant'\nmana_cost = '1'\n"
+        "discount = { target = 'tapped', generic = 1 }\n"
+        "effect = [" +
+        std::string{effect} +
+        ", { add_mana = 'R' }]\n"
+        "[[card]]\nname = 'Test Cub'\ntype = 'Creature'\nmana_cost = 'R'\npower = 2\ntoughness = "
+        "1\n"
+        "[[card]]\nname = 'Test Bear'\ntype = 'Creature'\nmana_cost = 'G'\npower = 2\ntoughness = "
+        "2\n");
+    CHECK(choice_in(catalog, {.theirs = {"Test Bear*"}, .hand = {"Test Spark", "Test Cub"}}) ==
+          expected);
 }

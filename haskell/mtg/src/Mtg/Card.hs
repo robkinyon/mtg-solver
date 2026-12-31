@@ -238,6 +238,8 @@ readCard entry = do
       (\had -> card (if ty == "Creature" then Creature else ArtifactCreature) had strength endurance traits) <$> written
     "Instant" -> do
       onlyKeys ("discount" : "effect" : common) entry
+      -- Casting one asks for a legendary creature, which is not supported.
+      when (Set.member Legendary supers) $ Left "a legendary instant"
       effect <- required "effect" readEffects entry
       reduction <- case Map.lookup "discount" entry of
         Nothing -> Right 0

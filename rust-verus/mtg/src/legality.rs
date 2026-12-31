@@ -524,16 +524,17 @@ pub proof fn lemma_victim(s: State, effects: Seq<Effect>, touch: bool)
     let cards = v.game.cards;
     let holds = |p: Permanent<nat>| hits(cards, effects, p, touch);
     lemma_picked(theirs(v).battlefield, holds, strongest_first(cards));
-    lemma_hit(s, effects, touch, victim(v, effects, touch)->0);
+    lemma_hit(s, effects, victim(v, effects, touch)->0);
 }
 
 // Spec: PLAY-1, only legal moves are made.
-// Why: a creature the list hits is a legal target of it.
-proof fn lemma_hit(s: State, effects: Seq<Effect>, touch: bool, i: int)
+// Why: a creature exposed to a list that destroys or damages is a legal target of it.
+proof fn lemma_hit(s: State, effects: Seq<Effect>, i: int)
     requires
         playable(s),
         0 <= i < theirs(view(s)).battlefield.len(),
-        hits(view(s).game.cards, effects, theirs(view(s)).battlefield[i], touch),
+        exposed(view(s).game.cards, effects, theirs(view(s)).battlefield[i]),
+        destroys(effects) || damage_total(effects) > 0,
     ensures
         !mana_only(effects),
         legal_aim(s, s.actor(), effects, creature_at(theirs(view(s)).battlefield, i)),
@@ -673,7 +674,7 @@ pub proof fn lemma_prey(s: State, held: ManaCost, c: int)
     let holds = |p: Permanent<nat>| hits(cards, effects, p, false)
         && counts(held, v, cast_price(v.game, c, Some(Target::Creature(p.number))), None);
     lemma_picked(field, holds, strongest_first(cards));
-    lemma_hit(s, effects, false, prey(held, v, c)->0);
+    lemma_hit(s, effects, prey(held, v, c)->0);
 }
 
 // Spec: PLAY-1, only legal moves are made.
@@ -938,9 +939,15 @@ proof fn lemma_aimed(s: State, held: ManaCost, c: int)
             && works(held, v, c, Some(Target::Creature(p.number)));
         lemma_picked(field, holds, strongest_first(cards));
         if let Some(i) = pick(field, holds, strongest_first(cards)) {
-            lemma_hit(s, effects, false, i);
+            lemma_hit(s, effects, i);
         } else {
             lemma_face(s, effects);
+            let open = |p: Permanent<nat>| exposed(cards, effects, p)
+                && works(held, v, c, Some(Target::Creature(p.number)));
+            lemma_picked(field, open, strongest_first(cards));
+            if let Some(i) = pick(field, open, strongest_first(cards)) {
+                lemma_hit(s, effects, i);
+            }
         }
     } else {
         let field = mine(v).battlefield;

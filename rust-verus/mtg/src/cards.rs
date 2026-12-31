@@ -860,8 +860,13 @@ pub open spec fn typed(
                 ),
                 _ => None,
             },
+            // Casting a legendary one asks for a legendary creature, which is not supported.
             Kind::Instant => match (effects_of(field(t, "effect"@)), discount_of(field(t, "discount"@))) {
-                (Some(effects), Some(discount)) => Some(Face { effects, discount, ..bare }),
+                (Some(effects), Some(discount)) => if bare.supertypes.legendary {
+                    None
+                } else {
+                    Some(Face { effects, discount, ..bare })
+                },
                 _ => None,
             },
         }

@@ -19,7 +19,7 @@ Guarantees from this milestone: KEY-1, TRIG-1 and LAND-1 and SHUFFLE-5 of
 
 | Key | On | Value |
 |---|---|---|
-| `supertypes` | any card | a list from `"Basic"`, `"Legendary"` |
+| `supertypes` | any card | a list from `"Basic"`, `"Legendary"`; an instant may not be `"Legendary"` |
 | `keywords` | creatures | a list of the ability names of part 7A |
 | `[[card.trigger]]` | permanents | `when` and a list `effect` |
 | `[[card.ability]]` | any card | `cost`, `effect`, and optionally `from = "hand"` or `"graveyard"` |
@@ -44,7 +44,7 @@ it cannot apply to refuses the file.
 | `first_strike` | If present as the first damage step begins, deals damage in that step and skips the second unless it then has double strike (510.4). |
 | `double_strike` | Deals combat damage in both damage steps. |
 | `deathtouch` | Any damage from it is lethal (702.2). |
-| `trample` | Attacking and blocked, it may deal the player what is left after giving every blocker lethal damage (702.19). |
+| `trample` | Attacking and blocked, its controller divides its damage among its blockers and the player, who may be dealt some once every blocker has been given lethal damage. With no blocker left, the player is dealt all of it (702.19). |
 | `lifelink` | Its controller gains the damage it deals, as it is dealt. |
 | `indestructible` | Is not destroyed, by damage or by an effect (702.12). Toughness 0 still kills. |
 | `hexproof` | Cannot be targeted by the opponent's spells or abilities. |
@@ -66,16 +66,20 @@ illegal, nothing in the list happens. A list with both `target = "any"` and
 New effects, each on the target creature:
 
 - `{ pump = [P, T] }`, as before;
-- `{ grant = "first_strike" }`, and likewise `trample`, `indestructible`,
-  `hexproof`, `deathtouch`, `lifelink` or `vigilance`, until end of turn;
-- `{ destroy = true }`, which may now also say `nonartifact = true` or
-  `max_toughness = N`.
+- `{ grant = "first_strike", target = "creature" }`, and likewise `trample`,
+  `indestructible`, `hexproof`, `deathtouch`, `lifelink` or `vigilance`, until
+  end of turn;
+- `{ destroy = true, target = "creature" }`, which may now also say
+  `nonartifact = true` or `max_toughness = N`.
 
 Where abilities are put in order, a grant comes after a pump and before a
 destroy, and grants are ordered `first_strike`, `trample`, `indestructible`,
 `hexproof`, `deathtouch`, `lifelink`, `vigilance`.
 
 `discount` lowers a spell's generic cost by `N` when its target is tapped.
+
+Choosing which legend to keep removes the others, so like every move but a pass
+or done it uses something up.
 
 **Strategy.** An instant that pumps or grants is a pump spell. Removal is a
 `destroy` effect, or damage that can kill. A creature with `deathtouch` can kill
@@ -84,6 +88,15 @@ skipping pairs the rules forbid. A trampling attacker gives its blocker lethal
 damage and the player the rest. The strategy never casts a second copy of a
 legendary card it controls. Of legendary permanents with one name it keeps an
 untapped one if there is one, and among those the one that entered last.
+
+A mana spell whose list also has a target is cast only where the rest cannot
+help the opponent. A pump or grant goes on the player's own first creature. A
+destroy or damage goes on a creature of the opponent's against which it counts:
+the strongest it gets rid of, else, for damage, the opponent, else, where the
+list also neither pumps nor grants, the strongest of their creatures.
+
+In choosing which lands to play, the other spells held, and in step 9 every
+spell, cost what is printed: no discount is assumed.
 
 Removal aims at the strongest creature among those against which it counts.
 Readying a pump assumes no discount. In steps 3 and 4, a lone creature with
