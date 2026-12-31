@@ -890,19 +890,25 @@ fn an_effect_after_its_target_is_gone_does_nothing() {
 }
 
 // Spec: a mana spell makes a creature payable in the second main.
-// Why: one that does more aims as the rest of it asks, here at its own creature.
+// Why: one that does more aims as the rest of it asks: a pump at its own
+// creature, damage at the opponent's.
 #[test]
-fn a_mana_spell_that_pumps_aims_at_its_own_creature() {
-    let text = b"[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
-                 effect = [{ pump = [1, 1], target = \"creature\" }, { add_mana = \"R\" }]\n\
-                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
-                 power = 1\ntoughness = 1\n";
-    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
-    let (surge, imp) = (named(&catalog, "Surge"), named(&catalog, "Imp"));
-    let field = vec![creature(&catalog, 0, "Imp")];
-    let mut state = table(Phase::SecondMain, catalog, seat(&[surge, imp], field), seat(&[], Vec::new()));
-    state.priority = Some(Side::A);
-    assert!(matches!(chosen(&state), Action::Cast(c, _, Some(Target::Creature(0))) if c == surge));
+fn a_mana_spell_that_does_more_aims_as_the_rest_asks() {
+    for (effect, target) in [("pump = [1, 1], target = \"creature\"", 0), ("damage = 1, target = \"any\"", 1)] {
+        let text = format!(
+            "[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+             effect = [{{ {effect} }}, {{ add_mana = \"R\" }}]\n\
+             [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+             power = 1\ntoughness = 1\n"
+        );
+        let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+        let (surge, imp) = (named(&catalog, "Surge"), named(&catalog, "Imp"));
+        let own = vec![creature(&catalog, 0, "Imp")];
+        let theirs = vec![creature(&catalog, 1, "Imp")];
+        let mut state = table(Phase::SecondMain, catalog, seat(&[surge, imp], own), seat(&[], theirs));
+        state.priority = Some(Side::A);
+        assert!(matches!(chosen(&state), Action::Cast(c, _, Some(Target::Creature(n))) if c == surge && n == target));
+    }
 }
 
 /// A declared companion that the planned blocks leave out, being tapped, is
