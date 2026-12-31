@@ -458,6 +458,11 @@ def MANA_4_1 : Prop :=
     -- Nor does the move resolve a spell or ability that adds mana.
     (move = .pass → ∀ object rest, state.stack = object :: rest → object.mana = []) →
       next.a.pool.length + next.b.pool.length ≤ state.a.pool.length + state.b.pool.length) ∧
+  -- A spell that is no creature resolves as its list does, and goes to the graveyard.
+  (∀ (state : State) (controller : Side) (card : Card) (target : Option Target),
+    card.isCreature = false → state.resolve (.spell controller card target)
+      = (state.attempt controller card.keywords card.effects target).update controller fun player =>
+          { player with graveyard := player.graveyard ++ [card] }) ∧
   -- A list that resolves adds exactly its mana to its controller, and nothing if its target is
   -- illegal.
   ∀ (state : State) (controller : Side) (traits : List Keyword) (effects : List Effect)
@@ -671,6 +676,12 @@ def KEY_1_6 : Prop :=
     (∀ blocker ∈ state.blockersOf attacker.number, state.lethal attacker blocker = true) →
     state.toPlayer attacker = attacker.combatPower state.phase -
       state.assigned.countP (· ∈ (state.blockersOf attacker.number).map (·.number))) ∧
+  -- A blocker is required while an attacker it blocks still needs damage on it: any blocker of
+  -- one without trample, and one lacking lethal damage of a trampler.
+  (∀ (state : State) (number : Nat), state.required number = true ↔
+    ∃ attacker ∈ state.attacking, ∃ blocker ∈ state.blockersOf attacker.number,
+      blocker.number = number ∧
+        (.trample ∈ attacker.keywords → state.lethal attacker blocker = false)) ∧
   ∀ (own : List Card) (state : State) (blocker : Nat), state.stage = .dividing →
     played own state = .assign blocker → state.required blocker = true
 
@@ -737,13 +748,22 @@ def KEY_1_11 : Prop :=
     second ∈ (state.player state.acting).battlefield → first.attacks = true →
     second.attacks = true → first.number ≠ second.number →
     .attack first.number ∈ state.moves) ∧
-  (∀ (state : State) (blocker partner attacker : Permanent), state.stage = .blocking →
-    state.blocks = [] → attacker ∈ state.attacking → blocker.number ≠ partner.number →
-    (∀ creature, creature = blocker ∨ creature = partner →
-      creature ∈ (state.player state.acting).battlefield ∧ creature.card.isCreature = true ∧
-        creature.tapped = false ∧ (.flying ∈ attacker.card.keywords →
-          .flying ∈ creature.card.keywords ∨ .reach ∈ creature.card.keywords)) →
+  (∀ (state : State) (blocker partner attacker other : Permanent), state.stage = .blocking →
+    state.blocks = [] → attacker ∈ state.attacking → other ∈ state.attacking →
+    blocker.number ≠ partner.number →
+    (∀ pair, pair = (blocker, attacker) ∨ pair = (partner, other) →
+      pair.1 ∈ (state.player state.acting).battlefield ∧ pair.1.card.isCreature = true ∧
+        pair.1.tapped = false ∧ (.flying ∈ pair.2.card.keywords →
+          .flying ∈ pair.1.card.keywords ∨ .reach ∈ pair.1.card.keywords)) →
     .block blocker.number attacker.number ∈ state.moves) ∧
+  -- And none is offered that requires a partner no distinct creature can be.
+  (∀ (state : State) (number : Nat), state.stage = .attacking → state.attackers = [] →
+    .attack number ∈ state.moves → state.needsCompanion number = true →
+    ∃ p ∈ (state.player state.acting).battlefield, p.attacks = true ∧ p.number ≠ number) ∧
+  (∀ (state : State) (number attacker : Nat), state.stage = .blocking → state.blocks = [] →
+    .block number attacker ∈ state.moves → state.needsCompanion number = true →
+    ∃ p ∈ (state.player state.acting).battlefield, p.card.isCreature = true ∧
+      p.tapped = false ∧ p.number ≠ number ∧ ∃ other ∈ state.attacking, p.canReach other = true) ∧
   (∀ (state : State) (choices : List Move) (n : Nat), state.needsCompanion n = true →
     (∀ m ∈ state.declare [] choices, m.participant = some n →
       ∃ other ∈ choices, ∃ k, other.participant = some k ∧ k ≠ n) ∧
@@ -772,9 +792,23 @@ def KEY_1_12 : Prop :=
       state.following = .damage state.hasEarly) ∧
     (state.phase = .damage true → state.following = .damage false) ∧
     (state.phase = .damage false → state.following = .endCombat)) ∧
-  ∀ (state next : State) (side : Side), state.grant side false = .next next →
+  (∀ (state next : State) (side : Side), state.grant side false = .next next →
     next.phase = state.phase ∧
-      (next.stage = .priority false ∨ next.stage = .keeping side)
+      (next.stage = .priority false ∨ next.stage = .keeping side)) ∧
+  -- The second pass on an empty stack ends the step, and a damage step begins with its damage,
+  -- or with the division of it.
+  (∀ (state : State) (early : Bool), state.stage = .priority true → state.stack = [] →
+    state.phase ≠ .cleanup → state.following = .damage early →
+    let entered := state.enter (.damage early)
+    state.apply .pass = if entered.divisions.isEmpty then entered.deal.grant entered.active false
+      else entered.await entered.active .dividing) ∧
+  -- A division that is complete is dealt before anyone has priority.
+  ∀ (state : State), state.stage = .dividing →
+    state.apply .done = state.deal.grant state.active false ∧
+    ∀ blocker, ({ state with assigned := blocker :: state.assigned } : State).divisions.isEmpty →
+      state.apply (.assign blocker)
+        = ({ state with assigned := blocker :: state.assigned } : State).deal.grant
+            state.active false
 
 /-- A granted keyword acts as a printed one until cleanup and is then gone; a printed one
 stays. -/
@@ -832,11 +866,25 @@ def KEY_1_14 : Prop :=
   (∀ (state : State) (controller : Side) (traits : List Keyword) (effects : List Effect)
     (target : Target), state.legalAim controller effects target = false →
     state.attempt controller traits effects (some target) = state) ∧
-  ∀ (state : State) (traits : List Keyword) (number : Nat) (p : Permanent)
+  (∀ (state : State) (traits : List Keyword) (number : Nat) (p : Permanent)
     (nonblack nonartifact : Bool) (limit : Option Nat),
     state.find number = some p → .indestructible ∉ p.keywords →
     state.affect traits (.destroy nonblack nonartifact limit) (.permanent number) =
-      state.both (·.bury number)
+      state.both (·.bury number)) ∧
+  -- A list that resolves does each of its effects in turn, and a destroy among them destroys.
+  (∀ (state : State) (controller : Side) (traits : List Keyword) (effects : List Effect)
+    (target : Option Target), target.all (state.legalAim controller effects) = true →
+    state.attempt controller traits effects target
+      = effects.foldl (State.act controller traits target) state) ∧
+  (∀ (state : State) (controller : Side) (traits : List Keyword) (number : Nat) (p : Permanent)
+    (nonblack nonartifact : Bool) (limit : Option Nat),
+    state.find number = some p → .indestructible ∉ p.keywords →
+    State.act controller traits (some (.permanent number)) state
+      (.destroy nonblack nonartifact limit) = state.both (·.bury number)) ∧
+  -- Every cast offered at a target may take it, whatever lists the targets.
+  ∀ (state : State) (card : Card) (spent : List Color) (target : Target),
+    .cast card spent (some target) ∈ state.moves →
+    ∀ effect ∈ card.effects, effect.targeted = true → state.legal state.acting effect target = true
 
 /-- A spell costs its printed cost, less its discount in generic mana while its target is
 tapped. -/

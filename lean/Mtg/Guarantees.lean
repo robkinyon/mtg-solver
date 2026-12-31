@@ -828,7 +828,7 @@ theorem mana_4_1 : Spec.MANA_4_1 := by
     obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next passed
     rw [players, ← last]
     rfl
-  refine ⟨pay_parts, ?_, ?_, ?_⟩
+  refine ⟨pay_parts, ?_, ?_, ?_, ?_⟩
   · intro state next number ability spent target settled single legal moved me
     obtain ⟨_, used_⟩ := State.activate_mem legal
     obtain ⟨permanent, _, _, _, found, has, _, same, aimed⟩ := State.uses_shape used_
@@ -949,6 +949,8 @@ theorem mana_4_1 : Spec.MANA_4_1 := by
   · intro state next move moved other quiet
     exact Nat.add_le_add (State.pool_shrinks moved other quiet .a)
       (State.pool_shrinks moved other quiet .b)
+  · intro state controller card target spell
+    simp [State.resolve, spell]
   · intro state controller traits effects target
     refine ⟨fun legal side color => ?_, fun illegal => by simp [State.attempt, illegal]⟩
     simp only [State.attempt, legal, ↓reduceIte]
@@ -1309,18 +1311,44 @@ theorem key_1_11 : Spec.KEY_1_11 := by
         simp [Permanent.mayDeclare, may, none_]⟩, rfl⟩
     simp only [State.moves, stage, none_]
     exact offered state _ _ _ _ _ (option first here one) rfl (option second there two) rfl apart
-  · intro state blocker partner attacker stage none_ attacking apart creatures
-    have option : ∀ p, p = blocker ∨ p = partner →
-        Move.block p.number attacker.number ∈ state.blockOptions := by
-      intro p which
-      obtain ⟨member, creature, untapped, reaches⟩ := creatures p which
-      refine List.mem_flatMap.mpr ⟨p, List.mem_filter.mpr ⟨member, by
-        simp [creature, untapped, none_]⟩, List.mem_map.mpr ⟨attacker,
+  · intro state blocker partner attacker other stage none_ first second apart creatures
+    have option : ∀ pair, pair = (blocker, attacker) ∨ pair = (partner, other) →
+        pair.2 ∈ state.attacking →
+        Move.block pair.1.number pair.2.number ∈ state.blockOptions := by
+      intro pair which attacking
+      obtain ⟨member, creature, untapped, reaches⟩ := creatures pair which
+      refine List.mem_flatMap.mpr ⟨pair.1, List.mem_filter.mpr ⟨member, by
+        simp [creature, untapped, none_]⟩, List.mem_map.mpr ⟨pair.2,
           List.mem_filter.mpr ⟨attacking, decide_eq_true reaches⟩, rfl⟩⟩
     simp only [State.moves, stage, none_, List.map_nil]
-    exact offered state _ _ _ _ _ (option blocker (.inl rfl)) rfl (option partner (.inr rfl)) rfl
-      apart
-  refine ⟨?_, ?_, ?_⟩
+    exact offered state _ _ _ _ _ (option (blocker, attacker) (.inl rfl) first) rfl
+      (option (partner, other) (.inr rfl) second) rfl apart
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro state number stage none_ legal needs
+    simp only [State.moves, stage, none_, State.declare, List.mem_append, List.mem_filter,
+      List.mem_singleton, reduceCtorEq, or_false] at legal
+    obtain ⟨_, allowed⟩ := legal
+    simp [Move.participant, State.canStart, needs] at allowed
+    obtain ⟨other, found, distinct⟩ := allowed
+    unfold State.attackOptions at found
+    obtain ⟨partner, has, rfl⟩ := List.mem_map.mp found
+    obtain ⟨member, may⟩ := List.mem_filter.mp has
+    simp only [Permanent.mayDeclare, Bool.and_eq_true] at may
+    exact ⟨partner, member, may.1, by simpa [Move.participant] using distinct⟩
+  · intro state number attacker stage none_ legal needs
+    simp only [State.moves, stage, none_, List.map_nil, State.declare, List.mem_append,
+      List.mem_filter, List.mem_singleton, reduceCtorEq, or_false] at legal
+    obtain ⟨_, allowed⟩ := legal
+    simp [Move.participant, State.canStart, needs] at allowed
+    obtain ⟨other, found, distinct⟩ := allowed
+    unfold State.blockOptions at found
+    obtain ⟨partner, has, mapped⟩ := List.mem_flatMap.mp found
+    obtain ⟨member, may⟩ := List.mem_filter.mp has
+    obtain ⟨target, reached, rfl⟩ := List.mem_map.mp mapped
+    obtain ⟨attacking, reaches⟩ := List.mem_filter.mp reached
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at may
+    exact ⟨partner, member, may.1.1, may.1.2, by simpa [Move.participant] using distinct,
+      target, attacking, reaches⟩
   · intro state choices n needs
     constructor
     · intro m member participant
@@ -1430,7 +1458,7 @@ theorem key_1_11 : Spec.KEY_1_11 := by
 /-- Spec: KEY-1.12.
 Why: the second step is decided by who strikes early as the first begins. -/
 theorem key_1_12 : Spec.KEY_1_12 := by
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro state next passed first moved given
     simp only [State.apply, State.pass, first] at moved
     obtain ⟨_, phase, _, who, _⟩ := State.grant_next moved
@@ -1458,6 +1486,12 @@ theorem key_1_12 : Spec.KEY_1_12 := by
     split at granted <;> cases granted
     · exact ⟨by simp [State.both], .inr rfl⟩
     · exact ⟨by simp [State.both], .inl rfl⟩
+  · intro state early priority empty open_ follows entered
+    simp only [State.apply, State.pass, priority, empty, State.advance, open_, ↓reduceIte, follows,
+      State.begin, entered]
+  · intro state dividing
+    refine ⟨by simp only [State.apply, dividing], fun blocker done => ?_⟩
+    simp only [State.apply, done, ↓reduceIte]
 
 /-- Spec: KEY-1.13.
 Why: a grant joins the printed keywords, and cleanup takes every grant away. -/
@@ -1577,7 +1611,7 @@ theorem key_1_13 : Spec.KEY_1_13 := by
 /-- Spec: KEY-1.14.
 Why: one test of the restrictions serves casting and resolution. -/
 theorem key_1_14 : Spec.KEY_1_14 := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro state controller effects target
     simp only [State.legalAim, List.all_eq_true, List.mem_filter, and_imp]
   · intro state controller card number p nonblack nonartifact limit spell listed found mortal
@@ -1608,6 +1642,45 @@ theorem key_1_14 : Spec.KEY_1_14 := by
     simp [State.attempt, illegal]
   · intro state traits number p _ _ _ found vulnerable
     simp [State.affect, found, vulnerable]
+  · intro state controller traits effects target legal
+    simp [State.attempt, legal]
+  · intro state controller traits number p nonblack nonartifact limit found mortal
+    have there : state.present (.permanent number) = true := by simp [State.present, found]
+    have unlinked : state.linked controller traits
+        (.destroy nonblack nonartifact limit) = state := by
+      cases controller <;> rfl
+    simp [State.act, there, unlinked, State.affect, found, mortal]
+  · intro state card spent target offered effect listed aimed
+    obtain ⟨_, _, _, cast⟩ := State.cast_mem offered
+    have aims : some target ∈ state.aims card.effects := by
+      unfold State.casts at cast
+      dsimp only at cast
+      split at cast
+      · split at cast
+        · obtain ⟨_, _, same⟩ := List.mem_map.mp cast
+          cases same
+        · cases cast
+      · obtain ⟨aim, inside, mapped⟩ := List.mem_flatMap.mp cast
+        obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+        cases same
+        exact inside
+    have among : effect ∈ card.effects.filter Effect.targeted :=
+      List.mem_filter.mpr ⟨listed, aimed⟩
+    unfold State.aims at aims
+    split at aims
+    · rename_i none_
+      rw [none_] at among
+      cases among
+    · rename_i first rest shape
+      rw [shape] at among
+      obtain ⟨chosen, inside, same⟩ := List.mem_map.mp aims
+      cases same
+      obtain ⟨here, others⟩ := List.mem_filter.mp inside
+      have target_of : target ∈ state.targets effect := by
+        rcases List.mem_cons.mp among with rfl | later
+        · exact here
+        · exact of_decide_eq_true (List.all_eq_true.mp others effect later)
+      exact (List.mem_filter.mp target_of).2
 
 /-- Spec: KEY-1.15.
 Why: only the generic part of a price is discounted. -/
@@ -2288,7 +2361,7 @@ theorem key_1_6 : Spec.KEY_1_6 := by
   refine ⟨fun state attacker blocker => by simp [State.lethal], ?_, ?_⟩
   · intro state attacker blocked no
     simp [State.toPlayer, blocked, no]
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro state attacker blocker member positive
     have pair := (List.mem_filter.mp member).2
     simp only [Bool.and_eq_true, decide_eq_true_eq] at pair
@@ -2303,6 +2376,9 @@ theorem key_1_6 : Spec.KEY_1_6 := by
     have all : (state.blockersOf attacker.number).all (state.lethal attacker) = true :=
       List.all_eq_true.mpr lethal
     simp [State.toPlayer, State.owed, blocked, tramples, all]
+  · intro state number
+    simp only [State.required, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+      Bool.and_eq_false_imp, decide_eq_true_eq]
   · intro own state blocker stage chosen
     have moves : state.moves = state.divisionMoves := by
       simp only [State.moves, stage]
