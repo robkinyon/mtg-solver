@@ -17,3 +17,12 @@ In the order they were built:
    that groups identical cards and memoizes equivalent states.
 5. [`python/`](python/) (December 2026): a standalone exact match solver for
    Mountain and Jackal Pup only, written alongside the Dafny solver.
+
+This project started out as an attempt for me to learn Rust and to scratch a
+very old itch - how can we know what the perfect 40-card burn deck would have
+looked like if there were no card restrictions. I'd tried to solve this problem
+mathematically for years before giving up and just writing a program.
+
+I originally wrote this in Ruby because I wanted a functioning prototype to make
+it easier to learn Rust. And also because I hadn't written any serious Ruby in 6+
+years and I think the language is very pleasant to work in.
