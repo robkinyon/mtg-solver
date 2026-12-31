@@ -1403,7 +1403,7 @@ theorem key_1_13 : Spec.KEY_1_13 := by
     split at finished <;> cases finished <;>
       (refine ⟨rfl, fun p member => ?_⟩
        cases side : state.active <;>
-         simp only [Spec.permanents, State.enter, State.both, State.update, State.player, Side.other,
+         simp only [Spec.permanents, State.enter, State.both, State.update, Side.other,
            side, List.mem_append] at member <;>
          rcases member with member | member <;>
          first
@@ -1742,7 +1742,7 @@ theorem key_1_1 : Spec.KEY_1_1 := by
       refine List.mem_flatMap.mpr ⟨blocker, List.mem_filter.mpr ⟨member, ?_⟩,
         List.mem_map.mpr ⟨attacker, List.mem_filter.mpr ⟨attacking, reaches⟩, rfl⟩⟩
       simp only [creature, untapped, Bool.not_false, Bool.and_true, Bool.true_and,
-        Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+        Bool.not_eq_true', List.any_eq_false]
       intro pair found same
       have named : pair.1 = blocker.number := by simpa using same
       exact free pair.2 (by rw [← named]; exact found)

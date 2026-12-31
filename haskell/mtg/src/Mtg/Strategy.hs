@@ -140,12 +140,12 @@ intent held own seen = case seenWindow seen of
       ]
     -- What the targeted effects may share, the preferred first; the first that
     -- counts is taken.
-    aimed traits recipients effects
+    aimed traits effects
       | any destroys effects = removal traits effects
       | damageTotal effects > 0 = removal traits effects <> [AtPlayer them]
-      | otherwise = AtPermanent . number <$> take 1 recipients
+    aimed _ _ = AtPermanent . number <$> take 1 (filter (isCreature . permanentCard) mine)
     -- 4. The lands for a pump, before attacking.
-    pumps = [(card, effects) | (card, effects) <- instants, any boosts effects]
+    pumps = [card | (card, effects) <- instants, any boosts effects]
     boosts = \case
       Pump {} -> True
       Grant _ -> True
@@ -153,7 +153,7 @@ intent held own seen = case seenWindow seen of
     readyPump =
       [ PlayLand card
       | myTurn seen && now == FirstMain && preparingAttack
-      , cost <- take 1 [manaCost card | (card, _) <- pumps, counts (manaCost card)]
+      , cost <- take 1 [manaCost card | card <- pumps, counts (manaCost card)]
       , lands <- maybeToList (landsFor held seen Nothing [] cost)
       , card <- take 1 lands
       ]
@@ -163,7 +163,7 @@ intent held own seen = case seenWindow seen of
         then
           [ spell card aim
           | let recipients = filter (if myTurn seen then attacking else blocking) mine
-          , (card, _) <- pumps
+          , card <- pumps
           , aim <- Just . AtPermanent . number <$> take 1 recipients
           ]
         else []
@@ -179,7 +179,7 @@ intent held own seen = case seenWindow seen of
       , not (null made)
       , aim <-
           if any targeted effects
-            then Just <$> aimed (keywords card) (filter (isCreature . permanentCard) mine) effects
+            then Just <$> aimed (keywords card) effects
             else [Nothing]
       , let plan = spell card aim
       , rest <-
@@ -217,7 +217,7 @@ intent held own seen = case seenWindow seen of
           [ spell card (Just aim)
           | (card, effects) <- instants
           , damageTotal effects > 0
-          , aim <- aimed (keywords card) (filter (isCreature . permanentCard) mine) effects
+          , aim <- aimed (keywords card) effects
           ]
         else []
 
@@ -229,7 +229,7 @@ keeping seen = case [own | own <- field, shared (permanentCard own)] of
   first : _ ->
     let same = [own | own <- field, cardName (permanentCard own) == cardName (permanentCard first)]
         ready = filter (not . tapped) same
-     in Keep (maximum (map number (if null ready then same else ready)))
+     in Keep (foldl' max 0 (map number (if null ready then same else ready)))
   where
     field = myBattlefield seen
     shared card =

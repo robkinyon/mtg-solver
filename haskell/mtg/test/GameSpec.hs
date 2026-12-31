@@ -947,6 +947,7 @@ strategy = do
     moves choosing `shouldBe` [Keep 0, Keep 20]
     choose' choosing `shouldBe` Keep 20
     next <- after [Keep 20] choosing
+    count creatureGame next `shouldSatisfy` (< count creatureGame choosing)
     window next `shouldBe` Priority A False
     map number (battlefield (active next)) `shouldBe` [20]
     map number (battlefield (inactive next)) `shouldBe` [1]
@@ -974,6 +975,58 @@ strategy = do
     fmap choose' (apply creatureGame (Block 3 1) blocks) `shouldBe` Right (Block 2 0)
     choose' ((board [big, small] [] []) {phase = Cleanup, window = Declaring, active = emptyPlayer {hand = replicate 8 (Known big) <> [Known small]}})
       `shouldBe` Discard small
+  it "counts a creature that needs a companion as an attacker only beside another" $ do
+    let zap = instantCard "zap" [] (Damage 2)
+        shy = (creature "shy" 2 2) {keywords = Set.singleton NeedsCompanion}
+        state own = (board [zap] own [onField 9 (creature "bear" 2 2)]) {phase = FirstMain}
+    choose' (state [onField 0 shy]) `shouldBe` Pass
+    choose' (state [onField 0 shy, onField 1 shy]) `shouldBe` Cast zap [] (Just (AtPermanent 9))
+
+  it "blocks with two that need a companion, or with others instead of a lone one" $ do
+    -- Before the bear in card order.
+    let shy = (creature "ally" 2 2) {keywords = Set.singleton NeedsCompanion}
+        bear = creature "bear" 2 2
+        state own =
+          (board [] [attacker (onField 0 bear)] own) {phase = DeclareBlockers, window = Declaring}
+    let pair = state [onField 1 shy, onField 2 shy]
+    choose' pair `shouldBe` Block 1 0
+    -- Asked directly: the second block is then the only legal move.
+    fmap (intentOf []) (apply creatureGame (Block 1 0) pair) `shouldBe` Right (Block 2 0)
+    intentOf [] (state [onField 1 shy]) `shouldBe` Done
+    choose' (state [onField 1 shy, onField 2 bear]) `shouldBe` Block 2 0
+
+  it "blocks a double striker ahead of a creature with more power" $ do
+    let twice = (creature "twice" 2 2) {keywords = Set.singleton DoubleStrike}
+        big = creature "big" 3 3
+        state =
+          (board [] [attacker (onField 0 big), attacker (onField 1 twice)] [onField 2 big])
+            {phase = DeclareBlockers, window = Declaring}
+    choose' state `shouldBe` Block 2 1
+
+  it "aims a mana spell that does more as the rest of it asks" $ do
+    let ritual effect = (instantCard "ritual" [] effect) {kind = Instant [effect, AddMana [Red, Red]]}
+        cast effect own theirs = choose' (board [ritual effect, twoRed] own theirs)
+        aimedAt effect = Cast (ritual effect) [] . Just
+        bear = creature "bear" 2 2
+        kill = Destroy False False Nothing
+    cast kill [] [onField 1 bear] `shouldBe` aimedAt kill (AtPermanent 1)
+    cast (Damage 1) [] [] `shouldBe` aimedAt (Damage 1) (AtPlayer B)
+    cast (Pump 1 1) [onField 0 bear] [] `shouldBe` aimedAt (Pump 1 1) (AtPermanent 0)
+
+  it "keeps a tapped legend when every copy is tapped, past other permanents" $ do
+    let shrine = (landCard "shrine" []) {supertypes = Set.singleton Legendary}
+        spent n = (onField n shrine) {tapped = True}
+        state = (board [] [onField 0 mountain, spent 1, spent 2] []) {window = Keeping A}
+    choose' state `shouldBe` Keep 2
+
+  it "has nothing to keep without two legends of a name" $ do
+    let state = board [] [] []
+        keeping = state {window = Keeping A}
+    toMove creatureGame keeping `shouldBe` A
+    moves keeping `shouldBe` [Done]
+    intentOf [] keeping `shouldBe` Done
+    fmap moves (apply creatureGame (Keep 0) state) `shouldBe` Right (moves state)
+
   where
     twoRed = creature' "rr" (ManaCost 0 [Red, Red]) 1
     oneRed = creature' "r" (ManaCost 0 [Red]) 1

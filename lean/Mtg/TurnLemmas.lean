@@ -780,7 +780,7 @@ theorem value_keep (blocks : List (Nat × Nat)) (player : Player) (number : Nat)
         = (front.map (Permanent.value blocks)).sum + kept.value blocks
           + (back.map (Permanent.value blocks)).sum := by
       rw [split]
-      simp [List.sum_append_nat, Nat.add_assoc]
+      simp [Nat.add_assoc]
     rw [total]
     simp only [List.map_append, List.map_cons, List.sum_append_nat, List.sum_cons]
     have := le front

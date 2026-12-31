@@ -871,7 +871,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     simp only [held.2, ↓reduceIte, entered, arrived, passed, put, cast, ← ready.stack]
     have unique := unique
     cases side : state.acting <;> simp only [State.player, side] at unique <;>
-      simp [State.update, ready.stack, side, me, State.player, Player.enter, unique, -List.mem_map]
+      simp [State.update, ready.stack, side, me, State.player, Player.enter, -List.mem_map]
   have second_pass : passed.apply .pass = .next done := by
     show (({ passed with stack := [] } : State).resolve (.spell state.acting card none)).grant
       passed.active false = _
@@ -1586,7 +1586,7 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
           = state.update state.acting fun _ => me := by
         have unique := unique
         cases side : state.acting <;> simp only [State.player, side] at unique <;>
-          simp [State.update, State.player, Player.enter, me, side, unique, -List.mem_map]
+          simp [State.update, State.player, Player.enter, me, side, -List.mem_map]
       have same : (state.update state.acting fun _ => me).acting = state.acting := acting
       simp only [State.apply]
       rw [replaced,
