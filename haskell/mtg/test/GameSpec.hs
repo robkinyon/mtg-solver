@@ -1080,6 +1080,29 @@ strategy = do
     lived <- after [Cast fell [] aim, Cast swell [] aim, Pass, Pass, Pass, Pass] start
     map number (battlefield (active lived)) `shouldBe` [0]
 
+  it "offers a destroy in a list, and resolves it, with its restrictions" $
+    for_ [id, reverse] $ \order -> do
+      let listed = order [Destroy False False (Just 2), AddMana [Red]]
+          kill = (instantCard "kill" [Red] (Damage 1)) {kind = Instant listed, manaCost = ManaCost 1 [Red], discount = 1}
+          grow = instantCard "grow" [] (Pump 0 1)
+          small = (onField 0 (creature "bear" 2 2)) {tapped = True}
+          big = (onField 1 (creature "ox" 3 3)) {tapped = True}
+          initial = board [kill, grow] [] [small, big]
+          state = initial {active = (active initial) {pool = [Red]}}
+          aimed = Cast kill [Red] (Just (AtPermanent 0))
+          left next = (map number (battlefield (inactive next)), pool (active next))
+      moves state `shouldNotContain` [Cast kill [Red] (Just (AtPermanent 1))]
+      done <- after [aimed, Pass, Pass] state
+      left done `shouldBe` ([1], [Red])
+      saved <- after [aimed, Cast grow [] (Just (AtPermanent 0)), Pass, Pass, Pass, Pass] state
+      left saved `shouldBe` ([0, 1], [])
+
+  it "adds a resolving spell's mana beside what the pool holds" $ do
+    let spark = (instantCard "spark" [] (Damage 1)) {kind = Instant [AddMana [Red], Damage 1]}
+        initial = board [spark] [] []
+    done <- after [Cast spark [] (Just (AtPlayer B)), Pass, Pass] initial {active = (active initial) {pool = [Green]}}
+    (life (inactive done), sort (pool (active done))) `shouldBe` (19, sort [Red, Green])
+
   it "discounts an instant only against a tapped creature" $ do
     let zap = (instantCard "zap" [Red] (Damage 1)) {manaCost = ManaCost 1 [Red], discount = 1}
         bear = onField 1 (creature "bear" 2 2)

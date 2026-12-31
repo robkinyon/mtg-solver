@@ -978,6 +978,31 @@ pub open spec fn KEY_1_11_partnered() -> bool {
             let i = find(field, n);
             s.cards[field[i].card as int].keywords.needs_companion && !in_combat(field, i)
         } ==> (effect_of_move(s, Move::Block(n, a)) matches Step::Next(t) && !legal(t, Move::Done))
+    // The partner is another creature, already in combat or able to join.
+    &&& forall|s: State, n: nat|
+        #![trigger legal(s, Move::Attack(n))]
+        legal(s, Move::Attack(n)) && {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, n);
+            s.cards[field[i].card as int].keywords.needs_companion
+        } ==> {
+            let field = s.player(s.actor()).battlefield;
+            exists|j: int| 0 <= j < field.len() && j != find(field, n) && (!((#[trigger] field[j]).combat is Idle)
+                || may_attack(s.cards, field[j]))
+        }
+    &&& forall|s: State, n: nat, a: nat|
+        #![trigger legal(s, Move::Block(n, a))]
+        legal(s, Move::Block(n, a)) && {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, n);
+            s.cards[field[i].card as int].keywords.needs_companion
+        } ==> {
+            let field = s.player(s.actor()).battlefield;
+            let attackers = s.player(s.active).battlefield;
+            exists|j: int| 0 <= j < field.len() && j != find(field, n) && (!((#[trigger] field[j]).combat is Idle)
+                || exists|k: int| 0 <= k < attackers.len() && (#[trigger] attackers[k]).combat is Attacking
+                    && fit_to_block(s.cards, field[j], attackers[k]))
+        }
 }
 
 /// With a partner to hand, a first attacker may be declared whatever it requires.
@@ -1001,8 +1026,8 @@ pub open spec fn fit_to_block(cards: Seq<Face>, q: Permanent<nat>, p: Permanent<
 
 /// The same for a first blocker.
 pub open spec fn KEY_1_11_blocker() -> bool {
-    &&& forall|s: State, i: int, j: int, k: int|
-        #![trigger s.player(s.actor()).battlefield[i], s.player(s.actor()).battlefield[j], s.player(s.active).battlefield[k]]
+    &&& forall|s: State, i: int, j: int, k: int, l: int|
+        #![trigger s.player(s.actor()).battlefield[i], s.player(s.actor()).battlefield[j], s.player(s.active).battlefield[k], s.player(s.active).battlefield[l]]
         {
             let field = s.player(s.actor()).battlefield;
             let attackers = s.player(s.active).battlefield;
@@ -1011,7 +1036,8 @@ pub open spec fn KEY_1_11_blocker() -> bool {
             &&& s.actor() == s.active.spec_other()
             &&& 0 <= i < field.len() && 0 <= j < field.len() && i != j
             &&& 0 <= k < attackers.len() && p.combat is Attacking
-            &&& fit_to_block(s.cards, field[i], p) && fit_to_block(s.cards, field[j], p)
+            &&& 0 <= l < attackers.len() && attackers[l].combat is Attacking
+            &&& fit_to_block(s.cards, field[i], p) && fit_to_block(s.cards, field[j], attackers[l])
         } ==> legal(s, Move::Block(s.player(s.actor()).battlefield[i].number,
             s.player(s.active).battlefield[k].number))
 }
@@ -1155,13 +1181,14 @@ pub open spec fn KEY_1_4() -> bool {
     // The step itself marks each permanent with what its opponents deal it.
     &&& forall|s: State, i: int|
         0 <= i < s.player(s.active).battlefield.len() ==> {
-            let field = s.player(s.active).battlefield;
+            let p = #[trigger] s.player(s.active).battlefield[i];
             let blocking = s.player(s.active.spec_other()).battlefield;
-            let after = #[trigger] combat_damage(s).player(s.active).battlefield[i];
-            &&& after == struck_attacker(s.phase, s.cards, blocking, field[i])
-            &&& after.damage == field[i].damage + if field[i].combat is Attacking {
-                total(blockers(blocking, field[i].number).map_values(
-                    |q: Permanent<nat>| combat_power(s.cards, q, s.phase),
+            let q = struck_attacker(s.phase, s.cards, blocking, p);
+            &&& combat_damage(s).player(s.active).battlefield.contains(q)
+            &&& q.number == p.number && q.card == p.card
+            &&& q.damage == p.damage + if p.combat is Attacking {
+                total(blockers(blocking, p.number).map_values(
+                    |b: Permanent<nat>| combat_power(s.cards, b, s.phase),
                 ))
             } else {
                 0
@@ -1169,14 +1196,15 @@ pub open spec fn KEY_1_4() -> bool {
         }
     &&& forall|s: State, i: int|
         0 <= i < s.player(s.active.spec_other()).battlefield.len() ==> {
+            let p = #[trigger] s.player(s.active.spec_other()).battlefield[i];
             let attackers = s.player(s.active).battlefield;
             let blocking = s.player(s.active.spec_other()).battlefield;
-            let q = blocking[i];
-            let after = #[trigger] combat_damage(s).player(s.active.spec_other()).battlefield[i];
-            &&& after == struck_blocker(s.phase, s.cards, attackers, blocking, q)
-            &&& after.damage == q.damage + dealt_to(s.phase, s.cards, attackers, blocking, q)
+            let q = struck_blocker(s.phase, s.cards, attackers, blocking, p);
+            &&& combat_damage(s).player(s.active.spec_other()).battlefield.contains(q)
+            &&& q.number == p.number && q.card == p.card
+            &&& q.damage == p.damage + dealt_to(s.phase, s.cards, attackers, blocking, p)
         }
-    // All of its power to a lone blocker, else what was divided to the blocker.
+// All of its power to a lone blocker, else what was divided to the blocker.
     &&& forall|s: State, q: Permanent<nat>, attacker: nat, count: nat|
         #![trigger dealt_to(s.phase, s.cards, s.player(s.active).battlefield,
             s.player(s.active.spec_other()).battlefield, q), blocking_with(attacker, count)]
@@ -1244,6 +1272,16 @@ pub open spec fn KEY_1_5() -> bool {
             s.a.battlefield,
             c,
         )].touched
+    // A granted deathtouch marks a creature on either side.
+    &&& forall|s: State, item: StackItem<nat>, n: nat, c: nat|
+        #![trigger affect(s, item, Effect::Damage(n), Target::Creature(c))]
+        n > 0 && source_has(s, item, Grant::Deathtouch) && !on_field(s.a.battlefield, c)
+            && on_field(s.b.battlefield, c) ==> affect(
+            s,
+            item,
+            Effect::Damage(n),
+            Target::Creature(c),
+        ).b.battlefield[find(s.b.battlefield, c)].touched
 }
 
 /// KEY-1.6: positive excess requires lethal damage for every remaining blocker.
@@ -1262,7 +1300,7 @@ pub open spec fn KEY_1_6() -> bool {
         }
     // A trampler whose blockers have lethal damage gives the player the rest.
     &&& forall|s: State, p: Permanent<nat>|
-        p.combat == (Combat::<nat>::Attacking { blocked: true }) && (
+        p.combat == (Combat::<nat>::Attacking { blocked: true }) && can_finish(s) && (
         s.cards[p.card as int].keywords.trample || p.granted.trample) ==> #[trigger] player_damage(s, p)
             == less_by(
             combat_power(s.cards, p, s.phase),
@@ -1288,6 +1326,15 @@ pub open spec fn KEY_1_6() -> bool {
         p.combat == (Combat::<nat>::Attacking { blocked: true }) && !(
         s.cards[p.card as int].keywords.trample || p.granted.trample) ==> #[trigger] player_damage(s, p)
             == 0
+    // A blocker needs a point while its attacker has damage to give and, trampling, it lacks
+    // lethal damage.
+    &&& forall|s: State, q: Permanent<nat>|
+        #[trigger] needs_point(s, q) <==> (q.combat matches Combat::Blocking { attacker, .. } && {
+            let field = s.player(s.active).battlefield;
+            let p = field[find(field, attacker)];
+            to_give(s, attacker) > 0 && (s.cards[p.card as int].keywords.trample || p.granted.trample
+                ==> !lethal(s.cards, p, q))
+        })
 }
 
 /// KEY-1.7: lifelink and player damage are simultaneous.
@@ -1341,6 +1388,45 @@ pub open spec fn KEY_1_7() -> bool {
             Effect::Damage(n),
             Target::Player(side),
         ).player(item.controller).life == s.player(item.controller).life + n
+    // A blocked attacker deals its damage, and so gains, while it has someone to deal it to.
+    &&& forall|s: State, side: Side, p: Permanent<nat>|
+        p.combat == (Combat::<nat>::Attacking { blocked: true }) ==> #[trigger] linked_power(s, side, p)
+            == if (s.cards[p.card as int].keywords.lifelink || p.granted.lifelink) && (
+        s.cards[p.card as int].keywords.trample || p.granted.trample || blockers(
+            s.player(side.spec_other()).battlefield,
+            p.number,
+        ).len() > 0) {
+            combat_power(s.cards, p, s.phase)
+        } else {
+            0
+        }
+    // What a side gains, and what the defending player takes, are the sums over its creatures.
+    &&& forall|s: State, side: Side|
+        #[trigger] gain(s, side) == total(
+            s.player(side).battlefield.map_values(|p: Permanent<nat>| linked_power(s, side, p)),
+        )
+    &&& forall|s: State|
+        #[trigger] to_player(s) == total(
+            s.player(s.active).battlefield.map_values(|p: Permanent<nat>| player_damage(s, p)),
+        )
+    // Granted lifelink gains against a creature too.
+    &&& forall|s: State, item: StackItem<nat>, n: nat, c: nat|
+        #![trigger affect(s, item, Effect::Damage(n), Target::Creature(c))]
+        source_has(s, item, Grant::Lifelink) ==> affect(
+            s,
+            item,
+            Effect::Damage(n),
+            Target::Creature(c),
+        ).player(item.controller).life == s.player(item.controller).life + n
+}
+
+/// The permanent is still among them, with its damage, tap and grants.
+pub open spec fn stays(field: Seq<Permanent<nat>>, p: Permanent<nat>) -> bool {
+    exists|j: int| 0 <= j < field.len() && {
+        let q = #[trigger] field[j];
+        &&& q.number == p.number && q.card == p.card && q.damage == p.damage
+        &&& q.tapped == p.tapped && q.granted == p.granted
+    }
 }
 
 /// KEY-1.8: the complete indestructible permanent, including marked damage, survives.
@@ -1348,7 +1434,7 @@ pub open spec fn KEY_1_8() -> bool {
     &&& forall|cards: Seq<Face>, p: Player, i: int|
             0 <= i < p.battlefield.len() && toughness(cards, p.battlefield[i]) > 0
             && (cards[p.battlefield[i].card as int].keywords.indestructible || p.battlefield[i].granted.indestructible) ==>
-                #[trigger] bury(cards, p).battlefield.contains(p.battlefield[i])
+                #[trigger] stays(bury(cards, p).battlefield, p.battlefield[i])
     // A destroy effect leaves an indestructible creature where it is.
     &&& forall|s: State, item: StackItem<nat>, nb: bool, na: bool, lim: Option<nat>, c: nat|
         #![trigger affect(s, item, Effect::Destroy(nb, na, lim), Target::Creature(c))]
@@ -1392,6 +1478,35 @@ pub open spec fn aims_at(m: Move, p: Permanent<nat>) -> bool {
     }
 }
 
+/// KEY-1.12 at the step boundary.
+pub open spec fn KEY_1_12_dealt() -> bool {
+    // The second pass on an empty stack ends the step, and a division that is complete is dealt
+    // before anyone has priority.
+    &&& forall|s: State|
+        s.priority is Some && s.passed && s.stack.len() == 0 ==> #[trigger] effect_of_move(
+            s,
+            Move::Pass,
+        ) == advance(s)
+    &&& forall|s: State|
+        left_to_give(s) == 0 ==> #[trigger] damage_step(s) == give(combat_damage(s), s.active)
+    &&& forall|s: State, blocker: nat|
+        #[trigger] effect_of_move(s, Move::Assign(blocker)) == Step::<State>::Next(
+            damage_step(on_creature(s, blocker, assign_one())),
+        )
+}
+
+/// KEY-1.12: who brings the earlier step.
+pub open spec fn KEY_1_12_early() -> bool {
+    // Only a creature in combat brings the earlier step.
+    &&& forall|cards: Seq<Face>, field: Seq<Permanent<nat>>|
+        #[trigger] has_early(cards, field) <==> exists|i: int| 0 <= i < field.len() && {
+            let p = #[trigger] field[i];
+            let kw = cards[p.card as int].keywords;
+            !(p.combat is Idle) && (kw.first_strike || p.granted.first_strike || kw.double_strike)
+        }
+    &&& KEY_1_12_dealt()
+}
+
 /// KEY-1.12: a second damage step follows exactly when a creature in combat has
 /// first or double strike, and priority follows each step's damage.
 pub open spec fn KEY_1_12() -> bool {
@@ -1422,6 +1537,7 @@ pub open spec fn KEY_1_12() -> bool {
             Move::Pass,
         ) matches Step::Next(t) && t.priority == Some(s.active.spec_other()) && t.passed && t.phase
             == s.phase)
+    &&& KEY_1_12_early()
 }
 
 /// KEY-1.13: a granted keyword joins the creature's, and cleanup takes it away.
@@ -1458,6 +1574,9 @@ pub open spec fn KEY_1_13() -> bool {
     &&& forall|s: State, item: StackItem<nat>, g: Grant|
         item.ability is Some ==> #[trigger] source_has(
             affect(s, item, Effect::Grant(g), Target::Creature(item.source)), item, g)
+    // Grants last until the turn ends, whatever else happens meanwhile.
+    &&& forall|s: State, side: Side| #[trigger] give(s, side).grants == s.grants
+    &&& forall|s: State| #[trigger] settle(s) matches Step::Next(t) ==> t.grants == s.grants
 }
 
 /// The same permanent, with every keyword it had been granted and its early strike.
@@ -1478,6 +1597,11 @@ pub open spec fn marks_kept(p: Permanent<nat>, q: Permanent<nat>) -> bool {
     &&& had.needs_companion ==> has.needs_companion
 }
 
+/// The state an object resolves in: off the stack.
+pub open spec fn popped(s: State) -> State {
+    give(State { stack: s.stack.drop_last(), ..s }, s.active)
+}
+
 /// A legal spell that only destroys the permanent of number `c` is about to resolve.
 pub open spec fn destroy_resolving(s: State, nb: bool, na: bool, lim: Option<nat>, c: nat) -> bool {
     let item = s.stack.last();
@@ -1490,6 +1614,51 @@ pub open spec fn destroy_resolving(s: State, nb: bool, na: bool, lim: Option<nat
     &&& item.target == Some(Target::Creature(c)) && on_field(field, c)
     &&& targetable(s, item.controller, Effect::Destroy(nb, na, lim), Target::Creature(c))
     &&& !(s.cards[p.card as int].keywords.indestructible || p.granted.indestructible)
+}
+
+/// KEY-1.14 at the offer.
+pub open spec fn KEY_1_14_offered() -> bool {
+    // Every cast offered at a target may take it, whatever lists the targets.
+    &&& forall|s: State, card: nat, spend: Five<nat>, target: Target<nat>, j: int|
+        #![trigger legal(s, Move::Cast(card, spend, Some(target))), s.cards[card as int].effects[j]]
+        legal(s, Move::Cast(card, spend, Some(target))) && 0 <= j < s.cards[card as int].effects.len()
+            && targeted(s.cards[card as int].effects[j]) ==> targetable(s, s.actor(),
+            s.cards[card as int].effects[j], target)
+}
+
+/// KEY-1.14 over the whole list.
+pub open spec fn KEY_1_14_whole() -> bool {
+    // The whole list runs while its target serves, and none of it once an effect may not be done.
+    &&& forall|s: State|
+        s.stack.len() > 0 && !creature_spell(s.cards, s.stack.last()) && (mana_only(
+            effects_of_item(s.cards, s.stack.last()),
+        ) || has_legal_target(popped(s), s.stack.last())) ==> #[trigger] resolve(s) == spent(
+            run_effects(popped(s), s.stack.last(), effects_of_item(s.cards, s.stack.last())),
+            s.stack.last(),
+        )
+    &&& forall|s: State, target: Target<nat>, j: int|
+        #![trigger targetable(popped(s), s.stack.last().controller,
+            effects_of_item(s.cards, s.stack.last())[j], target)]
+        {
+            let item = s.stack.last();
+            let effects = effects_of_item(s.cards, item);
+            &&& s.stack.len() > 0 && !creature_spell(s.cards, item) && item.target == Some(target)
+            &&& 0 <= j < effects.len() && targeted(effects[j])
+            &&& !targetable(popped(s), item.controller, effects[j], target)
+        } ==> resolve(s) == spent(popped(s), s.stack.last())
+    &&& KEY_1_14_offered()
+}
+
+/// KEY-1.14 effect by effect.
+pub open spec fn KEY_1_14_list() -> bool {
+    // A list is done effect by effect, each to its target while that is there.
+    &&& forall|s: State, item: StackItem<nat>, effects: Seq<Effect>|
+        effects.len() > 0 ==> #[trigger] run_effects(s, item, effects) == act(
+            run_effects(s, item, effects.drop_last()), item, effects.last())
+    &&& forall|s: State, item: StackItem<nat>, nb: bool, na: bool, lim: Option<nat>|
+        item.target matches Some(target) ==> (still_there(s, target) ==> #[trigger] act(s, item,
+            Effect::Destroy(nb, na, lim)) == affect(s, item, Effect::Destroy(nb, na, lim), target))
+    &&& KEY_1_14_whole()
 }
 
 /// KEY-1.14: a destroy effect takes only a creature meeting its restrictions, as
@@ -1541,6 +1710,7 @@ pub open spec fn KEY_1_14() -> bool {
         #![trigger legal_aim(s, who, effects, target), effects[j]]
         0 <= j < effects.len() && targeted(effects[j]) && !targetable(s, who, effects[j], target)
             ==> !legal_aim(s, who, effects, target)
+    &&& KEY_1_14_list()
 }
 
 /// KEY-1.15: a spell costs its printed cost, less its discount in generic mana
@@ -1627,6 +1797,16 @@ pub open spec fn KEY_1_10() -> bool {
                     .map_values(|x: Permanent<nat>| x.card)
             }
         }
+    // A conflict brings the choice before anything else, and until then only the dying leave.
+    &&& forall|s: State|
+        #[trigger] settle(s) matches Step::Next(t) ==> t.a == bury(s.cards, s.a) && t.b == bury(
+            s.cards,
+            s.b,
+        ) && (conflicted(t.cards, t.a.battlefield) || conflicted(t.cards, t.b.battlefield)
+            ==> choosing(t))
+    &&& forall|s: State, m: Move|
+        effect_of_move(s, m) matches Step::Next(u) ==> (u.priority is Some ==> #[trigger] apply(s, m)
+            == settle(u))
 }
 
 /// SPELL-2.1: a legal cast or activation with a target names a player or a

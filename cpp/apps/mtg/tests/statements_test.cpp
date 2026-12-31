@@ -503,6 +503,11 @@ std::string guard(const std::string& keywords, const std::string& name = "Guard"
            "power = 1\ntoughness = 1\nkeywords = " +
            keywords + "\n";
 }
+
+Card card_named(const mtg::Catalog& catalog, std::string_view name) {
+    const auto found = std::ranges::find(catalog, name, &mtg::CardInfo::name);
+    return Card{static_cast<std::size_t>(found - catalog.begin())};
+}
 }  // namespace
 
 // Spec: KEY-1.1 "A block of a flying attacker is legal only for a blocker with flying or reach."
@@ -1212,6 +1217,68 @@ TEST_CASE("Destroy filters check artifact type and current toughness") {
     pass_twice(rules, state);
     pass_twice(rules, state);
     CHECK(state.sides.back().battlefield.size() == 2);
+}
+
+// Spec: KEY-1.14 and KEY-1.15, "A destroy effect takes only a target meeting its restrictions."
+// Why: the restrictions bind the offer, and the whole list as it resolves, whatever else is in it.
+TEST_CASE("A destroy effect in a list is offered and resolved with its restrictions") {
+    const bool mana_first = GENERATE(false, true);
+    const bool response = GENERATE(false, true);
+    const std::string destroy = "{destroy=true,target='creature',max_toughness=1}";
+    const std::string mana = "{add_mana='R'}";
+    const auto catalog = mtg::read_catalog(
+        guard("[]") +
+        "[[card]]\nname='Big'\ntype='Creature'\nmana_cost='0'\npower=2\ntoughness=2\n"
+        "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='1R'\n"
+        "discount={target='tapped',generic=1}\neffect=[" +
+        (mana_first ? mana + "," + destroy : destroy + "," + mana) +
+        "]\n[[card]]\nname='Pump'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{pump=[0,1],target='creature'}]\n");
+    const Rules rules{catalog};
+    const auto red = catalog.at(card_named(catalog, "Kill")).cost.coloured;
+    mtg::State state;
+    state.sides.front().hand = {card_named(catalog, "Kill"), card_named(catalog, "Pump")};
+    state.sides.front().pool = red;
+    state.sides.back().battlefield = {{.number = 0, .card = card_named(catalog, "Guard"), .tapped = true},
+                                      {.number = 1, .card = card_named(catalog, "Big"), .tapped = true}};
+    state.next_number = 2;
+    CHECK_FALSE(statements::is_legal(
+        rules, state, mtg::Cast{.card = card_named(catalog, "Kill"), .mana = red, .target = std::size_t{1}}));
+    const mtg::Cast kill{.card = card_named(catalog, "Kill"), .mana = red, .target = std::size_t{0}};
+    REQUIRE(statements::is_legal(rules, state, kill));
+    state = statements::following(rules, state, kill);
+    if (response) {
+        state = statements::following(rules, state, mtg::Cast{.card = card_named(catalog, "Pump"), .target = std::size_t{0}});
+        pass_twice(rules, state);
+    }
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.size() == (response ? 2U : 1U));
+    CHECK(state.sides.front().pool == (response ? decltype(red){} : red));
+}
+
+// Spec: MANA-4.1, a mana ability or spell adds its mana to what the pool holds.
+// Why: a spell that also deals damage must keep the mana it adds.
+TEST_CASE("A resolving spell adds its mana beside the pool's") {
+    const auto catalog = mtg::read_catalog(
+        guard("[]") +
+        "[[card]]\nname='Bolt'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{add_mana='R'},{damage=1,target='any'}]\n"
+        "[[card]]\nname='Red'\ntype='Instant'\nmana_cost='R'\neffect=[{add_mana='R'}]\n"
+        "[[card]]\nname='Green'\ntype='Instant'\nmana_cost='G'\neffect=[{add_mana='G'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {card_named(catalog, "Bolt")};
+    state.sides.front().pool = catalog.at(card_named(catalog, "Green")).cost.coloured;
+    auto expected = state.sides.front().pool;
+    for (std::size_t colour = 0; colour < expected.size(); ++colour) {
+        expected.at(colour) += catalog.at(card_named(catalog, "Red")).cost.coloured.at(colour);
+    }
+    const auto life = state.sides.back().life;
+    state = statements::following(rules, state,
+                                  mtg::Cast{.card = card_named(catalog, "Bolt"), .target = mtg::Player::b});
+    pass_twice(rules, state);
+    CHECK(state.sides.back().life == life - 1);
+    CHECK(state.sides.front().pool == expected);
 }
 
 // Spec: chapter 7, "lowers a spell's generic cost by N when its target is tapped".
