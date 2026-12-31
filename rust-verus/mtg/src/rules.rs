@@ -857,7 +857,7 @@ pub open spec fn affect(s: State, item: StackItem<nat>, effect: Effect, target: 
         (Effect::Damage(n), Target::Creature(c)) => on_creature(
             s,
             c,
-            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: n > 0 && (traits.deathtouch || source_has(s, item, Grant::Deathtouch)), ..x },
+            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: x.touched || (n > 0 && (traits.deathtouch || source_has(s, item, Grant::Deathtouch))), ..x },
         ),
         (Effect::Grant(g), Target::Creature(c)) => on_creature(
             State { grants: s.grants.push((c, g)), ..s }, c, |x: Permanent<nat>| Permanent { granted: granted(x.granted, g), ..x },

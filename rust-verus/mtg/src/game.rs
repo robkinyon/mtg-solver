@@ -113,7 +113,7 @@ pub open spec fn struck(s: State, effect: Effect, c: nat, touched: bool) -> Stat
         Effect::Damage(n) => on_creature(
             s,
             c,
-            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched, ..x },
+            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: x.touched || touched, ..x },
         ),
         Effect::Grant(g) => on_creature(
             State { grants: s.grants.push((c, g)), ..s },
@@ -1822,7 +1822,7 @@ impl Table {
         assert(fine(faces_of(self.catalog.cards@), p));
         match effect {
             Deed::Damage(n) => {
-                self.set_permanent(k, i, Permanent { damage: p.damage + n, touched, ..p });
+                self.set_permanent(k, i, Permanent { damage: p.damage + n, touched: p.touched || touched, ..p });
                 assert(state_of(*self) == struck(s, effect@, number as nat, touched));
             },
             Deed::Grant(g) => {
