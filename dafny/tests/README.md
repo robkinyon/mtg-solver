@@ -8,6 +8,9 @@ report, including the deal denominator and every displayed percentage.
 Run the CI suite from the repository root after building the corresponding
 target.
 
+On a laptop or shared host, run these as `tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../../AGENTS.md)).
+
 ```sh
 ./dafny/run.sh --target go build
 python3 dafny/tests/e2e.py dafny/build/dafny-cli-go --exact-counts --timeout 360

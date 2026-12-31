@@ -19,6 +19,9 @@ specification is in `spec/`.
 
 ## Commands
 
+On a laptop or shared host, run these as `../tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../AGENTS.md)).
+
     ./check.sh                       # everything CI runs
     cmake --preset release           # configure
     cmake --build build/release      # build

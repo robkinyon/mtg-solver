@@ -8,6 +8,9 @@ You need [elan](https://github.com/leanprover/elan), which installs the Lean
 version named in `lean-toolchain`, and for coverage `gcc` with `gcov`, on x86-64
 Linux.
 
+On a laptop or shared host, run these as `../tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../AGENTS.md)).
+
 ```sh
 lake build                     # build .lake/build/bin/mtg
 lake exe mtg --help            # run it
