@@ -2420,6 +2420,8 @@ proof fn lemma_keep_removes(s: State, n: nat)
 // Spec: TURN-5.1
 // Why: a play, cast or discard takes a card from the hand; an ability taps or
 // sacrifices; an attack taps; a block and a point of damage are each new.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn turn_5_1()
     ensures TURN_5_1(),
 {
