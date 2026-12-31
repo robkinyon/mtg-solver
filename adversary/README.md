@@ -51,6 +51,16 @@ kills the session. Record any interrupted check in the report.
   told otherwise), and what was not examined.
 - Each finding with a way to reproduce it, tagged: weak statement, missing
   statement, strategy, or specification.
+- Each finding also ranked by severity, judged by what happens in real use.
+  Order the findings by rank and give the count of each in the first lines.
+  - **Critical:** the program breaks the rules of the domain, or a guarantee is
+    false, in a situation that can be reached.
+  - **High:** the strategy makes a wrong choice in a situation that can be
+    reached.
+  - **Medium:** the program behaves rightly, but a statement would accept it
+    behaving wrongly, or the specification can be read two ways.
+  - **Low:** wording, or a case no reachable situation and no sensible input
+    produces.
 - "Nothing found" comes with what was tried. It is not evidence of correctness.
 
 The adversary does not fix anything. The author adds to the report what was done
