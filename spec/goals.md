@@ -184,11 +184,11 @@ The game's rules, which sampling and exact solving both rest on.
 | KEY-1.9 | 7 | No target of a player's spell or ability is a hexproof creature of the opponent's. | proved | none |
 | KEY-1.10 | 7 | In every state where a player has priority, no player controls two legendary permanents of one name. | proved | none |
 | KEY-1.11 | 7 | A creature that requires a companion neither attacks nor blocks alone. | proved | none |
-| KEY-1.12 | 7 | A second combat damage step happens exactly when a creature in combat had first strike or double strike as the first began, and both players get priority between the two. | to do | none |
-| KEY-1.13 | 7 | A granted keyword acts as a printed one until cleanup and is then gone; a printed one stays. | to do | none |
-| KEY-1.14 | 7 | A destroy effect takes only a target meeting its restrictions when it is cast and as resolution begins, and then destroys it unless it is indestructible. | to do | none |
-| KEY-1.15 | 7 | A spell costs its printed cost, less its discount in generic mana while its target is tapped. | to do | none |
-| KEY-1.16 | 7 | The default strategy casts no legendary card it already controls. | to do | none |
+| KEY-1.12 | 7 | A second combat damage step happens exactly when a creature in combat had first strike or double strike as the first began, and both players get priority between the two. | proved | none |
+| KEY-1.13 | 7 | A granted keyword acts as a printed one until cleanup and is then gone; a printed one stays. | proved | none |
+| KEY-1.14 | 7 | A destroy effect takes only a target meeting its restrictions when it is cast and as resolution begins, and then destroys it unless it is indestructible. | proved | none |
+| KEY-1.15 | 7 | A spell costs its printed cost, less its discount in generic mana while its target is tapped. | proved | none |
+| KEY-1.16 | 7 | The default strategy casts no legendary card it already controls. | proved | none |
 | TRIG-1.1 | 7 | Each event adds each ability it triggers to the stack exactly once, the active player's first. | to do | to do |
 | LAND-1.1 | 7 | A permanent that entered tapped has no legal tap ability until it has untapped. | to do | to do |
 | SHUFFLE-5.1 | 7 | Two libraries holding the same cards, shuffled in the same game by the same player for the same time, come out alike. | to do | to do |
