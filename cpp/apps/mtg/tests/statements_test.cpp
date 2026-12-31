@@ -347,7 +347,7 @@ TEST_CASE("MANA_1_3 chooses no second copy of a legend") {
         "[[card]]\nname = 'Test Ox'\ntype = 'Creature'\nmana_cost = '0'\npower = 3\n"
         "toughness = 3\n");
     const Card hero = 0;
-    const Card ox = 1;
+    const Card bull = 1;
     const Cards deck{2, 1};
     const mtg::Matchup matchup{.catalog = catalog, .decks = {deck, deck}};
     mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
@@ -358,7 +358,7 @@ TEST_CASE("MANA_1_3 chooses no second copy of a legend") {
     if (controlled) {
         state.sides.at(0).battlefield = {{.number = 0, .card = hero}};
     }
-    state.sides.at(0).hand = {hero, hero, ox};
+    state.sides.at(0).hand = {hero, hero, bull};
     CHECK(statements::MANA_1_3(matchup, state));
 }
 
@@ -1219,44 +1219,71 @@ TEST_CASE("Destroy filters check artifact type and current toughness") {
     CHECK(state.sides.back().battlefield.size() == 2);
 }
 
-// Spec: KEY-1.14 and KEY-1.15, "A destroy effect takes only a target meeting its restrictions."
-// Why: the restrictions bind the offer, and the whole list as it resolves, whatever else is in it.
-TEST_CASE("A destroy effect in a list is offered and resolved with its restrictions") {
-    const bool mana_first = GENERATE(false, true);
-    const bool response = GENERATE(false, true);
+namespace {
+// A tapped 1/1 and a tapped 2/2 opposite a discounted spell that destroys a creature of
+// toughness 1 and adds a mana, in either order. It is offered only at the 1/1, then cast.
+struct ListedDestroy {
+    mtg::Catalog catalog;
+    mtg::State state;
+};
+
+ListedDestroy cast_listed_destroy(bool mana_first) {
     const std::string destroy = "{destroy=true,target='creature',max_toughness=1}";
     const std::string mana = "{add_mana='R'}";
-    const auto catalog = mtg::read_catalog(
-        guard("[]") +
-        "[[card]]\nname='Big'\ntype='Creature'\nmana_cost='0'\npower=2\ntoughness=2\n"
-        "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='1R'\n"
-        "discount={target='tapped',generic=1}\neffect=[" +
-        (mana_first ? mana + "," + destroy : destroy + "," + mana) +
-        "]\n[[card]]\nname='Pump'\ntype='Instant'\nmana_cost='0'\n"
-        "effect=[{pump=[0,1],target='creature'}]\n");
-    const Rules rules{catalog};
-    const auto red = catalog.at(card_named(catalog, "Kill")).cost.coloured;
-    mtg::State state;
-    state.sides.front().hand = {card_named(catalog, "Kill"), card_named(catalog, "Pump")};
+    ListedDestroy game{
+        .catalog = mtg::read_catalog(
+            guard("[]") +
+            "[[card]]\nname='Big'\ntype='Creature'\nmana_cost='0'\npower=2\ntoughness=2\n"
+            "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='1R'\n"
+            "discount={target='tapped',generic=1}\neffect=[" +
+            (mana_first ? mana + "," + destroy : destroy + "," + mana) +
+            "]\n[[card]]\nname='Pump'\ntype='Instant'\nmana_cost='0'\n"
+            "effect=[{pump=[0,1],target='creature'}]\n"),
+        .state = {},
+    };
+    const Rules rules{game.catalog};
+    const Card kill = card_named(game.catalog, "Kill");
+    const auto red = game.catalog.at(kill).cost.coloured;
+    auto& state = game.state;
+    state.sides.front().hand = {kill, card_named(game.catalog, "Pump")};
     state.sides.front().pool = red;
-    state.sides.back().battlefield = {{.number = 0, .card = card_named(catalog, "Guard"), .tapped = true},
-                                      {.number = 1, .card = card_named(catalog, "Big"), .tapped = true}};
+    state.sides.back().battlefield = {
+        {.number = 0, .card = card_named(game.catalog, "Guard"), .tapped = true},
+        {.number = 1, .card = card_named(game.catalog, "Big"), .tapped = true},
+    };
     state.next_number = 2;
     CHECK_FALSE(statements::is_legal(
-        rules, state, mtg::Cast{.card = card_named(catalog, "Kill"), .mana = red, .target = std::size_t{1}}));
-    const mtg::Cast kill{.card = card_named(catalog, "Kill"), .mana = red, .target = std::size_t{0}};
-    REQUIRE(statements::is_legal(rules, state, kill));
-    state = statements::following(rules, state, kill);
-    if (response) {
-        state = statements::following(rules, state, mtg::Cast{.card = card_named(catalog, "Pump"), .target = std::size_t{0}});
-        pass_twice(rules, state);
-    }
-    pass_twice(rules, state);
-    CHECK(state.sides.back().battlefield.size() == (response ? 2U : 1U));
-    CHECK(state.sides.front().pool == (response ? decltype(red){} : red));
+        rules, state, mtg::Cast{.card = kill, .mana = red, .target = std::size_t{1}}));
+    const mtg::Cast aimed{.card = kill, .mana = red, .target = std::size_t{0}};
+    REQUIRE(statements::is_legal(rules, state, aimed));
+    state = statements::following(rules, state, aimed);
+    return game;
+}
+}  // namespace
+
+// Spec: KEY-1.14 "A destroy effect takes only a target meeting its restrictions."
+// Why: the restrictions bind the offer, and every effect of the list is done.
+TEST_CASE("A destroy effect in a list destroys and the list adds its mana") {
+    auto [catalog, state] = cast_listed_destroy(GENERATE(false, true));
+    pass_twice(Rules{catalog}, state);
+    CHECK(state.sides.back().battlefield.size() == 1);
+    CHECK(state.sides.front().pool == catalog.at(card_named(catalog, "Kill")).cost.coloured);
 }
 
-// Spec: MANA-4.1, a mana ability or spell adds its mana to what the pool holds.
+// Spec: KEY-1.14 "A destroy effect takes only a target meeting its restrictions."
+// Why: a target that no longer meets them stops the whole list.
+TEST_CASE("A destroy effect in a list does nothing once its target outgrows it") {
+    auto [catalog, state] = cast_listed_destroy(GENERATE(false, true));
+    const Rules rules{catalog};
+    state = statements::following(
+        rules, state, mtg::Cast{.card = card_named(catalog, "Pump"), .target = std::size_t{0}});
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.size() == 2);
+    CHECK(state.sides.front().pool == decltype(catalog.front().cost.coloured){});
+}
+
+// Spec: MANA-4.1 "for a mana ability, adds its mana", said here of a spell that resolves.
 // Why: a spell that also deals damage must keep the mana it adds.
 TEST_CASE("A resolving spell adds its mana beside the pool's") {
     const auto catalog = mtg::read_catalog(
@@ -1274,8 +1301,8 @@ TEST_CASE("A resolving spell adds its mana beside the pool's") {
         expected.at(colour) += catalog.at(card_named(catalog, "Red")).cost.coloured.at(colour);
     }
     const auto life = state.sides.back().life;
-    state = statements::following(rules, state,
-                                  mtg::Cast{.card = card_named(catalog, "Bolt"), .target = mtg::Player::b});
+    state = statements::following(
+        rules, state, mtg::Cast{.card = card_named(catalog, "Bolt"), .target = mtg::Player::b});
     pass_twice(rules, state);
     CHECK(state.sides.back().life == life - 1);
     CHECK(state.sides.front().pool == expected);
