@@ -952,3 +952,36 @@ fn a_mana_spell_aims_only_where_it_cannot_help_the_opponent() {
         assert_eq!(matches!(choice, Action::Pass), !cast);
     }
 }
+
+// Spec: a mana spell is cast only where the rest cannot help the opponent.
+// Why: with no creature to hit, damage goes to the opponent, and a spell that
+// only destroys is held. The reader refuses a list that also grants a keyword;
+// one built by hand has nowhere to go either.
+#[test]
+fn a_mana_spell_with_no_creature_to_hit_burns_or_is_held() {
+    let text = b"[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ damage = 1, target = \"any\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Fell\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ destroy = true, target = \"creature\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Link\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ grant = \"lifelink\", target = \"creature\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+                 power = 1\ntoughness = 1\n";
+    for (spell, grants) in [("Surge", false), ("Fell", false), ("Fell", true)] {
+        let mut cards = read_catalog(&parse(text).unwrap()).unwrap();
+        if grants {
+            let index = |name: &str| cards.iter().position(|card| card.name.iter().copied().eq(name.chars())).unwrap();
+            let (to, link) = (index(spell), index("Link"));
+            let grant = cards[link].effects[0];
+            cards[to].effects.push(grant);
+        }
+        let catalog = Rc::new(Catalog::new(cards));
+        let (held, imp) = (named(&catalog, spell), named(&catalog, "Imp"));
+        let mut state = table(Phase::SecondMain, catalog, seat(&[held, imp], vec![]), seat(&[], vec![]));
+        state.priority = Some(Side::A);
+        let choice = chosen(&state);
+        let burns = spell == "Surge";
+        assert_eq!(matches!(choice, Action::Cast(c, _, Some(Target::Player(Side::B))) if c == held), burns);
+        assert_eq!(matches!(choice, Action::Pass), !burns);
+    }
+}
