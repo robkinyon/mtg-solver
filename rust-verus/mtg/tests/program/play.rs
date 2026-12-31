@@ -160,6 +160,7 @@ fn bad_card_files() {
         card("Zap", "Instant", "R", "effect = []\n"),
         card("Zap", "Instant", "R", "effect = 1\n"),
         instant("Zap", "R", "add_mana = \"R\""),
+        card("Zap", "Instant", "R", "supertypes = [\"Legendary\"]\neffect = [{ damage = 1, target = \"any\" }]\n"),
         instant("Zap", "R", "damage = 0, target = \"any\""),
         instant("Zap", "R", "damage = 1, target = \"creature\""),
         instant("Zap", "R", "damage = 1"),
