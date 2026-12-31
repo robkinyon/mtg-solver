@@ -84,28 +84,35 @@ proof fn lemma_changed(p: Player, q: Player)
 
 // Spec: DECK-3.1
 // Why: what dies goes from the battlefield to the graveyard.
-proof fn lemma_buried(cards: Seq<Face>, field: Seq<Permanent<nat>>, card: nat)
+proof fn lemma_buried(
+    field: Seq<Permanent<nat>>,
+    lives: spec_fn(Permanent<nat>) -> bool,
+    died: spec_fn(Permanent<nat>) -> bool,
+    card: nat,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] died(x) == !lives(x),
     ensures
-        cards_on(field.filter(|x: Permanent<nat>| !dies(cards, x))).to_multiset().count(card)
-            + cards_on(field.filter(|x: Permanent<nat>| dies(cards, x))).to_multiset().count(card)
-            == cards_on(field).to_multiset().count(card),
+        cards_on(field.filter(lives)).to_multiset().count(card) + cards_on(
+            field.filter(died),
+        ).to_multiset().count(card) == cards_on(field).to_multiset().count(card),
     decreases field.len(),
 {
     broadcast use group_to_multiset_ensures, vstd::multiset::group_multiset_axioms;
 
     reveal(Seq::filter);
-    let lives = |x: Permanent<nat>| !dies(cards, x);
-    let died = |x: Permanent<nat>| dies(cards, x);
     if field.len() > 0 {
         let front = field.drop_last();
         let x = field.last();
-        lemma_buried(cards, front, card);
+        lemma_buried(front, lives, died, card);
         assert(cards_on(field) =~= cards_on(front).push(x.card));
-        if dies(cards, x) {
+        if died(x) {
+            assert(!lives(x));
             assert(field.filter(died) == front.filter(died).push(x));
             assert(field.filter(lives) == front.filter(lives));
             assert(cards_on(field.filter(died)) =~= cards_on(front.filter(died)).push(x.card));
         } else {
+            assert(lives(x));
             assert(field.filter(lives) == front.filter(lives).push(x));
             assert(field.filter(died) == front.filter(died));
             assert(cards_on(field.filter(lives)) =~= cards_on(front.filter(lives)).push(x.card));
@@ -140,11 +147,40 @@ proof fn lemma_bury_keeps(cards: Seq<Face>, p: Player)
         forall|card: nat| #[trigger] kept_by(bury(cards, p), card) == kept_by(p, card),
         bury(cards, p).deck == p.deck,
 {
-    assert forall|card: nat| #[trigger] kept_by(bury(cards, p), card) == kept_by(p, card) by {
-        lemma_buried(cards, p.battlefield, card);
-        let died = p.battlefield.filter(|x: Permanent<nat>| dies(cards, x));
-        assert(died.map_values(|x: Permanent<nat>| x.card) == cards_on(died));
-        lemma_multiset_commutative(p.graveyard, cards_on(died));
+    lemma_parted_keeps(
+        p,
+        bury(cards, p),
+        |x: Permanent<nat>| !dies(cards, x),
+        |x: Permanent<nat>| dies(cards, x),
+    );
+}
+
+// Spec: DECK-3.1
+// Why: what leaves the battlefield is in the graveyard.
+proof fn lemma_parted_keeps(
+    p: Player,
+    q: Player,
+    stays: spec_fn(Permanent<nat>) -> bool,
+    goes: spec_fn(Permanent<nat>) -> bool,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] goes(x) == !stays(x),
+        q == (Player {
+            battlefield: p.battlefield.filter(stays),
+            graveyard: p.graveyard + p.battlefield.filter(goes).map_values(
+                |x: Permanent<nat>| x.card,
+            ),
+            ..p
+        }),
+    ensures
+        forall|card: nat| #[trigger] kept_by(q, card) == kept_by(p, card),
+        q.deck == p.deck,
+{
+    assert forall|card: nat| #[trigger] kept_by(q, card) == kept_by(p, card) by {
+        lemma_buried(p.battlefield, stays, goes, card);
+        let gone = p.battlefield.filter(goes);
+        assert(gone.map_values(|x: Permanent<nat>| x.card) == cards_on(gone));
+        lemma_multiset_commutative(p.graveyard, cards_on(gone));
     }
 }
 
@@ -543,6 +579,16 @@ proof fn lemma_moved(s: State, m: Move)
                 lemma_changed(s.b, u.b);
                 lemma_same_players(s, u);
                 lemma_fought(u, damage_step(u));
+            },
+            Move::Keep(number) => {
+                let chosen = me.battlefield[find(me.battlefield, number)].card;
+                lemma_parted_keeps(
+                    me,
+                    t.player(side),
+                    stays_with(chosen, number),
+                    goes_with(chosen, number),
+                );
+                lemma_same_players(s, t);
             },
             Move::Discard(card) => {
                 lemma_out_of_hand(me.hand, card);

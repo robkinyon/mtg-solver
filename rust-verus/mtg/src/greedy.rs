@@ -72,10 +72,18 @@ pub open spec fn keys_of(keys: Seq<Option<Vec<i128>>>) -> Seq<Option<Seq<int>>> 
 pub proof fn lemma_least(keys: Seq<Option<Seq<int>>>)
     ensures
         least(keys) matches Some(i) ==> 0 <= i < keys.len() && keys[i] is Some,
+        least(keys) is None ==> forall|j: int| 0 <= j < keys.len() ==> #[trigger] keys[j] is None,
     decreases keys.len(),
 {
     if keys.len() > 0 {
         lemma_least(keys.drop_last());
+        if least(keys) is None {
+            assert forall|j: int| 0 <= j < keys.len() implies #[trigger] keys[j] is None by {
+                if j < keys.len() - 1 {
+                    assert(keys.drop_last()[j] == keys[j]);
+                }
+            }
+        }
     }
 }
 
@@ -5894,6 +5902,92 @@ fn discard_of(seen: &Seen) -> (m: Action)
     Action::Discard(card)
 }
 
+fn legend_of(seen: &Seen) -> (m: Action)
+    requires
+        ready(*seen),
+    ensures
+        m@ == kept_legend(seen.sight()),
+{
+    proof {
+        lemma_mine(*seen);
+    }
+    let ghost v = seen.sight();
+    let (k, _) = seen.seats();
+    let field = seen.game.seats[k].battlefield.as_slice();
+    let ghost all = mine(v).battlefield;
+    let ghost cards = v.game.cards;
+    let ghost wanted = Seq::new(
+        all.len(),
+        |i: int|
+            if shares(cards, all, i) {
+                Some(seq![if all[i].tapped { 1int } else { 0 }, -(all[i].number as int)])
+            } else {
+                None
+            },
+    );
+    assert forall|x: int| 0 <= x < field@.len() implies (#[trigger] field@[x]).card
+        < seen.game.catalog.cards@.len() by {
+        assert(all[x] == permanent(field@[x]));
+    }
+    let mut keys: Vec<Option<Vec<i128>>> = Vec::new();
+    while keys.len() < field.len()
+        invariant
+            ready(*seen),
+            v == seen.sight(),
+            k < 2,
+            all == mine(v).battlefield,
+            cards == v.game.cards,
+            field@ == seen.game.seats@[k as int].battlefield@,
+            all == field_of(field@),
+            cards == state_of(seen.game).cards,
+            forall|x: int|
+                0 <= x < field@.len() ==> (#[trigger] field@[x]).card
+                    < seen.game.catalog.cards@.len(),
+            wanted == Seq::new(
+                all.len(),
+                |i: int|
+                    if shares(cards, all, i) {
+                        Some(seq![if all[i].tapped { 1int } else { 0 }, -(all[i].number as int)])
+                    } else {
+                        None
+                    },
+            ),
+            keys@.len() <= field@.len(),
+            keys_of(keys@) == wanted.take(keys@.len() as int),
+        decreases field@.len() - keys@.len(),
+    {
+        let i = keys.len();
+        assert(all[i as int] == permanent(field@[i as int]));
+        let key = if seen.game.shared_at(k, i) {
+            let tapped: i128 = if field[i].tapped {
+                1
+            } else {
+                0
+            };
+            let parts = vec![tapped, -(field[i].number as i128)];
+            assert(ints(parts@) =~= seq![
+                if all[i as int].tapped { 1int } else { 0 },
+                -(all[i as int].number as int),
+            ]);
+            Some(parts)
+        } else {
+            None
+        };
+        let ghost had = keys@;
+        keys.push(key);
+        assert(keys_of(keys@) =~= wanted.take(keys@.len() as int)) by {
+            assert(keys_of(keys@) =~= keys_of(had).push(keys_of(keys@).last()));
+        }
+    }
+    assert(wanted.take(keys@.len() as int) =~= wanted);
+    proof {
+        lemma_least(wanted);
+    }
+    let Some(i) = least_of(keys.as_slice()) else { return Action::Pass };
+    assert(all[i as int] == permanent(field@[i as int]));
+    Action::Keep(field[i].number)
+}
+
 // Spec: SAFE-1, no number overflows.
 // Why: what is seen of a state within bounds is within them.
 proof fn lemma_seen(seen: Seen)
@@ -5981,7 +6075,22 @@ impl Strategy<Magic> for Greedy {
         }
         let held = self.keeping();
         match seen.game.priority {
-            Some(_) => priority_move(held, seen),
+            Some(_) => {
+                proof {
+                    lemma_mine(*seen);
+                }
+                let (k, _) = seen.seats();
+                let ghost field = seen.game.seats@[k as int].battlefield@;
+                assert forall|x: int| 0 <= x < field.len() implies (#[trigger] field[x]).card
+                    < seen.game.catalog.cards@.len() by {
+                    assert(mine(seen.sight()).battlefield[x] == permanent(field[x]));
+                }
+                if seen.game.shares_a_legend(k) {
+                    legend_of(seen)
+                } else {
+                    priority_move(held, seen)
+                }
+            },
             None => match seen.game.phase {
                 Phase::DeclareAttackers => paired_of(seen, attack_of(seen)),
                 Phase::DeclareBlockers => paired_of(seen, block_of(seen)),

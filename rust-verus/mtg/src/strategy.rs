@@ -1364,10 +1364,34 @@ pub open spec fn discard(v: Sight) -> Move {
     }
 }
 
+/// An untapped copy of the shared legend, and among those the one that entered
+/// last.
+pub open spec fn kept_legend(v: Sight) -> Move {
+    let field = mine(v).battlefield;
+    match least(
+        Seq::new(
+            field.len(),
+            |i: int|
+                if shares(v.game.cards, field, i) {
+                    Some(seq![if field[i].tapped { 1int } else { 0 }, -(field[i].number as int)])
+                } else {
+                    None
+                },
+        ),
+    ) {
+        Some(i) => Move::Keep(field[i].number),
+        None => Move::Pass,
+    }
+}
+
 /// The program's strategy, holding back the cost `held`.
 pub open spec fn choice(held: ManaCost, v: Sight) -> Move {
     match v.game.priority {
-        Some(_) => with_priority(held, v),
+        Some(_) => if choosing(v.game) {
+            kept_legend(v)
+        } else {
+            with_priority(held, v)
+        },
         None => match v.game.phase {
             Phase::DeclareAttackers => paired(v, attack(v)),
             Phase::DeclareBlockers => paired(v, block(v)),

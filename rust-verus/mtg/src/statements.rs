@@ -619,7 +619,10 @@ pub open spec fn after_using(
 /// adds it to its controller's pool unless its target has become illegal.
 pub open spec fn MANA_4_1() -> bool {
     &&& forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>|
-        playable(s) && #[trigger] legal(s, Move::Activate(number, ability, spend, target)) ==> {
+        playable(s) && chooser(s) is None && #[trigger] legal(
+            s,
+            Move::Activate(number, ability, spend, target),
+        ) ==> {
             let side = s.actor();
             let me = s.player(side);
             let i = find(me.battlefield, number);
@@ -722,7 +725,7 @@ pub open spec fn cast_by(held: ManaCost, s: State) -> Seq<nat>
 /// empty.)
 pub open spec fn MANA_1_3() -> bool {
     forall|held: ManaCost, s: State|
-        playable(s) && s.priority == Some(s.active) && s.phase is SecondMain
+        playable(s) && chooser(s) is None && s.priority == Some(s.active) && s.phase is SecondMain
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() ==> #[trigger] cast_by(
             held,
             s,
@@ -809,14 +812,14 @@ pub open spec fn made_an_attack(s: State, t: State) -> bool {
             && after[i].combat is Attacking
 }
 
-/// TURN-5.1: with cards from a card file, every move but a pass or done takes a
-/// card from a hand, taps or sacrifices a permanent, gives a point of damage or
-/// declares an attacker or blocker.
+/// TURN-5.1: with cards from a card file, every move but a pass, done or the
+/// choice of a legend takes a card from a hand, taps or sacrifices a permanent,
+/// gives a point of damage or declares an attacker or blocker.
 pub open spec fn TURN_5_1() -> bool {
     forall|doc: Toml, s: State, m: Move|
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(m is Done)
-            ==> (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
+            && !(m is Keep) ==> (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
             || used_a_permanent(s, t) || gave_a_point(s, m, t) || made_a_block(s, t) || made_an_attack(s, t)))
 }
 
@@ -837,7 +840,7 @@ pub open spec fn TURN_6_1() -> bool {
 pub open spec fn TURN_6_2() -> bool {
     forall|s: State, card: nat|
         #![trigger copies_in(s.player(s.actor()).hand, card)]
-        s.priority is Some && own_main(s, s.actor()) && card < s.cards.len()
+        s.priority is Some && !choosing(s) && own_main(s, s.actor()) && card < s.cards.len()
             && s.cards[card as int].kind is Creature && copies_in(s.player(s.actor()).hand, card)
             > 0 ==> {
             let cost = s.cards[card as int].cost;
@@ -1121,17 +1124,21 @@ pub open spec fn KEY_1_9() -> bool {
         ==> !(s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof || s.player(s.actor().spec_other()).battlefield[i].granted.hexproof)
 }
 
-/// CARDS-1 gives every name a unique index.
-pub open spec fn unique_copy(field: Seq<Permanent<nat>>, card: nat) -> bool {
-    forall|i: int, j: int| 0 <= i < j < field.len() && (#[trigger] field[i]).card == card
-        ==> (#[trigger] field[j]).card != card
-}
-
-/// KEY-1.10: entry is the only operation that can add a permanent.
+/// KEY-1.10: whoever is given priority while two legends of a name are out has
+/// two of them, can do nothing but choose, and may keep any of those.
 pub open spec fn KEY_1_10() -> bool {
-    forall|s: State, side: Side, card: nat, legend: nat|
-        s.cards[legend as int].supertypes.legendary && unique_copy(s.player(side).battlefield, legend)
-        ==> #[trigger] unique_copy(arrive(s, side, card).player(side).battlefield, legend)
+    &&& forall|s: State, m: Move|
+        (#[trigger] apply(s, m) matches Step::Next(t) && t.priority is Some && (conflicted(
+            t.cards,
+            t.a.battlefield,
+        ) || conflicted(t.cards, t.b.battlefield))) ==> choosing(apply(s, m)->Next_0)
+    &&& forall|s: State, m: Move| choosing(s) && #[trigger] legal(s, m) ==> m is Keep
+    &&& forall|s: State, i: int|
+        s.priority is Some && numbered(s) && #[trigger] shares(
+            s.cards,
+            s.player(s.actor()).battlefield,
+            i,
+        ) ==> legal(s, Move::Keep(s.player(s.actor()).battlefield[i].number))
 }
 
 /// SPELL-2.1: a legal cast or activation with a target names a player or a
@@ -1170,10 +1177,11 @@ pub open spec fn SPELL_3_2() -> bool {
 }
 
 /// SPELL-4.1: resolving with an illegal target changes only the stack and, for a
-/// spell, its owner's graveyard. Priority goes to the player whose turn it is.
+/// spell, its owner's graveyard. Priority goes to the player whose turn it is,
+/// when no legend waits to be chosen.
 pub open spec fn SPELL_4_1() -> bool {
     forall|s: State, m: Move|
-        playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
+        playable(s) && chooser(s) is None && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
             && !has_legal_target(s, s.stack.last()) && !mana_only(effects_of_item(s.cards, s.stack.last())) ==> {
             let item = s.stack.last();
             let owner = s.player(item.controller);

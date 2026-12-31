@@ -86,36 +86,52 @@ pub proof fn lemma_bury(cards: Seq<Face>, p: Player)
             0 <= i < bury(cards, p).battlefield.len() ==> p.battlefield.contains(
                 #[trigger] bury(cards, p).battlefield[i],
             ) && !dies(cards, bury(cards, p).battlefield[i]),
-    decreases p.battlefield.len(),
+{
+    lemma_parted(p.battlefield, |x: Permanent<nat>| !dies(cards, x), |x: Permanent<nat>| dies(cards, x));
+}
+
+// Spec: COMBAT-3 and KEY-1.10, what leaves goes to the graveyard.
+// Why: what stays and what goes share what there was.
+pub proof fn lemma_parted(
+    field: Seq<Permanent<nat>>,
+    stays: spec_fn(Permanent<nat>) -> bool,
+    goes: spec_fn(Permanent<nat>) -> bool,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] goes(x) == !stays(x),
+    ensures
+        field.filter(stays).len() + field.filter(goes).len() == field.len(),
+        forall|i: int|
+            0 <= i < field.filter(stays).len() ==> field.contains(#[trigger] field.filter(stays)[i])
+                && stays(field.filter(stays)[i]),
+    decreases field.len(),
 {
     reveal(Seq::filter);
-    let field = p.battlefield;
-    let lives = |x: Permanent<nat>| !dies(cards, x);
-    let died = |x: Permanent<nat>| dies(cards, x);
     if field.len() > 0 {
-        let q = Player { battlefield: field.drop_last(), ..p };
-        lemma_bury(cards, q);
+        lemma_parted(field.drop_last(), stays, goes);
         let x = field.last();
         assert(field =~= field.drop_last().push(x));
-        if lives(x) {
-            assert(field.filter(lives) =~= field.drop_last().filter(lives).push(x));
-            assert(field.filter(died) =~= field.drop_last().filter(died));
+        if stays(x) {
+            assert(!goes(x));
+            assert(field.filter(stays) =~= field.drop_last().filter(stays).push(x));
+            assert(field.filter(goes) =~= field.drop_last().filter(goes));
         } else {
-            assert(field.filter(lives) =~= field.drop_last().filter(lives));
-            assert(field.filter(died) =~= field.drop_last().filter(died).push(x));
+            assert(goes(x));
+            assert(field.filter(stays) =~= field.drop_last().filter(stays));
+            assert(field.filter(goes) =~= field.drop_last().filter(goes).push(x));
         }
-        assert forall|i: int| 0 <= i < field.filter(lives).len() implies field.contains(
-            #[trigger] field.filter(lives)[i],
-        ) && lives(field.filter(lives)[i]) by {
-            let kept = field.drop_last().filter(lives);
+        assert forall|i: int| 0 <= i < field.filter(stays).len() implies field.contains(
+            #[trigger] field.filter(stays)[i],
+        ) && stays(field.filter(stays)[i]) by {
+            let kept = field.drop_last().filter(stays);
             if i < kept.len() {
                 let y = kept[i];
-                assert(field.filter(lives)[i] == y);
+                assert(field.filter(stays)[i] == y);
                 assert(field.drop_last().contains(y));
                 let j = choose|j: int| 0 <= j < field.len() - 1 && field.drop_last()[j] == y;
                 assert(field[j] == y);
             } else {
-                assert(field.filter(lives)[i] == x);
+                assert(field.filter(stays)[i] == x);
                 assert(field[field.len() - 1] == x);
             }
         }
@@ -237,8 +253,8 @@ proof fn lemma_numbered_filter(t: State, u: State, holds: spec_fn(Permanent<nat>
     requires
         numbered(t),
         u.next == t.next,
-        u.a.battlefield == t.a.battlefield.filter(holds),
-        u.b.battlefield == t.b.battlefield.filter(holds),
+        u.a.battlefield == t.a.battlefield.filter(holds) || u.a.battlefield == t.a.battlefield,
+        u.b.battlefield == t.b.battlefield.filter(holds) || u.b.battlefield == t.b.battlefield,
     ensures
         numbered(u),
 {
@@ -781,6 +797,20 @@ pub proof fn lemma_keeps_formed(s: State, m: Move)
                 lemma_end_turn(u);
             } else {
                 lemma_rearranged(u, t);
+            }
+        },
+        Move::Keep(number) => {
+            lemma_find(me.battlefield, number);
+            let card = me.battlefield[find(me.battlefield, number)].card;
+            let stays = stays_with(card, number);
+            lemma_parted(me.battlefield, stays, goes_with(card, number));
+            lemma_numbered_filter(s, t, stays);
+            assert forall|i: int| 0 <= i < t.player(side).battlefield.len() implies (
+            #[trigger] t.player(side).battlefield[i]).card < s.cards.len() by {
+                let x = t.player(side).battlefield[i];
+                assert(me.battlefield.contains(x));
+                let j = choose|j: int| 0 <= j < me.battlefield.len() && me.battlefield[j] == x;
+                assert(me.battlefield[j].card < s.cards.len());
             }
         },
         Move::Pass => if !s.passed {

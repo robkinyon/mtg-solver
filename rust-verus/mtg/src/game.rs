@@ -82,6 +82,7 @@ impl View for AnyMove<usize, Five<usize>> {
             AnyMove::Block(blocker, attacker) => AnyMove::Block(blocker as nat, attacker as nat),
             AnyMove::Assign(blocker) => AnyMove::Assign(blocker as nat),
             AnyMove::Discard(card) => AnyMove::Discard(card as nat),
+            AnyMove::Keep(number) => AnyMove::Keep(number as nat),
             AnyMove::Pass => AnyMove::Pass,
             AnyMove::Done => AnyMove::Done,
         }
@@ -1410,13 +1411,6 @@ impl Table {
                 card as nat,
             ),
     {
-        if self.duplicate_legend_of(k, card) {
-            let ghost yard = self.seats@[k as int].graveyard@;
-            self.seats[k].graveyard.push(card);
-            assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
-            self.next += 1;
-            return;
-        }
         let ghost field = self.seats@[k as int].battlefield@;
         let p = Permanent {
             number: self.next,
@@ -1494,6 +1488,226 @@ impl Table {
         self.seats[k].graveyard.push(p.card);
         assert(field_of(field.remove(i as int)) =~= field_of(field).remove(i as int));
         assert(cards_of(yard.push(p.card)) =~= cards_of(yard).push(p.card as nat));
+    }
+
+    /// Whether the permanent in place `i` is a legend with another of its name.
+    pub fn shared_at(&self, k: usize, i: usize) -> (shared: bool)
+        requires
+            shaped(*self),
+            k < 2,
+            i < self.seats@[k as int].battlefield@.len(),
+            forall|x: int|
+                0 <= x < self.seats@[k as int].battlefield@.len() ==> (
+                #[trigger] self.seats@[k as int].battlefield@[x]).card < self.catalog.cards@.len(),
+        ensures
+            shared == shares(
+                state_of(*self).cards,
+                field_of(self.seats@[k as int].battlefield@),
+                i as int,
+            ),
+    {
+        let ghost cards = state_of(*self).cards;
+        let field = &self.seats[k].battlefield;
+        let ghost ps = field_of(field@);
+        let card = field[i].card;
+        assert(ps[i as int] == permanent(field@[i as int]));
+        assert(cards == faces_of(self.catalog.cards@));
+        assert(self.seats@[k as int].battlefield@[i as int].card < self.catalog.cards@.len());
+        assert(card < cards.len());
+        assert(cards[card as int] == self.catalog.cards@[card as int]@);
+        assert(ps[i as int].card == card);
+        if !self.catalog.cards[card].supertypes.legendary {
+            assert(!cards[card as int].supertypes.legendary);
+            assert(!shares(cards, ps, i as int));
+            return false;
+        }
+        let mut j = 0;
+        while j < field.len()
+            invariant
+                j <= field@.len(),
+                i < field@.len(),
+                ps == field_of(field@),
+                card == field@[i as int].card,
+                cards == state_of(*self).cards,
+                k < 2,
+                field@ == self.seats@[k as int].battlefield@,
+                cards[card as int].supertypes.legendary,
+                forall|x: int| 0 <= x < j && x != i ==> (#[trigger] ps[x]).card != card,
+            decreases field@.len() - j,
+        {
+            assert(ps[j as int] == permanent(field@[j as int]));
+            if j != i && field[j].card == card {
+                assert(ps[i as int] == permanent(field@[i as int]));
+                assert(ps[j as int].card == ps[i as int].card);
+                assert(shares(cards, ps, i as int));
+                return true;
+            }
+            j += 1;
+        }
+        assert(ps[i as int] == permanent(field@[i as int]));
+        assert(!shares(cards, ps, i as int)) by {
+            if shares(cards, ps, i as int) {
+                let x = choose|x: int|
+                    0 <= x < ps.len() && x != i && (#[trigger] ps[x]).card == ps[i as int].card;
+                assert(ps[x].card != card);
+            }
+        }
+        false
+    }
+
+    /// Whether the seat has a legend to choose.
+    pub fn shares_a_legend(&self, k: usize) -> (some: bool)
+        requires
+            shaped(*self),
+            k < 2,
+            forall|x: int|
+                0 <= x < self.seats@[k as int].battlefield@.len() ==> (
+                #[trigger] self.seats@[k as int].battlefield@[x]).card < self.catalog.cards@.len(),
+        ensures
+            some == conflicted(
+                state_of(*self).cards,
+                field_of(self.seats@[k as int].battlefield@),
+            ),
+    {
+        let ghost cards = state_of(*self).cards;
+        let ghost ps = field_of(self.seats@[k as int].battlefield@);
+        let mut i = 0;
+        while i < self.seats[k].battlefield.len()
+            invariant
+                i <= ps.len(),
+                shaped(*self),
+                k < 2,
+                cards == state_of(*self).cards,
+                ps == field_of(self.seats@[k as int].battlefield@),
+                forall|x: int|
+                    0 <= x < self.seats@[k as int].battlefield@.len() ==> (
+                    #[trigger] self.seats@[k as int].battlefield@[x]).card < self.catalog.cards@.len(),
+                forall|x: int| 0 <= x < i ==> !#[trigger] shares(cards, ps, x),
+            decreases ps.len() - i,
+        {
+            if self.shared_at(k, i) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The permanent in place `i` stays; the others of its card go to the
+    /// graveyard.
+    fn keep(&mut self, k: usize, i: usize)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            i < old(self).seats@[k as int].battlefield@.len(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == ({
+                let s = state_of(*old(self));
+                let side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                let chosen = s.player(side).battlefield[i as int];
+                s.with(side, keep(s.player(side), chosen.card, chosen.number))
+            }),
+    {
+        let ghost s = state_of(*self);
+        let ghost side = if k == 0 {
+            Side::A
+        } else {
+            Side::B
+        };
+        let ghost p = s.player(side);
+        let ghost field = self.seats@[k as int].battlefield@;
+        let chosen = self.seats[k].battlefield[i];
+        let ghost card = chosen.card as nat;
+        let ghost number = chosen.number as nat;
+        let ghost stays = stays_with(card, number);
+        let ghost goes = goes_with(card, number);
+        assert(p.battlefield == field_of(field));
+        let mut kept: Vec<Permanent<usize>> = Vec::new();
+        let mut j = 0;
+        proof {
+            reveal(Seq::filter);
+            assert(p.battlefield.take(0) =~= Seq::empty());
+            assert(field_of(kept@) =~= p.battlefield.take(0).filter(stays));
+            assert(cards_of(self.seats@[k as int].graveyard@) =~= p.graveyard
+                + p.battlefield.take(0).filter(goes).map_values(|x: Permanent<nat>| x.card));
+        }
+        while j < self.seats[k].battlefield.len()
+            invariant
+                shaped(*self),
+                k < 2,
+                s == state_of(*old(self)),
+                p == s.player(side),
+                side == if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                card == chosen.card as nat,
+                number == chosen.number as nat,
+                p.battlefield == field_of(field),
+                stays == stays_with(card, number),
+                goes == goes_with(card, number),
+                self.seats@[k as int].battlefield@ == field,
+                self.seats@[1 - k] == old(self).seats@[1 - k],
+                self.seats@[k as int] == (Seat {
+                    graveyard: self.seats@[k as int].graveyard,
+                    ..old(self).seats@[k as int]
+                }),
+                self.catalog == old(self).catalog,
+                self.turn == old(self).turn,
+                self.phase == old(self).phase,
+                self.active == old(self).active,
+                self.priority == old(self).priority,
+                self.passed == old(self).passed,
+                self.attacked == old(self).attacked,
+                self.stack == old(self).stack,
+                self.grants == old(self).grants,
+                self.next == old(self).next,
+                j <= field.len(),
+                field_of(kept@) == p.battlefield.take(j as int).filter(stays),
+                cards_of(self.seats@[k as int].graveyard@) == p.graveyard + p.battlefield.take(
+                    j as int,
+                ).filter(goes).map_values(|x: Permanent<nat>| x.card),
+            decreases field.len() - j,
+        {
+            let x = self.seats[k].battlefield[j];
+            let ghost was = p.battlefield.take(j as int);
+            let ghost now = p.battlefield.take(j + 1);
+            assert(p.battlefield[j as int] == permanent(x));
+            assert(now =~= was.push(permanent(x)));
+            proof {
+                reveal(Seq::filter);
+                assert(now.drop_last() =~= was);
+            }
+            if x.card != chosen.card || x.number == chosen.number {
+                let ghost held = kept@;
+                kept.push(x);
+                proof {
+                    assert(now.filter(stays) =~= was.filter(stays).push(permanent(x)));
+                    assert(now.filter(goes) =~= was.filter(goes));
+                    assert(field_of(held.push(x)) =~= field_of(held).push(permanent(x)));
+                }
+            } else {
+                let ghost held = self.seats@[k as int].graveyard@;
+                self.seats[k].graveyard.push(x.card);
+                proof {
+                    assert(now.filter(stays) =~= was.filter(stays));
+                    assert(now.filter(goes) =~= was.filter(goes).push(permanent(x)));
+                    assert(cards_of(held.push(x.card)) =~= cards_of(held).push(x.card as nat));
+                    assert(now.filter(goes).map_values(|x: Permanent<nat>| x.card) =~= was.filter(
+                        goes,
+                    ).map_values(|x: Permanent<nat>| x.card).push(x.card as nat));
+                }
+            }
+            j += 1;
+        }
+        assert(p.battlefield.take(j as int) =~= p.battlefield);
+        self.seats[k].battlefield = kept;
     }
 
     /// Look up the source by permanent number, never by the printed card.
@@ -2236,6 +2450,12 @@ impl Table {
             lemma_bury(s.cards, s.a);
         }
         table.bury(1);
+        let active = table.active;
+        if table.shares_a_legend(seat_of(active)) {
+            table.priority = Some(active);
+        } else if table.shares_a_legend(seat_of(active.other())) {
+            table.priority = Some(active.other());
+        }
         Step::Next(table)
     }
 
@@ -2691,6 +2911,13 @@ impl Game for Magic {
                 table.seats[k].graveyard.push(card);
                 assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
                 table.cleanup();
+            },
+            AnyMove::Keep(number) => {
+                let i = find_on(table.seats[k].battlefield.as_slice(), number);
+                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+                table.passed = false;
+                table.priority = Some(table.active);
+                table.keep(k, i);
             },
             AnyMove::Pass => {
                 if !table.passed {

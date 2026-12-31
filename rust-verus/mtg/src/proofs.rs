@@ -953,7 +953,7 @@ pub proof fn mana_1_3()
     ensures MANA_1_3(),
 {
     assert forall|held: ManaCost, s: State|
-        playable(s) && s.priority == Some(s.active) && s.phase is SecondMain
+        playable(s) && chooser(s) is None && s.priority == Some(s.active) && s.phase is SecondMain
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() implies #[trigger] cast_by(
         held,
         s,
@@ -1049,7 +1049,7 @@ pub proof fn turn_6_2()
     ensures TURN_6_2(),
 {
     assert forall|s: State, card: nat|
-        s.priority is Some && own_main(s, s.actor()) && card < s.cards.len()
+        s.priority is Some && !choosing(s) && own_main(s, s.actor()) && card < s.cards.len()
             && s.cards[card as int].kind is Creature && #[trigger] copies_in(
             s.player(s.actor()).hand,
             card,
@@ -1347,7 +1347,7 @@ pub proof fn game_1_1()
 // Spec: GAME-1.2
 // Why: a new turn is numbered one more, and its upkeep draws.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(100)]
 pub proof fn game_1_2()
     ensures GAME_1_2(),
 {
@@ -1567,24 +1567,24 @@ pub proof fn key_1_9()
 }
 
 // Spec: KEY-1.10
-// Why: the only new pair could end in the arriving card, which would be a duplicate.
+// Why: state-based actions give priority to a player with two legends of a name.
 pub proof fn key_1_10()
     ensures KEY_1_10(),
 {
-    assert forall|s: State, side: Side, card: nat, legend: nat|
-        s.cards[legend as int].supertypes.legendary && unique_copy(s.player(side).battlefield, legend)
-        implies #[trigger] unique_copy(arrive(s, side, card).player(side).battlefield, legend) by {
-        let field = s.player(side).battlefield;
-        let next = arrive(s, side, card).player(side).battlefield;
-        assert forall|i: int, j: int| 0 <= i < j < next.len() && (#[trigger] next[i]).card == legend
-            implies (#[trigger] next[j]).card != legend by {
-            assert(field[i].card == legend);
-            if j < field.len() {
-                assert(field[j].card != legend);
-            } else if card == legend {
-                assert(duplicate_legend(s.cards, field, card));
-            }
-        }
+    assert forall|s: State, m: Move|
+        (#[trigger] apply(s, m) matches Step::Next(t) && t.priority is Some && (conflicted(
+            t.cards,
+            t.a.battlefield,
+        ) || conflicted(t.cards, t.b.battlefield))) implies choosing(apply(s, m)->Next_0) by {
+        assert(effect_of_move(s, m) is Next);
+    }
+    assert forall|s: State, i: int|
+        s.priority is Some && numbered(s) && #[trigger] shares(
+            s.cards,
+            s.player(s.actor()).battlefield,
+            i,
+        ) implies legal(s, Move::Keep(s.player(s.actor()).battlefield[i].number)) by {
+        lemma_found(s, s.actor(), i);
     }
 }
 
@@ -1623,7 +1623,18 @@ proof fn lemma_stacked(s: State, m: Move)
             let item = StackItem { controller: s.actor(), card, ability: Some(ability), source: number, target };
             assert(s.stack.push(item).drop_last() =~= s.stack);
         },
+        Move::Keep(number) => {
+            if effect_of_move(s, m) is Next {
+                let t = effect_of_move(s, m)->Next_0;
+                assert(t.stack == s.stack && !t.passed);
+            }
+        },
         Move::Pass => {
+            // Only the other player can have a legend to choose.
+            if playable(s) && !s.passed {
+                lemma_nothing_dies(s.cards, s.a);
+                lemma_nothing_dies(s.cards, s.b);
+            }
             if s.passed && s.stack.len() > 0 {
                 lemma_resolve_keeps(s);
             } else if s.passed {
@@ -1685,7 +1696,7 @@ pub proof fn spell_4_1()
     ensures SPELL_4_1(),
 {
     assert forall|s: State, m: Move|
-        playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
+        playable(s) && chooser(s) is None && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
             && !has_legal_target(s, s.stack.last()) && !mana_only(effects_of_item(s.cards, s.stack.last())) implies {
         let item = s.stack.last();
         let owner = s.player(item.controller);
@@ -1792,7 +1803,7 @@ pub proof fn turn_5_1()
     assert forall|doc: Toml, s: State, m: Move|
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(
-        m is Done) implies (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
+        m is Done) && !(m is Keep) implies (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
         || used_a_permanent(s, t) || gave_a_point(s, m, t) || made_a_block(s, t) || made_an_attack(s, t))) by {
         let side = s.actor();
         let me = s.player(side);
@@ -1980,6 +1991,26 @@ proof fn lemma_no_new(s: State, m: Move)
                     lemma_run_within(popped, item, effects);
                 }
             },
+            Move::Keep(number) => {
+                lemma_find(me.battlefield, number);
+                let card = me.battlefield[find(me.battlefield, number)].card;
+                let stays = stays_with(card, number);
+                lemma_parted(me.battlefield, stays, goes_with(card, number));
+                let kept = me.battlefield.filter(stays);
+                assert(t.player(side).battlefield == kept);
+                assert(within(kept, me.battlefield)) by {
+                    assert forall|n: nat| #[trigger] numbers(kept).contains(n) implies numbers(
+                        me.battlefield,
+                    ).contains(n) by {
+                        let j = choose|j: int| 0 <= j < kept.len() && numbers(kept)[j] == n;
+                        assert(me.battlefield.contains(kept[j]));
+                        let k = choose|k: int|
+                            0 <= k < me.battlefield.len() && me.battlefield[k] == kept[j];
+                        assert(numbers(me.battlefield)[k] == n);
+                    }
+                }
+                assert(t.player(side.spec_other()) == s.player(side.spec_other()));
+            },
             _ => {
                 assert(numbers(t.a.battlefield) =~= numbers(s.a.battlefield)) by {
                     lemma_kept(s, m);
@@ -2009,6 +2040,7 @@ proof fn lemma_kept(s: State, m: Move)
         legal(s, m),
         !(m is PlayLand),
         !(m is Activate),
+        !(m is Keep),
         !resolves(s, m),
     ensures
         effect_of_move(s, m) matches Step::Next(t) ==> numbers(t.a.battlefield) == numbers(
@@ -2197,6 +2229,7 @@ proof fn lemma_part_there(cost: Seq<Part>)
 proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>)
     requires
         playable(s),
+        chooser(s) is None,
         legal(s, Move::Activate(number, ability, spend, target)),
     ensures
         ({
@@ -2262,6 +2295,15 @@ proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, targe
         }
     }
     assert(t.player(side.spec_other()) == s.player(side.spec_other()));
+    if used.cost.contains(Part::Sacrifice) {
+        assert(after.battlefield =~= field.remove(i));
+        lemma_unshared_left(s.cards, field, i);
+    } else {
+        assert(after.battlefield.map_values(|p: Permanent<nat>| p.card) =~= field.map_values(
+            |p: Permanent<nat>| p.card,
+        ));
+        lemma_same_names(s.cards, after.battlefield, field);
+    }
     lemma_settled_alive(s, m, t);
 }
 
@@ -2363,7 +2405,10 @@ pub proof fn mana_4_1()
     ensures MANA_4_1(),
 {
     assert forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>|
-        playable(s) && #[trigger] legal(s, Move::Activate(number, ability, spend, target)) implies {
+        playable(s) && chooser(s) is None && #[trigger] legal(
+            s,
+            Move::Activate(number, ability, spend, target),
+        ) implies {
         let side = s.actor();
         let me = s.player(side);
         let i = find(me.battlefield, number);

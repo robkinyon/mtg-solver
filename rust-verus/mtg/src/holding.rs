@@ -45,6 +45,7 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
         playable(s),
         legal(s, m),
         s.priority is Some,
+        !choosing(s),
         m is Cast || m is Activate,
         match m {
             Move::Cast(_, _, _) => source is None,
@@ -122,7 +123,9 @@ pub proof fn lemma_paid_sources(s: State, m: Move, source: Option<int>)
         assert(after == field);
         assert(ready =~= from);
     }
-    lemma_settled_alive(s, m, t);
+    // Settling buries nothing, though the other player may be asked to choose.
+    lemma_nothing_dies(t.cards, t.a);
+    lemma_nothing_dies(t.cards, t.b);
 }
 
 // Spec: HOLD-1.1
@@ -142,6 +145,7 @@ proof fn lemma_toward_holds(
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         counts(held, view(s), cost.add(later), source),
         source matches Some(i) ==> 0 <= i < s.player(s.actor()).battlefield.len(),
         match deed {
@@ -232,6 +236,7 @@ pub proof fn lemma_paid_instant(s: State, held: ManaCost, c: int, target: Option
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         0 <= c < s.cards.len(),
         s.cards[c].kind is Instant,
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
@@ -254,6 +259,7 @@ pub proof fn lemma_paid_ritual(s: State, held: ManaCost, c: int, later: ManaCost
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         0 <= c < s.cards.len(),
         s.cards[c].kind is Instant,
         target_fits(s, s.cards[c].effects, target),
@@ -301,6 +307,7 @@ proof fn lemma_using_holds(
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         can_hold(s, held),
         0 <= i < s.player(s.actor()).battlefield.len(),
         s.player(s.actor()).battlefield[i].card < s.cards.len(),
@@ -358,6 +365,7 @@ proof fn lemma_finish_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         can_hold(s, held),
     ensures
         finish(held, view(s)) matches Some(m) ==> keeps(s, held, m),
@@ -399,6 +407,7 @@ proof fn lemma_remove_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         can_hold(s, held),
     ensures
         remove(held, view(s)) matches Some(m) ==> keeps(s, held, m),
@@ -452,6 +461,7 @@ proof fn lemma_creatures_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         can_hold(s, held),
     ensures
         creatures(held, view(s)) matches Some(m) ==> keeps(s, held, m),
@@ -483,6 +493,7 @@ pub proof fn lemma_holds(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         can_hold(s, held),
     ensures
         keeps(s, held, choice(held, view(s))),

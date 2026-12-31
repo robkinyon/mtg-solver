@@ -125,6 +125,29 @@ pub open spec fn stack_weights() -> spec_fn(StackItem<nat>) -> nat {
 }
 
 // Spec: PLAY-2, every game ends.
+// Why: a sum over what stays is less by at least what one that goes weighed.
+proof fn lemma_filtered_loses<A>(v: Seq<A>, j: int, holds: spec_fn(A) -> bool, f: spec_fn(A) -> nat)
+    requires
+        0 <= j < v.len(),
+        !holds(v[j]),
+    ensures
+        total(v.filter(holds).map_values(f)) + f(v[j]) <= total(v.map_values(f)),
+{
+    let g = |x: A|
+        if holds(x) {
+            f(x)
+        } else {
+            0nat
+        };
+    lemma_sum_filtered(v, holds, f);
+    lemma_sum_filtered(v.remove(j), holds, f);
+    lemma_sum_remove(v, j, f);
+    lemma_sum_remove(v, j, g);
+    assert(total(v.filter(holds).map_values(f)) == total(v.map_values(g)));
+    assert(total(v.remove(j).filter(holds).map_values(f)) == total(v.remove(j).map_values(g)));
+}
+
+// Spec: PLAY-2, every game ends.
 // Why: state-based actions add nothing to what there is to use up.
 proof fn lemma_settle_counts(t: State)
     requires
@@ -467,6 +490,28 @@ pub proof fn lemma_move_counts(s: State, m: Move)
             if left_to_give(u) > 0 {
                 lemma_same_to_give(u, t);
             }
+        },
+        Move::Keep(number) => {
+            lemma_find(me.battlefield, number);
+            let i = find(me.battlefield, number);
+            let card = me.battlefield[i].card;
+            // Another of the name leaves.
+            let j = choose|j: int|
+                0 <= j < me.battlefield.len() && j != i && (#[trigger] me.battlefield[j]).card
+                    == card;
+            lemma_parts(s);
+            assert(numbers(me.battlefield)[i] == number);
+            assert(numbers(me.battlefield)[j] == me.battlefield[j].number);
+            let stays = stays_with(card, number);
+            assert(!stays(me.battlefield[j]));
+            lemma_filtered_loses(me.battlefield, j, stays, weights());
+            assert(t.player(side).battlefield == me.battlefield.filter(stays));
+            assert(me.battlefield.filter(stays).map_values(|p: Permanent<nat>| weight(p))
+                =~= me.battlefield.filter(stays).map_values(weights()));
+            assert(me.battlefield.map_values(|p: Permanent<nat>| weight(p))
+                =~= me.battlefield.map_values(weights()));
+            assert(t.player(side.spec_other()) == s.player(side.spec_other()));
+            assert(resources(t) < resources(s));
         },
         Move::Discard(card) => {
             lemma_without(me.hand, card);

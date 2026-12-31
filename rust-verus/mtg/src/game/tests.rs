@@ -754,7 +754,8 @@ fn the_vector_games_finish() {
     }
 }
 
-/// KEY-1.10: an opposing copy is independent and indestructible does not save a duplicate.
+/// KEY-1.10: an opposing copy is independent, the controller chooses which of
+/// their own to keep, and indestructible saves neither.
 #[test]
 fn legend_entry() {
     let text = r#"
@@ -778,8 +779,17 @@ supertypes = ["Legendary"]
     game.arrive(1, 0);
     let duplicate = Action::Cast(0, game.seats[0].pool, None);
     game = after(after(after(game, duplicate), Action::Pass), Action::Pass);
+    // Both stay until their controller, who has priority, chooses one.
+    assert_eq!(game.seats[0].battlefield.len(), 2);
+    assert!(matches!(game.priority, Some(Side::A)));
+    let newer = game.seats[0].battlefield[1].number;
+    // An untapped copy is kept, and among those the one that entered last.
+    assert!(matches!(chosen(&game), Action::Keep(number) if number == newer));
+    game.seats[0].battlefield[1].tapped = true;
+    assert!(matches!(chosen(&game), Action::Keep(0)));
+    game = after(game, Action::Keep(newer));
     assert_eq!(game.seats[0].battlefield.len(), 1);
-    assert_eq!(game.seats[0].battlefield[0].number, 0);
+    assert_eq!(game.seats[0].battlefield[0].number, newer);
     assert_eq!(game.seats[0].graveyard, vec![0]);
     assert_eq!(game.seats[1].battlefield.len(), 1);
 

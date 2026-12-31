@@ -252,6 +252,7 @@ pub proof fn lemma_settled_alive(s: State, m: Move, t: State)
     requires
         effect_of_move(s, m) == Step::Next(t),
         t.a.life > 0 && t.b.life > 0,
+        chooser(t) is None,
         all_alive(t.cards, t.a.battlefield),
         all_alive(t.cards, t.b.battlefield),
     ensures
@@ -589,6 +590,78 @@ proof fn lemma_take_first(list: Seq<nat>, n: nat, row: Seq<nat>)
 }
 
 
+// Spec: MANA-1.3, KEY-1.10
+// Why: which legends are shared depends only on the cards in play.
+pub proof fn lemma_same_names(cards: Seq<Face>, one: Seq<Permanent<nat>>, two: Seq<Permanent<nat>>)
+    requires
+        one.map_values(|p: Permanent<nat>| p.card) == two.map_values(|p: Permanent<nat>| p.card),
+    ensures
+        conflicted(cards, one) == conflicted(cards, two),
+{
+    let ids = |ps: Seq<Permanent<nat>>| ps.map_values(|p: Permanent<nat>| p.card);
+    assert(ids(one).len() == ids(two).len());
+    assert forall|i: int| 0 <= i < one.len() implies (#[trigger] one[i]).card == two[i].card by {
+        assert(ids(one)[i] == ids(two)[i]);
+    }
+    if conflicted(cards, one) {
+        let i = choose|i: int| #[trigger] shares(cards, one, i);
+        let j = choose|j: int| 0 <= j < one.len() && j != i && (#[trigger] one[j]).card == one[i].card;
+        assert(two[j].card == two[i].card);
+        assert(shares(cards, two, i));
+    }
+    if conflicted(cards, two) {
+        let i = choose|i: int| #[trigger] shares(cards, two, i);
+        let j = choose|j: int| 0 <= j < two.len() && j != i && (#[trigger] two[j]).card == two[i].card;
+        assert(one[j].card == one[i].card);
+        assert(shares(cards, one, i));
+    }
+}
+
+// Spec: MANA-4.1, KEY-1.10
+// Why: taking a permanent away leaves no new legend to choose.
+pub proof fn lemma_unshared_left(cards: Seq<Face>, field: Seq<Permanent<nat>>, at: int)
+    requires
+        0 <= at < field.len(),
+        !conflicted(cards, field),
+    ensures
+        !conflicted(cards, field.remove(at)),
+{
+    let after = field.remove(at);
+    if conflicted(cards, after) {
+        let i = choose|i: int| #[trigger] shares(cards, after, i);
+        let j = choose|j: int|
+            0 <= j < after.len() && j != i && (#[trigger] after[j]).card == after[i].card;
+        let a = if i < at { i } else { i + 1 };
+        let b = if j < at { j } else { j + 1 };
+        assert(field[a] == after[i] && field[b] == after[j]);
+        assert(shares(cards, field, a));
+    }
+}
+
+// Spec: MANA-1.3, KEY-1.10
+// Why: a card that is no second legend of its name leaves nothing to choose.
+proof fn lemma_unshared_entry(cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>)
+    requires
+        !conflicted(cards, field),
+        !duplicate_legend(cards, field, p.card),
+    ensures
+        !conflicted(cards, field.push(p)),
+{
+    let after = field.push(p);
+    if conflicted(cards, after) {
+        let i = choose|i: int| #[trigger] shares(cards, after, i);
+        let j = choose|j: int|
+            0 <= j < after.len() && j != i && (#[trigger] after[j]).card == after[i].card;
+        if i < field.len() && j < field.len() {
+            assert(field[j].card == field[i].card);
+            assert(shares(cards, field, i));
+        } else {
+            let k = if i < field.len() { i } else { j };
+            assert(field[k].card == p.card);
+        }
+    }
+}
+
 // Spec: MANA-1.3
 // Why: only the incoming card can change which legends are available.
 proof fn lemma_legend_entry(cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>)
@@ -861,6 +934,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     requires
         playable(s),
         s.priority == Some(s.active),
+        chooser(s) is None,
         s.phase is SecondMain,
         s.stack.len() == 0,
         legal(s, Move::Cast(card, spend, None)),
@@ -875,6 +949,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
             &&& playable(t) && lower(count(t), count(s))
             &&& t.cards == s.cards && t.active == side && t.priority == Some(side)
             &&& t.phase is SecondMain && t.stack.len() == 0
+            &&& chooser(t) is None
             &&& t.player(side).hand == without(s.player(side).hand, card)
             &&& t.player(side).pool == five(|i: int| (s.player(side).pool.at(i) - spend.at(i)) as nat)
             &&& t.player(side).battlefield == (if s.cards[card as int].toughness == 0 {
@@ -903,6 +978,7 @@ proof fn lemma_resolved(s: State, card: nat, spend: Five<nat>)
     assert(raw.stack =~= Seq::empty());
     assert(raw.priority == Some(side));
     let x = arriving(u.next, card);
+    lemma_unshared_entry(s.cards, me.battlefield, x);
     lemma_keeps_playable(u, Move::Pass);
     lemma_move_counts(u, Move::Pass);
     let end = apply(u, Move::Pass)->Next_0;
@@ -969,6 +1045,7 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
     requires
         playable(s),
         s.priority == Some(s.active),
+        chooser(s) is None,
         s.phase is SecondMain,
         s.stack.len() == 0,
         plan(held, view(s)).len() > 0,
@@ -983,6 +1060,7 @@ proof fn lemma_cast_step(held: ManaCost, s: State, spend: Five<nat>)
             &&& resolved(s, m) is Next
             &&& playable(t) && lower(count(t), count(s))
             &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& chooser(t) is None
             &&& plan(held, view(t)) == p.drop_first()
         }),
 {
@@ -1134,6 +1212,7 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     requires
         playable(s),
         s.priority == Some(s.active),
+        chooser(s) is None,
         s.phase is SecondMain,
         s.stack.len() == 0,
         plan(held, view(s)).len() > 0,
@@ -1156,6 +1235,7 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
             &&& apply(s, m) is Next
             &&& playable(t) && lower(count(t), count(s))
             &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& chooser(t) is None
             &&& plan(held, view(t)) == plan(held, view(s))
         }),
 {
@@ -1188,12 +1268,27 @@ proof fn lemma_tap_step(held: ManaCost, s: State, i: int, a: int)
     lemma_paid_sources(s, m, Some(i));
     lemma_keeps_playable(s, m);
     lemma_move_counts(s, m);
+    let ids = |ps: Seq<Permanent<nat>>| ps.map_values(|p: Permanent<nat>| p.card);
+    let raw = effect_of_move(s, m)->Next_0;
+    assert(ids(raw.player(s.active).battlefield) =~= ids(field));
+    lemma_same_names(s.cards, raw.player(s.active).battlefield, field);
+    assert(raw.player(s.active.spec_other()) == s.player(s.active.spec_other()));
+    assert(chooser(raw) is None);
+    assert(all_alive(s.cards, raw.player(s.active).battlefield)) by {
+        assert forall|x: int| 0 <= x < field.len() implies !dies(
+            s.cards,
+            #[trigger] raw.player(s.active).battlefield[x],
+        ) by {
+            assert(!dies(s.cards, field[x]));
+        }
+    }
+    lemma_settled_alive(s, m, raw);
     let t = apply(s, m)->Next_0;
     let w = view(t);
     lemma_view(t);
     let after = mine(w).battlefield;
-    let ids = |ps: Seq<Permanent<nat>>| ps.map_values(|p: Permanent<nat>| p.card);
-    assert(ids(after) == ids(field));
+    assert(ids(after) =~= ids(field));
+    lemma_same_names(s.cards, after, field);
     assert forall|c: nat| #[trigger] duplicate_legend(s.cards, after, c) ==
         duplicate_legend(s.cards, field, c) by {
         if duplicate_legend(s.cards, after, c) {
@@ -1445,6 +1540,7 @@ proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
     requires
         playable(s),
         s.priority == Some(s.active),
+        chooser(s) is None,
         s.phase is SecondMain,
         s.stack.len() == 0,
         plan(held, view(s)).len() > 0,
@@ -1461,6 +1557,7 @@ proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
             &&& apply(s, m) is Next
             &&& playable(t) && lower(count(t), count(s))
             &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& chooser(t) is None
             &&& plan(held, view(t)) == plan(held, view(s))
         }),
 {
@@ -1487,6 +1584,7 @@ proof fn lemma_land_step(held: ManaCost, s: State, land: nat)
             }
         }
     }
+    lemma_unshared_entry(s.cards, field, x);
     lemma_settled_alive(s, m, raw);
     lemma_keeps_playable(s, m);
     lemma_move_counts(s, m);
@@ -1529,6 +1627,7 @@ proof fn lemma_step(held: ManaCost, s: State)
     requires
         playable(s),
         s.priority == Some(s.active),
+        chooser(s) is None,
         s.phase is SecondMain,
         s.stack.len() == 0,
         plan(held, view(s)).len() > 0,
@@ -1540,6 +1639,7 @@ proof fn lemma_step(held: ManaCost, s: State)
             &&& creatures(held, view(s)) is Some && resolved(s, m) is Next
             &&& playable(t) && lower(count(t), count(s))
             &&& t.priority == Some(t.active) && t.phase is SecondMain && t.stack.len() == 0
+            &&& chooser(t) is None
             &&& p == if m is Cast { seq![m->Cast_0] + plan(held, view(t)) } else { plan(held, view(t)) }
         }),
 {
@@ -1597,6 +1697,7 @@ pub proof fn lemma_casts_plan(held: ManaCost, s: State)
     requires
         playable(s),
         s.priority == Some(s.active),
+        chooser(s) is None,
         s.phase is SecondMain,
         s.stack.len() == 0,
     ensures

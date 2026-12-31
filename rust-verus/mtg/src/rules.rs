@@ -190,6 +190,8 @@ pub enum AnyMove<N, M> {
     /// Give one point of its attacker's damage to this blocker.
     Assign(N),
     Discard(N),
+    /// Keep the legend of this number over the others of its name.
+    Keep(N),
     Pass,
     /// End a declaration of attackers or blockers.
     Done,
@@ -575,10 +577,33 @@ pub open spec fn cast_price(s: State, card: int, target: Option<Target<nat>>) ->
     }
 }
 
+/// Whether the permanent at `i` is a legend with another of its name beside it
+/// (704.5j). The catalog gives each name one index.
+pub open spec fn shares(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int) -> bool {
+    &&& 0 <= i < field.len()
+    &&& cards[field[i].card as int].supertypes.legendary
+    &&& exists|j: int| 0 <= j < field.len() && j != i && (#[trigger] field[j]).card == field[i].card
+}
+
+pub open spec fn conflicted(cards: Seq<Face>, field: Seq<Permanent<nat>>) -> bool {
+    exists|i: int| #[trigger] shares(cards, field, i)
+}
+
+/// The player with priority has a legend to choose before anything else.
+pub open spec fn choosing(s: State) -> bool {
+    s.priority is Some && conflicted(s.cards, s.player(s.actor()).battlefield)
+}
+
 pub open spec fn legal(s: State, m: Move) -> bool {
     let side = s.actor();
     let me = s.player(side);
-    match m {
+    &&& (choosing(s) ==> m is Keep)
+    &&& match m {
+        Move::Keep(number) => {
+            &&& s.priority is Some
+            &&& on_field(me.battlefield, number)
+            &&& shares(s.cards, me.battlefield, find(me.battlefield, number))
+        },
         Move::PlayLand(card) => {
             &&& s.priority is Some
             &&& own_main(s, side)
@@ -688,23 +713,38 @@ pub open spec fn arriving(number: nat, card: nat) -> Permanent<nat> {
     }
 }
 
-/// The catalog gives each name one index. The older legend stays.
+/// Whether the field has a legend of this card's name.
 pub open spec fn duplicate_legend(cards: Seq<Face>, field: Seq<Permanent<nat>>, card: nat) -> bool {
     cards[card as int].supertypes.legendary &&
         exists|i: int| 0 <= i < field.len() && (#[trigger] field[i]).card == card
 }
 
-/// Combine entry with the legend action before priority. Both copies get a number.
 pub open spec fn arrive(s: State, side: Side, card: nat) -> State {
     let p = s.player(side);
     State { next: s.next + 1, ..s }.with(
         side,
-        if duplicate_legend(s.cards, p.battlefield, card) {
-            Player { graveyard: p.graveyard.push(card), ..p }
-        } else {
-            Player { battlefield: p.battlefield.push(arriving(s.next, card)), ..p }
-        },
+        Player { battlefield: p.battlefield.push(arriving(s.next, card)), ..p },
     )
+}
+
+/// The permanent of this number stays; the others of its card go to the
+/// graveyard.
+pub open spec fn keep(p: Player, card: nat, number: nat) -> Player {
+    Player {
+        battlefield: p.battlefield.filter(stays_with(card, number)),
+        graveyard: p.graveyard + p.battlefield.filter(goes_with(card, number)).map_values(
+            |x: Permanent<nat>| x.card,
+        ),
+        ..p
+    }
+}
+
+pub open spec fn stays_with(card: nat, number: nat) -> spec_fn(Permanent<nat>) -> bool {
+    |x: Permanent<nat>| x.card != card || x.number == number
+}
+
+pub open spec fn goes_with(card: nat, number: nat) -> spec_fn(Permanent<nat>) -> bool {
+    |x: Permanent<nat>| !(x.card != card || x.number == number)
 }
 
 /// Moves the front card of a player's library to their hand.
@@ -732,14 +772,32 @@ pub open spec fn bury(cards: Seq<Face>, p: Player) -> Player {
     }
 }
 
-/// State-based actions: a player with no life loses; creatures that die leave.
+/// Who has a legend to choose, the player whose turn it is first.
+pub open spec fn chooser(s: State) -> Option<Side> {
+    if conflicted(s.cards, s.player(s.active).battlefield) {
+        Some(s.active)
+    } else if conflicted(s.cards, s.player(s.active.spec_other()).battlefield) {
+        Some(s.active.spec_other())
+    } else {
+        None
+    }
+}
+
+/// State-based actions: a player with no life loses; creatures that die leave;
+/// one with two legends of a name is given priority to choose between them.
 pub open spec fn settle(s: State) -> Step<State> {
     if s.a.life == 0 {
         Step::Won(Side::B)
     } else if s.b.life == 0 {
         Step::Won(Side::A)
     } else {
-        Step::Next(State { a: bury(s.cards, s.a), b: bury(s.cards, s.b), ..s })
+        let t = State { a: bury(s.cards, s.a), b: bury(s.cards, s.b), ..s };
+        Step::Next(
+            match chooser(t) {
+                Some(side) => State { priority: Some(side), ..t },
+                None => t,
+            },
+        )
     }
 }
 
@@ -1278,6 +1336,11 @@ pub open spec fn effect_of_move(s: State, m: Move) -> Step<State> {
                 ..me
             };
             Step::Next(cleanup(s.with(side, p)))
+        },
+        Move::Keep(number) => {
+            let card = me.battlefield[find(me.battlefield, number)].card;
+            let t = State { priority: Some(s.active), ..kept };
+            Step::Next(t.with(side, keep(me, card, number)))
         },
         Move::Pass => if !s.passed {
             Step::Next(State { priority: Some(side.spec_other()), passed: true, ..s })

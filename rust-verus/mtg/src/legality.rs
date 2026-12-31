@@ -174,6 +174,7 @@ pub proof fn lemma_fewest_row(v: Sight, from: Seq<Seq<Five<nat>>>, demand: ManaC
 pub proof fn lemma_land_first(s: State, held: ManaCost, from: Seq<Seq<Five<nat>>>, cost: ManaCost, used: Seq<nat>)
     requires
         s.priority is Some,
+        !choosing(s),
     ensures
         land_first(held, view(s), from, cost, used) matches Some(m) ==> legal(s, m),
         fewest(view(s), from, due(held, view(s), cost)) is Some ==> {
@@ -235,6 +236,7 @@ pub proof fn lemma_toward(
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         forall|spend: Five<nat>|
             pays_mana(s.player(s.actor()).pool, spend, cost) ==> legal(
                 s,
@@ -435,6 +437,7 @@ pub proof fn lemma_casting(
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         0 <= c < s.cards.len(),
         s.cards[c].kind is Instant,
         copies_in(s.player(s.actor()).hand, c as nat) > 0,
@@ -459,6 +462,7 @@ pub proof fn lemma_using(
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
         0 <= i < s.player(s.actor()).battlefield.len(),
         s.player(s.actor()).battlefield[i].card < s.cards.len(),
         usable(held, view(s), i, suits) == Some(a),
@@ -678,6 +682,7 @@ proof fn lemma_finish(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
     ensures
         finish(held, view(s)) matches Some(m) ==> legal(s, m),
 {
@@ -747,6 +752,7 @@ proof fn lemma_remove(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
     ensures
         remove(held, view(s)) matches Some(m) ==> legal(s, m),
 {
@@ -818,6 +824,7 @@ pub proof fn lemma_legal_choice_for_creatures(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
     ensures
         creatures(held, view(s)) matches Some(m) ==> legal(s, m),
 {
@@ -849,6 +856,7 @@ pub proof fn lemma_instant_choices(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
     ensures
         ritual(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
         pump(held, view(s)) matches Some(m) ==> legal(s, m) && keeps(s, held, m),
@@ -955,6 +963,7 @@ proof fn lemma_priority(s: State, held: ManaCost)
     requires
         playable(s),
         s.priority is Some,
+        !choosing(s),
     ensures
         legal(s, with_priority(held, view(s))),
 {
@@ -1196,6 +1205,37 @@ proof fn lemma_declared(s: State, held: ManaCost)
     }
 }
 
+// Spec: PLAY-1, KEY-1.10
+// Why: the legend chosen is one the rules let the player keep.
+proof fn lemma_kept_legend(s: State)
+    requires
+        playable(s),
+        choosing(s),
+    ensures
+        legal(s, kept_legend(view(s))),
+{
+    lemma_view(s);
+    let v = view(s);
+    let field = mine(v).battlefield;
+    assert(field == s.player(s.actor()).battlefield);
+    let keys = Seq::new(
+        field.len(),
+        |i: int|
+            if shares(v.game.cards, field, i) {
+                Some(seq![if field[i].tapped { 1int } else { 0 }, -(field[i].number as int)])
+            } else {
+                None
+            },
+    );
+    lemma_least(keys);
+    let shared = choose|i: int| #[trigger] shares(s.cards, field, i);
+    assert(keys[shared] is Some);
+    let i = least(keys)->0;
+    assert(keys[i] is Some);
+    assert(shares(s.cards, field, i));
+    lemma_found(s, s.actor(), i);
+}
+
 // Spec: PLAY-1, only legal moves are made.
 // Why: whatever state shows this sight, the move picked is legal in it.
 pub proof fn lemma_legal_choice(held: ManaCost, s: State)
@@ -1205,7 +1245,9 @@ pub proof fn lemma_legal_choice(held: ManaCost, s: State)
         legal(s, choice(held, view(s))),
 {
     lemma_view(s);
-    if s.priority is Some {
+    if choosing(s) {
+        lemma_kept_legend(s);
+    } else if s.priority is Some {
         lemma_priority(s, held);
     } else {
         lemma_declared(s, held);

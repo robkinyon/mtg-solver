@@ -247,67 +247,152 @@ pub proof fn lemma_budget(s: State)
 proof fn lemma_settle_bounded(t: State)
     requires
         bounded(t),
+        t.priority is Some,
     ensures
         settle(t) matches Step::Next(u) ==> bounded(u),
 {
     if settle(t) is Next {
         let u = settle(t)->Next_0;
-        lemma_bury_used(t.cards, t.a);
-        lemma_bury_used(t.cards, t.b);
-        lemma_bury(t.cards, t.a);
-        lemma_bury(t.cards, t.b);
-        assert(budget(u) >= budget(t));
-        assert forall|i: int| 0 <= i < u.a.battlefield.len() implies permanent_bounded(
-            u.cards, combat_limit(u),
-            #[trigger] u.a.battlefield[i],
-            budget(u),
-            u.stack.len(),
-        ) by {
-            let x = u.a.battlefield[i];
-            assert(t.a.battlefield.contains(x));
-            let j = choose|j: int| 0 <= j < t.a.battlefield.len() && t.a.battlefield[j] == x;
-            assert(permanent_bounded(t.cards, combat_limit(t), t.a.battlefield[j], budget(t), t.stack.len()));
-        }
-        assert forall|i: int| 0 <= i < u.b.battlefield.len() implies permanent_bounded(
-            u.cards, combat_limit(u),
-            #[trigger] u.b.battlefield[i],
-            budget(u),
-            u.stack.len(),
-        ) by {
-            let x = u.b.battlefield[i];
-            assert(t.b.battlefield.contains(x));
-            let j = choose|j: int| 0 <= j < t.b.battlefield.len() && t.b.battlefield[j] == x;
-            assert(permanent_bounded(t.cards, combat_limit(t), t.b.battlefield[j], budget(t), t.stack.len()));
-        }
+        let lives = |x: Permanent<nat>| !dies(t.cards, x);
+        let died = |x: Permanent<nat>| dies(t.cards, x);
+        lemma_parted_used(t.a, bury(t.cards, t.a), lives, died);
+        lemma_parted_used(t.b, bury(t.cards, t.b), lives, died);
+        lemma_culled_bounded(t, u);
+    }
+}
+
+/// What has only moved some of a player's permanents to their graveyard.
+pub open spec fn culled(p: Player, q: Player) -> bool {
+    &&& q.hand == p.hand && q.library == p.library && q.life == p.life && q.pool == p.pool
+    &&& q.land_allowance == p.land_allowance && q.lands_played == p.lands_played
+    &&& q.battlefield.len() + q.graveyard.len() == p.battlefield.len() + p.graveyard.len()
+    &&& used(q) >= used(p)
+    &&& forall|i: int|
+        0 <= i < q.battlefield.len() ==> p.battlefield.contains(#[trigger] q.battlefield[i])
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: removing permanents never increases marked damage or reduces the budget.
+proof fn lemma_culled_bounded(t: State, u: State)
+    requires
+        bounded(t),
+        u.cards == t.cards && u.turn == t.turn && u.phase == t.phase && u.stack == t.stack
+            && u.next == t.next,
+        u.priority is Some && t.priority is Some,
+        culled(t.a, u.a) && culled(t.b, u.b),
+    ensures
+        bounded(u),
+{
+    assert(budget(u) >= budget(t));
+    assert forall|i: int| 0 <= i < u.a.battlefield.len() implies permanent_bounded(
+        u.cards, combat_limit(u),
+        #[trigger] u.a.battlefield[i],
+        budget(u),
+        u.stack.len(),
+    ) by {
+        let x = u.a.battlefield[i];
+        assert(t.a.battlefield.contains(x));
+        let j = choose|j: int| 0 <= j < t.a.battlefield.len() && t.a.battlefield[j] == x;
+        assert(permanent_bounded(t.cards, combat_limit(t), t.a.battlefield[j], budget(t), t.stack.len()));
+    }
+    assert forall|i: int| 0 <= i < u.b.battlefield.len() implies permanent_bounded(
+        u.cards, combat_limit(u),
+        #[trigger] u.b.battlefield[i],
+        budget(u),
+        u.stack.len(),
+    ) by {
+        let x = u.b.battlefield[i];
+        assert(t.b.battlefield.contains(x));
+        let j = choose|j: int| 0 <= j < t.b.battlefield.len() && t.b.battlefield[j] == x;
+        assert(permanent_bounded(t.cards, combat_limit(t), t.b.battlefield[j], budget(t), t.stack.len()));
     }
 }
 
 // Spec: SAFE-1, no number overflows.
 // Why: a card dying counts for more in the graveyard than it did in play.
-proof fn lemma_bury_used(cards: Seq<Face>, p: Player)
+proof fn lemma_parted_used(
+    p: Player,
+    q: Player,
+    stays: spec_fn(Permanent<nat>) -> bool,
+    goes: spec_fn(Permanent<nat>) -> bool,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] goes(x) == !stays(x),
+        q == (Player {
+            battlefield: p.battlefield.filter(stays),
+            graveyard: p.graveyard + p.battlefield.filter(goes).map_values(
+                |x: Permanent<nat>| x.card,
+            ),
+            ..p
+        }),
     ensures
-        used(bury(cards, p)) >= used(p),
+        culled(p, q),
     decreases p.battlefield.len(),
 {
+    lemma_parted(p.battlefield, stays, goes);
+    lemma_tapped_after(p.battlefield, stays, goes);
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: a permanent counts for more in the graveyard than tapped in play.
+proof fn lemma_tapped_after(
+    field: Seq<Permanent<nat>>,
+    stays: spec_fn(Permanent<nat>) -> bool,
+    goes: spec_fn(Permanent<nat>) -> bool,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] goes(x) == !stays(x),
+    ensures
+        3 * field.filter(goes).len() + field.filter(stays).len() + total(
+            field.filter(stays).map_values(tapped_one()),
+        ) >= field.len() + total(field.map_values(tapped_one())),
+    decreases field.len(),
+{
     reveal(Seq::filter);
-    let field = p.battlefield;
-    let lives = |x: Permanent<nat>| !dies(cards, x);
-    let died = |x: Permanent<nat>| dies(cards, x);
     if field.len() > 0 {
-        let q = Player { battlefield: field.drop_last(), ..p };
-        lemma_bury_used(cards, q);
+        lemma_tapped_after(field.drop_last(), stays, goes);
         let x = field.last();
         assert(field =~= field.drop_last().push(x));
         lemma_sum_push(field.drop_last(), x, tapped_one());
-        if lives(x) {
-            assert(field.filter(lives) =~= field.drop_last().filter(lives).push(x));
-            assert(field.filter(died) =~= field.drop_last().filter(died));
-            lemma_sum_push(field.drop_last().filter(lives), x, tapped_one());
+        if stays(x) {
+            assert(!goes(x));
+            assert(field.filter(stays) =~= field.drop_last().filter(stays).push(x));
+            assert(field.filter(goes) =~= field.drop_last().filter(goes));
+            lemma_sum_push(field.drop_last().filter(stays), x, tapped_one());
         } else {
-            assert(field.filter(lives) =~= field.drop_last().filter(lives));
-            assert(field.filter(died) =~= field.drop_last().filter(died).push(x));
+            assert(goes(x));
+            assert(field.filter(stays) =~= field.drop_last().filter(stays));
+            assert(field.filter(goes) =~= field.drop_last().filter(goes).push(x));
         }
+    } else {
+        assert(field.filter(stays) =~= field);
     }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: this move keeps the numbers within bounds.
+proof fn lemma_bounded_keep(s: State, number: nat)
+    requires
+        bounded(s),
+        playable(s),
+        legal(s, Move::Keep(number)),
+        effect_of_move(s, Move::Keep(number)) is Next,
+    ensures
+        bounded(effect_of_move(s, Move::Keep(number))->Next_0),
+{
+    let t = effect_of_move(s, Move::Keep(number))->Next_0;
+    let side = s.actor();
+    let me = s.player(side);
+    let card = me.battlefield[find(me.battlefield, number)].card;
+    lemma_parted_used(me, t.player(side), stays_with(card, number), goes_with(card, number));
+    let other = s.player(side.spec_other());
+    assert(t.player(side.spec_other()) == other);
+    assert(culled(other, other)) by {
+        assert forall|i: int| 0 <= i < other.battlefield.len() implies other.battlefield.contains(
+            #[trigger] other.battlefield[i],
+        ) by {}
+    }
+    lemma_culled_bounded(s, t);
 }
 
 /// The permanents of `b` are those of `a` in place, no number of them larger.
@@ -1584,6 +1669,7 @@ pub proof fn lemma_keeps_bounded(s: State, m: Move)
         Move::Block(blocker, attacker) => lemma_bounded_block(s, blocker, attacker),
         Move::Assign(blocker) => lemma_bounded_assign_move(s, blocker),
         Move::Discard(card) => lemma_bounded_discard(s, card),
+        Move::Keep(number) => lemma_bounded_keep(s, number),
         Move::Pass => lemma_bounded_pass(s),
         Move::Done => lemma_bounded_done(s),
     }
