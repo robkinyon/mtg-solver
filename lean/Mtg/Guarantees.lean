@@ -822,6 +822,12 @@ private theorem State.act_pool (state : State) (controller side : Side) (traits 
 /-- Spec: MANA-4.1, and MANA-4, "mana is made only by paying an ability's cost".
 Why: mana from anywhere else, or for less than its cost, would be free. -/
 theorem mana_4_1 : Spec.MANA_4_1 := by
+  refine ⟨?_, ?_⟩
+  · intro state next top rest last stacked passed side
+    simp only [State.apply, State.pass, last, stacked] at passed
+    obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next passed
+    rw [players, ← last]
+    rfl
   refine ⟨pay_parts, ?_, ?_, ?_⟩
   · intro state next number ability spent target settled single legal moved me
     obtain ⟨_, used_⟩ := State.activate_mem legal
@@ -1031,7 +1037,58 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
     exact (List.perm_cons_erase has).symm
   cases move with
   | pass => exact absurd rfl passes
-  | keep number => exact .inr (.inr (.inr (.inr (.inr (.inr ⟨number, rfl⟩)))))
+  | keep number =>
+    obtain ⟨⟨side, stage⟩, offered⟩ := State.keep_mem legal
+    refine .inr (.inr (.inr (.inr (.inr (.inr ⟨number, rfl, ?_⟩)))))
+    -- Another permanent shares the kept one's name, and keeping removes it.
+    have shorter : (me.keep number).battlefield.length < me.battlefield.length := by
+      obtain ⟨_, shares⟩ := List.mem_filter.mp offered
+      change (lookup me.battlefield number).any me.shares = true at shares
+      cases found : lookup me.battlefield number with
+      | none => simp [found] at shares
+      | some kept =>
+        simp only [found, Option.any_some, Player.shares, Bool.and_eq_true,
+          decide_eq_true_eq] at shares
+        obtain ⟨front, back, split, at_, _⟩ := lookup_split found
+        have first : me.battlefield.take (place me.battlefield number) = front := by
+          rw [at_, split, List.take_left]
+        have rest : me.battlefield.drop (place me.battlefield number + 1) = back := by
+          rw [at_, split, ← List.drop_drop, List.drop_left]
+          rfl
+        have twin : ∃ p, (p ∈ front ∨ p ∈ back) ∧ p.card = kept.card := by
+          have two := shares.2
+          rw [split, List.map_append, List.map_cons, List.count_append, List.count_cons_self] at two
+          have some_ : 0 < (front.map (·.card)).count kept.card
+              ∨ 0 < (back.map (·.card)).count kept.card := by omega
+          rcases some_ with some_ | some_
+          all_goals
+            obtain ⟨p, member, same⟩ := List.mem_map.mp (List.count_pos_iff.mp some_)
+          · exact ⟨p, .inl member, same⟩
+          · exact ⟨p, .inr member, same⟩
+        obtain ⟨p, member, same⟩ := twin
+        simp only [Player.keep, found, first, rest]
+        conv => rhs; rw [split]
+        simp only [List.length_append, List.length_cons]
+        have fewer : ∀ part : List Permanent, p ∈ part →
+            (part.filter fun q => decide (q.card ≠ kept.card)).length < part.length := by
+          intro part among
+          exact List.length_filter_lt_length_iff_exists.mpr ⟨p, among, by simp [same]⟩
+        have left := List.length_filter_le (fun q : Permanent => decide (q.card ≠ kept.card)) front
+        have right := List.length_filter_le (fun q : Permanent => decide (q.card ≠ kept.card)) back
+        rcases member with member | member
+        · have := fewer _ member
+          omega
+        · have := fewer _ member
+          omega
+    simp only [State.apply, stage] at moved
+    obtain ⟨_, _, _, _, _, _, _, _, _, players⟩ := State.grant_next moved
+    show (next.player state.acting).battlefield.length < me.battlefield.length
+    rw [players]
+    refine Nat.lt_of_le_of_lt (List.length_filter_le ..) ?_
+    have kept : (state.update state.acting (·.keep number)).player state.acting = me.keep number := by
+      cases side_ : state.acting <;> simp [me, State.update, State.player, side_]
+    rw [kept]
+    exact shorter
   | done => exact absurd rfl ‹_›
   | land card =>
     obtain ⟨_, _, _, _, _, has, _⟩ := State.land_mem legal
@@ -1162,6 +1219,7 @@ theorem turn_6_2 : Spec.TURN_6_2 := by
 and combat damage only when nothing attacks, and no player has priority in untap or cleanup".
 Why: what may be done when is the order of the turn. -/
 theorem turn_7_1 : Spec.TURN_7_1 := by
+  refine ⟨fun state now some_ => by simp [State.following, now, List.isEmpty_iff, some_], ?_⟩
   constructor
   · intro state next move _ moved changed
     rcases State.apply_cases moved with within | ⟨before, within, _, follows, advanced, _⟩
@@ -1235,6 +1293,33 @@ private theorem State.done_waits {state : State} {declared : Nat} {other : Move}
 /-- Spec: KEY-1.11.
 Why: attack and block declarations share the same distinct-participant check. -/
 theorem key_1_11 : Spec.KEY_1_11 := by
+  have offered : ∀ (state : State) (options : List Move) (move other : Move) (n m : Nat),
+      move ∈ options → move.participant = some n → other ∈ options →
+      other.participant = some m → n ≠ m → move ∈ state.declare [] options := by
+    intro state options move other n m first named second also apart
+    refine List.mem_append_left _ (List.mem_filter.mpr ⟨first, ?_⟩)
+    simp only [named, Option.any_some, State.canStart, Bool.or_eq_true, List.any_eq_true]
+    exact .inr ⟨other, second, by simpa [also] using apart.symm⟩
+  refine ⟨?_, ?_, ?_⟩
+  · intro state first second stage none_ here there one two apart
+    have option : ∀ p ∈ (state.player state.acting).battlefield, p.attacks = true →
+        Move.attack p.number ∈ state.attackOptions := by
+      intro p member may
+      exact List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨member, by
+        simp [Permanent.mayDeclare, may, none_]⟩, rfl⟩
+    simp only [State.moves, stage, none_]
+    exact offered state _ _ _ _ _ (option first here one) rfl (option second there two) rfl apart
+  · intro state blocker partner attacker stage none_ attacking apart creatures
+    have option : ∀ p, p = blocker ∨ p = partner →
+        Move.block p.number attacker.number ∈ state.blockOptions := by
+      intro p which
+      obtain ⟨member, creature, untapped, reaches⟩ := creatures p which
+      refine List.mem_flatMap.mpr ⟨p, List.mem_filter.mpr ⟨member, by
+        simp [creature, untapped, none_]⟩, List.mem_map.mpr ⟨attacker,
+          List.mem_filter.mpr ⟨attacking, decide_eq_true reaches⟩, rfl⟩⟩
+    simp only [State.moves, stage, none_, List.map_nil]
+    exact offered state _ _ _ _ _ (option blocker (.inl rfl)) rfl (option partner (.inr rfl)) rfl
+      apart
   refine ⟨?_, ?_, ?_⟩
   · intro state choices n needs
     constructor
@@ -1345,7 +1430,16 @@ theorem key_1_11 : Spec.KEY_1_11 := by
 /-- Spec: KEY-1.12.
 Why: the second step is decided by who strikes early as the first begins. -/
 theorem key_1_12 : Spec.KEY_1_12 := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro state next passed first moved given
+    simp only [State.apply, State.pass, first] at moved
+    obtain ⟨_, phase, _, who, _⟩ := State.grant_next moved
+    rcases who with ⟨acting, stage, _⟩ | keeping
+    · rw [stage] at given
+      cases given
+      exact ⟨rfl, acting, phase⟩
+    · rw [keeping] at given
+      cases given
   · intro state
     simp only [State.hasEarly, Permanent.strikes, Bool.or_eq_true, List.any_eq_true,
       Bool.and_eq_true, decide_eq_true_eq, ↓reduceIte, beq_iff_eq, or_comm]
@@ -1368,7 +1462,77 @@ theorem key_1_12 : Spec.KEY_1_12 := by
 /-- Spec: KEY-1.13.
 Why: a grant joins the printed keywords, and cleanup takes every grant away. -/
 theorem key_1_13 : Spec.KEY_1_13 := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, fun p keyword granted => List.mem_append_right _ granted, fun _ _ _ _ _ => rfl,
+    ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro state traits effect target side q member
+    have kept : ∀ p ∈ (state.player side).battlefield, ∃ o ∈ (state.player side).battlefield,
+        o.number = p.number ∧ o.card = p.card ∧ o.struckEarly = p.struckEarly ∧
+          ∀ keyword ∈ o.granted, keyword ∈ p.granted :=
+      fun p here => ⟨p, here, rfl, rfl, rfl, fun _ has => has⟩
+    have changed : ∀ (number : Nat) (change : Permanent → Permanent),
+        (∀ p, (change p).number = p.number ∧ (change p).card = p.card ∧
+          (change p).struckEarly = p.struckEarly ∧ ∀ keyword ∈ p.granted,
+            keyword ∈ (change p).granted) →
+        q ∈ ((state.player side).change number change).battlefield →
+        ∃ p ∈ (state.player side).battlefield, p.number = q.number ∧ p.card = q.card ∧
+          p.struckEarly = q.struckEarly ∧ ∀ keyword ∈ p.granted, keyword ∈ q.granted := by
+      intro number change same member
+      obtain ⟨p, here, rfl⟩ := List.mem_map.mp member
+      refine ⟨p, here, ?_⟩
+      split
+      · obtain ⟨number_, card, struck, granted⟩ := same p
+        exact ⟨number_.symm, card.symm, struck.symm, granted⟩
+      · exact ⟨rfl, rfl, rfl, fun _ has => has⟩
+    cases effect <;> cases target <;> simp only [State.affect] at member
+    all_goals
+      first
+        | (cases side <;> exact kept q member)
+        | skip
+    case damage.player amount target =>
+      cases target <;> cases side <;> exact kept q member
+    case damage.permanent amount number =>
+      refine changed number (fun p => { p with
+        damage := p.damage + amount
+        touched := p.touched || decide (0 < amount ∧ .deathtouch ∈ traits) })
+        (fun _ => ⟨rfl, rfl, rfl, fun _ has => has⟩) ?_
+      cases side <;> exact member
+    case pump.permanent power toughness number =>
+      refine changed number (fun p => { p with
+        bonusPower := p.bonusPower + power
+        bonusToughness := p.bonusToughness + toughness })
+        (fun _ => ⟨rfl, rfl, rfl, fun _ has => has⟩) ?_
+      cases side <;> exact member
+    case grant.permanent trait number =>
+      refine changed number (fun p => { p with granted := trait :: p.granted })
+        (fun _ => ⟨rfl, rfl, rfl, fun _ has => List.mem_cons_of_mem _ has⟩) ?_
+      cases side <;> exact member
+    case destroy.permanent number =>
+      split at member
+      · exact kept q member
+      · refine kept q (List.Sublist.mem (l₁ := ((state.player side).bury number).battlefield)
+          (by cases side <;> exact member) ?_)
+        unfold Player.bury
+        split
+        · exact .refl _
+        · exact List.eraseIdx_sublist ..
+  · intro state traits trait source
+    simp [State.affect, State.sourceTraits]
+  · intro state traits effect target grant held
+    cases effect <;> cases target <;> simp only [State.affect]
+    all_goals
+      first
+        | exact held
+        | exact List.mem_cons_of_mem _ held
+        | (split <;> exact held)
+        | (cases ‹Side› <;> exact held)
+  · intro state next side passed granted
+    unfold State.grant at granted
+    by_cases one : state.a.life = 0
+    · simp [one] at granted
+    by_cases two : state.b.life = 0
+    · simp [one, two] at granted
+    simp only [one, two, ↓reduceIte] at granted
+    split at granted <;> cases granted <;> rfl
   · intro state traits trait number side p member named
     refine ⟨{ p with granted := trait :: p.granted }, ?_, named,
       List.mem_append_right _ (List.mem_cons_self ..)⟩
@@ -1413,7 +1577,25 @@ theorem key_1_13 : Spec.KEY_1_13 := by
 /-- Spec: KEY-1.14.
 Why: one test of the restrictions serves casting and resolution. -/
 theorem key_1_14 : Spec.KEY_1_14 := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro state controller effects target
+    simp only [State.legalAim, List.all_eq_true, List.mem_filter, and_imp]
+  · intro state controller card number p nonblack nonartifact limit spell listed found mortal
+      legal side
+    have aimed : state.legalAim controller card.effects (.permanent number) = true := by
+      simp [State.legalAim, listed, Effect.targeted, legal]
+    have there : state.present (.permanent number) = true := by simp [State.present, found]
+    simp only [State.resolve, spell, Bool.false_eq_true, ↓reduceIte, State.attempt, Option.all_some,
+      aimed]
+    rw [listed]
+    simp only [List.foldl_cons, List.foldl_nil, State.act, there, ↓reduceIte]
+    -- Destroying gains no life, so the state is as it was.
+    have unlinked : state.linked controller card.keywords
+        (.destroy nonblack nonartifact limit) = state := by
+      cases controller <;> rfl
+    rw [unlinked]
+    simp only [State.affect, found, Option.any_some, decide_eq_true_eq, mortal, ↓reduceIte]
+    cases controller <;> cases side <;> rfl
   · intro state controller nonblack nonartifact limit number
     cases found : state.find number with
     | none => simp [State.legal, found]
@@ -1430,6 +1612,17 @@ theorem key_1_14 : Spec.KEY_1_14 := by
 /-- Spec: KEY-1.15.
 Why: only the generic part of a price is discounted. -/
 theorem key_1_15 : Spec.KEY_1_15 := by
+  constructor
+  · intro state card spent target priority held spell notLand aimed pays
+    obtain ⟨passed, stage⟩ := priority
+    obtain ⟨listed, among, same⟩ := spends_complete pays
+    refine ⟨listed, ?_, same⟩
+    unfold State.moves
+    rw [stage]
+    refine State.mem_priorityMoves.mpr (.inr (.inl ⟨card, held, notLand, ?_⟩))
+    unfold State.casts
+    simp only [spell, Bool.false_eq_true, ↓reduceIte]
+    exact List.mem_flatMap.mpr ⟨some target, aimed, List.mem_map.mpr ⟨listed, among, rfl⟩⟩
   intro state card target
   refine ⟨rfl, ?_, ?_⟩
   · rintro ⟨number, p, rfl, found, tapped⟩
@@ -1737,7 +1930,8 @@ theorem key_1_1 : Spec.KEY_1_1 := by
     obtain ⟨_, _, _, target, has, named, source, member, number, reaches⟩ :=
       State.block_mem legal
     exact ⟨target, has, named, source, member, number, of_decide_eq_true reaches⟩
-  · intro state blocker attacker stage member creature untapped free needs attacking reaches
+  · intro state blocker attacker stage member creature untapped free needs attacking flies
+    have reaches : blocker.canReach attacker = true := decide_eq_true flies
     have option : Move.block blocker.number attacker.number ∈ state.blockOptions := by
       refine List.mem_flatMap.mpr ⟨blocker, List.mem_filter.mpr ⟨member, ?_⟩,
         List.mem_map.mpr ⟨attacker, List.mem_filter.mpr ⟨attacking, reaches⟩, rfl⟩⟩
@@ -2009,7 +2203,7 @@ theorem combat_2_1 : Spec.COMBAT_2_1 := by
 /-- Spec: COMBAT-3.1.
 Why: zero toughness always kills, but lethal damage requires a destructible creature. -/
 theorem combat_3_1 : Spec.COMBAT_3_1 := by
-  intro first mine theirs state reached _ _ permanent member creature
+  intro first mine theirs state reached permanent member creature
   have alive := (Inv.reached reached).settled permanent member
   simp only [Permanent.dies, creature, Bool.true_and, decide_eq_false_iff_not] at alive
   exact ⟨Nat.pos_of_ne_zero (fun zero => alive (.inl zero)),
@@ -2018,6 +2212,34 @@ theorem combat_3_1 : Spec.COMBAT_3_1 := by
 /-- Spec: KEY-1.4.
 Why: a creature outside its damage step contributes no power. -/
 theorem key_1_4 : Spec.KEY_1_4 := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro state p member
+    have changed : p.mark (state.toAttacker p) ∈
+        ((state.player state.active).battlefield.map fun q => q.mark (state.toAttacker q)) :=
+      List.mem_map_of_mem (f := fun q => q.mark (state.toAttacker q)) member
+    unfold State.deal
+    cases side : state.active <;> rw [side] at changed <;> exact changed
+  · intro state p member
+    have changed : p.mark (state.toBlocker p) ∈
+        ((state.player state.active.other).battlefield.map fun q => q.mark (state.toBlocker q)) :=
+      List.mem_map_of_mem (f := fun q => q.mark (state.toBlocker q)) member
+    unfold State.deal
+    cases side : state.active <;> rw [side] at changed <;> exact changed
+  · intro state attacker blocker attacking blocks
+    constructor
+    · intro strikes
+      refine List.mem_filterMap.mpr ⟨attacker, attacking, ?_⟩
+      have among : (state.blockersOf attacker.number).any
+          (fun x => decide (x.number = blocker.number)) = true :=
+        List.any_eq_true.mpr ⟨blocker, blocks, by simp⟩
+      simp [strikes, among]
+    · intro creature
+      have declared : attacker.number ∈ state.attackers := by
+        have both := (List.mem_filter.mp attacking).2
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at both
+        exact both.2
+      simp only [State.toAttacker, creature, declared, decide_true, Bool.and_self, ↓reduceIte]
+      exact List.mem_map_of_mem (f := fun p => (p, p.combatPower state.phase)) blocks
   refine ⟨fun p => ⟨?_, ?_⟩, ?_⟩
   · by_cases first : .firstStrike ∈ p.keywords <;>
       by_cases twice : .doubleStrike ∈ p.card.keywords <;>
@@ -2063,6 +2285,9 @@ theorem key_1_5 : Spec.KEY_1_5 := by
 Why: every surviving blocker witnesses the block and must have a lethal assignment, and the
 strategy stops assigning once none is required. -/
 theorem key_1_6 : Spec.KEY_1_6 := by
+  refine ⟨fun state attacker blocker => by simp [State.lethal], ?_, ?_⟩
+  · intro state attacker blocked no
+    simp [State.toPlayer, blocked, no]
   refine ⟨?_, ?_, ?_⟩
   · intro state attacker blocker member positive
     have pair := (List.mem_filter.mp member).2
@@ -2137,8 +2362,15 @@ Why: gains from both armies use damage before any casualties leave the battlefie
 theorem key_1_7 : Spec.KEY_1_7 := by
   refine ⟨?_, ?_⟩
   · intro state
-    unfold State.deal
-    cases state.active <;> exact ⟨rfl, rfl⟩
+    refine ⟨fun p member => List.mem_map_of_mem (f := fun q => (q, state.toPlayer q)) member, ?_⟩
+    have dealt : state.attackerHits = state.playerHits ++
+        (state.player state.active.other).battlefield.flatMap state.toBlocker := rfl
+    have returned : state.blockerHits =
+        (state.player state.active).battlefield.flatMap state.toAttacker := rfl
+    simp only [← dealt, ← returned]
+    change _ ∧ _
+    unfold State.deal lifelinkGain
+    cases side : state.active <;> exact ⟨rfl, rfl⟩
   · intro state controller traits amount target linked present
     simp only [State.act, present, ↓reduceIte]
     cases target with
@@ -2165,7 +2397,39 @@ theorem key_1_8 : Spec.KEY_1_8 := by
 Why: priority is given only once nobody has two legends of a name, and whoever chooses may keep
 any of theirs. -/
 theorem key_1_10 : Spec.KEY_1_10 := by
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro player number kept found distinct
+    obtain ⟨front, back, split, at_, named⟩ := lookup_split found
+    have apart : ∀ p, p ∈ front ∨ p ∈ back → p.number ≠ number := by
+      rw [split, List.map_append, List.map_cons] at distinct
+      intro p member same
+      obtain ⟨_, tail, disjoint⟩ := List.nodup_append.mp distinct
+      rcases member with member | member
+      · exact disjoint _ (List.mem_map_of_mem member) _ List.mem_cons_self
+          (same.trans named.symm)
+      · exact (List.nodup_cons.mp tail).1 (named ▸ same ▸ List.mem_map_of_mem member)
+    have before := fun p member => apart p (.inl member)
+    have later := fun p member => apart p (.inr member)
+    have first : player.battlefield.take (place player.battlefield number) = front := by
+      rw [at_, split, List.take_left]
+    have rest : player.battlefield.drop (place player.battlefield number + 1) = back := by
+      rw [at_, split, ← List.drop_drop, List.drop_left]
+      rfl
+    constructor
+    · simp only [Player.keep, found, first, rest]
+      conv => rhs; rw [split, List.filter_append, List.filter_cons_of_pos (by simp [named])]
+      congr 1
+      · exact List.filter_congr fun p member => by simp [before p member]
+      · congr 1
+        exact List.filter_congr fun p member => by simp [later p member]
+    · simp only [Player.keep, found, first, rest]
+      conv => rhs; rw [split, List.filter_append, List.filter_cons_of_neg (by simp [named])]
+      congr 2
+      congr 1
+      · exact List.filter_congr fun p member => by simp [before p member]
+      · exact List.filter_congr fun p member => by simp [later p member]
+  · intro state side number now
+    simp [State.apply, now]
   · intro first mine theirs state reached passed now side legend legendary
     have clean := (Inv.reached reached).single ⟨passed, now⟩ side
     simp only [Player.conflicted, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
@@ -2241,6 +2505,14 @@ theorem spell_2_1 : Spec.SPELL_2_1 := by
 /-- Spec: KEY-1.9.
 Why: a protected opposing permanent fails the target filter for every effect. -/
 theorem key_1_9 : Spec.KEY_1_9 := by
+  constructor
+  · intro state controller effect number legal q member named hexproof
+    unfold State.legal at legal
+    cases found : state.find number with
+    | none => simp [found] at legal
+    | some p =>
+      simp only [found, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false] at legal
+      exact legal.2 q member (by simp [named, hexproof])
   intro state p present protectedCard aimed
   obtain ⟨effect, member⟩ := aimed_target aimed
   have legal := (List.mem_filter.mp member).2

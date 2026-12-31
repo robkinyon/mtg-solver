@@ -410,6 +410,11 @@ def MANA_3_1 : Prop :=
 /-- First, what paying any cost list comes to: every part is paid, and no more. Then, what a
 legal use of an ability does. The last part is MANA-4: no other move adds mana, but for the resolving of a mana spell. -/
 def MANA_4_1 : Prop :=
+  -- The pass that resolves leaves each pool as the object leaves it.
+  (∀ (state next : State) (top : Object) (rest : List Object), state.stage = .priority true →
+    state.stack = top :: rest → state.apply .pass = .next next →
+    ∀ side, (next.player side).pool =
+      ((({ state with stack := rest } : State).resolve top).player side).pool) ∧
   (∀ (cost : Cost) (permanent : Permanent) (pool : List Color) (paid : Paid),
     paid ∈ pay cost (some permanent) pool →
       (.tap ∈ cost → permanent.canTap = true ∧ cost.count .tap = 1) ∧
@@ -504,7 +509,7 @@ def TURN_5_1 : Prop :=
       (∃ blocker, next.assigned = blocker :: state.assigned) ∨
       (∃ pair, next.blocks = pair :: state.blocks) ∨
       (∃ number, number ∉ state.attackers ∧ next.attackers = number :: state.attackers) ∨
-      ∃ number, move = .keep number
+      ∃ number, move = .keep number ∧ after.battlefield.length < me.battlefield.length
 
 def TURN_6_1 : Prop :=
   ∀ (state : State) (card : Card), (.land card ∈ state.moves ∨ .discard card ∈ state.moves ∨
@@ -522,6 +527,9 @@ def TURN_6_2 : Prop :=
 nothing to discard to the next upkeep. In states reached from the deal nobody is in untap, and
 cleanup holds discards only. -/
 def TURN_7_1 : Prop :=
+  -- A declaration alone decides, whatever is left on the battlefield.
+  (∀ state : State, state.phase = .attackers → state.attackers ≠ [] →
+    state.following = .blockers) ∧
   (∀ (state next : State) (move : Move), move ∈ state.moves → state.apply move = .next next →
     next.phase ≠ state.phase →
       next.phase = following state ∨ (state.phase = .ending ∧ next.phase = .upkeep)) ∧
@@ -569,7 +577,9 @@ def KEY_1_1 : Prop :=
     blocker ∈ (state.player state.acting).battlefield → blocker.card.isCreature = true →
     blocker.tapped = false → (∀ other, (blocker.number, other) ∉ state.blocks) →
     state.needsCompanion blocker.number = false → attacker ∈ state.attacking →
-    blocker.canReach attacker = true → .block blocker.number attacker.number ∈ state.moves
+    (.flying ∈ attacker.card.keywords →
+      .flying ∈ blocker.card.keywords ∨ .reach ∈ blocker.card.keywords) →
+    .block blocker.number attacker.number ∈ state.moves
 
 def KEY_1_2 : Prop :=
   ∀ (state : State) (number : Nat), .attack number ∈ state.moves →
@@ -597,7 +607,7 @@ def COMBAT_2_1 : Prop :=
 
 def COMBAT_3_1 : Prop :=
   ∀ (first : Side) (mine theirs : List Card) (state : State),
-    Reachable (State.start first mine theirs) state → ∀ passed, state.stage = .priority passed →
+    Reachable (State.start first mine theirs) state →
       ∀ permanent ∈ permanents state, permanent.card.isCreature = true →
         0 < permanent.toughness ∧
           (.indestructible ∉ permanent.keywords → permanent.damage < permanent.toughness)
@@ -606,6 +616,19 @@ def COMBAT_3_1 : Prop :=
 the second, double strikers and those that had neither as the first began. An unblocked attacker
 deals it to the player. -/
 def KEY_1_4 : Prop :=
+  -- The step itself marks each permanent with what its opponents deal it.
+  (∀ (state : State) (p : Permanent), p ∈ (state.player state.active).battlefield →
+    p.mark (state.toAttacker p) ∈ (state.deal.player state.active).battlefield) ∧
+  (∀ (state : State) (p : Permanent), p ∈ (state.player state.active.other).battlefield →
+    p.mark (state.toBlocker p) ∈ (state.deal.player state.active.other).battlefield) ∧
+  (∀ (state : State) (attacker blocker : Permanent), attacker ∈ state.attacking →
+    blocker ∈ state.blockersOf attacker.number →
+    (attacker.strikes (decide (state.phase = .damage true)) = true →
+      (attacker, if (state.blockersOf attacker.number).length = 1 ∧ .trample ∉ attacker.keywords
+        then attacker.power else state.assigned.count blocker.number)
+          ∈ state.toBlocker blocker) ∧
+    (attacker.card.isCreature = true →
+      (blocker, blocker.combatPower state.phase) ∈ state.toAttacker attacker)) ∧
   (∀ p : Permanent,
     p.combatPower (.damage true) =
       (if .firstStrike ∈ p.keywords ∨ .doubleStrike ∈ p.card.keywords then p.power else 0) ∧
@@ -635,6 +658,11 @@ def KEY_1_5 : Prop :=
 /-- A trampler gives the player what its blockers are not given, and nothing while one lacks
 lethal damage; the strategy gives a blocker only what is required. -/
 def KEY_1_6 : Prop :=
+  (∀ (state : State) (attacker blocker : Permanent), state.lethal attacker blocker = true ↔
+    blocker.toughness ≤ blocker.damage + state.assigned.count blocker.number ∨
+      (.deathtouch ∈ attacker.keywords ∧ 0 < state.assigned.count blocker.number)) ∧
+  (∀ (state : State) (attacker : Permanent), state.blocks.any (·.2 = attacker.number) = true →
+    .trample ∉ attacker.keywords → state.toPlayer attacker = 0) ∧
   (∀ (state : State) (attacker blocker : Permanent),
     blocker ∈ state.blockersOf attacker.number → 0 < state.toPlayer attacker →
     .trample ∈ attacker.keywords ∧ state.lethal attacker blocker = true) ∧
@@ -650,10 +678,15 @@ def KEY_1_6 : Prop :=
 is still there. -/
 def KEY_1_7 : Prop :=
   (∀ state : State,
-    (state.deal.player state.active).life =
-      (state.player state.active).life + lifelinkGain state.attackerHits ∧
+    let gain := fun hits : Strikes =>
+      ((hits.filter fun hit => .lifelink ∈ hit.1.keywords).map Prod.snd).sum
+    let dealt := state.playerHits ++
+      (state.player state.active.other).battlefield.flatMap state.toBlocker
+    let returned := (state.player state.active).battlefield.flatMap state.toAttacker
+    (∀ p ∈ state.attacking, (p, state.toPlayer p) ∈ state.playerHits) ∧
+    (state.deal.player state.active).life = (state.player state.active).life + gain dealt ∧
     (state.deal.player state.active.other).life =
-      (state.player state.active.other).life + lifelinkGain state.blockerHits -
+      (state.player state.active.other).life + gain returned -
         (state.playerHits.map Prod.snd).sum) ∧
   ∀ (state : State) (controller : Side) (traits : List Keyword) (amount : Nat) (target : Target),
     .lifelink ∈ traits → state.present target = true →
@@ -675,6 +708,16 @@ def KEY_1_8 : Prop :=
 /-- CARDS-1 makes each name identify one card. Where a player has two legends of a name, they may
 keep any of them before anyone receives priority. -/
 def KEY_1_10 : Prop :=
+  -- The kept permanent stays, and the others with its name go to the graveyard.
+  (∀ (player : Player) (number : Nat) (kept : Permanent),
+    lookup player.battlefield number = some kept → (player.battlefield.map (·.number)).Nodup →
+    (player.keep number).battlefield =
+      player.battlefield.filter (fun p => decide (p.number = number ∨ p.card ≠ kept.card)) ∧
+    (player.keep number).graveyard = player.graveyard ++
+      (player.battlefield.filter fun p => decide (p.number ≠ number ∧ p.card = kept.card)).map
+        (·.card)) ∧
+  (∀ (state : State) (side : Side) (number : Nat), state.stage = .keeping side →
+    state.apply (.keep number) = (state.update state.acting (·.keep number)).grant side false) ∧
   (∀ (first : Side) (mine theirs : List Card) (state : State),
     Reachable (State.start first mine theirs) state → ∀ passed, state.stage = .priority passed →
       ∀ (side : Side) (legend : Card), legend.legendary = true →
@@ -688,6 +731,19 @@ def KEY_1_10 : Prop :=
 /-- A dependent creature can start only with a distinct partner available,
 and cannot finish a declaration while that partner remains to be declared. -/
 def KEY_1_11 : Prop :=
+  -- With a partner to hand, a first attacker or blocker is offered whatever it requires.
+  (∀ (state : State) (first second : Permanent), state.stage = .attacking → state.attackers = [] →
+    first ∈ (state.player state.acting).battlefield →
+    second ∈ (state.player state.acting).battlefield → first.attacks = true →
+    second.attacks = true → first.number ≠ second.number →
+    .attack first.number ∈ state.moves) ∧
+  (∀ (state : State) (blocker partner attacker : Permanent), state.stage = .blocking →
+    state.blocks = [] → attacker ∈ state.attacking → blocker.number ≠ partner.number →
+    (∀ creature, creature = blocker ∨ creature = partner →
+      creature ∈ (state.player state.acting).battlefield ∧ creature.card.isCreature = true ∧
+        creature.tapped = false ∧ (.flying ∈ attacker.card.keywords →
+          .flying ∈ creature.card.keywords ∨ .reach ∈ creature.card.keywords)) →
+    .block blocker.number attacker.number ∈ state.moves) ∧
   (∀ (state : State) (choices : List Move) (n : Nat), state.needsCompanion n = true →
     (∀ m ∈ state.declare [] choices, m.participant = some n →
       ∃ other ∈ choices, ∃ k, other.participant = some k ∧ k ≠ n) ∧
@@ -703,6 +759,10 @@ def KEY_1_11 : Prop :=
 strike as the first begins, and each step gives priority unless damage is still to be divided or
 a legend chosen. -/
 def KEY_1_12 : Prop :=
+  -- The first pass hands priority over, so each player has it between the two steps.
+  (∀ (state next : State) (passed : Bool), state.stage = .priority false →
+    state.apply .pass = .next next → next.stage = .priority passed →
+    passed = true ∧ next.acting = state.acting.other ∧ next.phase = state.phase) ∧
   (∀ state : State, state.hasEarly = true ↔
     (∃ p ∈ state.attacking, .firstStrike ∈ p.keywords ∨ .doubleStrike ∈ p.card.keywords) ∨
       ∃ p ∈ (state.player state.active.other).battlefield,
@@ -719,6 +779,23 @@ def KEY_1_12 : Prop :=
 /-- A granted keyword acts as a printed one until cleanup and is then gone; a printed one
 stays. -/
 def KEY_1_13 : Prop :=
+  -- No effect takes a granted keyword or an early strike from what is still there.
+  (∀ (state : State) (traits : List Keyword) (effect : Effect) (target : Target) (side : Side),
+    ∀ q ∈ ((state.affect traits effect target).player side).battlefield,
+      ∃ p ∈ (state.player side).battlefield, p.number = q.number ∧ p.card = q.card ∧
+        p.struckEarly = q.struckEarly ∧ ∀ keyword ∈ p.granted, keyword ∈ q.granted) ∧
+  (∀ (p : Permanent) (keyword : Keyword), keyword ∈ p.granted → keyword ∈ p.keywords) ∧
+  -- A pending ability has its source's keywords as it resolves, those granted included, and
+  -- keeps them when the source is gone.
+  (∀ (state : State) (controller : Side) (source : Nat × List Keyword) (effects : List Effect)
+    (target : Option Target), state.resolve (.ability controller source effects target) =
+      state.attempt controller (state.sourceTraits source) effects target) ∧
+  (∀ (state : State) (traits : List Keyword) (trait : Keyword) (source : Nat × List Keyword),
+    trait ∈ (state.affect traits (.grant trait) (.permanent source.1)).sourceTraits source) ∧
+  (∀ (state : State) (traits : List Keyword) (effect : Effect) (target : Target),
+    ∀ grant ∈ state.grants, grant ∈ (state.affect traits effect target).grants) ∧
+  (∀ (state next : State) (side : Side) (passed : Bool), state.grant side passed = .next next →
+    next.grants = state.grants) ∧
   (∀ (state : State) (traits : List Keyword) (trait : Keyword) (number : Nat) (side : Side)
     (p : Permanent), p ∈ (state.player side).battlefield → p.number = number →
     ∃ q ∈ ((state.affect traits (.grant trait) (.permanent number)).player side).battlefield,
@@ -730,6 +807,19 @@ def KEY_1_13 : Prop :=
 /-- A destroy effect takes a target meeting its restrictions, checked when it is chosen and as
 resolution begins, and destroys it unless it is indestructible. -/
 def KEY_1_14 : Prop :=
+  -- One effect that may not aim there stops the whole list.
+  (∀ (state : State) (controller : Side) (effects : List Effect) (target : Target),
+    state.legalAim controller effects target = true ↔
+      ∀ effect ∈ effects, effect.targeted = true → state.legal controller effect target = true) ∧
+  -- A legal destroy spell that resolves destroys.
+  (∀ (state : State) (controller : Side) (card : Card) (number : Nat) (p : Permanent)
+    (nonblack nonartifact : Bool) (limit : Option Nat), card.isCreature = false →
+    card.effects = [.destroy nonblack nonartifact limit] → state.find number = some p →
+    .indestructible ∉ p.keywords →
+    state.legal controller (.destroy nonblack nonartifact limit) (.permanent number) = true →
+    ∀ side,
+      let resolved := state.resolve (.spell controller card (some (.permanent number)))
+      (resolved.player side).battlefield = ((state.player side).bury number).battlefield) ∧
   (∀ (state : State) (controller : Side) (nonblack nonartifact : Bool) (limit : Option Nat)
     (number : Nat),
     state.legal controller (.destroy nonblack nonartifact limit) (.permanent number) = true ↔
@@ -751,6 +841,13 @@ def KEY_1_14 : Prop :=
 /-- A spell costs its printed cost, less its discount in generic mana while its target is
 tapped. -/
 def KEY_1_15 : Prop :=
+  -- An instant the pool can pay for at that price is offered.
+  (∀ (state : State) (card : Card) (spent : List Color) (target : Target),
+    (∃ passed, state.stage = .priority passed) →
+    card ∈ (state.player state.acting).hand → card.isCreature = false → card.isLand = false →
+    some target ∈ state.aims card.effects →
+    Pays (state.castCost card (some target)) (state.player state.acting).pool spent →
+    ∃ listed, .cast card listed (some target) ∈ state.moves ∧ listed.Perm spent) ∧
   ∀ (state : State) (card : Card) (target : Option Target),
     let tapped := ∃ number p, target = some (.permanent number) ∧ state.find number = some p ∧
       p.tapped = true
@@ -783,6 +880,11 @@ def SPELL_2_1 : Prop :=
       ∃ permanent ∈ permanents state, target = .permanent permanent.number
 
 def KEY_1_9 : Prop :=
+  -- Nor may one aim at it on resolving.
+  (∀ (state : State) (controller : Side) (effect : Effect) (number : Nat),
+    state.legal controller effect (.permanent number) = true →
+    ∀ q ∈ (state.player controller.other).battlefield, q.number = number →
+      .hexproof ∉ q.keywords) ∧
   ∀ (state : State) (p : Permanent), p ∈ (state.player state.acting.other).battlefield →
     .hexproof ∈ p.keywords → ¬ aimedAt state (.permanent p.number)
 
