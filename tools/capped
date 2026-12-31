@@ -11,6 +11,9 @@ flag=$(mktemp)
 systemd-run --user --scope --quiet --unit="$unit" \
   -p MemoryMax=$((limit_mb + 2000))M -p MemorySwapMax=1G -- "$@" &
 job=$!
+# Never leave the job running unwatched: take it down when this script stops.
+stop_job() { systemctl --user kill --signal=SIGKILL "$unit.scope" 2>/dev/null; }
+trap 'stop_job; rm -f "$flag"; exit 143' HUP INT TERM
 while kill -0 "$job" 2>/dev/null; do
   held=$(systemctl --user show "$unit.scope" -p MemoryCurrent --value 2>/dev/null)
   [[ $held =~ ^[0-9]+$ ]] || held=0
@@ -18,7 +21,7 @@ while kill -0 "$job" 2>/dev/null; do
   if ((held / 1048576 >= limit_mb || free < floor_mb)); then
     echo "capped: stopped the job: it held $((held / 1048576)) MB with $free MB available" >&2
     echo stopped >"$flag"
-    systemctl --user kill --signal=SIGKILL "$unit.scope"
+    stop_job
     break
   fi
   sleep 0.2
