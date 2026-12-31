@@ -615,7 +615,7 @@ resolve (Object side what aim) state = case what of
        in case at of
             AtPlayer victim -> (onPlayer victim (\player -> player {life = less (life player) points}) linked, Set.empty)
             AtPermanent wanted ->
-              let touched = if Set.member Deathtouch traits then Set.singleton wanted else Set.empty
+              let touched = if points > 0 && Set.member Deathtouch traits then Set.singleton wanted else Set.empty
                in (onBoth (onNumber wanted (hurt points)) linked, touched)
     affect _ (Grant trait) (AtPermanent wanted) current =
       let give own = own {granted = Set.insert trait (granted own)}

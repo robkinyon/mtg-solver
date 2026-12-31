@@ -1,5 +1,5 @@
 -- | Tests of the parts of the game that no clause speaks of.
-module GameSpec (gameSpec, creature, instantCard, onField, attacking, board, after) where
+module GameSpec (gameSpec, creature, instantCard, onField, attacking, board, after, choose') where
 
 import Data.Foldable (for_)
 import Data.Containers.ListUtils (nubOrd)

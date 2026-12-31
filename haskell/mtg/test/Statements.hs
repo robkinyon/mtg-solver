@@ -48,6 +48,16 @@ module Statements
   , key_1_9
   , key_1_10
   , key_1_11
+  , key_1_1_offered
+  , key_1_5_spell
+  , key_1_6_strategy
+  , key_1_7_spell
+  , key_1_8_destroy
+  , key_1_12
+  , key_1_13
+  , key_1_14
+  , key_1_15
+  , key_1_16
   , combat_1_1
   , combat_2_1
   , combat_3_1
@@ -692,6 +702,101 @@ key_1_11 state =
   case filter isAttacking (battlefield (active state)) of
     [p] -> Set.notMember NeedsCompanion (effective p) || Done `notElem` moves state
     _ -> True
+
+-- | KEY-1.1: A legal pair is offered, where no companion is asked for.
+key_1_1_offered :: State -> Bool
+key_1_1_offered state =
+  and
+    [ Block (number b) (number a) `elem` moves state
+    | b <- battlefield (inactive state)
+    , isCreature (permanentCard b)
+    , not (tapped b)
+    , combat b == Out
+    , Set.notMember NeedsCompanion (effective b)
+    , a <- battlefield (active state)
+    , isAttacking a
+    , canReach b a
+    ]
+
+-- | KEY-1.5: deathtouch damage that is not combat damage removes its creature
+-- before anyone has priority; the state is the one after it resolved.
+key_1_5_spell :: Natural -> State -> Bool
+key_1_5_spell amount state = null (battlefield (inactive state)) == (amount > 0)
+
+-- | KEY-1.6: the strategy gives a blocker only what is required.
+key_1_6_strategy :: State -> Move -> Bool
+key_1_6_strategy state (Assign n) =
+  and
+    [ Set.notMember Trample (effective attacker) || not lethal
+    | blocker <- battlefield (inactive state)
+    , number blocker == n
+    , Blocking at given <- [combat blocker]
+    , attacker <- battlefield (active state)
+    , number attacker == at
+    , let lethal =
+            damage blocker + given >= endurance blocker
+              || (given > 0 && Set.member Deathtouch (effective attacker))
+    ]
+key_1_6_strategy _ _ = True
+
+-- | KEY-1.7: a spell with lifelink gains what it deals.
+key_1_7_spell :: Natural -> Target -> State -> Bool
+key_1_7_spell dealt aim state =
+  life (active state) == if aim == AtPlayer A then 20 else 20 + dealt
+
+-- | KEY-1.8: a destroy effect leaves an indestructible creature.
+key_1_8_destroy :: State -> Bool
+key_1_8_destroy state = map number (battlefield (inactive state)) == [1]
+
+-- | KEY-1.12: a second damage step follows exactly when a creature in combat has
+-- first or double strike, with priority between; the states are those after the
+-- blocks and after the next two passes.
+key_1_12 :: Set.Set Keyword -> State -> Maybe State -> Bool
+key_1_12 traits first second
+  | Set.null (Set.intersection traits (Set.fromList [FirstStrike, DoubleStrike])) =
+      phase first == CombatDamage && priority first
+  | otherwise =
+      phase first == EarlyDamage && priority first
+        && maybe False (\next -> phase next == CombatDamage && priority next) second
+  where
+    priority state = case window state of
+      Priority _ _ -> True
+      _ -> False
+
+-- | KEY-1.13: a granted keyword acts until cleanup and is then gone; a printed
+-- one stays.
+key_1_13 :: Keyword -> Set.Set Keyword -> State -> State -> Bool
+key_1_13 trait printed granting later =
+  [effective p | p <- battlefield (active granting)] == [Set.insert trait printed]
+    && turnNumber later == turnNumber granting + 1
+    -- The turn has passed to the other player, so the creature is theirs no longer.
+    && [(granted p, effective p) | p <- battlefield (inactive later)] == [(Set.empty, printed)]
+
+-- | KEY-1.14: a destroy effect may be aimed only at a creature meeting its
+-- restrictions.
+key_1_14 :: Bool -> Bool -> Maybe Natural -> Card -> Card -> State -> Bool
+key_1_14 nonblack nonartifact limit spell target state =
+  (Cast spell [] (Just (AtPermanent 0)) `elem` moves state)
+    == ( (not nonblack || Set.notMember Black (colours target))
+          && (not nonartifact || kind target /= ArtifactCreature)
+          && maybe True (toughness target <=) limit
+       )
+
+-- | KEY-1.15: a spell costs its printed cost, less its discount in generic mana
+-- while its target is tapped.
+key_1_15 :: Card -> Permanent -> Bool
+key_1_15 spell target =
+  pips paid == pips (manaCost spell)
+    && generic paid == if tapped target then base - min base (discount spell) else base
+  where
+    base = generic (manaCost spell)
+    paid = castingCost [target] spell (Just (AtPermanent (number target)))
+
+-- | KEY-1.16: the strategy casts no legendary creature it already controls.
+key_1_16 :: State -> Move -> Bool
+key_1_16 state (Cast card _ _) =
+  not (isCreature card && duplicateLegend (battlefield (active state)) card)
+key_1_16 _ _ = True
 
 -- | COMBAT-1.1: A block is legal only for an untapped creature of the defending
 -- player that blocks nothing yet, against an attacker.

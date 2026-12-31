@@ -386,6 +386,81 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     forAll (sublistOf [NeedsCompanion, Vigilance]) $ \traits -> ioProperty $
       key_1_11 <$> Example.after [Attack 0] (Example.attacking [combatant 0 traits 1 1, combatant 1 [] 1 1] [])
 
+  -- Spec: "A block of a flying attacker is legal only for a blocker with flying or reach."
+  -- Why: KEY-1; a rule that offered no block at all would pass the clause above.
+  prop "KEY-1.1: a legal pair is offered" $
+    checkCoverage . forAll blockers $ \state ->
+      cover 15 (any isBlock (moves state)) "a creature can block" (key_1_1_offered state)
+
+  -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
+  -- Why: KEY-1; a spell's damage is not marked as combat damage is.
+  prop "KEY-1.5: deathtouch removes outside combat" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_5_spell amount <$> resolved (spellWith [Deathtouch] (Damage amount)) (AtPermanent 1) [] []
+
+  -- Spec: "A trampling attacker deals the player damage only when every blocker left has been given lethal damage."
+  -- Why: KEY-1; the strategy sends the rest on to the player.
+  prop "KEY-1.6: the strategy assigns only what is required" $
+    checkCoverage . forAll dividing $ \state ->
+      let move = Example.choose' state
+       in cover 20 (isAssign move) "it assigns" (key_1_6_strategy state move)
+
+  -- Spec: "A player's life rises by the damage their lifelink creatures deal."
+  -- Why: KEY-1; a spell with lifelink is not in combat, and its caster may be its target.
+  prop "KEY-1.7: a lifelink spell gains what it deals" $
+    forAll hitSize $ \amount -> forAll (elements [AtPlayer A, AtPlayer B, AtPermanent 1]) $ \aim -> ioProperty $
+      key_1_7_spell amount aim <$> resolved (spellWith [Lifelink] (Damage amount)) aim [] []
+
+  -- Spec: "Damage never takes an indestructible creature from the battlefield."
+  -- Why: KEY-1; nor does a destroy effect.
+  prop "KEY-1.8: indestructible survives a destroy effect" $
+    forAll (elements [Nothing, Just 10]) $ \limit -> ioProperty $
+      key_1_8_destroy <$> resolved (spellWith [] (Destroy False False limit)) (AtPermanent 1) [] [Indestructible]
+
+  -- Spec: "A second combat damage step happens exactly when a creature in combat had first strike or double strike."
+  -- Why: KEY-1; either side's creature can bring it about.
+  prop "KEY-1.12: a second damage step follows early strikes" $
+    forAll (sublistOf [FirstStrike, DoubleStrike]) $ \mine -> forAll (sublistOf [FirstStrike, DoubleStrike]) $ \theirs -> ioProperty $ do
+      first <- Example.after blocked (Example.attacking [combatant 0 mine 1 9] [combatant 1 theirs 1 9])
+      second <- if phase first == EarlyDamage then Just <$> Example.after [Pass, Pass] first else pure Nothing
+      pure (key_1_12 (Set.fromList (mine <> theirs)) first second)
+
+  -- Spec: "A granted keyword acts as a printed one until cleanup and is then gone; a printed one stays."
+  -- Why: KEY-1; grant each to a creature that may already have it.
+  prop "KEY-1.13: a grant lasts until cleanup" $
+    forAll (elements [FirstStrike, Trample, Indestructible, Hexproof, Deathtouch, Lifelink, Vigilance]) $ \trait ->
+      forAll (sublistOf [Vigilance, Flying]) $ \printed -> ioProperty $ do
+        let spell = spellWith [] (Grant trait)
+        granting <- resolved spell (AtPermanent 0) printed []
+        ended <- Example.after (replicate 4 Pass) granting
+        pure (key_1_13 trait (Set.fromList printed) granting ended)
+
+  -- Spec: "A destroy effect takes only a target meeting its restrictions."
+  -- Why: KEY-1; vary each restriction and each property of the target.
+  prop "KEY-1.14: destroy restrictions limit the target" $
+    forAll ((,,) <$> arbitrary <*> arbitrary <*> elements [Nothing, Just 2]) $ \(nonblack, nonartifact, limit) ->
+      forAll ((,,) <$> sublistOf [Black] <*> elements [Creature, ArtifactCreature] <*> chooseInt (1, 4)) $ \(tint, sort', tough) ->
+        let spell = spellWith [] (Destroy nonblack nonartifact limit)
+            target = (Example.creature "target" 1 (fromIntegral tough)) {kind = sort', colours = Set.fromList tint}
+         in key_1_14 nonblack nonartifact limit spell target (Example.board [spell] [] [Example.onField 0 target])
+
+  -- Spec: "A spell costs its printed cost, less its discount in generic mana while its target is tapped."
+  -- Why: KEY-1; a discount may exceed the generic cost.
+  prop "KEY-1.15: the discount applies to a tapped target" $
+    forAll ((,,) <$> chooseInt (0, 3) <*> chooseInt (0, 4) <*> arbitrary) $ \(due, less', isTapped) ->
+      let spell = (spellWith [] (Damage 1)) {manaCost = ManaCost (fromIntegral due) [Red], discount = fromIntegral less'}
+       in key_1_15 spell ((combatant 0 [] 1 1) {tapped = isTapped})
+
+  -- Spec: "The default strategy casts no legendary card it already controls."
+  -- Why: KEY-1; without one on the battlefield it casts the card, so holding it back is the rule's doing.
+  prop "KEY-1.16: the strategy casts no legend it has" $
+    forAll (sublistOf [Flying, Vigilance]) $ \traits ->
+      let hero = (permanentCard (combatant 0 traits 1 1)) {manaCost = ManaCost 0 [], supertypes = Set.singleton Legendary}
+          without = Example.board [hero] [] []
+          with = Example.board [hero] [Example.onField 0 hero] []
+       in Example.choose' without == Cast hero [] Nothing
+            && key_1_16 with (Example.choose' with)
+
   -- Spec: "A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker."
   -- Why: COMBAT-1; a creature that has blocked is not available to block again.
   prop "COMBAT-1.1: only a free untapped creature blocks an attacker" $
@@ -452,6 +527,12 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
             cover 3 (chooses (holding held own) state /= chooses (greedy own) state) "holding changes the move" $
               hold_1_1 held own state
   where
+    spellWith traits effect = (Example.instantCard "spell" [] effect) {keywords = Set.fromList traits}
+    -- A casts the spell and it resolves, beside creatures with these keywords.
+    resolved spell aim mine theirs =
+      Example.after
+        [Cast spell [] (Just aim), Pass, Pass]
+        (Example.board [spell] [combatant 0 mine 1 9 | aim == AtPermanent 0] [combatant 1 theirs 1 9 | aim /= AtPermanent 0])
     combatant n traits strong tough =
       Example.onField n ((Example.creature (show n) strong tough) {keywords = Set.fromList traits})
     hitSize = fromIntegral <$> chooseInt (0, 9)
