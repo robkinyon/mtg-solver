@@ -106,6 +106,9 @@ done about it. A run that finds nothing is recorded too.
 
 ## Filled in for this solver
 
+Nothing may ever be OOM-killed: run anything heavy that must stay local
+through `tools/capped`.
+
 Run builds, verification, `check.sh` and independent comparisons in CI
 whenever possible. Use a fresh, isolated copy for each run. Run one
 memory-intensive job at a time. If CI is unavailable, use another suitable

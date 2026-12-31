@@ -77,6 +77,9 @@ GOBIN="$HOME/.local/bin" go install golang.org/x/tools/cmd/goimports@v0.42.0
 From the repository root, check both toolchains by verifying, building and
 testing each target. The first Rust build downloads its Cargo dependencies.
 
+On a laptop or shared host, run these as `tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../AGENTS.md)).
+
 ```sh
 ./dafny/run.sh --target go all
 ./dafny/run.sh --target go test

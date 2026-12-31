@@ -5,6 +5,15 @@ laptop has limited memory and CPU capacity. If CI is unavailable, use
 another suitable host. Reserve the laptop for lightweight checks that
 fit its available resources.
 
+**No process here may ever be OOM-killed.** On the laptop, or any shared
+host, run every build, verification, proof and test suite through
+`tools/capped`, for example `tools/capped lake build`. It stops the job
+deliberately, with exit status 99, before memory runs out. A memory limit
+alone is not enough: a job that reaches one is OOM-killed, and that can take
+the whole terminal session with it. A verifier's resource limit (Verus
+`rlimit`, a Dafny time limit) does not bound memory. When `tools/capped`
+stops a job, run it in CI or split the work; do not raise the limit.
+
 Before every commit, review the complete proposed change and the affected
 code for anything superfluous or unneeded. Remove unnecessary code before
 committing, including unused declarations, helpers, imports, state fields,

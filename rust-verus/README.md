@@ -1,5 +1,8 @@
 # mtg in Rust with Verus
 
+On a laptop or shared host, run these as `../tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../AGENTS.md)).
+
     ./check.sh                      # everything CI runs
     cargo run --release -- --help   # the program
 

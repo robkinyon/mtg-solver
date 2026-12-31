@@ -55,6 +55,9 @@ They cover Dafny, Z3, Go, Rust, and the test dependencies for every `run.sh` mod
 
 ### Usage
 
+On a laptop or shared host, run these as `tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](AGENTS.md)).
+
 ```sh
 ./dafny/run.sh --deck decks/mountain-12-bolt-28.txt
 ./dafny/run.sh --deck decks/red-aggro-40.txt

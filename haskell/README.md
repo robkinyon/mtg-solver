@@ -9,6 +9,9 @@ instants read from a TOML card file, with combat and the stack. The specificatio
 Needs GHC 9.12.5 and cabal 3.16 (`ghcup install ghc 9.12.5`), and `cabal update`
 once.
 
+On a laptop or shared host, run these as `../tools/capped COMMAND`, so that nothing is
+ever OOM-killed (see [AGENTS.md](../AGENTS.md)).
+
 ```sh
 cabal build all              # build, with warnings as errors
 cabal test all               # run the tests
