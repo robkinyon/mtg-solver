@@ -779,10 +779,49 @@ theorem State.aims_none (state : State) {effects : List Effect} {target : Option
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp aimed
     simp [found]
 
+/-- One effect adds its own mana to its controller's pool and touches no other. -/
+private theorem State.act_pool (state : State) (controller side : Side) (traits : List Keyword)
+    (target : Option Target) (effect : Effect) (color : Color) :
+    ((State.act controller traits target state effect).player side).pool.count color =
+      (state.player side).pool.count color +
+        (if side = controller then effect.adds.count color else 0) := by
+  have kept : ∀ (state : State) (effect : Effect) (aim : Target),
+      (((state.linked controller traits effect).affect traits effect aim).player side).pool =
+        (state.player side).pool := by
+    intro state effect aim
+    have linked : ((state.linked controller traits effect).player side).pool =
+        (state.player side).pool := by
+      cases controller <;> cases side <;> rfl
+    rw [← linked]
+    generalize state.linked controller traits effect = after
+    cases effect <;> cases aim <;> simp only [State.affect]
+    all_goals try rfl
+    all_goals try split
+    all_goals try rfl
+    all_goals cases side <;> simp only [State.update, State.both, State.player, Player.change,
+      Player.bury] <;> (try split) <;> (try rfl) <;> (cases ‹Side›) <;> rfl
+  cases effect with
+  | addMana colors =>
+    have sorted : (Color.sorted (colors ++ (state.player controller).pool)).count color =
+        colors.count color + (state.player controller).pool.count color := by
+      rw [← List.count_append]
+      cases color <;> simp [Color.sorted, Color.all, List.count_replicate]
+    cases controller <;> cases side <;>
+      simp only [State.act, State.update, State.player, Effect.adds, reduceCtorEq, ↓reduceIte,
+        Nat.add_zero] <;>
+      (simp only [State.player] at sorted; omega)
+  | _ =>
+    simp only [State.act, Effect.adds, List.count_nil, ite_self, Nat.add_zero]
+    split
+    · split
+      · rw [kept]
+      · rfl
+    · rfl
+
 /-- Spec: MANA-4.1, and MANA-4, "mana is made only by paying an ability's cost".
 Why: mana from anywhere else, or for less than its cost, would be free. -/
 theorem mana_4_1 : Spec.MANA_4_1 := by
-  refine ⟨pay_parts, ?_, ?_⟩
+  refine ⟨pay_parts, ?_, ?_, ?_⟩
   · intro state next number ability spent target settled single legal moved me
     obtain ⟨_, used_⟩ := State.activate_mem legal
     obtain ⟨permanent, _, _, _, found, has, _, same, aimed⟩ := State.uses_shape used_
@@ -903,9 +942,23 @@ theorem mana_4_1 : Spec.MANA_4_1 := by
   · intro state next move moved other quiet
     exact Nat.add_le_add (State.pool_shrinks moved other quiet .a)
       (State.pool_shrinks moved other quiet .b)
+  · intro state controller traits effects target
+    refine ⟨fun legal side color => ?_, fun illegal => by simp [State.attempt, illegal]⟩
+    simp only [State.attempt, legal, ↓reduceIte]
+    clear legal
+    suffices ∀ (state : State),
+        ((effects.foldl (State.act controller traits target) state).player side).pool.count color =
+          (state.player side).pool.count color +
+            (if side = controller then (effects.flatMap Effect.adds).count color else 0) from
+      this state
+    induction effects with
+    | nil => simp
+    | cons effect rest ih =>
+      intro state
+      rw [List.foldl_cons, ih, State.act_pool, List.flatMap_cons, List.count_append]
+      split <;> omega
 
 /-! ## Turns and plays -/
-
 /-- Spec: TURN-1.1, "the turn number rises by one when a turn ends, and at no other time".
 Why: the number is what a player sees of how long the game has run. -/
 theorem turn_1_1 : Spec.TURN_1_1 := by
@@ -1165,32 +1218,518 @@ theorem turn_7_3 : Spec.TURN_7_3 := by
 
 /-! ## Combat -/
 
+/-- A creature that asked for a companion and is the only one declared leaves the declaration
+open while another choice remains. -/
+private theorem State.done_waits {state : State} {declared : Nat} {other : Move}
+    {options : List Move} (shape : state.moves = state.declare [declared] options)
+    (needs : state.needsCompanion declared = true) (member : other ∈ options)
+    (undone : .done ∉ options) : .done ∉ state.moves := by
+  rw [shape]
+  unfold State.declare
+  simp only [needs, ↓reduceIte]
+  cases options with
+  | nil => cases member
+  | cons => simpa [orDone] using undone
+
 /-- Spec: KEY-1.11.
 Why: attack and block declarations share the same distinct-participant check. -/
 theorem key_1_11 : Spec.KEY_1_11 := by
-  intro state choices n needs
-  constructor
-  · intro m member participant
-    simp only [State.declare, List.mem_append, List.mem_filter, List.mem_singleton] at member
-    rcases member with ⟨_, allowed⟩ | rfl
-    · simp [participant, State.canStart, needs] at allowed
-      obtain ⟨other, found, distinct⟩ := allowed
-      refine ⟨other, found, ?_⟩
-      cases h : other.participant with
-      | none => simp [h] at distinct
-      | some k => exact ⟨k, rfl, by simpa [h] using distinct⟩
-    · cases participant
-  · intro nonempty absent
-    cases choices with
-    | nil => exact absurd rfl nonempty
-    | cons => simpa [State.declare, needs, orDone] using absent
+  refine ⟨?_, ?_, ?_⟩
+  · intro state choices n needs
+    constructor
+    · intro m member participant
+      simp only [State.declare, List.mem_append, List.mem_filter, List.mem_singleton] at member
+      rcases member with ⟨_, allowed⟩ | rfl
+      · simp [participant, State.canStart, needs] at allowed
+        obtain ⟨other, found, distinct⟩ := allowed
+        refine ⟨other, found, ?_⟩
+        cases h : other.participant with
+        | none => simp [h] at distinct
+        | some k => exact ⟨k, rfl, by simpa [h] using distinct⟩
+      · cases participant
+    · intro nonempty absent
+      cases choices with
+      | nil => exact absurd rfl nonempty
+      | cons => simpa [State.declare, needs, orDone] using absent
+  · intro state next number stage none_ legal needs moved
+    have offered := legal
+    simp only [State.moves, stage, none_, State.declare, List.mem_append, List.mem_filter,
+      List.mem_singleton, reduceCtorEq, or_false] at offered
+    obtain ⟨_, allowed⟩ := offered
+    simp [Move.participant, State.canStart, needs] at allowed
+    obtain ⟨other, found, distinct⟩ := allowed
+    unfold State.attackOptions at found
+    obtain ⟨partner, has, rfl⟩ := List.mem_map.mp found
+    obtain ⟨member, may⟩ := List.mem_filter.mp has
+    have apart : partner.number ≠ number := by simpa [Move.participant] using distinct
+    cases moved
+    have kept : partner ∈ ((state.update state.acting
+        (·.change number Permanent.onAttack)).player state.acting).battlefield := by
+      have : partner ∈ ((state.player state.acting).change number Permanent.onAttack).battlefield :=
+        List.mem_map.mpr ⟨partner, member, by simp [apart]⟩
+      cases side : state.acting <;> rw [side] at this <;> exact this
+    have again : Move.attack partner.number ∈
+        ((state.update state.acting (·.change number Permanent.onAttack)).player state.acting
+          |>.battlefield.filter (Permanent.mayDeclare (number :: state.attackers))).map
+            (.attack ·.number) := by
+      refine List.mem_map.mpr ⟨partner, List.mem_filter.mpr ⟨kept, ?_⟩, rfl⟩
+      simp only [Permanent.mayDeclare, Bool.and_eq_true, decide_eq_true_eq] at may ⊢
+      exact ⟨may.1, by simp [none_, apart]⟩
+    have still : ∀ n, (state.update state.acting
+        (·.change number Permanent.onAttack)).needsCompanion n = state.needsCompanion n := by
+      intro n
+      unfold State.needsCompanion
+      cases side : state.acting <;>
+        simp only [State.update, State.player, side, Player.change, List.any_map] <;>
+        congr 1 <;> funext q <;> by_cases h : q.number = number <;>
+        simp [h, Function.comp, Permanent.onAttack]
+    have acts : (state.update state.acting (·.change number Permanent.onAttack)).acting
+        = state.acting ∧ (state.update state.acting
+          (·.change number Permanent.onAttack)).stage = state.stage := by
+      cases side : state.acting <;> simp [State.update, side]
+    generalize shaped : ({ state.update state.acting (·.change number Permanent.onAttack) with
+      attackers := number :: state.attackers } : State) = after
+    have acting : after.acting = state.acting := by rw [← shaped]; exact acts.1
+    have at_ : after.stage = .attacking := by rw [← shaped]; exact acts.2.trans stage
+    have declared : after.attackers = [number] := by rw [← shaped, none_]
+    refine State.done_waits (state := after) (declared := number) (options := after.attackOptions)
+      (other := .attack partner.number) ?_ ?_ ?_ ?_
+    · simp only [State.moves, at_, declared]
+    · rw [← shaped]; exact (still number).trans needs
+    · have same : after.player state.acting = (state.update state.acting
+          (·.change number Permanent.onAttack)).player state.acting := by
+        rw [← shaped]
+        cases state.acting <;> rfl
+      unfold State.attackOptions
+      rw [acting, declared, same, ← none_]
+      simpa only [none_] using again
+    · intro member
+      obtain ⟨_, _, same⟩ := List.mem_map.mp member
+      cases same
+  · intro state next blocker attacker stage none_ legal needs moved
+    have offered := legal
+    simp only [State.moves, stage, none_, List.map_nil, State.declare, List.mem_append,
+      List.mem_filter, List.mem_singleton, reduceCtorEq, or_false] at offered
+    obtain ⟨_, allowed⟩ := offered
+    simp [Move.participant, State.canStart, needs] at allowed
+    obtain ⟨other, found, distinct⟩ := allowed
+    cases moved
+    have again : other ∈ ({ state with blocks := (blocker, attacker) :: state.blocks }
+        : State).blockOptions := by
+      unfold State.blockOptions at found ⊢
+      obtain ⟨partner, has, mapped⟩ := List.mem_flatMap.mp found
+      obtain ⟨member, may⟩ := List.mem_filter.mp has
+      obtain ⟨target, reached, rfl⟩ := List.mem_map.mp mapped
+      have apart : partner.number ≠ blocker := by simpa [Move.participant] using distinct
+      refine List.mem_flatMap.mpr ⟨partner, List.mem_filter.mpr ⟨member, ?_⟩, mapped⟩
+      simp only [none_, List.any_nil, Bool.not_false, Bool.and_true] at may
+      simp [may, none_, Ne.symm apart]
+    have shaped : ∃ a b, other = .block a b := by
+      unfold State.blockOptions at found
+      obtain ⟨_, _, mapped⟩ := List.mem_flatMap.mp found
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp mapped
+      exact ⟨_, _, rfl⟩
+    have still : ({ state with blocks := (blocker, attacker) :: state.blocks }
+        : State).needsCompanion blocker = true := needs
+    exact State.done_waits (state := { state with blocks := (blocker, attacker) :: state.blocks })
+      (declared := blocker) (other := other)
+      (by simp only [State.moves, stage, none_, List.map_cons, List.map_nil]) still again (by
+        obtain ⟨_, _, rfl⟩ := shaped
+        intro member
+        unfold State.blockOptions at member
+        obtain ⟨_, _, mapped⟩ := List.mem_flatMap.mp member
+        obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+        cases same)
+
+/-- Spec: KEY-1.12.
+Why: the second step is decided by who strikes early as the first begins. -/
+theorem key_1_12 : Spec.KEY_1_12 := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro state
+    simp only [State.hasEarly, Permanent.strikes, Bool.or_eq_true, List.any_eq_true,
+      Bool.and_eq_true, decide_eq_true_eq, ↓reduceIte, beq_iff_eq, or_comm]
+  · intro state
+    refine ⟨fun now some_ => ?_, fun now => ?_, fun now => ?_⟩
+    · simp [State.following, now, some_]
+    · simp [State.following, now]
+    · simp [State.following, now]
+  · intro state next side granted
+    unfold State.grant at granted
+    split at granted
+    · cases granted
+    split at granted
+    · cases granted
+    dsimp only at granted
+    split at granted <;> cases granted
+    · exact ⟨by simp [State.both], .inr rfl⟩
+    · exact ⟨by simp [State.both], .inl rfl⟩
+
+/-- Spec: KEY-1.13.
+Why: a grant joins the printed keywords, and cleanup takes every grant away. -/
+theorem key_1_13 : Spec.KEY_1_13 := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro state traits trait number side p member named
+    refine ⟨{ p with granted := trait :: p.granted }, ?_, named,
+      List.mem_append_right _ (List.mem_cons_self ..)⟩
+    have changed : { p with granted := trait :: p.granted } ∈
+        ((state.player side).change number fun p =>
+          { p with granted := trait :: p.granted }).battlefield :=
+      List.mem_map.mpr ⟨p, member, by simp [named]⟩
+    cases side <;> exact changed
+  · intro p keyword printed
+    exact List.mem_append_left _ printed
+  · intro state next finished
+    unfold State.finishTurn at finished
+    dsimp only at finished
+    unfold State.grant at finished
+    split at finished
+    · cases finished
+    split at finished
+    · cases finished
+    have healed : ∀ (player : Player), ∀ p ∈ player.heal.battlefield, p.granted = [] := by
+      intro player p member
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+      rfl
+    have untapped : ∀ (player : Player), (∀ p ∈ player.battlefield, p.granted = []) →
+        ∀ p ∈ player.untap.battlefield, p.granted = [] := by
+      intro player clean p member
+      obtain ⟨q, found, rfl⟩ := List.mem_map.mp member
+      exact clean q found
+    have swept : ∀ (player : Player), (∀ p ∈ player.battlefield, p.granted = []) →
+        ∀ p ∈ player.sweep.battlefield, p.granted = [] :=
+      fun player clean p member => clean p (List.mem_filter.mp member).1
+    dsimp only at finished
+    split at finished <;> cases finished <;>
+      (refine ⟨rfl, fun p member => ?_⟩
+       cases side : state.active <;>
+         simp only [Spec.permanents, State.enter, State.both, State.update, State.player, Side.other,
+           side, List.mem_append] at member <;>
+         rcases member with member | member <;>
+         first
+           | exact swept _ (healed _) p member
+           | exact swept _ (untapped _ (healed _)) p member)
+
+/-- Spec: KEY-1.14.
+Why: one test of the restrictions serves casting and resolution. -/
+theorem key_1_14 : Spec.KEY_1_14 := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro state controller nonblack nonartifact limit number
+    cases found : state.find number with
+    | none => simp [State.legal, found]
+    | some p =>
+      simp only [State.legal, found, Effect.reaches, Bool.and_eq_true, Bool.not_eq_true', Option.some.injEq,
+        exists_eq_left', List.any_eq_false, beq_iff_eq, decide_eq_true_eq, not_and]
+      cases nonblack <;> cases nonartifact <;> cases limit <;>
+        simp [and_assoc]
+  · intro state controller traits effects target illegal
+    simp [State.attempt, illegal]
+  · intro state traits number p _ _ _ found vulnerable
+    simp [State.affect, found, vulnerable]
+
+/-- Spec: KEY-1.15.
+Why: only the generic part of a price is discounted. -/
+theorem key_1_15 : Spec.KEY_1_15 := by
+  intro state card target
+  refine ⟨rfl, ?_, ?_⟩
+  · rintro ⟨number, p, rfl, found, tapped⟩
+    rw [State.find] at found
+    simp [State.castCost, Card.price, found, tapped]
+  · intro untapped
+    have no : (target.any fun
+        | .permanent number =>
+          ((lookup state.a.battlefield number).or (lookup state.b.battlefield number)).any
+            (·.tapped)
+        | .player _ => false) = false := by
+      cases target with
+      | none => rfl
+      | some target =>
+        cases target with
+        | player => rfl
+        | permanent number =>
+          cases found : state.find number with
+          | none => rw [State.find] at found; simp [found]
+          | some p =>
+            have : p.tapped = false := by
+              cases t : p.tapped
+              · rfl
+              · exact absurd ⟨number, p, rfl, found, t⟩ untapped
+            rw [State.find] at found
+            simp [found, this]
+    show card.cost.generic - _ = _
+    erw [no]
+    simp
+
+/-- A card the strategy may mean to cast: an instant held, or one not left out as a legend
+already controlled. -/
+private def Planned (view : View) (card : Card) : Prop :=
+  card ∈ instants view ∨ card ∈ view.candidates
+
+private def Sound (view : View) (aim : Aim) : Prop :=
+  ∀ card spent target, aim.is (.cast card spent target) = true → Planned view card
+
+private def Allowed (view : View) (use : Use) : Prop :=
+  ∀ card target, use = .spell card target → Planned view card
+
+private theorem sound_make {view : View} {move : Move}
+    (other : ∀ card spent target, move ≠ .cast card spent target) : Sound view (.make move) := by
+  intro card spent target is
+  exact absurd (of_decide_eq_true is).symm (other card spent target)
+
+private theorem sound_perform {view : View} {use : Use} {spent : List Color}
+    (allowed : Allowed view use) : Sound view (.perform use spent) := by
+  intro card paid target is
+  cases use with
+  | ability => simp [Aim.is] at is
+  | spell held aimed =>
+    simp only [Aim.is, decide_eq_true_eq] at is
+    exact is.1 ▸ allowed held aimed rfl
+
+private theorem sound_setAside {view : View} {use : Use} (allowed : Allowed view use)
+    (others : ManaCost) (from_ : List Permanent) (letters : List Color) (generic : Nat)
+    (pool spent : List Color) :
+    Sound view (setAside others from_ use letters generic pool spent) := by
+  fun_induction setAside others from_ use letters generic pool spent
+  all_goals first
+    | assumption
+    | exact sound_perform allowed
+    | exact sound_make (fun _ _ _ same => by cases same)
+
+private theorem sound_toward {view : View} {use : Use} (allowed : Allowed view use)
+    (others : ManaCost) (lands : List Card) : Sound view (toward others view use lands) := by
+  cases lands with
+  | nil => simp only [toward]; exact sound_setAside allowed _ _ _ _ _ _
+  | cons => exact sound_make (fun _ _ _ same => by cases same)
+
+private theorem sound_attempt {view : View} {hold : ManaCost} {uses : List Use} {aim : Aim}
+    (found : attempt hold view uses = some aim) (allowed : ∀ use ∈ uses, Allowed view use) :
+    Sound view aim := by
+  unfold attempt at found
+  obtain ⟨use, member, done⟩ := List.exists_of_findSome?_eq_some found
+  obtain ⟨lands, _, rfl⟩ := Option.map_eq_some_iff.mp done
+  exact sound_toward (allowed use member) _ _
+
+private theorem allowed_instant {view : View} {card : Card} {target : Option Target}
+    (held : card ∈ instants view) : Allowed view (.spell card target) := by
+  intro other aimed same
+  cases same
+  exact .inl held
+
+private theorem allowed_urgent (view : View) : ∀ use ∈ urgent view, Allowed view use := by
+  intro use member card target same
+  subst same
+  have instant : ∀ {cards : List Card} {targets : Card → List Target},
+      Use.spell card target ∈
+        cards.flatMap (fun held => (targets held).map (.spell held <| some ·)) → card ∈ cards := by
+    intro cards targets found
+    obtain ⟨held, has, mapped⟩ := List.mem_flatMap.mp found
+    obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+    cases same
+    exact has
+  simp only [urgent, List.mem_append] at member
+  rcases member with member | member
+  · simp only [finishes, List.mem_append] at member
+    rcases member with member | member
+    · exact .inl (instant member)
+    · obtain ⟨_, _, mapped⟩ := List.mem_flatMap.mp member
+      obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+      cases same
+  · split at member
+    · simp only [answers, List.mem_append] at member
+      rcases member with member | member
+      · exact .inl (instant member)
+      · obtain ⟨_, _, mapped⟩ := List.mem_flatMap.mp member
+        split at mapped
+        · obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+          cases same
+        · cases mapped
+    · cases member
+
+private theorem allowed_pumps (view : View) : ∀ use ∈ pumps view, Allowed view use := by
+  intro use member card target same
+  subst same
+  unfold pumps at member
+  obtain ⟨_, member⟩ := List.mem_ite_nil_right.mp member
+  · obtain ⟨held, has, mapped⟩ := List.mem_flatMap.mp member
+    obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+    cases same
+    exact .inl (List.mem_filter.mp has).1
+
+private theorem allowed_burns (view : View) : ∀ use ∈ burns view, Allowed view use := by
+  intro use member card target same
+  subst same
+  unfold burns at member
+  obtain ⟨_, member⟩ := List.mem_ite_nil_right.mp member
+  · obtain ⟨held, has, mapped⟩ := List.mem_flatMap.mp member
+    split at mapped
+    · obtain ⟨_, _, same⟩ := List.mem_map.mp mapped
+      cases same
+      exact .inl has
+    · cases mapped
+
+private theorem allowed_manaSpells {view : View} {hold keep : ManaCost} {use : Use}
+    (member : (use, keep) ∈ manaSpells hold view) : Allowed view use := by
+  unfold manaSpells at member
+  obtain ⟨_, member⟩ := List.mem_ite_nil_right.mp member
+  · obtain ⟨held, has, mapped⟩ := List.mem_flatMap.mp member
+    obtain ⟨target, _, found⟩ := List.mem_filterMap.mp mapped
+    obtain ⟨creature, _, chosen⟩ := List.exists_of_findSome?_eq_some found
+    dsimp only at chosen
+    split at chosen
+    · cases chosen
+      exact allowed_instant (List.mem_filter.mp has).1
+    · cases chosen
+
+private theorem pick_sub (can : ManaCost → Bool) (cards : List Card) :
+    ∀ (before : List Card), ∀ card ∈ pick can before cards, card ∈ cards := by
+  induction cards with
+  | nil => simp [pick]
+  | cons first rest ih =>
+    intro before card member
+    unfold pick at member
+    split at member
+    · rcases List.mem_cons.mp member with rfl | member
+      · exact List.mem_cons_self ..
+      · exact List.mem_cons_of_mem _ (ih _ card member)
+    · exact List.mem_cons_of_mem _ (ih _ card member)
+
+private theorem planned_chosen {view : View} {hold : ManaCost} {card : Card}
+    (member : card ∈ chosen hold view) : Planned view card := by
+  unfold chosen at member
+  obtain ⟨_, member⟩ := List.mem_ite_nil_right.mp member
+  split at member
+  · cases member
+  · exact .inr (List.mem_filter.mp
+      (List.mem_mergeSort.mp (pick_sub _ _ _ card member))).1
+
+private theorem sound_priority (own : List Card) (hold : ManaCost) (view : View)
+    (moves : List Move) : Sound view (priorityAim own hold view moves) := by
+  unfold priorityAim
+  split
+  · exact sound_make (fun _ _ _ same => by cases same)
+  split
+  · rename_i found
+    exact sound_attempt found (allowed_urgent view)
+  split
+  · exact sound_make (fun _ _ _ same => by cases same)
+  split
+  · rename_i found
+    cases pumped : attempt hold view (pumps view) with
+    | some first =>
+      rw [pumped] at found
+      cases found
+      exact sound_attempt pumped (allowed_pumps view)
+    | none =>
+      rw [pumped] at found
+      replace found : (manaSpells hold view).findSome?
+          (fun (use, keep) => attempt keep view [use]) = some _ := found
+      obtain ⟨⟨use, keep⟩, member, done⟩ := List.exists_of_findSome?_eq_some found
+      refine sound_attempt done fun other same => ?_
+      rw [List.mem_singleton.mp same]
+      exact allowed_manaSpells member
+  split
+  · rename_i card rest found
+    refine sound_toward (fun other target same => ?_) _ _
+    cases same
+    exact planned_chosen (found ▸ List.mem_cons_self ..)
+  split
+  · rename_i found
+    exact sound_attempt found (allowed_burns view)
+  · refine sound_make fun card spent target same => ?_
+    cases found : landMove own view moves with
+    | none => rw [found] at same; cases same
+    | some move =>
+      rw [found] at same
+      cases same
+      unfold landMove at found
+      obtain ⟨_, found⟩ := Option.ite_none_right_eq_some.mp found
+      have member := List.mem_mergeSort.mp (List.mem_of_head? found)
+      cases (List.mem_filter.mp member).2
+
+private theorem available_unseen (cards : List Card) :
+    ∀ (seen : List Card), ∀ card ∈ available seen cards, card.legendary = true → card ∉ seen := by
+  induction cards with
+  | nil => simp [available]
+  | cons first rest ih =>
+    intro seen card member legend found
+    have later : card ∈ available (first :: seen) rest → False := fun member =>
+      ih _ card member legend (List.mem_cons_of_mem _ found)
+    unfold available at member
+    dsimp only at member
+    split at member
+    · exact later member
+    · rename_i kept
+      rcases List.mem_cons.mp member with rfl | member
+      · exact kept ⟨legend, found⟩
+      · exact later member
+
+/-- Spec: KEY-1.16.
+Why: every spell the strategy plans is an instant or a card left after the legends it has. -/
+theorem key_1_16 : Spec.KEY_1_16 := by
+  intro own state card spent target chosen creature legend
+  have played : (strategy own .nothing state.view state.moves
+      (creatureGame.some_move state)).val = .cast card spent target := chosen
+  have member : .cast card spent target ∈ state.moves :=
+    played ▸ (strategy own .nothing state.view state.moves (creatureGame.some_move state)).property
+  obtain ⟨⟨passed, now⟩, _⟩ := State.cast_mem member
+  have pass : .pass ∈ state.moves := by
+    simp only [State.moves, now]
+    exact State.mem_priorityMoves.mpr (.inr (.inr (.inr rfl)))
+  have viewed : state.view.stage = .priority passed := now
+  have is : (aim own .nothing state.view state.moves).is (.cast card spent target) = true := by
+    unfold strategy at played
+    dsimp only at played
+    split at played
+    · rename_i move found
+      subst played
+      rcases Option.or_eq_some_iff.mp found with found | ⟨_, found⟩
+      · have := List.find?_some found
+        simp only [Bool.and_eq_true] at this
+        exact this.1
+      · exact absurd (List.find?_some found) (by simp)
+    · rename_i none_
+      rcases Option.or_eq_none_iff.mp none_ with ⟨_, noPass⟩
+      exact absurd (List.find?_eq_none.mp noPass .pass pass) (by simp)
+  have planned : Planned state.view card := by
+    refine sound_priority own .nothing state.view state.moves card spent target ?_
+    simpa only [aim, viewed] using is
+  rcases planned with instant | candidate
+  · have kind := (List.mem_filter.mp (List.mem_mergeSort.mp instant)).2
+    revert creature kind
+    unfold Card.isCreature
+    cases card.kind <;> simp
+  · intro found
+    exact available_unseen _ _ card candidate legend found
 
 /-- Spec: KEY-1.1, "a block of a flying attacker".
 Why: the filter on the actual pair must rule out ground blockers without reach. -/
 theorem key_1_1 : Spec.KEY_1_1 := by
-  intro state blocker attacker legal
-  obtain ⟨_, _, _, target, has, named, source, member, number, reaches⟩ := State.block_mem legal
-  exact ⟨target, has, named, source, member, number, of_decide_eq_true reaches⟩
+  refine ⟨?_, ?_⟩
+  · intro state blocker attacker legal
+    obtain ⟨_, _, _, target, has, named, source, member, number, reaches⟩ :=
+      State.block_mem legal
+    exact ⟨target, has, named, source, member, number, of_decide_eq_true reaches⟩
+  · intro state blocker attacker stage member creature untapped free needs attacking reaches
+    have option : Move.block blocker.number attacker.number ∈ state.blockOptions := by
+      refine List.mem_flatMap.mpr ⟨blocker, List.mem_filter.mpr ⟨member, ?_⟩,
+        List.mem_map.mpr ⟨attacker, List.mem_filter.mpr ⟨attacking, reaches⟩, rfl⟩⟩
+      simp only [creature, untapped, Bool.not_false, Bool.and_true, Bool.true_and,
+        Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+      intro pair found same
+      have named : pair.1 = blocker.number := by simpa using same
+      exact free pair.2 (by rw [← named]; exact found)
+    unfold State.moves
+    simp only [stage]
+    unfold State.declare
+    split
+    · exact List.mem_append_left _ (List.mem_filter.mpr ⟨option, by
+        simp [Move.participant, State.canStart, needs]⟩)
+    · split
+      · revert option
+        cases state.blockOptions with
+        | nil => simp
+        | cons => simp [orDone]
+      · exact List.mem_append_left _ option
+    · exact List.mem_append_left _ option
 
 /-- Spec: KEY-1.2, "a creature with defender is never a legal attacker".
 Why: even a ready untapped defender stays out of the attack declaration. -/
@@ -1207,12 +1746,11 @@ theorem key_1_3 : Spec.KEY_1_3 := by
   obtain ⟨_, permanent, has, named, attacks, _⟩ := State.attack_mem legal
   cases moved
   simp only [Permanent.attacks, Bool.and_eq_true, Bool.not_eq_true'] at attacks
-  refine ⟨permanent, has, named, ?_⟩
   have kept : permanent.onAttack ∈
       ((state.player state.acting).change number Permanent.onAttack).battlefield :=
     List.mem_map.mpr ⟨permanent, has, by simp [named]⟩
-  rw [show ({ permanent with tapped := decide (.vigilance ∉ permanent.keywords) } : Permanent)
-        = permanent.onAttack by simp [Permanent.onAttack, attacks.2]]
+  refine ⟨permanent, has, named, permanent.onAttack, ?_, named, by
+    simp [Permanent.onAttack, attacks.2]⟩
   cases side : state.acting <;> rw [side] at kept <;> exact kept
 
 /-- Spec: COMBAT-1.1, "only an untapped creature of the defending player blocks, one attacker,
@@ -1451,46 +1989,148 @@ theorem combat_3_1 : Spec.COMBAT_3_1 := by
 /-- Spec: KEY-1.4.
 Why: a creature outside its damage step contributes no power. -/
 theorem key_1_4 : Spec.KEY_1_4 := by
-  intro p
-  constructor <;> intro first twice <;> simp [Permanent.combatPower, Permanent.mark, Permanent.strikes, first, twice]
+  refine ⟨fun p => ⟨?_, ?_⟩, ?_⟩
+  · by_cases first : .firstStrike ∈ p.keywords <;>
+      by_cases twice : .doubleStrike ∈ p.card.keywords <;>
+      simp [Permanent.combatPower, Permanent.strikes, first, twice]
+  · intro hits later same marked
+    have struck : later.struckEarly = p.strikes true := marked
+    by_cases first : .firstStrike ∈ p.keywords <;>
+      by_cases twice : .doubleStrike ∈ p.card.keywords <;>
+      simp [Permanent.combatPower, Permanent.strikes, same, struck, first, twice]
+  · intro state attacker free
+    have unblocked : state.blocks.any (·.2 = attacker.number) = false := by
+      simpa [List.any_eq_false] using fun a b found => free (a, b) found
+    simp [State.toPlayer, unblocked]
 
 /-- Spec: KEY-1.5.
-Why: one positive strike is enough, even when several blockers deal damage together. -/
+Why: one positive strike is enough, even when several blockers deal damage together, and a
+permanent that dies is gone before anyone has priority. -/
 theorem key_1_5 : Spec.KEY_1_5 := by
-  intro p source amount hits creature vulnerable member positive deadly
-  have touched : (p.mark hits).touched = true :=
-    List.any_eq_true.mpr ⟨(source, amount), member, by simp [positive, deadly]⟩
-  have same : (p.mark hits).card = p.card := rfl
-  have traits : (p.mark hits).keywords = p.keywords := rfl
-  simp [Permanent.dies, same, traits, creature, vulnerable, touched]
+  refine ⟨?_, ?_, ?_⟩
+  · intro p source amount hits creature vulnerable member positive deadly
+    have touched : (p.mark hits).touched = true :=
+      List.any_eq_true.mpr ⟨(source, amount), member, by simp [positive, deadly]⟩
+    have same : (p.mark hits).card = p.card := rfl
+    have traits : (p.mark hits).keywords = p.keywords := rfl
+    simp [Permanent.dies, same, traits, creature, vulnerable, touched]
+  · intro state traits amount number side p member named deadly positive
+    have changed : { p with damage := p.damage + amount, touched := true } ∈
+        ((state.player side).change number fun permanent =>
+          { permanent with
+            damage := permanent.damage + amount
+            touched := permanent.touched || decide (0 < amount ∧ .deathtouch ∈ traits) }
+          ).battlefield :=
+      List.mem_map.mpr ⟨p, member, by simp [named, positive, deadly]⟩
+    cases side <;> exact changed
+  · intro first mine theirs state reached _ _ permanent member creature vulnerable
+    have alive := (Inv.reached reached).settled permanent member
+    simp only [Permanent.dies, creature, Bool.true_and, decide_eq_false_iff_not] at alive
+    cases touched : permanent.touched with
+    | false => rfl
+    | true => exact absurd (.inr ⟨.inr touched, vulnerable⟩) alive
 
 /-- Spec: KEY-1.6.
-Why: every surviving blocker witnesses the block and must have a lethal assignment. -/
+Why: every surviving blocker witnesses the block and must have a lethal assignment, and the
+strategy stops assigning once none is required. -/
 theorem key_1_6 : Spec.KEY_1_6 := by
-  intro state attacker blocker member positive
-  have pair := (List.mem_filter.mp member).2
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at pair
-  have blocked : state.blocks.any (·.2 = attacker.number) = true :=
-    List.any_eq_true.mpr ⟨(blocker.number, attacker.number), pair.2, by simp⟩
-  simp only [State.toPlayer, blocked, ↓reduceIte] at positive
-  split at positive
-  · rename_i allowed
-    exact ⟨allowed.1, List.all_eq_true.mp allowed.2 blocker member⟩
-  · omega
+  refine ⟨?_, ?_, ?_⟩
+  · intro state attacker blocker member positive
+    have pair := (List.mem_filter.mp member).2
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at pair
+    have blocked : state.blocks.any (·.2 = attacker.number) = true :=
+      List.any_eq_true.mpr ⟨(blocker.number, attacker.number), pair.2, by simp⟩
+    simp only [State.toPlayer, blocked, ↓reduceIte] at positive
+    split at positive
+    · rename_i allowed
+      exact ⟨allowed.1, List.all_eq_true.mp allowed.2 blocker member⟩
+    · omega
+  · intro state attacker blocked tramples lethal
+    have all : (state.blockersOf attacker.number).all (state.lethal attacker) = true :=
+      List.all_eq_true.mpr lethal
+    simp [State.toPlayer, State.owed, blocked, tramples, all]
+  · intro own state blocker stage chosen
+    have moves : state.moves = state.divisionMoves := by
+      simp only [State.moves, stage]
+    have wanted : aim own .nothing state.view state.moves = .make .done := by
+      have : state.view.stage = .dividing := stage
+      simp only [aim, this]
+    by_cases any : ∃ move ∈ state.moves,
+        (aim own .nothing state.view state.moves).is move = true
+    · obtain ⟨_, found⟩ := choice_wanted any
+      rw [chosen, wanted] at found
+      simp [Aim.is] at found
+    · have none_ : state.moves.find? (fun move =>
+          (aim own .nothing state.view state.moves).is move
+            && keeps .nothing state.view move) = none := by
+        refine List.find?_eq_none.mpr fun move member => ?_
+        simp only [Bool.and_eq_true, not_and]
+        exact fun is => absurd ⟨move, member, is⟩ any
+      have noPass : state.moves.find? (· = .pass) = none := by
+        refine List.find?_eq_none.mpr fun move member => ?_
+        rw [moves] at member
+        unfold State.divisionMoves orDone at member
+        rcases List.mem_append.mp member with member | member
+        · split at member
+          · simp only [List.mem_singleton] at member
+            subst member
+            simp
+          · obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+            simp
+        · obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+          simp
+      have first : ∃ n rest, state.moves = .assign n :: rest ∧ state.required n = true := by
+        cases required : state.divisions.filter state.required with
+        | nil =>
+          refine absurd ⟨.done, ?_, by rw [wanted]; simp [Aim.is]⟩ any
+          rw [moves]
+          simp [State.divisionMoves, required, orDone]
+        | cons n others =>
+          refine ⟨n, _, by rw [moves]; simp [State.divisionMoves, required, orDone]; rfl, ?_⟩
+          exact (List.mem_filter.mp (required ▸ List.mem_cons_self .. :
+            n ∈ state.divisions.filter state.required)).2
+      obtain ⟨n, rest, shape, needed⟩ := first
+      have head : Spec.played own state = .assign n := by
+        show (strategy own .nothing state.view state.moves _).val = .assign n
+        unfold strategy
+        dsimp only
+        split
+        · rename_i found
+          rw [none_, noPass] at found
+          cases found
+        · simp [shape]
+      rw [head] at chosen
+      injection chosen with same
+      exact same ▸ needed
 
 /-- Spec: KEY-1.7.
 Why: gains from both armies use damage before any casualties leave the battlefield. -/
 theorem key_1_7 : Spec.KEY_1_7 := by
-  intro state
-  unfold State.deal
-  cases state.active <;> exact ⟨rfl, rfl⟩
+  refine ⟨?_, ?_⟩
+  · intro state
+    unfold State.deal
+    cases state.active <;> exact ⟨rfl, rfl⟩
+  · intro state controller traits amount target linked present
+    simp only [State.act, present, ↓reduceIte]
+    cases target with
+    | player side =>
+      cases controller <;> cases side <;>
+        simp [State.linked, linked, State.affect, State.update, State.player]
+    | permanent number =>
+      cases controller <;>
+        simp [State.linked, linked, State.affect, State.update, State.both, State.player,
+          Player.change]
 
 /-- Spec: KEY-1.8.
-Why: sweeping keeps a positive-toughness indestructible permanent with all its damage. -/
+Why: sweeping keeps a positive-toughness indestructible permanent with all its damage, and a
+destroy effect leaves it where it is. -/
 theorem key_1_8 : Spec.KEY_1_8 := by
-  intro player p present protectedCard positive
-  exact List.mem_filter.mpr ⟨present, by
-    simp [Permanent.dies, protectedCard, Nat.ne_of_gt positive]⟩
+  refine ⟨?_, ?_⟩
+  · intro player p present protectedCard positive
+    exact ⟨p, List.mem_filter.mpr ⟨present, by
+      simp [Permanent.dies, protectedCard, Nat.ne_of_gt positive]⟩, rfl⟩
+  · intro state traits number p _ _ _ found protectedCard
+    simp [State.affect, found, protectedCard]
 
 /-- Spec: KEY-1.10.
 Why: priority is given only once nobody has two legends of a name, and whoever chooses may keep
