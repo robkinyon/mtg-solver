@@ -279,7 +279,7 @@ an address-space limit counts reservations that are never used.
 make the catalog available to the generated libraries. The simulation
 modules operate on a catalog passed by the caller, so the turn engine does not
 depend on a specific set of cards. The standalone Rust solver in the
-repository's `rust/` directory is a separate implementation.
+repository's `attic/rust/` directory is a separate implementation.
 
 The [scripted reference API](reference/ScriptedDeals.dfy) accepts a selected
 opening hand and a sequence of card types. It uses the same opening and turn

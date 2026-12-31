@@ -9,7 +9,7 @@ dependencies.
 Run from the repository root.
 
 ```sh
-./python/main.py match --a-mountain 12 --a-jackal-pup 28 \
+./attic/python/main.py match --a-mountain 12 --a-jackal-pup 28 \
   --b-mountain 14 --b-jackal-pup 26 --lookahead 0
 ```
 
@@ -22,13 +22,13 @@ as the Dafny match solver.
 Run the shared end-to-end performance fixture.
 
 ```sh
-python3 dafny/tests/e2e.py python/main.py dafny/tests/performance.json
+python3 dafny/tests/e2e.py attic/python/main.py dafny/tests/performance.json
 ```
 
 Run the supported smaller match fixtures.
 
 ```sh
-python3 dafny/tests/e2e.py python/main.py dafny/tests/fixtures/match.json \
+python3 dafny/tests/e2e.py attic/python/main.py dafny/tests/fixtures/match.json \
   --case pups_4_8_vs_5_7 --case pups_3_11_vs_6_8 --case pups_4_12_vs_5_11 \
   --case pups_0_8_vs_12_0 --case pups_0_0_vs_3_7 --case pups_2_17_vs_6_9 \
   --case pups_2_18_vs_4_16 --case both_decks_empty --case land_exhaustion

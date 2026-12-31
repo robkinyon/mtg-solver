@@ -86,7 +86,7 @@ one layer and 760,167 across its 26 layers. The turn-four win probability change
 ## Performance regression
 
 The 40-card Mountain/Pup matchup in `performance.json` uses the expected
-report from the [standalone Python solver](../../python/README.md).
+report from the [standalone Python solver](../../attic/python/README.md).
 The depth-first reference has yet to complete this benchmark. CI evaluates
 the fixture separately with a 600-second timeout and without the reference
 comparison. The longer budget accommodates the shared match engine after
