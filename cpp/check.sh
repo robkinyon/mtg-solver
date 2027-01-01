@@ -82,7 +82,11 @@ for preset in release coverage sanitize; do
     cmake --build "build/$preset"
     # Counts left by an earlier run would add to this one's coverage.
     find "build/$preset" -name '*.gcda' -delete
-    ctest --test-dir "build/$preset" --output-on-failure --no-tests=error
+    # Coverage counts what generated games happen to reach, so its build takes
+    # one seed and measures the same on every run. The others draw their own.
+    seed=()
+    if [ "$preset" = coverage ]; then seed=(RC_PARAMS=seed=1); fi
+    env "${seed[@]}" ctest --test-dir "build/$preset" --output-on-failure --no-tests=error
 done
 
 # clang has to be told where the pinned g++ keeps its standard library, and
