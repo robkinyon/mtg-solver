@@ -5,8 +5,8 @@ events of a game, in order, to its start gives every state and the winner.**
 Applying one is bookkeeping: it asks nothing of the rules.
 
 Every function of the rules that changes the state reports the events of its
-change, and applying them to the state it was given yields its result. No
-separate code describes what a move did. A version chooses how to report them:
+change, and applying them to the state it was given yields its result. Applying a move's events gives
+the same state as making the move. A version chooses how to report them:
 returned with the result, or passed to a function the caller supplies.
 
 A player is A or B, and a permanent is its number. Each event has a name and
