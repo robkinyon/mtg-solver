@@ -21,7 +21,8 @@ Draft rows for `guarantees.md` and `goals.md`.
 | FFI-1.3 | The compiled libraries give the shared games' winners. | tested |
 | FFI-2.1 | Every exported function takes only numbers, text and handles. | checked |
 | FFI-2.2 | A call with an input it refuses leaves every game, strategy and tally as it was. | proved |
-| FFI-2.3 | A handle that was closed or never made, is of another kind, or is in use is refused. | tested |
+| FFI-2.3 | A handle that was closed or never made, or is of another kind, is refused. | tested |
+| FFI-2.5 | Of two moves applied to one game at once, one is refused. | tested |
 | FFI-2.4 | An offer from a library of another fingerprint is refused. | tested |
 | PLAY-3.3 | Two games that agree on what the player to move knows make the same offer. | proved |
 | LOG-2.1 | A finished game's record is its header, then each move made with the events of that move, in order, then its winner. | proved |

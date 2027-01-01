@@ -9,7 +9,7 @@ what the libraries give it.
 
 ## The loop
 
-For each game from 0:
+Read the card file into a catalog once. Then, for each game from 0:
 
 1. open the game;
 2. while it has no winner: take the **offer**, ask the strategy of the side it
@@ -18,16 +18,21 @@ For each game from 0:
 
 ## Handles and answers
 
-A game, offer, strategy or tally is a **handle**: a number other than 0, never
-reused in a process. Every call returns a **status** and accepts any input. A
-call whose status is not `ok` changes nothing and gives nothing.
+A catalog, game, offer, strategy or tally is a **handle**: a number other than
+0, never reused in a process. One table, in a runtime library the others share,
+holds them. Every call returns a **status** and accepts any input. A call whose
+status is not `ok` changes nothing and gives nothing.
+
+Any thread may use any handle. Each call takes its own hold on what the number
+names, so closing a handle never pulls it from under a call. Of two moves applied
+to one game at once, one is refused as `busy`.
 
 | Status | Meaning |
 |---|---|
 | `ok` | done |
 | `cards`, `deck_a`, `deck_b`, `settings` | that input is refused |
 | `handle` | no handle of the kind asked for has this number |
-| `busy` | another thread is using the handle |
+| `busy` | another thread moved the game first |
 | `move` | there is no move with this number |
 | `over`, `not_over` | the game has, or has not, a winner |
 | `definitions` | the offer was made by a library built from other definitions |
@@ -39,29 +44,36 @@ until the host frees it.
 
 ## Calls
 
-Start once for a process: the runtime, then each library, then `ready`. Each
+Start once for a process: the runtime, then each library, then `ready`. Lean's
+runtime is started by the runtime library and nowhere else. Each
 thread the host made says when it begins and before it ends.
 
 | Library | Call | Takes | Gives |
 |---|---|---|---|
+| runtime | `start`, `ready`, `thread_begin`, `thread_end` | | |
+| runtime | `close` | a handle | |
 | rules | `version` | | rules version, interface version, fingerprint |
-| rules | `game_open` | card file, deck A, deck B, seed, game number, games in the run, each side's strategy description, card file's hash | a game |
+| rules | `catalog_open` | card file | a catalog |
+| rules | `game_open` | catalog, deck A, deck B, seed, game number, games in the run, each side's strategy description, card file's hash | a game |
 | rules | `winner` | game | none, A or B |
 | rules | `offer` | game | an offer and the side to move |
 | rules | `apply` | game, move number | |
 | rules | `record` | finished game | text |
-| rules | `replay` | card file, record | the winner |
+| rules | `replay` | catalog, record | the winner |
 | rules | `tally_open`, `tally_add`, `tally_write` | tally, finished game | text |
 | strategy | `version` | | name, chapter, fingerprint |
-| strategy | `open` | card file, own deck, settings | a strategy |
+| strategy | `open` | catalog, own deck, settings | a strategy |
 | strategy | `describe` | strategy | its description |
 | strategy | `choose` | strategy, offer | a move number |
-| both | `close` | a handle | |
 
 An offer holds what the player to move sees and the legal moves, never the game.
 The strategy library reads it directly. The host cannot: it holds only the
 number. A **fingerprint** identifies the sources and Lean version that define an
-offer.
+offer. An offer carries the fingerprint of the library that made it, and
+`choose` refuses another before reading it.
+
+A library exports only the calls above. The runtime library also exports what
+the others need to use its table; a host does not call that.
 
 ## The log
 
@@ -138,3 +150,5 @@ The host adds `mtg_run_duration_seconds`, which it measures.
   without playing a game.
 - The libraries' exported functions are exactly those of the header, and none
   takes a proof or a type that carries one.
+- Several threads play the shared games, and several move the same games.
+- The C code runs under address, undefined-behaviour and thread checkers.
