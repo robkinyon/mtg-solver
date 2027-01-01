@@ -140,9 +140,7 @@ alone.
 
 Each is its own pull request, and CI does the heavy work.
 
-0. **Trial, thrown away.** Two Lean libraries loaded in one process, passing a
-   view as text, the cost per decision, and the check on exported functions. If it fails or is far too slow, I
-   bring you other ways to split them before going on.
+0. **Trial.** Done; results below.
 1. **C++ host.** The chapter in `spec/`, both libraries, the C interface, the new
    host with logging and metrics, and the tests. The old C++ version moves to
    `attic/` once the new host matches it.
@@ -153,10 +151,66 @@ Each is its own pull request, and CI does the heavy work.
    and metrics. Its logs for the shared games should equal Lean's, which is a
    check between two independent implementations.
 
+4. **Dafny,** as below.
+
 Performance: stage 1 measures the C++ host against the Lean program, and the
 limit held in the end-to-end tests is set from that measurement.
 
-## 8. Not in this work
+## Trial results
+
+Two Lean libraries and a C++ host, outside the repository in
+`mtg-bakeoff/ffi-trial`, played all 780 shared games with no wrong line.
+
+- Both libraries load in one process, and each exports only its C names. Each
+  starts Lean's runtime; that worked, but stage 1 should start it once.
+- The check on exported functions passed the seven real ones and rejected three
+  planted preconditions. Lean itself exported all three without complaint.
+- **It is 6 to 9 times slower** than the same games played inside Lean: about
+  100 seconds against 11 to 16, on one core of a busy laptop.
+- A decision takes about 250 µs: view 67, moves 20, choose 155, apply 10. An
+  average view is 1.7 kB and the largest view with its moves 10 kB. Playing
+  directly takes about 35 to 47 µs a decision, so converting to and from text is
+  most of the cost. The trial wrote JSON with card names.
+
+Not tried: threads, sanitizers, handle numbers, events or logging, Python.
+
+Stage 1 keeps text and measures a more compact form. Bulk sampling can go on
+using the Lean program, which needs no boundary.
+
+## 8. Dafny
+
+Dafny compiles into the Go or Rust program that calls it, so its boundary is a
+set of Dafny methods, not a C interface. The same rules apply.
+
+**Stays native:** `NativeMap`, `ParallelMap` and `Shuffle`, which Dafny calls for
+performance. What is assumed of each is listed and tested against both the Go and
+Rust code.
+
+**Moves into Dafny,** out of both command lines (`golang-cli`, `rust-cli`):
+
+- the opening hand and starting life;
+- reading card, deck and strategy files, from their text;
+- confidence intervals and the number of games to play;
+- best-of odds, paired comparison, per-turn estimates, merging shards, and
+  rounding of reported bounds;
+- the approximation experiment, unless it is retired.
+
+**Stays in the host:** arguments, files, the clock, memory measurement, progress
+and printing.
+
+**Boundary:** one module is the only one a host may import, none of its methods
+has a `requires`, and a check enforces both.
+
+**Order:** preconditions first, then the constants, file reading, and the
+statistics. Each is a pull request, with Dafny verified in CI.
+
+**Risk:** the statistics use floating point and logarithms, which Dafny lacks.
+They would become exact or conservatively bounded integer arithmetic, which may
+be much slower. A trial comes before that step.
+
+Dafny gets no log or metrics here, since it produces no events.
+
+## 9. Not in this work
 
 - The rules and strategy audits of a log (G7.3, G7.4). Replay shows a record is
   consistent, not that its moves were legal.
@@ -165,7 +219,7 @@ limit held in the end-to-end tests is set from that measurement.
 - A log from Haskell or Dafny.
 - Running games in parallel (milestone 9).
 
-## 9. What stays trusted
+## 10. What stays trusted
 
 Lean's compiler and runtime; a small hand-written C adapter; the host's file
 writing beyond what tests show. Running out of memory inside a library kills the
