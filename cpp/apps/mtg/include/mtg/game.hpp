@@ -275,34 +275,6 @@ bool duplicate_legend(const Catalog& catalog, const View& view, Card card);
 // The permanents the legend rule lets their player keep (704.5j).
 std::vector<std::size_t> keepable(const Catalog& catalog, const Battlefield& own);
 
-// The rules, as turn_game takes them, over the cards of a catalog. The catalog
-// must outlive them.
-class Rules {
-   public:
-    using State = mtg::State;
-    using Move = mtg::Move;
-    using View = mtg::View;
-
-    explicit Rules(const Catalog& catalog) : catalog_{&catalog} {}
-    [[nodiscard]] const Catalog& catalog() const { return *catalog_; }
-
-    static Player to_move(const State& state);
-    [[nodiscard]] std::vector<Move> legal_moves(const State& state) const;
-    // A move may end the game. Throws std::logic_error on one that is not legal.
-    [[nodiscard]] turn_game::Outcome<State> apply(State state, const Move& move) const;
-    // Called as the game interface has it, though it needs no catalog.
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
-    [[nodiscard]] View view(const State& state) const;
-    static std::size_t count(const State& state);
-
-    // Deals the opening hands from two full libraries, A's and B's, and begins
-    // the first turn, at its upkeep.
-    static State deal(const std::array<Library, 2>& libraries, Player opener);
-
-   private:
-    const Catalog* catalog_;
-};
-
 }  // namespace mtg
 
 #endif

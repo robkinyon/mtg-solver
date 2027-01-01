@@ -4,6 +4,7 @@
 #include <functional>
 #include <iterator>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <optional>
 #include <ranges>

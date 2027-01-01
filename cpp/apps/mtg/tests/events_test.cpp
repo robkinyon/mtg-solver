@@ -1,6 +1,7 @@
 // Moves whose events the generated games seldom or never reach, each with the
 // whole list it must report, and the events a state refuses.
 #include <array>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <mtg/cards.hpp>
@@ -506,26 +507,73 @@ TEST_CASE("events: cleanup, with a discard to make and without one") {
 
 // No move's events are ever refused, so the refusals need their own cases.
 TEST_CASE("events: an event that does not fit is refused") {
-    const Catalog catalog{creature(1, 1)};
-    const State state = board({}, {});
+    CardInfo pinger = creature(1, 1);
+    pinger.abilities = {{.cost = {mtg::TapThis{}}, .effects = {mtg::Damage{1}}}};
+    const Catalog catalog{pinger, instant({mtg::Damage{1}})};
+    State state = board({{.number = 0, .card = 0}}, {});
+    state.priority = Player::a;
+    state.sides.at(1).library = one_card;
+    state.sides.at(1).hand = {{Card{0}}};
+    const auto spell = [](Player player, Card card) {
+        return mtg::StackObject{.controller = player, .card = card};
+    };
+    state.stack = {spell(Player::a, 1)};
+    const mtg::Sacrificed sacrificed{.player = Player::a, .permanent = 0, .card = 0};
+    const auto activation = [](Player player, std::size_t permanent, Card card,
+                               std::size_t ability) {
+        return mtg::Activation{
+            .player = player,
+            .permanent = permanent,
+            .card = card,
+            .ability = ability,
+        };
+    };
     const std::vector<std::vector<Event>> refused{
-        {mtg::Resolving{}},
-        {mtg::Lost{}, mtg::CleanedUp{}},
         {mtg::Await{.player = Player::b, .what = mtg::Awaited::attacks}},
         {mtg::TurnBegun{.turn = 4, .player = Player::a}},
+        {mtg::Untapped{Player::b}},
         {mtg::PoolEmptied{Player::a}},
         {mtg::Drawn{.player = Player::a, .card = 0}},
+        {mtg::Drawn{.player = Player::b, .card = 0}},
         {mtg::LandPlayed{.player = Player::a, .card = 0, .permanent = 10}},
+        {mtg::LandPlayed{.player = Player::b, .card = 0, .permanent = 10}},
         {mtg::SpellCast{.player = Player::a, .card = 0}},
+        {mtg::SpellCast{.player = Player::b, .card = 0}},
         {mtg::ManaSpent{.player = Player::a, .mana = {1}}},
-        {mtg::Entering{.player = Player::a, .card = 0, .permanent = 9}},
-        {mtg::BecameTapped{0}},
-        {mtg::Sacrificed{.player = Player::a, .permanent = 0, .card = 0}},
+        {mtg::ManaSpent{.player = Player::b}},
+        {mtg::ManaAdded{.player = Player::b}},
+        {mtg::Resolving{}, mtg::ManaAdded{.player = Player::b}},
+        {mtg::Entering{.player = Player::a, .card = 0, .permanent = 10}},
+        {mtg::Resolving{}, mtg::Entering{.player = Player::b, .card = 1, .permanent = 10}},
+        {mtg::Resolving{}, mtg::Entering{.player = Player::a, .card = 0, .permanent = 10}},
+        {mtg::Resolving{}, mtg::Entering{.player = Player::a, .card = 1, .permanent = 9}},
+        {mtg::PutInGraveyard{.player = Player::a, .card = 1}},
+        {mtg::Resolving{}, mtg::PutInGraveyard{.player = Player::a, .card = 0}},
+        {
+            mtg::Resolving{},
+            mtg::GivenPriority{.player = Player::a},
+            mtg::PutInGraveyard{.player = Player::a, .card = 1},
+        },
+        {activation(Player::b, 0, 0, 0)},
+        {activation(Player::a, 0, 1, 0)},
+        {activation(Player::a, 1, 0, 0)},
+        {activation(Player::a, 0, 0, 1)},
+        {sacrificed, activation(Player::a, 0, 1, 0)},
+        {mtg::BecameTapped{1}},
+        {mtg::Sacrificed{.player = Player::b, .permanent = 0, .card = 0}},
         {mtg::Discarded{.player = Player::a, .card = 0}},
+        {mtg::Discarded{.player = Player::b, .card = 0}},
+        {mtg::Lost{}},
+        {mtg::Lost{.player = Player::b, .rule = mtg::Loss::empty_library}},
+        {mtg::Lost{.player = Player::a, .rule = mtg::Loss::empty_library}, mtg::CleanedUp{}},
     };
     for (const auto& events : refused) {
+        CAPTURE(events.size(), events.front().index(), events.back().index());
         CHECK_FALSE(mtg::replay(catalog, state, events).has_value());
     }
+    // A sacrificed source is still checked against what was sacrificed.
+    const std::vector<Event> thrown{sacrificed, activation(Player::a, 0, 0, 0)};
+    CHECK(mtg::replay(catalog, state, thrown).has_value());
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

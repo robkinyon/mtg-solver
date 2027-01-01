@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
 #include <mtg/strategy.hpp>
@@ -1374,7 +1375,7 @@ TEST_CASE("LOG_1_3") {
 }
 
 // Spec: LOG-1.4 "The rule on `die` and `lose` is the one that applied, and the `source` of
-// `damage` is the creature or instant that dealt it."
+// `damage` is the permanent that dealt it, by its ability or in combat, or the instant that did."
 // Why: a wrong reason replays just as well, and would mislead whoever reads the events.
 TEST_CASE("LOG_1_4") {
     CHECK(rc::check([] {

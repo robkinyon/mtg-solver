@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <mtg/strategy.hpp>
 #include <optional>
@@ -94,7 +95,7 @@ bool land_wanted(const Catalog& catalog, const Cards& deck, const View& view) {
 
 // How good it would be to have the land on the battlefield: a * (d + 1) + m.
 std::size_t land_score(const Catalog& catalog, const View& view, Card land) {
-    std::vector<Source> sources = means_of(catalog, view).sources;
+    std::vector<ManaSource> sources = means_of(catalog, view).sources;
     sources.push_back({.card = land, .taps = taps_of(catalog.at(land))});
     const std::vector<std::size_t> hand = held_spells(catalog, view);
     std::size_t affordable = 0;  // a: spells held that could each be paid for
@@ -110,7 +111,7 @@ std::size_t land_score(const Catalog& catalog, const View& view, Card land) {
     }
     std::size_t matched = 0;  // m
     for (std::size_t index = 0; index < held.coloured.size(); ++index) {
-        const auto adding = std::ranges::count_if(sources, [index](const Source& source) {
+        const auto adding = std::ranges::count_if(sources, [index](const ManaSource& source) {
             return std::ranges::any_of(source.taps,
                                        [index](const Tap& tap) { return tap.adds.at(index) > 0; });
         });
@@ -508,7 +509,7 @@ class Choice {
             return PlayLand{lands->front()};
         }
         const auto next = next_payment(means, intent.cost, intent.also);
-        if (const auto* activation = std::get_if<Activation>(&next)) {
+        if (const auto* activation = std::get_if<Tapping>(&next)) {
             return Activate{
                 .number = means.sources.at(activation->source).number,
                 .ability = activation->tap.ability,

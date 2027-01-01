@@ -6,9 +6,11 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <turn_game/game.hpp>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -39,6 +41,22 @@ struct Nim {
             return pile.mover;
         }
         return Pile{.counters = pile.counters - taken, .mover = turn_game::opponent(pile.mover)};
+    }
+    using Event = Move;  // so many were taken
+    static turn_game::Made<State, Event> make(const State& pile, Move taken) {
+        return {.outcome = apply(pile, taken), .events = {taken}};
+    }
+    static std::optional<turn_game::Outcome<State>> replay(const State& pile,
+                                                           std::span<const Event> events) {
+        turn_game::Outcome<State> now = pile;
+        for (const Event taken : events) {
+            const auto* left = std::get_if<State>(&now);
+            if (left == nullptr || taken == 0 || taken > std::min(most_taken, left->counters)) {
+                return std::nullopt;
+            }
+            now = apply(*left, taken);
+        }
+        return now;
     }
     static View view(const State& pile) { return pile.counters; }
     static std::size_t count(const State& pile) { return pile.counters; }
@@ -93,6 +111,21 @@ TEST_CASE("PLAY-1 PLAY-2: the player who can leave fours wins, whatever the othe
                                                     : any(counters, moves);
         };
         RC_ASSERT(turn_game::play(Nim{}, pile, std::array{good, good}) == pile.mover);
+    }));
+}
+
+TEST_CASE("PLAY-2: a move's events give its result, and no others apply") {
+    CHECK(rc::check([] {
+        const Pile pile = any_pile();
+        for (const std::size_t taken : Nim::legal_moves(pile)) {
+            const auto made = Nim::make(pile, taken);
+            const auto replayed = Nim::replay(pile, made.events);
+            RC_ASSERT(replayed.has_value());
+            RC_ASSERT(replayed->index() == made.outcome.index());
+            RC_ASSERT(made.outcome.index() == Nim::apply(pile, taken).index());
+        }
+        const std::array<std::size_t, 1> too_many{pile.counters + 1};
+        RC_ASSERT(!Nim::replay(pile, too_many).has_value());
     }));
 }
 

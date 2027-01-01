@@ -210,6 +210,40 @@ std::optional<turn_game::Outcome<State>> replay(const Catalog& catalog, State st
 // The events of a legal move, in the order things happen.
 std::vector<Event> reported(const Catalog& catalog, const State& state, const Move& move);
 
+// The rules, as turn_game takes them, over the cards of a catalog. The catalog
+// must outlive them.
+class Rules {
+   public:
+    using State = mtg::State;
+    using Move = mtg::Move;
+    using View = mtg::View;
+    using Event = mtg::Event;
+
+    explicit Rules(const Catalog& catalog) : catalog_{&catalog} {}
+    [[nodiscard]] const Catalog& catalog() const { return *catalog_; }
+
+    static Player to_move(const State& state);
+    [[nodiscard]] std::vector<Move> legal_moves(const State& state) const;
+    // A move may end the game. Throws std::logic_error on one that is not legal.
+    [[nodiscard]] turn_game::Outcome<State> apply(State state, const Move& move) const;
+    // A move with the events that say what happened; apply collects none.
+    [[nodiscard]] turn_game::Made<State, Event> make(const State& state, const Move& move) const;
+    // What applying the events in order leads to; none if one does not fit.
+    [[nodiscard]] std::optional<turn_game::Outcome<State>> replay(
+        const State& state, std::span<const Event> events) const;
+    // Called as the game interface has it, though it needs no catalog.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+    [[nodiscard]] View view(const State& state) const;
+    static std::size_t count(const State& state);
+
+    // Deals the opening hands from two full libraries, A's and B's, and begins
+    // the first turn, at its upkeep.
+    static State deal(const std::array<Library, 2>& libraries, Player opener);
+
+   private:
+    const Catalog* catalog_;
+};
+
 }  // namespace mtg
 
 #endif

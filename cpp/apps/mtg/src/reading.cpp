@@ -238,10 +238,14 @@ Effect read_effect(const toml::table& table) {
         if (bonus == nullptr || bonus->size() != 2) {
             throw std::invalid_argument{"a pump is [power, toughness]"};
         }
-        return Pump{
+        const Pump given{
             .power = number_of(*bonus->get(0), 0),
             .toughness = number_of(*bonus->get(1), 0),
         };
+        if (given.power == 0 && given.toughness == 0) {
+            throw std::invalid_argument{"a pump of 0/0"};
+        }
+        return given;
     }
     allow(table, {"destroy", "target", "nonblack", "nonartifact", "max_toughness"});
     require_true(required(table, "destroy"));

@@ -36,12 +36,32 @@ bool spend(ManaPool& pool, const ManaPool& mana) {
 
 bool holds(const Side& side, Card card) { return std::ranges::contains(side.hand, HandCard{card}); }
 
+// What replay remembers of a move for its later events to be checked against: a
+// permanent sacrificed to pay for an ability, and the object resolving.
+struct Memory {
+    std::optional<Sacrificed> sacrificed;
+    std::optional<StackObject> resolving;
+};
+
 // Applies one event to the state it changes. Each is false if it does not fit.
 // A visitor made for one event and gone with it.
 // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
 struct Applying {
     const Catalog& catalog;
     State& state;
+    Memory& memory;
+
+    // Every move ends by saying who moves, and what it remembered ends with it.
+    [[nodiscard]] bool moved() const {
+        memory = {};
+        return true;
+    }
+
+    // Whether the resolving spell is this player's and this card.
+    [[nodiscard]] bool resolved(Player player, Card card) const {
+        const auto& object = memory.resolving;
+        return object && !object->ability && object->controller == player && object->card == card;
+    }
 
     bool change(std::size_t number, const auto& with) {
         Permanent* permanent = find(state, number);
@@ -84,7 +104,7 @@ struct Applying {
         state.awaits = Awaits::priority;
         state.priority = event.player;
         state.passed = event.passed;
-        return true;
+        return moved();
     }
 
     bool operator()(const Await& event) const {
@@ -92,7 +112,7 @@ struct Applying {
             state.awaits = event.player == Player::a ? Awaits::legend_a : Awaits::legend_b;
             state.priority = event.then;
             state.passed = false;
-            return true;
+            return moved();
         }
         // In the order Awaited lists them.
         static constexpr std::array without_priority = {
@@ -102,7 +122,7 @@ struct Applying {
             Awaits::discard,
         };
         state.awaits = without_priority.at(static_cast<std::size_t>(event.what));
-        return Rules::to_move(state) == event.player;
+        return moved() && Rules::to_move(state) == event.player;
     }
 
     bool operator()(const StepBegun& event) const {
@@ -127,6 +147,9 @@ struct Applying {
     }
 
     bool operator()(const Untapped& event) const {
+        if (event.player != state.active) {
+            return false;
+        }
         Side& side = side_of(state, event.player);
         for (Permanent& permanent : side.battlefield) {
             permanent.tapped = false;
@@ -147,7 +170,8 @@ struct Applying {
 
     bool operator()(const Drawn& event) const {
         Side& side = side_of(state, event.player);
-        if (side.library.empty() || side.library.front() != event.card) {
+        if (event.player != state.active || side.library.empty() ||
+            side.library.front() != event.card) {
             return false;
         }
         side = draw(side);
@@ -155,7 +179,7 @@ struct Applying {
     }
 
     bool operator()(const LandPlayed& event) {
-        if (!from_hand(event.player, event.card)) {
+        if (event.player != state.priority || !from_hand(event.player, event.card)) {
             return false;
         }
         ++side_of(state, event.player).lands_played;
@@ -163,7 +187,7 @@ struct Applying {
     }
 
     bool operator()(const SpellCast& event) {
-        if (!from_hand(event.player, event.card)) {
+        if (event.player != state.priority || !from_hand(event.player, event.card)) {
             return false;
         }
         state.stack.push_back(
@@ -172,7 +196,8 @@ struct Applying {
     }
 
     bool operator()(const ManaSpent& event) const {
-        return spend(side_of(state, event.player).pool, event.mana);
+        return event.player == state.priority &&
+               spend(side_of(state, event.player).pool, event.mana);
     }
 
     bool operator()(const BecameTapped& event) {
@@ -180,16 +205,30 @@ struct Applying {
     }
 
     bool operator()(const Sacrificed& event) {
+        memory.sacrificed = event;
         return leaves(event.player, event.permanent, event.card);
     }
 
+    // A resolving spell's mana is its controller's, and any other the player's
+    // who has priority.
     bool operator()(const ManaAdded& event) const {
+        if (event.player != (memory.resolving ? memory.resolving->controller : state.priority)) {
+            return false;
+        }
         auto& pool = side_of(state, event.player).pool;
         std::ranges::transform(pool, event.mana, pool.begin(), std::plus{});
         return true;
     }
 
     bool operator()(const Activation& event) const {
+        const bool gone =
+            memory.sacrificed ==
+            Sacrificed{.player = event.player, .permanent = event.permanent, .card = event.card};
+        if (event.player != state.priority ||
+            !(gone || owns(side_of(state, event.player), event.permanent, event.card)) ||
+            event.ability >= catalog.at(event.card).abilities.size()) {
+            return false;
+        }
         Traits granted{};
         for (const auto& [number, traits] : state.grants) {
             if (number == event.permanent) {
@@ -211,13 +250,16 @@ struct Applying {
         if (state.stack.empty()) {
             return false;
         }
+        memory.resolving = state.stack.back();
         state.stack.pop_back();
         return true;
     }
 
     bool operator()(const IllegalTarget& /*event*/) const { return true; }
 
-    bool operator()(const Entering& event) { return arrive(event); }
+    bool operator()(const Entering& event) {
+        return resolved(event.player, event.card) && arrive(event);
+    }
 
     bool operator()(const Damaged& event) {
         if (const auto* player = std::get_if<Player>(&event.target)) {
@@ -269,6 +311,9 @@ struct Applying {
     }
 
     bool operator()(const PutInGraveyard& event) const {
+        if (!resolved(event.player, event.card)) {
+            return false;
+        }
         side_of(state, event.player).graveyard.push_back(event.card);
         return true;
     }
@@ -304,7 +349,7 @@ struct Applying {
     bool operator()(const Died& event) { return leaves(event.player, event.permanent, event.card); }
 
     bool operator()(const Discarded& event) {
-        if (!from_hand(event.player, event.card)) {
+        if (event.player != state.active || !from_hand(event.player, event.card)) {
             return false;
         }
         side_of(state, event.player).graveyard.push_back(event.card);
@@ -326,7 +371,11 @@ struct Applying {
     }
 
     // The game is over, which leaves no state to change.
-    bool operator()(const Lost& /*event*/) const { return true; }
+    bool operator()(const Lost& event) const {
+        const Side& side = side_of(state, event.player);
+        return event.rule == Loss::no_life ? side.life == 0
+                                           : event.player == state.active && side.library.empty();
+    }
 };
 
 // The events of one move, each applied as it is said, so that what follows is
@@ -337,10 +386,12 @@ struct Report {
     // g++ asks for this initializer where clang-tidy calls it redundant.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     std::vector<Event> events = {};
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    Memory memory = {};
 
     void say(const Event& event) {
         events.push_back(event);
-        std::visit(Applying{.catalog = catalog, .state = now}, event);
+        std::visit(Applying{.catalog = catalog, .state = now, .memory = memory}, event);
     }
 
     // State-based actions and who moves, wherever a player would receive
@@ -670,8 +721,10 @@ struct Report {
 std::optional<turn_game::Outcome<State>> replay(const Catalog& catalog, State state,
                                                 std::span<const Event> events) {
     std::optional<Player> winner;
+    Memory memory;
     for (const Event& event : events) {
-        if (winner || !std::visit(Applying{.catalog = catalog, .state = state}, event)) {
+        if (winner ||
+            !std::visit(Applying{.catalog = catalog, .state = state, .memory = memory}, event)) {
             return std::nullopt;
         }
         if (const auto* lost = std::get_if<Lost>(&event)) {
@@ -682,6 +735,15 @@ std::optional<turn_game::Outcome<State>> replay(const Catalog& catalog, State st
         return turn_game::Outcome<State>{*winner};
     }
     return turn_game::Outcome<State>{std::move(state)};
+}
+
+turn_game::Made<State, Event> Rules::make(const State& state, const Move& move) const {
+    return {.outcome = apply(state, move), .events = reported(catalog(), state, move)};
+}
+
+std::optional<turn_game::Outcome<State>> Rules::replay(const State& state,
+                                                       std::span<const Event> events) const {
+    return mtg::replay(catalog(), state, events);
 }
 
 std::vector<Event> reported(const Catalog& catalog, const State& state, const Move& move) {
