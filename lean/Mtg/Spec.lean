@@ -1,4 +1,5 @@
 import Mtg.Game
+import Mtg.Events
 
 /-! The clauses of `spec/goals.md`, as statements without proofs. People review this file;
 `Mtg/Guarantees.lean` proves each one. -/
@@ -982,5 +983,229 @@ def HOLD_1_1 : Prop :=
       let after := next.player state.acting
       payable hold me.pool (offers (sources me.battlefield)) = true →
         payable hold after.pool (offers (sources after.battlefield)) = true
+
+/-! ## Events (events.md) -/
+
+/-- The states a game passes through, each with the events reported up to it. -/
+inductive Logged (start : State) : State → List Event → Prop where
+  | start : Logged start start []
+  | move {state next events move} : Logged start state events → move ∈ state.moves →
+      state.apply move = .next next → Logged start next (events ++ state.events move)
+
+/-- Every change to a game is made by a move, and a legal move's events, applied to the state it
+is made in, give what making it gives: the same state, or the same winner. Of states reached
+from the deal, where no two permanents share a number. -/
+def LOG_1_1 : Prop :=
+  ∀ (first : Side) (mine theirs : List Card) (state : State),
+    Reachable (State.start first mine theirs) state → ∀ move ∈ state.moves,
+      state.replay (state.events move) = some (state.apply move)
+
+/-- The events of all a game's moves, applied in order to its start, give each state it passes
+through, and its winner. -/
+def LOG_1_2 : Prop :=
+  ∀ (first : Side) (mine theirs : List Card),
+    let start := State.start first mine theirs
+    (∀ state, Reachable start state → ∃ events, Logged start state events) ∧
+    ∀ state events, Logged start state events →
+      start.replay events = some (.next state) ∧
+        ∀ move ∈ state.moves, ∀ winner, state.apply move = .won winner →
+          start.replay (events ++ state.events move) = some (.won winner)
+
+/-- A die for each of a player's creatures that is due, in the order they entered. -/
+noncomputable def dying (state : State) (side : Side) : List Event :=
+  ((state.player side).battlefield.filter Permanent.dies).map fun p =>
+    .die side p.number p.card (if p.toughness = 0 then .toughness else .damage)
+
+/-- The order of events.md, bullet by bullet: priority, then the moves, resolving and combat
+damage. `after` is the state the move has made before priority is given. -/
+def LOG_1_3 : Prop :=
+  -- Priority, wherever it is received.
+  (∀ (state : State) (side : Side) (passed : Bool),
+    (state.a.life = 0 → state.grantEvents side passed = [.lose .a .noLife]) ∧
+    (state.a.life ≠ 0 → state.b.life = 0 → state.grantEvents side passed = [.lose .b .noLife]) ∧
+    (state.a.life ≠ 0 → state.b.life ≠ 0 →
+      state.grantEvents side passed = dying state .a ++ dying state .b ++
+        [match (state.both Player.sweep).chooser with
+          | some owner => .await owner (.keeping side)
+          | none => .priority side passed])) ∧
+  -- Land and cast.
+  (∀ (state : State) (card : Card), ∃ after : State,
+    state.apply (.land card) = after.grant state.acting false ∧
+    state.events (.land card)
+      = .land state.acting card state.number :: after.grantEvents state.acting false) ∧
+  (∀ (state : State) (card : Card) (spent : List Color) (target : Option Target), ∃ after : State,
+    state.apply (.cast card spent target) = after.grant state.acting false ∧
+    state.events (.cast card spent target) = .cast state.acting card target
+      :: .spend state.acting spent :: after.grantEvents state.acting false) ∧
+  -- Activate.
+  (∀ (state : State) (number : Nat) (ability : Ability) (spent : List Color)
+      (target : Option Target) (permanent : Permanent),
+    lookup (state.player state.acting).battlefield number = some permanent →
+    useAbility (state.player state.acting).battlefield (state.player state.acting).pool number
+        ability spent ≠ none → ∃ after : State,
+      state.apply (.activate number ability spent target) = after.grant state.acting false ∧
+      state.events (.activate number ability spent target)
+        = (if ability.cost.any Component.isMana then [.spend state.acting spent] else [])
+          ++ (if .tap ∈ ability.cost then [.tap number] else [])
+          ++ (if .sacrifice ∈ ability.cost then
+              [.sacrifice state.acting number permanent.card] else [])
+          ++ (if ability.isMana then
+              ability.effects.map fun effect => .mana state.acting effect.adds
+            else [.activate state.acting number permanent.card ability target])
+          ++ after.grantEvents state.acting false) ∧
+  -- The two passes.
+  (∀ (state : State), state.stage = .priority false →
+    state.events .pass = state.grantEvents state.acting.other true) ∧
+  (∀ (state : State) (top : Object) (rest : List Object), state.stage = .priority true →
+    state.stack = top :: rest →
+      let popped : State := { state with stack := rest }
+      state.events .pass = .resolve :: popped.resolveEvents top
+        ++ (popped.resolve top).grantEvents state.active false) ∧
+  (∀ (state : State), state.stage = .priority true → state.stack = [] →
+    state.events .pass = state.advanceEvents) ∧
+  -- What a step ends with and what the next begins with.
+  (∀ (state : State), state.phase ≠ .cleanup →
+    let next := state.enter state.following
+    state.advanceEvents = state.enterEvents state.following ++
+      match state.following with
+      | .draw =>
+        if next.turn ≤ 1 then next.grantEvents next.active false
+        else
+          match (next.player next.active).library.cards, (next.player next.active).draw with
+          | card :: _, some drawn => .draw next.active card ::
+              (next.update next.active fun _ => drawn).grantEvents next.active false
+          | _, _ => [.lose next.active .emptyLibrary]
+      | .attackers => [.await next.active .attacking]
+      | .blockers => [.await next.active.other .blocking]
+      | .damage _ =>
+        if next.divisions.isEmpty then next.dealEvents ++ next.deal.grantEvents next.active false
+        else [.await next.active .dividing]
+      | .secondMain => .endCombat ::
+          ({ next with attackers := [], blocks := [], assigned := [] } : State).grantEvents
+            next.active false
+      | .cleanup =>
+        if handSize < (next.player next.active).hand.length then
+          [.await next.active .discarding]
+        else next.finishTurnEvents
+      | _ => next.grantEvents next.active false) ∧
+  (∀ (state : State) (phase : Phase), state.enterEvents phase
+    = (if state.a.pool.isEmpty then [] else [.empty .a]) ++
+      (if state.b.pool.isEmpty then [] else [.empty .b]) ++ [.step phase]) ∧
+  -- The end of a turn.
+  (∀ (state : State), ∃ next : State,
+    state.finishTurn = (next.enter .upkeep).grant next.active false ∧
+    state.finishTurnEvents
+      = [.cleanup, .turn (state.turn + 1) state.active.other, .untap state.active.other]
+        ++ next.enterEvents .upkeep ++ (next.enter .upkeep).grantEvents next.active false) ∧
+  -- Resolving.
+  (∀ (state : State) (controller : Side) (card : Card) (target : Option Target),
+    state.resolveEvents (.spell controller card target) =
+      if card.isCreature then [.enter controller card state.number]
+      else state.attemptEvents controller (.spell card) card.keywords card.effects target
+        ++ [.graveyard controller card]) ∧
+  (∀ (state : State) (controller : Side) (source : Nat × List Keyword) (effects : List Effect)
+      (target : Option Target),
+    state.resolveEvents (.ability controller source effects target) =
+      state.attemptEvents controller (.permanent source.1) (state.sourceTraits source) effects
+        target) ∧
+  (∀ (state : State) (controller : Side) (source : Source) (traits : List Keyword)
+      (effects : List Effect) (target : Option Target),
+    state.attemptEvents controller source traits effects target =
+      if target.all (state.legalAim controller effects) then
+        state.effectEvents controller source traits target effects
+      else [.illegalTarget]) ∧
+  -- Effects, in the order of the list.
+  (∀ (state : State) (controller : Side) (source : Source) (traits : List Keyword)
+      (target : Option Target) (effect : Effect) (rest : List Effect),
+    state.effectEvents controller source traits target [] = [] ∧
+    state.effectEvents controller source traits target (effect :: rest)
+      = state.actEvents controller source traits target effect
+        ++ (state.act controller traits target effect).effectEvents controller source traits
+          target rest) ∧
+  (∀ (state : State) (controller : Side) (source : Source) (traits : List Keyword)
+      (target : Target) (colors : List Color) (amount power toughness number : Nat)
+      (trait : Keyword),
+    state.actEvents controller source traits (some target) (.addMana colors)
+      = [.mana controller colors] ∧
+    state.affectEvents controller source traits (.damage amount) target
+      = gained controller (if .lifelink ∈ traits then amount else 0)
+        ++ dealt source target amount traits ∧
+    state.affectEvents controller source traits (.pump power toughness) (.permanent number)
+      = [.pump number power toughness] ∧
+    state.affectEvents controller source traits (.grant trait) (.permanent number)
+      = [.grant number trait]) ∧
+  -- The other moves.
+  (∀ (state : State) (number blocker attacker : Nat) (card : Card),
+    state.events (.attack number)
+      = (if (state.find number).any (fun p => decide (.vigilance ∈ p.keywords)) then []
+          else [.tap number]) ++ [.attack number] ∧
+    state.events (.block blocker attacker) = [.block blocker attacker] ∧
+    (∃ after : State, state.events (.assign blocker) = .assign blocker ::
+      if after.divisions.isEmpty then
+        after.dealEvents ++ after.deal.grantEvents after.active false
+      else []) ∧
+    (∃ after : State, state.events (.discard card) = .discard state.acting card ::
+      if handSize < (after.player state.acting).hand.length then [] else after.advanceEvents)) ∧
+  (∀ (state : State), (state.stage = .attacking ∨ state.stage = .blocking) →
+    state.events .done = state.grantEvents state.active false) ∧
+  (∀ (state : State) (side : Side) (number : Nat), state.stage = .keeping side →
+    state.events (.keep number) = state.keepEvents number
+      ++ (state.update state.acting (·.keep number)).grantEvents side false) ∧
+  (∀ (state : State) (number : Nat) (kept : Permanent),
+    lookup (state.player state.acting).battlefield number = some kept →
+    state.keepEvents number
+      = ((state.player state.acting).battlefield.filter
+          fun p => p.card = kept.card ∧ p.number ≠ number).map
+        fun p => .die state.acting p.number p.card .legend) ∧
+  -- Combat damage.
+  (∀ (state : State), state.dealEvents =
+    [.combatDamage]
+      ++ gained .a (lifelinkGain
+        (if Side.a = state.active then state.attackerHits else state.blockerHits))
+      ++ gained .b (lifelinkGain
+        (if Side.b = state.active then state.attackerHits else state.blockerHits))
+      ++ state.attacking.flatMap state.attackerEvents
+      ++ (state.player state.active.other).battlefield.flatMap state.blockerEvents) ∧
+  (∀ (state : State) (source : Source) (to : Target) (amount : Nat) (deathtouch : Bool),
+    .damage source to amount deathtouch ∈ state.dealEvents → 0 < amount)
+
+/-- What must be true, where it is reported, of an event that says why. -/
+def Justified (state : State) : Event → Prop
+  | .die side number card rule => ∃ p ∈ (state.player side).battlefield,
+      p.number = number ∧ p.card = card ∧
+        match rule with
+        | .toughness => card.isCreature = true ∧ p.toughness = 0
+        | .damage => card.isCreature = true ∧ 0 < p.toughness ∧
+            (p.toughness ≤ p.damage ∨ p.touched = true) ∧ .indestructible ∉ p.keywords
+        | .legend => card.legendary = true ∧
+            1 < ((state.player side).battlefield.map (·.card)).count card
+  | .destroy side number card => ∃ p ∈ (state.player side).battlefield,
+      p.number = number ∧ p.card = card ∧ .indestructible ∉ p.keywords
+  | .lose side .noLife => (state.player side).life = 0
+  | .lose side .emptyLibrary => (state.player side).library.cards = []
+  | _ => True
+
+/-- The rule a `die`, `destroy` or `lose` reports applies where it is reported. The source of
+resolving damage is the instant, or the creature whose ability it is; that of combat damage is a
+creature on the battlefield, and `deathtouch` says whether it has it. -/
+def LOG_1_4 : Prop :=
+  (∀ (first : Side) (mine theirs : List Card) (state : State),
+    Reachable (State.start first mine theirs) state → ∀ move ∈ state.moves,
+      ∀ before event after, state.events move = before ++ event :: after →
+        ∃ mid, state.replay before = some (.next mid) ∧ Justified mid event) ∧
+  (∀ (state : State) (controller : Side) (card : Card) (target : Option Target)
+      (source : Source) (to : Target) (amount : Nat) (deathtouch : Bool),
+    .damage source to amount deathtouch ∈ state.resolveEvents (.spell controller card target) →
+      source = .spell card ∧ deathtouch = decide (.deathtouch ∈ card.keywords)) ∧
+  (∀ (state : State) (controller : Side) (own : Nat × List Keyword) (effects : List Effect)
+      (target : Option Target) (source : Source) (to : Target) (amount : Nat) (deathtouch : Bool),
+    .damage source to amount deathtouch
+        ∈ state.resolveEvents (.ability controller own effects target) →
+      source = .permanent own.1 ∧
+        deathtouch = decide (.deathtouch ∈ state.sourceTraits own)) ∧
+  (∀ (state : State) (source : Source) (to : Target) (amount : Nat) (deathtouch : Bool),
+    .damage source to amount deathtouch ∈ state.dealEvents →
+      ∃ p ∈ permanents state, p.card.isCreature = true ∧ source = .permanent p.number ∧
+        deathtouch = decide (.deathtouch ∈ p.keywords))
 
 end Mtg.Spec

@@ -1,5 +1,7 @@
 import LSpec
-import Mtg.Game
+import Mtg.Events
+import Mtg.Play
+import Mtg.Toml
 
 open LSpec Mtg TurnGame
 
@@ -454,6 +456,51 @@ def emptiedCombat : Bool :=
   blocking.any (fun state => (state.phase matches .blockers) && state.attacking.isEmpty) &&
     (blocking.bind (after · [.done, .pass, .pass])).any (·.phase matches .damage false)
 
+deriving instance DecidableEq for Library, Player, Object, Stage, State
+
+/-- Whether two moves led to the same state or the same winner. -/
+def agree : Outcome State → Outcome State → Bool
+  | .next one, .next other => decide (one = other)
+  | .won one, .won other => decide (one = other)
+  | _, _ => false
+
+/-- Whether a whole game is rebuilt from its start by the events of its moves alone, each state
+and the winner (LOG-1.1, LOG-1.2). -/
+def rebuilt (deckA deckB : Deck) (seed : UInt64) (number : Nat) : Bool := Id.run do
+  let mut state := opening deckA deckB seed number
+  let mut mirror := state
+  for _ in [0:100000] do
+    let move := creatureGame.choice (strategies deckA deckB) state
+    let some replayed := mirror.replay (state.events move) | return false
+    unless agree replayed (state.apply move) do return false
+    match state.apply move, replayed with
+    | .next next, .next copy =>
+      state := next
+      mirror := copy
+    | _, _ => return true
+  return false
+
+/-- Rebuilds the first `games` games of a pairing, its decks as `mtg play` takes them. -/
+def rebuilds (catalog : List Card) (deckA deckB : String) (seed : UInt64) (games : Nat) : Bool :=
+  match Deck.parse? catalog deckA, Deck.parse? catalog deckB with
+  | some mine, some theirs => (List.range games).all (rebuilt mine theirs seed)
+  | _, _ => false
+
+/-- A second legendary copy is played and one of the two kept, each move rebuilt from its
+events. -/
+def rebuildsAKeep : Bool :=
+  let shrine : Card := ⟨"Shrine", .land, .nothing, 0, 0, [], [], [], [], false, true, false, 0⟩
+  let start := State.start .a [shrine] []
+  let state := { start with
+    number := 1, phase := .firstMain, a := { start.a with battlefield := [.entering 0 shrine] } }
+  let follows (state : State) (move : Move) : Option State :=
+    match state.replay (state.events move) with
+    | some (.next next) =>
+      if move ∈ state.moves ∧ agree (.next next) (state.apply move) then some next else none
+    | _ => none
+  ((follows state (.land shrine)).bind (follows · (.keep 1))).any fun after =>
+    after.a.battlefield.map (·.number) == [1] && after.a.graveyard == [shrine]
+
 /-- Runs each vector. -/
 def checked (all : List (List String × String)) :
     IO (List (List String × String × IO.Process.Output)) :=
@@ -504,6 +551,16 @@ def main (args : List String) : IO UInt32 := do
         IO.FS.writeFile path stuck.1
         mtg (play path.toString stuck.2.1 stuck.2.2 "7381903310428506509" "8"),
       accepted, destroyed, pack)
+  let file ← Data.ofText (← IO.FS.readFile cards)
+  let some catalog := file.bind Catalog.ofData? | throw (IO.userError "no card file")
+  let richFile ← Data.ofText rich
+  let some richCards := richFile.bind Catalog.ofData? | throw (IO.userError "no rich cards")
+  let replayed := (← vectors "play.txt" (playVector cards)).all fun
+    | ([_, _, _, _, deckA, _, deckB, _, seed, _, games], _) =>
+      match seed.toNat?, games.toNat? with
+      | some seed, some games => rebuilds catalog deckA deckB (UInt64.ofNat seed) games
+      | _, _ => false
+    | _ => false
   lspecMain (do
     describe "mtg --version" do
       itBool "exits 0" (version.exitCode == 0)
@@ -520,6 +577,16 @@ def main (args : List String) : IO UInt32 := do
         itBool "are there" (!checks.isEmpty)
         for (input, expected, output) in checks do
           itBool s!"mtg {input}" (output.exitCode == 0 && output.stdout == expected)
+    describe "the events of whole games" do
+      itBool "rebuild the play vectors" replayed
+      itBool "rebuild a choice under the legend rule" rebuildsAKeep
+      itBool "rebuild games of spells and abilities"
+        (spells.all fun (deckA, deckB) => rebuilds catalog deckA deckB 1 300)
+      itBool "rebuild games of every card stated" (rebuilds richCards
+        (copies [("Taiga", 8), ("Vent", 4), ("Fanatic", 8), ("Trainer", 8), ("Doom", 4),
+          ("Shock", 6), ("Quick", 6), ("Golem", 6)])
+        (copies [("Taiga", 8), ("Vent", 4), ("Fanatic", 8), ("Trainer", 8), ("Doom", 4),
+          ("Shock", 6), ("Quick", 6), ("Golem", 6)]) 7 300)
     describe "removal" do
       itBool "resolves damage from a sacrificed source" linkedDamage
       itBool "keeps normal damage after a late grant" lateGrant

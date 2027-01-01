@@ -1,5 +1,6 @@
 import Mtg.Invariant
 import Mtg.ManaLemmas
+import Mtg.EventLemmas
 
 /-! The proofs of the statements in `Mtg/Spec.lean`, each under its clause's name. Checked by
 Lean; nothing here needs review. -/
@@ -2910,5 +2911,98 @@ theorem hold_1_1 : Spec.HOLD_1_1 := by
           · cases shape
           split at shape <;> cases shape <;> exact was
         · exact others p (List.mem_append_right _ later)
+
+/-! ## Events -/
+
+/-- Spec: LOG-1.1.
+Why: what a move reports is all it does, so a game can be shown or resumed from its events. -/
+theorem log_1_1 : Spec.LOG_1_1 :=
+  fun _ _ _ _ reached _ legal => State.replay_events (Tidy.reachable reached) legal
+
+/-- Spec: LOG-1.2.
+Why: a whole game, replayed from its start. -/
+theorem log_1_2 : Spec.LOG_1_2 := by
+  intro first mine theirs start
+  constructor
+  · intro state reached
+    induction reached with
+    | start => exact ⟨[], .start⟩
+    | move _ legal applied ih =>
+      obtain ⟨events, logged⟩ := ih
+      exact ⟨_, .move logged legal applied⟩
+  intro state events logged
+  have whole : Spec.Reachable start state ∧ start.replay events = some (.next state) := by
+    induction logged with
+    | start => exact ⟨.start, rfl⟩
+    | move _ legal applied ih =>
+      have done := State.replay_events (Tidy.reachable ih.1) legal
+      rw [applied] at done
+      exact ⟨.move ih.1 legal applied, by rw [State.replay_append _ ih.2, done]⟩
+  refine ⟨whole.2, fun move legal winner won => ?_⟩
+  rw [State.replay_append _ whole.2, State.replay_events (Tidy.reachable whole.1) legal, won]
+
+/-- Spec: LOG-1.3.
+Why: replay alone would not notice an event that changes nothing, or one out of place. -/
+theorem log_1_3 : Spec.LOG_1_3 := by
+  refine ⟨fun state side passed => ⟨fun dead => ?_, fun alive dead => ?_, fun one two => ?_⟩,
+    fun state card => ⟨_, rfl, rfl⟩, fun state card spent target => ⟨_, rfl, rfl⟩,
+    fun state number ability spent target permanent found can => ?_,
+    fun state stage => ?_, fun state top rest stage stack => ?_, fun state stage stack => ?_,
+    fun state going => ?_, fun _ _ => rfl, fun state => ⟨_, rfl, rfl⟩,
+    fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl,
+    fun _ _ _ _ _ _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ _ _ _ _ _ => ⟨rfl, rfl, rfl, rfl⟩,
+    fun state _ _ _ _ => ⟨rfl, rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩, fun state either => ?_,
+    fun state side number stage => ?_, fun state number kept found => ?_, fun _ => rfl,
+    fun state source to amount deathtouch member => ?_⟩
+  · exact ite_eq_left dead
+  · rw [State.grantEvents, ite_eq_right alive, ite_eq_left dead]
+  · rw [State.grantEvents, ite_eq_right one, ite_eq_right two]
+    rfl
+  · cases use : useAbility (state.player state.acting).battlefield
+        (state.player state.acting).pool number ability spent with
+    | none => exact absurd use can
+    | some used =>
+      simp only [State.apply, State.events, found, use]
+      exact ⟨_, rfl, rfl⟩
+  · simp [State.events, State.passEvents, stage]
+  · simp [State.events, State.passEvents, stage, stack]
+  · simp [State.events, State.passEvents, stage, stack]
+  · exact ite_eq_right going
+  · rcases either with stage | stage <;> simp [State.events, stage]
+  · simp [State.events, stage]
+  · simp [State.keepEvents, found]
+  · unfold State.dealEvents at member
+    dsimp only at member
+    rw [List.append_assoc _ (state.attacking.flatMap _), ← State.damageEvents] at member
+    rcases List.mem_append.mp member with early | damage
+    · have gain : ∀ (side : Side) (count : Nat),
+          Event.damage source to amount deathtouch ∉ gained side count := by
+        intro side count among
+        unfold gained at among
+        split at among <;> simp at among
+      simp only [List.mem_append, List.mem_singleton, reduceCtorEq, false_or] at early
+      rcases early with one | two
+      · exact absurd one (gain _ _)
+      · exact absurd two (gain _ _)
+    · obtain ⟨_, _, _, _, same, positive⟩ := state.damage_only _ damage
+      cases same
+      exact positive
+
+/-- Spec: LOG-1.4.
+Why: the events say why, and what they say is so. -/
+theorem log_1_4 : Spec.LOG_1_4 := by
+  refine ⟨fun _ _ _ _ reached _ legal => Right.events (Tidy.reachable reached) legal,
+    fun state controller card target source to amount deathtouch member => ?_,
+    fun state controller own effects target source to amount deathtouch member => ?_,
+    fun state source to amount deathtouch member => ?_⟩
+  · unfold State.resolveEvents at member
+    dsimp only at member
+    split at member
+    · simp at member
+    · rcases List.mem_append.mp member with tried | last
+      · exact State.attempt_source tried
+      · simp at last
+  · exact State.attempt_source member
+  · exact State.deal_source member
 
 end Mtg
