@@ -10,7 +10,16 @@ import Mtg.Events
 import Mtg.Game
 import Test.Hspec
 import Numeric.Natural (Natural)
-import TurnGame
+import TurnGame hiding (replay)
+import TurnGame qualified
+
+-- | The events of a legal move.
+reported :: Move -> State -> [Event]
+reported move = snd . make creatureGame move
+
+-- | What applying the events in order leads to.
+replay :: [Event] -> State -> Maybe (Either Side State)
+replay = TurnGame.replay creatureGame
 
 card :: String -> Kind -> Natural -> Natural -> [Keyword] -> Card
 card name sort' strong tough traits =
@@ -354,7 +363,7 @@ eventsSpec = describe "events" $ do
   it "LOG-1.1: an event that does not fit is refused" $ do
     let state = board [] []
     replay [Resolving] state `shouldBe` Nothing
-    replay [Lost A NoLife, CleanedUp] state `shouldBe` Nothing
+    replay [Lost A NoLife, CleanedUp] state {active = (active state) {life = 0}} `shouldBe` Nothing
     mapM_
       (\event -> replay [event] state `shouldBe` Nothing)
       [ Await B Attacks
@@ -373,3 +382,54 @@ eventsSpec = describe "events" $ do
       ]
     replay [Drawn A ogre] state {active = (active state) {library = [card "other" Land 0 0 []]}}
       `shouldBe` Nothing
+
+  -- Spec: "applying an event whose `player` or `card` disagrees with the state fails."
+  -- Why: a move's own events name the right player and card, so the wrong ones are made up here.
+  it "LOG-1.1: the wrong player or card is refused" $ do
+    let spark = Ability [TapSelf] [Damage 1]
+        spring = card "spring" Land 0 0 []
+        well = spring {abilities = [spark]}
+        boon = card "boon" (Instant [Pump 1 1]) 0 0 []
+        state = (board [onField 0 well] []) {phase = FirstMain, window = Priority A False}
+        resolving held = state {stack = [Object A (Spell held) Nothing]}
+        refused from events = replay events from `shouldBe` Nothing
+    mapM_
+      (refused state . (: []))
+      [ Untapped B
+      , Drawn B ogre
+      , Discarded B ogre
+      , LandPlayed B spring 10
+      , SpellCast B boon Nothing
+      , ManaSpent B []
+      , ManaAdded B [White]
+      , Activation B 0 well spark Nothing
+      , Activation A 0 spring spark Nothing
+      , Activation A 0 well (Ability [TapSelf] [Damage 2]) Nothing
+      , Lost A NoLife
+      , Lost B EmptyLibrary
+      ]
+    refused (resolving ogre) [Resolving, Entering B ogre 10]
+    refused (resolving ogre) [Resolving, Entering A spring 10]
+    refused (resolving boon) [Resolving, PutInGraveyard B boon]
+    refused (resolving boon) [Resolving, ManaAdded B [White]]
+
+  -- Spec: "applying the events in order to the state before the move gives the state after it."
+  -- Why: the source has left by the time its activation is named.
+  it "LOG-1.1: a sacrificed source is remembered until the move ends" $ do
+    let spark = Ability [SacrificeSelf] [Damage 1]
+        bomb = (card "bomb" Land 0 0 []) {abilities = [spark]}
+        state = (board [onField 0 bomb] []) {phase = FirstMain, window = Priority A False}
+        aim = Just (AtPlayer B)
+        named = Activation A 0 bomb spark aim
+    replay [Sacrificed A 0 bomb, named] state `shouldNotBe` Nothing
+    replay [Sacrificed A 0 bomb, GivenPriority A False, named] state `shouldBe` Nothing
+    replay [Sacrificed A 0 bomb, Await A Attacks, named] state `shouldBe` Nothing
+    let waiting = state {stack = [Object B (Spell bomb) Nothing]}
+    replay [Sacrificed A 0 bomb, Resolving, named] waiting `shouldNotBe` Nothing
+
+  -- Spec: "the note lasts until cleanup."
+  -- Why: only the first-strike step writes it.
+  it "LOG-1.1: the regular damage step leaves the first-strike note" $ do
+    let state = (board [onField 0 ogre] []) {phase = CombatDamage}
+    replay [CombatDealt] state `shouldBe` Just (Right state)
+

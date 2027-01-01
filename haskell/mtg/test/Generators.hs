@@ -41,6 +41,7 @@ import Data.Word (Word64)
 import Document
 import Instances ()
 import Mtg.Card
+import Mtg.Events (creatureGame)
 import Mtg.Game
 import Mtg.Sample
 import Numeric.Natural (Natural)
@@ -74,7 +75,7 @@ harm :: Gen Effect
 harm =
   frequency
     [ (5, Damage <$> frequency [(4, upTo 1 3), (1, upTo 4 20)])
-    , (2, Pump <$> upTo 0 3 <*> upTo 0 3)
+    , (2, uncurry Pump <$> ((,) <$> upTo 0 3 <*> upTo 0 3) `suchThat` (/= (0, 0)))
     , (2, Destroy <$> arbitrary <*> arbitrary <*> oneof [pure Nothing, Just <$> upTo 0 4])
     ]
 

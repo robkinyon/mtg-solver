@@ -341,7 +341,11 @@ readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump
       onlyKeys ["pump", "target"] entry
       required "target" (word "creature") entry
       required "pump" list entry >>= \case
-        [first, second] -> Pump <$> number 0 20 first <*> number 0 20 second
+        [first, second] -> do
+          up <- number 0 20 first
+          tougher <- number 0 20 second
+          when (up == 0 && tougher == 0) $ Left "a power and a toughness of 0"
+          pure (Pump up tougher)
         _ -> Left "not a power and a toughness"
   "grant" : _ -> do
       onlyKeys ["grant", "target"] entry

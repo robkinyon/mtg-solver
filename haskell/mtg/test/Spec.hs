@@ -5,8 +5,9 @@ import Control.Exception (bracket)
 import Control.Monad (forM_)
 import Data.ByteString.Char8 qualified as ByteString
 import Data.List (intercalate)
+import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Data.Word (Word64)
 import Checks (checks)
 import Document (Toml (..), render)
@@ -15,14 +16,18 @@ import GameSpec (gameSpec)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
 import Generators (cardTable, matchups)
 import Instances ()
-import Mtg.Card (Catalog, catalogCards, deck)
-import Mtg.Sample (run)
+import Mtg.Card (Catalog, catalogCards, deck, readCatalog)
+import Mtg.Events (creatureGame)
+import Mtg.Sample (matchStrategies, opening, run)
+import TurnGame (Game (legalMoves, make, toMove, view), Side (..), Strategy (..))
+import TurnGame qualified
 import SeededShuffle (shuffle)
 import System.Directory (doesDirectoryExist, getTemporaryDirectory, removeFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.IO (hClose, hPutStr, hSetBinaryMode, openTempFile, utf8)
 import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode, readProcessWithExitCode)
+import Text.Read (readMaybe)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess, prop)
 import Test.QuickCheck hiding (shuffle)
@@ -62,6 +67,8 @@ main = do
   hspec checks
   hspec gameSpec
   hspec eventsSpec
+  cardBytes <- ByteString.readFile cardFile
+  shared <- either fail pure (readCatalog (decodeUtf8 cardBytes))
   hspec . describe "mtg" $ do
     it "prints its version" $
       mtg ["--version"] `shouldReturn` (ExitSuccess, "mtg 0.1.0\n", "")
@@ -124,6 +131,21 @@ main = do
                 `shouldReturn` (ExitSuccess, winners <> "\n", "")
             _ -> expectationFailure "not a vector"
 
+      -- Spec: "applying the events in order to the state before the move gives the state after it."
+      -- Why: LOG-1.2; whole games, rebuilt from their events alone, reach the recorded winners.
+      forM_ games $ \line ->
+        it ("LOG-1.2: rebuilds " <> line <> " from its events") $
+          case fields line of
+            [deckA, deckB, seed, count, winners] -> do
+              let entries' text = [(Text.pack name, fromMaybe 0 (readMaybe (drop 1 rest))) | entry <- Text.splitOn (Text.pack ",") (Text.pack text), let (name, rest) = break (== '=') (Text.unpack entry)]
+              (a, b) <- either fail pure ((,) <$> deck shared (entries' deckA) <*> deck shared (entries' deckB))
+              case (,) <$> readMaybe seed <*> readMaybe count of
+                Nothing -> expectationFailure "not a vector"
+                Just (start, games') ->
+                  [rebuilt a b (opening a b start game) | game <- [0 .. games' - 1]]
+                    `shouldBe` map (Just . letter) winners
+            _ -> expectationFailure "not a vector"
+
       it "prints the usage when asked for help" $ do
         (code, out, err) <- mtg ["play", "--help"]
         (code, err) `shouldBe` (ExitSuccess, "")
@@ -178,6 +200,20 @@ main = do
     forM_ rejected $ \(args, problem) ->
       it ("rejects the arguments " <> show args) $ rejects args problem
   where
+    letter l = if l == 'A' then "A" else "B"
+
+    -- The winner of the game from the start, reached by the events alone.
+    rebuilt a b start = follow start start
+      where
+        follow state mirror = case matchStrategies a b (toMove creatureGame state) of
+          Strategy pick ->
+            let move = pick id (view creatureGame state) (legalMoves creatureGame state)
+                (outcome, events) = make creatureGame move state
+             in TurnGame.replay creatureGame events mirror >>= \copy -> case (outcome, copy) of
+                  (Left one, Left other') | one == other' -> Just (case one of A -> "A"; B -> "B")
+                  (Right next, Right same) | next == same -> follow next same
+                  _ -> Nothing
+
     rejects args problem = do
       (code, out, err) <- mtg args
       (code, out) `shouldBe` (ExitFailure 2, "")

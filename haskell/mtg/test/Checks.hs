@@ -12,6 +12,7 @@ import Document
 import GameSpec qualified as Example
 import Generators
 import Mtg.Card
+import Mtg.Events (creatureGame)
 import Mtg.Game
 import Mtg.Strategy
 import Statements
@@ -554,7 +555,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     forAll logged $ \state ->
       conjoin [counterexample (show move) (log_1_3 state move) | move <- moves state]
 
-  -- Spec: "The rule on `die` and `lose` is the one that applied, and the `source` of `damage` is the creature or instant that dealt it."
+  -- Spec: "The rule on `die` and `lose` is the one that applied, and the `source` of `damage` is the permanent that dealt it, by its ability or in combat, or the instant that did."
   -- Why: LOG-1; the log says why, and what it says must be so.
   prop "LOG-1.4: the events say why truthfully" $
     forAll logged $ \state ->

@@ -12,6 +12,7 @@ import Document
 import Generators
 import Instances ()
 import Mtg.Card
+import Mtg.Events (creatureGame)
 import Mtg.Game hiding (aims)
 import Mtg.Strategy
 import Numeric.Natural (Natural)
@@ -254,6 +255,7 @@ cardFile = do
           , ability' tapping [("damage", I 1), ("target", S "creature")]
           , ability' tapping [("damage", I 1), ("target", S "any"), ("extra", I 1)]
           , ability' tapping [("pump", L [I 1]), ("target", S "creature")]
+          , ability' tapping [("pump", L [I 0, I 0]), ("target", S "creature")]
           , ability' tapping [("pump", L [I 1, I 21]), ("target", S "creature")]
           , ability' tapping [("pump", L [I 21, I 1]), ("target", S "creature")]
           , ability' tapping [("pump", I 1), ("target", S "creature")]
@@ -285,7 +287,7 @@ cardFile = do
         "not 1 to 20 letters", "not 1 to 20 letters", "the key \"target\" is not allowed",
         "not a number from 1 to 20", "not a number from 1 to 20", "the key \"target\" is missing",
         "not a target", "the key \"extra\" is not allowed", "not a power and a toughness",
-        "not a number from 0 to 20", "not a number from 0 to 20", "not a list", "not a target",
+        "a power and a toughness of 0", "not a number from 0 to 20", "not a number from 0 to 20", "not a list", "not a target",
         "the key \"extra\" is not allowed", "not true", "not a target", "not true or false",
         "the key \"extra\" is not allowed", "the key \"effect\" is missing",
         "the key \"cost\" is missing", "the key \"extra\" is not allowed"

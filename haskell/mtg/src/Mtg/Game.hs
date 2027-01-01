@@ -34,7 +34,10 @@ module Mtg.Game
   , mayAffect
   , castingCost
   , payments
-  , creatureGame
+  , legal
+  , moved
+  , see
+  , measure
     -- * For the events, which are reported beside the state
   , onPlayer
   , onBoth
@@ -583,7 +586,7 @@ combatDamage state =
       , Set.member Deathtouch (effective source) ]
     -- First strike gained after this step cannot take away the regular strike.
     struck own = (wounded (sum [amount | (_, victim, amount) <- hits, victim == AtPermanent (number own)]) own)
-      {struckEarly = phase state == EarlyDamage && strikes EarlyDamage own}
+      {struckEarly = if phase state == EarlyDamage then strikes EarlyDamage own else struckEarly own}
 
 wounded :: Natural -> Permanent -> Permanent
 wounded points own = own {damage = damage own + points}
@@ -644,12 +647,12 @@ resolve (Object side what aim) state = case what of
     run after traits effects =
       if aim `elem` aims side effects state
         then
-          let (touched, done) = foldl' (perform traits) (Set.empty, state) effects
+          let (touched, done) = foldl' (make traits) (Set.empty, state) effects
            in finish after touched done
         else finish after Set.empty state
     finish after touched = grant touched (Priority (activeSide state) False) . after
-    perform _ (touched, current) (AddMana made) = (touched, onPlayer side (gain made) current)
-    perform traits (touched, current) effect = case aim of
+    make _ (touched, current) (AddMana made) = (touched, onPlayer side (gain made) current)
+    make traits (touched, current) effect = case aim of
       Just at
         | not (gone current at) ->
             let (next, hit) = affect traits effect at current
@@ -816,8 +819,8 @@ plays side state = lands <> activations <> casts
       ]
 
 -- | Makes a legal move.
-make :: Move -> State -> Either Side State
-make move state = case move of
+moved :: Move -> State -> Either Side State
+moved move state = case move of
   PlayLand card ->
     keep $
       onPlayer
@@ -915,38 +918,31 @@ measure state = ((drawsLeft * genericLength phases + stepsLeft) * above + unused
       Priority _ passed -> if passed then 0 else 1
       Keeping _ -> 0
 
--- | The game of lands, creatures and instants.
-creatureGame :: Game State Move View
-creatureGame =
-  Game
-    { toMove = mover
-    , legalMoves = legal
-    , apply = make
-    , view = \state ->
-        let side = mover state
-            mine = playerOf side state
-            theirs = playerOf (other side) state
-         in View
-              { mySide = side
-              , myTurn = side == activeSide state
-              , myLife = life mine
-              , theirLife = life theirs
-              , myLibrary = genericLength (library mine)
-              , theirLibrary = genericLength (library theirs)
-              , seenTurn = turnNumber state
-              , seenPhase = phase state
-              , seenWindow = window state
-              , seenStack = stack state
-              , myHand = sort (hand mine)
-              , theirHand = map (const Unknown) (hand theirs)
-              , myBattlefield = battlefield mine
-              , theirBattlefield = battlefield theirs
-              , myGraveyard = graveyard mine
-              , theirGraveyard = graveyard theirs
-              , myPool = pool mine
-              , theirPool = pool theirs
-              , myAllowance = allowance mine
-              , myLandsPlayed = landsPlayed mine
-              }
-    , count = measure
-    }
+-- | What the player to move can see.
+see :: State -> View
+see state =
+  let side = mover state
+      mine = playerOf side state
+      theirs = playerOf (other side) state
+   in View
+        { mySide = side
+        , myTurn = side == activeSide state
+        , myLife = life mine
+        , theirLife = life theirs
+        , myLibrary = genericLength (library mine)
+        , theirLibrary = genericLength (library theirs)
+        , seenTurn = turnNumber state
+        , seenPhase = phase state
+        , seenWindow = window state
+        , seenStack = stack state
+        , myHand = sort (hand mine)
+        , theirHand = map (const Unknown) (hand theirs)
+        , myBattlefield = battlefield mine
+        , theirBattlefield = battlefield theirs
+        , myGraveyard = graveyard mine
+        , theirGraveyard = graveyard theirs
+        , myPool = pool mine
+        , theirPool = pool theirs
+        , myAllowance = allowance mine
+        , myLandsPlayed = landsPlayed mine
+        }

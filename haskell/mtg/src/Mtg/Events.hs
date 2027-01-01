@@ -9,12 +9,12 @@ module Mtg.Events
   , Awaited (..)
   , Death (..)
   , Loss (..)
-  , replay
-  , reported
+  , creatureGame
   ) where
 
 import Control.Monad (foldM, guard)
 import Data.List (find, (\\))
+import Data.Maybe (isJust, listToMaybe)
 import Data.Set qualified as Set
 import Mtg.Card
 import Mtg.Game
@@ -89,7 +89,48 @@ fromHand :: Side -> Card -> State -> Maybe State
 fromHand side card state =
   onPlayer side (leaveHand card) state <$ guard (Known card `elem` hand (playerOf side state))
 
--- | Applies one event. There is none if it does not fit the state.
+-- | What replay remembers of a move for its later events to be checked
+-- against: a permanent sacrificed to pay for an ability, and the object
+-- resolving.
+data Memory = Memory (Maybe (Side, Natural, Card)) (Maybe Object)
+
+forgotten :: Memory
+forgotten = Memory Nothing Nothing
+
+-- | Whether the event's player and card agree with the state.
+fits :: Memory -> State -> Event -> Bool
+fits (Memory sacrificed resolved) state event = case event of
+  Untapped side -> side == activeSide state
+  Drawn side _ -> side == activeSide state
+  Discarded side _ -> side == activeSide state
+  LandPlayed side _ _ -> side == mover state
+  SpellCast side _ _ -> side == mover state
+  ManaSpent side _ -> side == mover state
+  ManaAdded side _ -> side == maybe (mover state) caster resolved
+  Activation side source card ability _ ->
+    side == mover state
+      && (isJust (owned side source card state) || sacrificed == Just (side, source, card))
+      && ability `elem` abilities card
+  Entering side card _ -> spell side card
+  PutInGraveyard side card -> spell side card
+  Lost side NoLife -> life (playerOf side state) == 0
+  Lost side EmptyLibrary -> side == activeSide state && null (library (playerOf side state))
+  _ -> True
+  where
+    spell side card = case resolved of
+      Just (Object controller (Spell cast) _) -> controller == side && cast == card
+      _ -> False
+
+noted :: State -> Event -> Memory -> Memory
+noted state event memory@(Memory sacrificed resolved) = case event of
+  Sacrificed side wanted card -> Memory (Just (side, wanted, card)) resolved
+  Resolving -> Memory sacrificed (listToMaybe (stack state))
+  -- Every move ends by saying who moves, and what it remembered ends with it.
+  GivenPriority _ _ -> forgotten
+  Await _ _ -> forgotten
+  _ -> memory
+
+-- | What one event changes. There is none if the state lacks what it changes.
 record :: Event -> State -> Maybe (Either Side State)
 record event state = case event of
   GivenPriority side passed -> to state {window = Priority side passed}
@@ -147,8 +188,8 @@ record event state = case event of
   LifeGained side amount ->
     to (onPlayer side (\player -> player {life = life player + amount}) state)
   CombatDealt ->
-    let struck own = own {struckEarly = phase state == EarlyDamage && strikes EarlyDamage own}
-     in to (onBoth (onPermanents struck) state)
+    let struck own = own {struckEarly = strikes EarlyDamage own}
+     in to (if phase state == EarlyDamage then onBoth (onPermanents struck) state else state)
   Pumped wanted more tougher ->
     change wanted (\own -> own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)})
   Granting wanted trait ->
@@ -187,12 +228,22 @@ record event state = case event of
 
 -- | Applies the events in order. There is none if one does not fit, or follows
 -- a winner.
-replay :: [Event] -> State -> Maybe (Either Side State)
-replay events start = foldM (\now event -> either (const Nothing) (record event) now) (Right start) events
+replayed :: [Event] -> State -> Maybe (Either Side State)
+replayed events start = snd <$> foldM next (forgotten, Right start) events
+  where
+    next (memory, now) event = do
+      state <- either (const Nothing) Just now
+      guard (fits memory state event)
+      after <- record event state
+      pure (noted state event memory, after)
 
 -- | The events, followed by what the rules report of the state they lead to.
 andThen :: State -> [Event] -> (State -> [Event]) -> [Event]
-andThen state events next = events <> foldMap (foldMap next) (replay events state)
+andThen state events next = events <> foldMap next (foldM change state events)
+  where
+    change now event = do
+      Right after <- record event now
+      pure after
 
 -- | State-based actions and who moves, wherever a player would receive priority,
 -- those numbered having been dealt damage by deathtouch.
@@ -338,6 +389,19 @@ resolving (Object controller what aim) state = case what of
         each now (effect : rest) =
           let events = affecting controller source traits aim effect now
            in andThen now events (`each` rest)
+
+-- | The game of lands, creatures and instants.
+creatureGame :: Game State Move Event View
+creatureGame =
+  Game
+    { toMove = mover
+    , legalMoves = legal
+    , apply = moved
+    , make = \move state -> (moved move state, reported move state)
+    , replay = replayed
+    , view = see
+    , count = measure
+    }
 
 -- | The events of a legal move, in the order things happen.
 reported :: Move -> State -> [Event]

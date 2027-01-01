@@ -5,13 +5,15 @@
 -- a pile, and whoever takes the last one wins.
 module Main (main) where
 
+import Control.Monad (foldM)
 import Data.Either (lefts)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (isNothing)
 import Numeric.Natural (Natural)
 import Test.Hspec
 import Test.Hspec.QuickCheck (prop)
-import Test.QuickCheck
+import Test.QuickCheck hiding (replay)
 import TurnGame
 
 -- | Who is to move, and the counters left, at least one.
@@ -19,14 +21,23 @@ type Pile = (Side, Natural)
 
 deriving instance Show Side
 
+takes :: Natural -> Pile -> Either Side Pile
+takes taken (side, left) = if taken == left then Left side else Right (other side, left - taken)
+
 -- | A player sees the counters left.
-nim :: Game Pile Natural Natural
+-- | An event says how many were taken.
+nim :: Game Pile Natural Natural Natural
 nim =
   Game
     { toMove = fst
     , legalMoves = \(_, left) -> 1 :| [n | n <- [2, 3], n <= left]
-    , apply = \taken (side, left) ->
-        if taken == left then Left side else Right (other side, left - taken)
+    , apply = takes
+    , make = \taken pile -> (takes taken pile, [taken])
+    , replay = \events start ->
+        let next now taken = case now of
+              Right pile@(_, left) | taken >= 1, taken <= min 3 left -> Just (takes taken pile)
+              _ -> Nothing
+         in foldM next (Right start) events
     , view = snd
     , count = snd
     }
@@ -53,6 +64,11 @@ main = hspec . describe "a turn game" $ do
     forAll piles $ \state (Fun _ rank) ->
       step nim (const (ranked (curry rank))) state
         `elem` [apply nim move state | move <- NonEmpty.toList (legalMoves nim state)]
+
+  prop "a move's events give its result, and no others apply" $
+    forAll piles $ \state@(_, left) ->
+      and [replay nim events state == Just next | move <- NonEmpty.toList (legalMoves nim state), let (next, events) = make nim move state]
+        && isNothing (replay nim [left + 1] state)
 
   prop "PLAY-2: every game ends, in no more moves than the count" $
     forAll piles $ \state (Fun _ rankA) (Fun _ rankB) ->

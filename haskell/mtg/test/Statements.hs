@@ -90,7 +90,8 @@ import Mtg.Sample
 import Mtg.Strategy
 import Numeric.Natural (Natural)
 import SeededShuffle (shuffle)
-import TurnGame
+import TurnGame hiding (replay)
+import TurnGame qualified
 
 -- | DECK-1.1: A draw takes one copy of the card drawn from the drawer's
 -- library; every other card keeps its count.
@@ -1070,6 +1071,14 @@ winnerWithin 0 _ _ = Nothing
 winnerWithin steps strategies state =
   either Just (winnerWithin (steps - 1) strategies) (step creatureGame strategies state)
 
+-- | The events of a legal move.
+reported :: Move -> State -> [Event]
+reported move = snd . make creatureGame move
+
+-- | What applying the events in order leads to.
+replay :: [Event] -> State -> Maybe (Either Side State)
+replay = TurnGame.replay creatureGame
+
 -- | The result of a legal move.
 resultOf :: State -> Move -> Either Side State
 resultOf state move = apply creatureGame move state
@@ -1092,6 +1101,75 @@ log_1_2 players start = follow start start
               (Just (Left one), Left winning) -> one == winning
               (Just (Right copy), Right next) -> copy == next && follow next copy
               _ -> False
+
+-- | The permanents of both players.
+everyone :: State -> [Permanent]
+everyone state = battlefield (playerOf A state) <> battlefield (playerOf B state)
+
+-- | Whether the permanent deals damage in the step.
+strikesIn :: Phase -> Permanent -> Bool
+strikesIn step' own =
+  Set.member DoubleStrike (effective own)
+    || if step' == EarlyDamage then Set.member FirstStrike (effective own) else not (struckEarly own)
+
+-- | Whether an attacker still has damage its controller must divide.
+dividing :: State -> Bool
+dividing state =
+  or
+    [ not (null given) && (length given > 1 || trample) && sum given < strength attacker
+    | attacker <- battlefield (active state)
+    , strikesIn (phase state) attacker
+    , let given = [points | Blocking blocked points <- map combat (battlefield (inactive state)), blocked == number attacker]
+          trample = Set.member Trample (effective attacker)
+    , Attacking _ <- [combat attacker]
+    ]
+
+-- | What a damage step deals from the position: a gain for each player lifelink
+-- gives one, then a hit for each positive share.
+shares :: State -> [Event]
+shares state = gains <> [Damaged (FromPermanent (number source)) at amount (has Deathtouch source) | (_, source, at, amount) <- hits]
+  where
+    has trait own = Set.member trait (effective own)
+    attackers = battlefield (active state)
+    defenders = battlefield (inactive state)
+    me = activeSide state
+    gains =
+      [ LifeGained side total
+      | side <- [A, B]
+      , let total = sum [amount | (owner, source, _, amount) <- hits, owner == side, has Lifelink source]
+      , total > 0
+      ]
+    hits = [hit | hit@(_, _, _, amount) <- fromAttackers <> fromBlockers, amount > 0]
+    fromAttackers =
+      [ hit
+      | attacker <- attackers
+      , strikesIn (phase state) attacker
+      , let blockers =
+              [ (number own, points)
+              | own <- defenders
+              , Blocking aimed points <- [combat own]
+              , aimed == number attacker
+              ]
+            trample = has Trample attacker
+            given
+              | not trample && length blockers == 1 = [(n, strength attacker) | (n, _) <- blockers]
+              | otherwise = blockers
+            left = strength attacker - min (strength attacker) (sum (map snd given))
+      , Attacking blocked <- [combat attacker]
+      , hit <-
+          [(me, attacker, AtPermanent n, points) | (n, points) <- given]
+            <> [(me, attacker, AtPlayer (other me), left) | not blocked || trample]
+      ]
+    fromBlockers =
+      [ (other me, blocker, AtPermanent aimed, strength blocker)
+      | blocker <- defenders
+      , Blocking aimed _ <- [combat blocker]
+      , any (\own -> number own == aimed && isAttacking' own) attackers
+      , strikesIn (phase state) blocker
+      ]
+    isAttacking' own = case combat own of
+      Attacking _ -> True
+      _ -> False
 
 -- | LOG-1.3: Each move reports the events that the order in events.md gives
 -- for it, in that order, and no others, including those that change nothing.
@@ -1121,7 +1199,7 @@ log_1_3 state move = case (move, events) of
     let vigilant = [() | own <- battlefield (active state), number own == attacker, Set.member Vigilance (effective own)]
      in events == [BecameTapped attacker | null vigilant] <> [Declared attacker]
   (Block blocker attacker, _) -> events == [Blocked blocker attacker]
-  (Assign blocker, Assigned chosen : rest) -> chosen == blocker && (null rest || struck rest)
+  (Assign blocker, Assigned chosen : rest) -> chosen == blocker && divided rest
   (Done, _)
     | phase state `elem` [EarlyDamage, CombatDamage] -> struck events
     | otherwise -> received (activeSide state) False events
@@ -1139,33 +1217,70 @@ log_1_3 state move = case (move, events) of
        in first == others && received after False rest
     _ -> False
   (Discard card, Discarded who dropped : rest) ->
-    who == mine && dropped == card && (null rest || ended emptied rest)
+    who == mine
+      && dropped == card
+      && if length (hand (playerOf mine state)) > 8 then null rest else ended emptied rest
   _ -> False
   where
     events = reported move state
     mine = toMove creatureGame state
-    increasing keys = and (zipWith (<) keys (drop 1 keys))
-    -- Priority: the creatures that die, A's first, then who moves.
-    received side waited list = case span dying list of
-      ([], [Lost _ NoLife]) -> True
-      (deaths, [final]) ->
-        increasing [(owner == B, n) | Died owner n _ _ <- deaths]
-          && (final == GivenPriority side waited || kept final)
-        where
-          kept = \case
-            Await _ (KeepThen after) -> after == side
-            _ -> False
-      _ -> False
-    dying = \case
-      Died _ _ _ rule -> rule /= LegendRule
-      _ -> False
+    -- The position the events before that suffix of the move's lead to.
+    position list = case replay (take (length events - length list) events) state of
+      Just (Right now) -> Just now
+      _ -> Nothing
+    -- The loss of a player at no life, or else every creature that dies, A's
+    -- first, then who moves, and nothing more.
+    received side waited list = case position list of
+      Nothing -> False
+      Just now
+        | life (playerOf A now) == 0 -> list == [Lost A NoLife]
+        | life (playerOf B now) == 0 -> list == [Lost B NoLife]
+        | otherwise ->
+            let before = take (length events - length list) events
+                poisoned = [victim | Damaged _ (AtPermanent victim) _ True <- before]
+                doomed own =
+                  isCreature (permanentCard own)
+                    && ( endurance own == 0
+                           || (destructible own && (damage own >= endurance own || number own `elem` poisoned))
+                       )
+                deaths =
+                  [ Died owner (number own) (permanentCard own) (if endurance own == 0 then NoToughness else LethalDamage)
+                  | owner <- [A, B]
+                  , own <- battlefield (playerOf owner now)
+                  , doomed own
+                  ]
+                -- Two legends of a name left behind are chosen between, the
+                -- player whose turn it is first.
+                choosers =
+                  [ chooses'
+                  | chooses' <- [activeSide now, other (activeSide now)]
+                  , let names =
+                          [ cardName (permanentCard own)
+                          | own <- battlefield (playerOf chooses' now)
+                          , not (doomed own)
+                          , Set.member Legendary (supertypes (permanentCard own))
+                          ]
+                  , nub names /= names
+                  ]
+                final = case choosers of
+                  chooses' : _ -> Await chooses' (KeepThen side)
+                  [] -> GivenPriority side waited
+             in list == deaths <> [final]
     -- A step ends, and the next begins with what it begins with.
     emptied = [PoolEmptied side | side <- [A, B], not (null (pool (playerOf side state)))]
     stepped list =
       let (first, rest) = splitAt (length emptied) list
        in first == emptied && case rest of
-            StepBegun next : after -> next /= phase state && begun next after
+            StepBegun next : after -> next == following && begun next after
             _ -> False
+    following = case phase state of
+      DeclareAttackers | not (attacked state) -> EndCombat
+      DeclareBlockers
+        | any (\own -> combat own /= Out && strikesIn EarlyDamage own) (everyone state) -> EarlyDamage
+        | otherwise -> CombatDamage
+      now -> case dropWhile (/= now) phases of
+        _ : next : _ -> next
+        _ -> now
     begun next list = case next of
       Draw -> case list of
         Drawn side card : rest -> side == activeSide state && take 1 (library (active state)) == [card] && received side False rest
@@ -1173,12 +1288,14 @@ log_1_3 state move = case (move, events) of
         _ -> turnNumber state == 1 && received (activeSide state) False list
       DeclareAttackers -> list == [Await (activeSide state) Attacks]
       DeclareBlockers -> list == [Await (other (activeSide state)) Blocks]
-      EarlyDamage -> list == [Await (activeSide state) Division] || struck list
-      CombatDamage -> list == [Await (activeSide state) Division] || struck list
+      EarlyDamage -> damaging list
+      CombatDamage -> damaging list
       SecondMain -> case list of
         CombatEnded : rest -> received (activeSide state) False rest
         _ -> False
-      Cleanup -> list == [Await (activeSide state) Discarding] || ended [] list
+      Cleanup
+        | length (hand (active state)) > 7 -> list == [Await (activeSide state) Discarding]
+        | otherwise -> ended [] list
       _ -> received (activeSide state) False list
     -- The turn ends; any pool not already emptied empties as the next begins.
     ended pools = \case
@@ -1187,20 +1304,20 @@ log_1_3 state move = case (move, events) of
             turn == turnNumber state + 1 && side == other (activeSide state) && untapping == side
               && first == pools && received side False rest
       _ -> False
-    -- Combat damage: gains, then the attackers' damage and then the blockers'.
-    struck = \case
-      CombatDealt : list ->
-        let (gains, afterGains) = span (\case LifeGained _ _ -> True; _ -> False) list
-            (damages, rest) = span (\case Damaged {} -> True; _ -> False) afterGains
-            blocking source = source `elem` map number (battlefield (inactive state))
-            aimed = \case
-              AtPermanent n -> (False, n)
-              AtPlayer _ -> (True, 0)
-         in increasing [side == B | LifeGained side _ <- gains]
-              && and [amount > 0 | LifeGained _ amount <- gains]
-              && and [amount > 0 | Damaged _ _ amount _ <- damages]
-              && increasing [(blocking source, source, aimed at) | Damaged (FromPermanent source) at _ _ <- damages]
-              && received (activeSide state) False rest
+    -- A damage step: the division is asked for while there is damage to divide,
+    -- and else the damage is dealt.
+    damaging list = case position list of
+      Just now | dividing now -> list == [Await (activeSide state) Division]
+      _ -> struck list
+    -- A point just assigned, after which more may remain.
+    divided list = case position list of
+      Just now | dividing now -> null list
+      _ -> struck list
+    -- Combat damage: exactly what the position deals.
+    struck list = case (position list, list) of
+      (Just now, CombatDealt : rest) ->
+        let (first, after) = splitAt (length (shares now)) rest
+         in first == shares now && received (activeSide state) False after
       _ -> False
     -- The object that resolves, whose owner the player moving may not be.
     object (Object controller what aim) below list = case what of
@@ -1263,7 +1380,8 @@ log_1_3 state move = case (move, events) of
             (battlefield (active state) <> battlefield (inactive state))
 
 -- | LOG-1.4: The rule on @die@ and @lose@ is the one that applied, and the
--- @source@ of @damage@ is the creature or instant that dealt it.
+-- @source@ of @damage@ is the permanent that dealt it, by its ability or in
+-- combat, or the instant that did.
 log_1_4 :: State -> Move -> Bool
 log_1_4 state move = and [justified earlier event | (earlier, event : _) <- zip (inits events) (tails events)]
   where
