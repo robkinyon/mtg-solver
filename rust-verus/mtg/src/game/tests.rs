@@ -1,6 +1,7 @@
 //! Games set up by hand: what the command line cannot choose.
 
 use super::*;
+use crate::events::Death;
 use crate::parse::parse;
 use turn_game::Strategy;
 
@@ -82,8 +83,29 @@ fn seat(hand: &[usize], battlefield: Vec<Permanent<usize>>) -> Seat {
 }
 
 fn after(table: Table, m: Action) -> Table {
-    let Step::Next(table) = Magic::apply(table, m) else { unreachable!("the game goes on") };
+    let mut log = Log::on();
+    let Step::Next(table) = Magic::play_move(table, m, &mut log) else { unreachable!("the game goes on") };
+    assert!(!log.kept().is_empty() || table.priority.is_none());
     table
+}
+
+/// LOG-1: a move's events are reported in order. The proofs say they are the
+/// ones `events.md` gives; this reads them back from the running code.
+#[test]
+fn a_move_reports_its_events() {
+    // A log that keeps nothing holds nothing.
+    assert!(Log::off().kept().is_empty());
+    let (state, bolt) = declaring();
+    let cast = Action::Cast(bolt, Five { r: 1, ..state.seats[0].pool }, Some(Target::Player(Side::B)));
+    let mut state = state;
+    state.phase = Phase::FirstMain;
+    state.priority = Some(Side::A);
+    let mut log = Log::on();
+    let Step::Next(_) = Magic::play_move(state, cast, &mut log) else { unreachable!("the game goes on") };
+    assert!(matches!(
+        log.kept(),
+        [Event::SpellCast(Side::A, _, _), Event::ManaSpent(Side::A, _), Event::GivenPriority(Side::A, false)]
+    ));
 }
 
 /// Player A in the declare attackers step, with a creature and a burn spell.
@@ -233,7 +255,7 @@ ability = [{{cost = [{{tap = true}}], effect = [{{grant = "{name}", target = "cr
         assert_eq!(state.power_of(p), usize::from(name == "first_strike"));
         state.phase = Phase::CombatDamage;
         assert_eq!(state.power_of(p), 1);
-        state.cleanup();
+        state.cleanup(&mut Log::off());
         let k = state.seats[0].battlefield[0].granted;
         assert!(!(k.first_strike || k.trample || k.indestructible || k.hexproof || k.deathtouch || k.lifelink || k.vigilance));
     }
@@ -307,6 +329,9 @@ fn simultaneous_lifelink() {
     let mut b = seat(&[], vec![blocker, creature(&cards, 4, "Cat")]);
     b.life = 1;
     let mut state = table(Phase::CombatDamage, cards, seat(&[], attackers.to_vec()), b);
+    let mut log = Log::on();
+    state.report_combat(&mut log);
+    assert!(log.kept().iter().any(|e| matches!(e, Event::LifeGained(Side::B, 1))));
     state.combat_damage();
     assert_eq!(state.seats[0].life, 22);
     assert_eq!(state.seats[1].life, 1);
@@ -1003,4 +1028,42 @@ fn a_mana_spell_with_no_creature_to_hit_burns_or_is_held() {
         assert_eq!(matches!(choice, Action::Cast(c, _, Some(Target::Player(Side::B))) if c == held), burns);
         assert_eq!(matches!(choice, Action::Pass), !burns);
     }
+}
+
+/// LOG-1: what a game cannot easily reach is still reported as it happens.
+#[test]
+fn reports_at_the_edges() {
+    let cards = combat_catalog();
+    let mut blocker = creature(&cards, 1, "Soldier");
+    blocker.combat = Combat::Blocking { attacker: 7, assigned: 1 };
+    let idle = creature(&cards, 2, "Soldier");
+    let wall = creature(&cards, 0, "Wall");
+    let state = table(Phase::CombatDamage, cards, seat(&[], vec![wall]), seat(&[], vec![blocker, idle]));
+    // Neither a creature whose attacker has left nor an idle one takes damage.
+    assert_eq!(state.taken_by(0, 1, blocker), 0);
+    assert_eq!(state.taken_by(0, 1, idle), 0);
+    let item = StackItem { controller: Side::A, card: 0, ability: None, source: 0, target: None };
+    let mut log = Log::on();
+    // No damage of 0, nothing done to an indestructible creature or, but for
+    // damage, to a player.
+    state.report_affect(item, Deed::Damage(0), Target::Creature(0), &mut log);
+    state.report_affect(item, Deed::Destroy(false, false, None), Target::Creature(0), &mut log);
+    state.report_affect(item, Deed::Pump(1, 1), Target::Player(Side::B), &mut log);
+    assert!(log.kept().is_empty());
+    // Keeping one of B's two of a card puts the other away as B's.
+    state.report_legends(1, 0, &mut log);
+    assert!(matches!(log.kept(), [Event::Died(Side::B, 2, _, Death::Legend)]));
+}
+
+/// LOG-1: the mana list reports something for every effect, though the rules
+/// give it none that adds no mana.
+#[test]
+fn a_mana_list_reports_each_effect() {
+    let cards = catalog();
+    let bolt = named(&cards, "Lightning Bolt");
+    let state = table(Phase::FirstMain, cards, seat(&[], vec![]), seat(&[], vec![]));
+    let item = StackItem { controller: Side::A, card: bolt, ability: None, source: 0, target: None };
+    let mut log = Log::on();
+    state.report_mana(item, &mut log);
+    assert!(matches!(log.kept(), [Event::IllegalTarget]));
 }

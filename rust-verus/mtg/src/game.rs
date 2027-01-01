@@ -33,6 +33,10 @@ use crate::rules::*;
 #[cfg(verus_only)]
 use crate::sums::*;
 use crate::strategy::{Greedy, Sight};
+use crate::events::{Awaited, Event, Log, Loss};
+#[cfg(verus_only)]
+use crate::events::*;
+#[cfg(verus_only)]
 #[cfg(verus_only)]
 use crate::strategy::*;
 #[cfg(verus_only)]
@@ -418,18 +422,44 @@ impl Table {
     }
 
     /// Both pools empty, and the step or phase `phase` begins.
-    fn enter(&mut self, phase: Phase)
+    fn enter(&mut self, phase: Phase, log: &mut Log)
         requires
             shaped(*old(self)),
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == enter(state_of(*old(self)), phase),
+            final(log)@ == old(log)@ + enter_events(state_of(*old(self)), phase),
             final(self).catalog == old(self).catalog,
             forall|k: int|
                 0 <= k < 2 ==> (#[trigger] final(self).seats@[k]).battlefield == old(
                     self,
                 ).seats@[k].battlefield,
     {
+        let ghost s = state_of(*self);
+        let a = self.seats[0].pool;
+        if !(a.w == 0 && a.u == 0 && a.b == 0 && a.r == 0 && a.g == 0) {
+            log.say(Event::PoolEmptied(Side::A));
+        }
+        let b = self.seats[1].pool;
+        if !(b.w == 0 && b.u == 0 && b.b == 0 && b.r == 0 && b.g == 0) {
+            log.say(Event::PoolEmptied(Side::B));
+        }
+        log.say(Event::StepBegun(phase));
+        proof {
+            assert((a.w == 0 && a.u == 0 && a.b == 0 && a.r == 0 && a.g == 0) <==> s.a.pool
+                == no_mana()) by {
+                assert(s.a.pool.at(0) == a.w && s.a.pool.at(1) == a.u && s.a.pool.at(2) == a.b);
+                assert(s.a.pool.at(3) == a.r && s.a.pool.at(4) == a.g);
+                assert(s.a.pool == no_mana() <==> s.a.pool =~= no_mana());
+            }
+            assert((b.w == 0 && b.u == 0 && b.b == 0 && b.r == 0 && b.g == 0) <==> s.b.pool
+                == no_mana()) by {
+                assert(s.b.pool.at(0) == b.w && s.b.pool.at(1) == b.u && s.b.pool.at(2) == b.b);
+                assert(s.b.pool.at(3) == b.r && s.b.pool.at(4) == b.g);
+                assert(s.b.pool == no_mana() <==> s.b.pool =~= no_mana());
+            }
+            assert(log@ =~= old(log)@ + enter_events(s, phase));
+        }
         self.phase = phase;
         self.seats[0].pool = NO_MANA;
         self.seats[1].pool = NO_MANA;
@@ -536,16 +566,21 @@ impl Table {
 
     // ---- Turns. ----
 
-    fn end_turn(&mut self)
+    fn end_turn(&mut self, log: &mut Log)
         requires
             shaped(*old(self)),
             old(self).turn <= 2 * MOST_CARDS + 1,
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == end_turn(state_of(*old(self))),
+            final(log)@ == old(log)@ + turn_over(state_of(*old(self))),
     {
         let ghost s = state_of(*self);
-        self.enter(Phase::Upkeep);
+        log.say(Event::CleanedUp);
+        log.say(Event::TurnBegun(self.turn + 1, self.active.other()));
+        log.say(Event::Untapped(self.active.other()));
+        self.enter(Phase::Upkeep, log);
+        assert(log@ =~= old(log)@ + turn_over(s));
         self.refresh(0, Refresh::Mend);
         self.refresh(1, Refresh::Mend);
         self.turn += 1;
@@ -563,20 +598,28 @@ impl Table {
         }
     }
 
-    fn cleanup(&mut self)
+    fn cleanup(&mut self, log: &mut Log)
         requires
             shaped(*old(self)),
             old(self).turn <= 2 * MOST_CARDS + 1,
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == cleanup(state_of(*old(self))),
+            final(log)@ == old(log)@ + if state_of(*old(self)).player(
+                state_of(*old(self)).active,
+            ).hand.len() > HAND_LIMIT {
+                Seq::empty()
+            } else {
+                turn_over(state_of(*old(self)))
+            },
     {
         let k = seat_of(self.active);
         if self.seats[k].hand.len() > HAND_LIMIT {
             self.priority = None;
             self.passed = false;
+            assert(log@ =~= old(log)@ + Seq::<crate::events::Event>::empty());
         } else {
-            self.end_turn();
+            self.end_turn(log);
         }
     }
 
@@ -1215,44 +1258,56 @@ impl Table {
     }
 
     /// Combat damage is dealt once all of it is divided.
-    fn damage_step(&mut self)
+    fn damage_step(&mut self, log: &mut Log)
         requires
             old(self).fit_to_add(),
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == damage_step(state_of(*old(self))),
+            final(log)@ == old(log)@ + if left_to_give(state_of(*old(self))) > 0 {
+                Seq::empty()
+            } else {
+                combat_events(state_of(*old(self)))
+            },
     {
         if self.some_left() {
             self.priority = None;
             self.passed = false;
+            assert(log@ =~= old(log)@ + Seq::<crate::events::Event>::empty());
         } else {
+            self.report_combat(log);
             self.combat_damage();
             let active = self.active;
             self.give(active);
         }
     }
 
+    /// The upkeep ends: the draw step begins, with its draw but on the first
+    /// turn.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    /// Both players have passed with the stack empty.
-    fn advance(self) -> (step: Step<Table>)
+    fn begin_draw(self, log: &mut Log) -> (step: Step<Table>)
         requires
             fits(self),
             self.priority is Some,
+            self.phase is Upkeep,
         ensures
             match step {
                 Step::Next(table) => shaped(table) && advance(state_of(self)) == Step::Next(
                     state_of(table),
+                ) && final(log)@ + owed(state_of(table)) == old(log)@ + advance_events(
+                    state_of(self),
                 ),
-                Step::Won(side) => advance(state_of(self)) == Step::<State>::Won(side),
+                Step::Won(side) => advance(state_of(self)) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + advance_events(state_of(self)),
             },
     {
+        hide(grant_events);
+        hide(enter_events);
         let ghost s = state_of(self);
         let mut table = self;
         assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
-        match table.phase {
-            Phase::Upkeep => {
-                table.enter(Phase::Draw);
+                table.enter(Phase::Draw, log);
                 let active = table.active;
                 table.give(active);
                 if table.turn != 1 {
@@ -1264,6 +1319,8 @@ impl Table {
                         ),
                     ));
                     if table.seats[k].drawn == table.seats[k].library.len() {
+                        log.say(Event::Lost(active, Loss::EmptyLibrary));
+                        assert(log@ =~= old(log)@ + advance_events(s));
                         return Step::Won(active.other());
                     }
                     let card = table.seats[k].library[table.seats[k].drawn];
@@ -1276,6 +1333,7 @@ impl Table {
                     }
                     table.seats[k].hand.push(HandCard::Known(card));
                     table.seats[k].drawn += 1;
+                    log.say(Event::Drawn(active, card));
                     proof {
                         assert(hand_of(hand.push(HandCard::Known(card))) =~= p.hand.push(
                             HandCard::Known(p.library[0]),
@@ -1287,68 +1345,216 @@ impl Table {
                         ) =~= p.library.drop_first());
                     }
                 }
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
+        Step::Next(table)
+    }
+
+    /// Combat ends, and the second main phase begins.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    fn end_combat(&mut self, log: &mut Log)
+        requires
+            fits(*old(self)),
+            old(self).priority is Some,
+            old(self).phase is EndCombat,
+        ensures
+            shaped(*final(self)),
+            advance(state_of(*old(self))) == Step::Next(state_of(*final(self))),
+            final(log)@ + owed(state_of(*final(self))) == old(log)@ + advance_events(
+                state_of(*old(self)),
+            ),
+    {
+        hide(grant_events);
+        hide(enter_events);
+        hide(finish_turn_events);
+        hide(advance_events);
+        let ghost s = state_of(*self);
+        proof {
+            self.lemma_fit();
+            lemma_step_events(s);
+        }
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        self.enter(Phase::SecondMain, log);
+        log.say(Event::CombatEnded);
+        let active = self.active;
+        self.give(active);
+        self.refresh(0, Refresh::LeaveCombat);
+        self.refresh(1, Refresh::LeaveCombat);
+        assert((|p: Permanent<nat>| leave_combat(p)) =~= Refresh::LeaveCombat.change());
+        assert(log@ + owed(state_of(*self)) =~= old(log)@ + advance_events(s));
+    }
+
+    /// The end step is over: cleanup, and the next turn if the hand is small enough.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    fn begin_cleanup(&mut self, log: &mut Log)
+        requires
+            fits(*old(self)),
+            old(self).priority is Some,
+            old(self).phase is End,
+        ensures
+            shaped(*final(self)),
+            advance(state_of(*old(self))) == Step::Next(state_of(*final(self))),
+            final(log)@ + owed(state_of(*final(self))) == old(log)@ + advance_events(
+                state_of(*old(self)),
+            ),
+    {
+        hide(grant_events);
+        hide(enter_events);
+        hide(finish_turn_events);
+        hide(advance_events);
+        let ghost s = state_of(*self);
+        proof {
+            self.lemma_fit();
+            lemma_step_events(s);
+        }
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        self.enter(Phase::Cleanup, log);
+        if self.seats[seat_of(self.active)].hand.len() > HAND_LIMIT {
+            log.say(Event::Await(self.active, Awaited::Discard));
+        }
+        proof {
+            let t = enter(s, Phase::Cleanup);
+            if t.player(t.active).hand.len() <= HAND_LIMIT {
+                lemma_turn_over(t);
+            }
+        }
+        self.cleanup(log);
+        assert(log@ + owed(state_of(*self)) =~= old(log)@ + advance_events(s));
+    }
+
+    /// Blocks or the first damage step end: the next damage step begins.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    fn begin_damage(&mut self, log: &mut Log)
+        requires
+            fits(*old(self)),
+            old(self).priority is Some,
+            old(self).phase is DeclareBlockers || old(self).phase is EarlyDamage,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == damage_step(enter_damage(state_of(*old(self)))),
+            final(log)@ + owed(state_of(*final(self))) == old(log)@ + advance_events(
+                state_of(*old(self)),
+            ),
+    {
+        hide(grant_events);
+        hide(combat_events);
+        let ghost s = state_of(*self);
+        proof {
+            self.lemma_fit();
+        }
+        let early = matches!(self.phase, Phase::DeclareBlockers) &&
+            (self.has_early(0) || self.has_early(1));
+        self.enter(if early { Phase::EarlyDamage } else { Phase::CombatDamage }, log);
+        self.priority = None;
+        let ghost dealt = state_of(*self);
+        proof {
+            let t = enter(s, next_damage(s));
+            assert(dealt == State { priority: None, passed: dealt.passed, ..t });
+            lemma_priority_unseen(t, None, dealt.passed);
+            lemma_priority_unseen(combat_damage(t), Some(t.active), false);
+        }
+        self.damage_step(log);
+        if self.priority.is_none() {
+            log.say(Event::Await(self.active, Awaited::Division));
+        }
+        assert(log@ + owed(state_of(*self)) =~= old(log)@ + advance_events(s));
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(200)]
+    /// Both players have passed with the stack empty.
+    fn advance(self, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(self),
+            self.priority is Some,
+        ensures
+            match step {
+                Step::Next(table) => shaped(table) && advance(state_of(self)) == Step::Next(
+                    state_of(table),
+                ) && final(log)@ + owed(state_of(table)) == old(log)@ + advance_events(
+                    state_of(self),
+                ),
+                Step::Won(side) => advance(state_of(self)) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + advance_events(state_of(self)),
             },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(enter_events);
+        hide(advance_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(self);
+        let mut table = self;
+        proof {
+            lemma_step_events(s);
+        }
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        match table.phase {
+            Phase::Upkeep => return table.begin_draw(log),
             Phase::Draw => {
-                table.enter(Phase::FirstMain);
+                table.enter(Phase::FirstMain, log);
                 let active = table.active;
                 table.give(active);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::FirstMain => {
-                table.enter(Phase::BeginCombat);
+                table.enter(Phase::BeginCombat, log);
                 let active = table.active;
                 table.give(active);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::BeginCombat => {
-                table.enter(Phase::DeclareAttackers);
+                table.enter(Phase::DeclareAttackers, log);
+                log.say(Event::Await(table.active, Awaited::Attacks));
                 table.attacked = false;
                 table.priority = None;
                 table.passed = false;
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::DeclareAttackers => {
                 if table.attacked {
-                    table.enter(Phase::DeclareBlockers);
+                    table.enter(Phase::DeclareBlockers, log);
+                    log.say(Event::Await(table.active.other(), Awaited::Blocks));
                     table.priority = None;
                     table.passed = false;
                 } else {
-                    table.enter(Phase::EndCombat);
+                    table.enter(Phase::EndCombat, log);
                     let active = table.active;
                     table.give(active);
                 }
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::DeclareBlockers | Phase::EarlyDamage => {
-                proof {
-                    table.lemma_fit();
-                }
-                let early = matches!(table.phase, Phase::DeclareBlockers) &&
-                    (table.has_early(0) || table.has_early(1));
-                table.enter(if early { Phase::EarlyDamage } else { Phase::CombatDamage });
-                table.priority = None;
-                table.damage_step();
+                table.begin_damage(log);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::CombatDamage => {
-                table.enter(Phase::EndCombat);
+                table.enter(Phase::EndCombat, log);
                 let active = table.active;
                 table.give(active);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::EndCombat => {
-                table.enter(Phase::SecondMain);
-                let active = table.active;
-                table.give(active);
-                table.refresh(0, Refresh::LeaveCombat);
-                table.refresh(1, Refresh::LeaveCombat);
-                assert((|p: Permanent<nat>| leave_combat(p)) =~= Refresh::LeaveCombat.change());
+                table.end_combat(log);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             Phase::SecondMain => {
-                table.enter(Phase::End);
+                table.enter(Phase::End, log);
                 let active = table.active;
                 table.give(active);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
             // No one holds priority in an untap or cleanup step.
             Phase::End | Phase::Untap | Phase::Cleanup => {
-                table.enter(Phase::Cleanup);
-                table.cleanup();
+                assert(s.phase is End);
+                table.begin_cleanup(log);
+                assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
             },
         }
+        assert(advance(s) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + advance_events(s));
         Step::Next(table)
     }
 
@@ -1854,7 +2060,9 @@ impl Table {
     #[allow(clippy::unnecessary_unwrap)]
     #[verifier::spinoff_prover]
     #[verifier::rlimit(40)]
-    fn resolve(&mut self)
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(300)]
+    fn resolve(&mut self, log: &mut Log)
         requires
             fits(*old(self)),
             old(self).priority is Some,
@@ -1862,7 +2070,12 @@ impl Table {
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == resolve(state_of(*old(self))),
+            final(log)@ + owed(state_of(*final(self))) == old(log)@ + resolve_events(
+                state_of(*old(self)),
+            ),
     {
+        hide(grant_events);
+        hide(effect_events);
         let ghost s = state_of(*self);
         proof {
             self.lemma_fit();
@@ -1880,9 +2093,12 @@ impl Table {
         assert(u == give(State { stack: s.stack.drop_last(), ..s }, s.active));
         let card = &self.catalog.cards[item.card];
         assert(s.cards[item.card as int] == card@);
+        log.say(Event::Resolving);
         if item.ability.is_none() && matches!(card.kind, Kind::Creature) {
             let k = seat_of(item.controller);
+            log.say(Event::Entering(item.controller, item.card, self.next));
             self.arrive(k, item.card);
+            assert(log@ + owed(state_of(*self)) =~= old(log)@ + resolve_events(s));
             return;
         }
         proof {
@@ -1894,14 +2110,22 @@ impl Table {
             item.target.unwrap(),
         ));
         if runs {
-            self.run_list(item);
+            self.run_list(item, log);
+        } else {
+            log.say(Event::IllegalTarget);
         }
         if item.ability.is_none() {
             let k = seat_of(item.controller);
             let ghost yard = self.seats@[k as int].graveyard@;
+            log.say(Event::PutInGraveyard(item.controller, item.card));
             self.seats[k].graveyard.push(item.card);
             assert(cards_of(yard.push(item.card)) =~= cards_of(yard).push(item.card as nat));
         }
+        assert(state_of(*self) == resolve(s));
+        proof {
+            lemma_resolution_said(s, item_in(item), runs);
+        }
+        assert(log@ + owed(state_of(*self)) =~= old(log)@ + resolve_events(s));
     }
 
     /// How many effects the card's spell, or the ability in use, has.
@@ -2043,7 +2267,9 @@ impl Table {
     /// The effects of the object resolving, in written order.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(60)]
-    fn run_list(&mut self, item: StackItem<usize>)
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    fn run_list(&mut self, item: StackItem<usize>, log: &mut Log)
         requires
             shaped(*old(self)),
             item.card < old(self).catalog.cards@.len(),
@@ -2067,7 +2293,13 @@ impl Table {
                 item_in(item),
                 effects_of_item(state_of(*old(self)).cards, item_in(item)),
             ),
+            final(log)@ == old(log)@ + effect_events(
+                state_of(*old(self)),
+                item_in(item),
+                effects_of_item(state_of(*old(self)).cards, item_in(item)),
+            ),
     {
+        hide(affect_events);
         let ghost u = state_of(*self);
         let ghost entry = item_in(item);
         let ghost effects = effects_of_item(u.cards, entry);
@@ -2075,6 +2307,7 @@ impl Table {
         let mut j = 0;
         proof {
             assert(effects.take(0) =~= Seq::empty());
+            assert(old(log)@ + effect_events(u, entry, effects.take(0)) =~= old(log)@);
         }
         while j < n
             invariant
@@ -2094,6 +2327,7 @@ impl Table {
                     0 <= i < effects.len() && targeted(#[trigger] effects[i]) && entry.target is Some
                         ==> names_creature(u, entry.target->0),
                 state_of(*self) == run_effects(u, entry, effects.take(j as int)),
+                log@ == old(log)@ + effect_events(u, entry, effects.take(j as int)),
             decreases n - j,
         {
             let ghost done = effects.take(j as int);
@@ -2110,13 +2344,20 @@ impl Table {
             }
             let effect = self.effect_at(item, j);
             match (effect, item.target) {
-                (Deed::AddMana(mana), _) => self.add_mana(seat_of(item.controller), mana),
-                (_, Some(target)) if self.is_there(target) => self.affect(item, effect, target),
+                (Deed::AddMana(mana), _) => {
+                    log.say(Event::ManaAdded(item.controller, mana));
+                    self.add_mana(seat_of(item.controller), mana);
+                },
+                (_, Some(target)) if self.is_there(target) => {
+                    self.report_affect(item, effect, target, log);
+                    self.affect(item, effect, target);
+                },
                 _ => {},
             }
             proof {
                 assert(effects.take(j + 1).drop_last() =~= done);
                 assert(effects.take(j + 1).last() == effect@);
+                assert(log@ =~= old(log)@ + effect_events(u, entry, effects.take(j + 1)));
             }
             j += 1;
         }
@@ -2419,8 +2660,9 @@ impl Table {
 
     /// State-based actions: a player with no life loses; creatures that die
     /// leave.
-    fn settle(self) -> (step: Step<Table>)
+    fn settle(self, log: &mut Log) -> (step: Step<Table>)
         requires
+            self.priority is Some,
             self.fit(),
             tame(state_of(self).cards),
             cards_known(state_of(self).cards.len(), state_of(self).a),
@@ -2432,15 +2674,27 @@ impl Table {
                 ),
                 Step::Won(side) => settle(state_of(self)) == Step::<State>::Won(side),
             },
+            final(log)@ == old(log)@ + grant_events(
+                state_of(self),
+                self.priority->0,
+                self.passed,
+            ),
     {
         let ghost s = state_of(self);
         let mut table = self;
+        let side = table.priority.unwrap();
         if table.seats[0].life == 0 {
+            log.say(Event::Lost(Side::A, Loss::NoLife));
+            assert(log@ =~= old(log)@ + grant_events(s, side, s.passed));
             return Step::Won(Side::B);
         }
         if table.seats[1].life == 0 {
+            log.say(Event::Lost(Side::B, Loss::NoLife));
+            assert(log@ =~= old(log)@ + grant_events(s, side, s.passed));
             return Step::Won(Side::A);
         }
+        table.report_deaths(0, log);
+        table.report_deaths(1, log);
         table.bury(0);
         proof {
             lemma_bury(s.cards, s.a);
@@ -2449,9 +2703,14 @@ impl Table {
         let active = table.active;
         if table.shares_a_legend(seat_of(active)) {
             table.priority = Some(active);
+            log.say(Event::Await(active, Awaited::Keep(side)));
         } else if table.shares_a_legend(seat_of(active.other())) {
             table.priority = Some(active.other());
+            log.say(Event::Await(active.other(), Awaited::Keep(side)));
+        } else {
+            log.say(Event::GivenPriority(side, table.passed));
         }
+        assert(log@ =~= old(log)@ + grant_events(s, side, s.passed));
         Step::Next(table)
     }
 
@@ -2467,6 +2726,7 @@ impl Table {
         ability: usize,
         spend: Five<usize>,
         target: Option<Target<usize>>,
+        log: &mut Log,
     )
         requires
             fits(*old(self)),
@@ -2503,6 +2763,15 @@ impl Table {
                     target_in(target),
                 ),
             ) == Step::Next(state_of(*final(self))),
+            final(log)@ == old(log)@ + activate_events(
+                state_of(*old(self)),
+                Move::Activate(
+                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    ability as nat,
+                    widen(spend),
+                    target_in(target),
+                ),
+            ),
     {
         let ghost s = state_of(*self);
         let ghost side = s.actor();
@@ -2515,8 +2784,12 @@ impl Table {
         assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
         assert(skill@ == used);
         let mut sacrifices = false;
+        let mut taps = false;
+        let mut mana = false;
+        let ghost is_mana = |part: Part| part is Mana;
         let mut j = 0;
         proof {
+            reveal(Seq::filter);
             assert(used.cost.take(0) =~= Seq::empty());
         }
         while j < skill.cost.len()
@@ -2524,12 +2797,20 @@ impl Table {
                 j <= skill.cost@.len(),
                 skill@ == used,
                 sacrifices == (sacrifices_in(used.cost.take(j as int)) > 0),
+                taps == (taps_in(used.cost.take(j as int)) > 0),
+                is_mana == (|part: Part| part is Mana),
+                mana == (used.cost.take(j as int).filter(is_mana).len() > 0),
             decreases skill.cost@.len() - j,
         {
             assert(used.cost.take(j + 1).drop_last() =~= used.cost.take(j as int));
             assert(used.cost[j as int] == skill.cost@[j as int]@);
-            if let Item::Sacrifice = skill.cost[j] {
-                sacrifices = true;
+            proof {
+                reveal(Seq::filter);
+            }
+            match skill.cost[j] {
+                Item::Sacrifice => sacrifices = true,
+                Item::Tap => taps = true,
+                Item::Mana(..) => mana = true,
             }
             j += 1;
         }
@@ -2548,6 +2829,20 @@ impl Table {
         assert(effects_of_item(s.cards, item_in(item)) == used.effects);
         assert(small_list(used.effects));
         let quiet = self.adds_only(item);
+        if mana {
+            log.say(Event::ManaSpent(item.controller, spend));
+        }
+        if taps {
+            log.say(Event::BecameTapped(p.number));
+        }
+        if sacrifices {
+            log.say(Event::Sacrificed(item.controller, p.number, p.card));
+        }
+        if quiet {
+            self.report_mana(item, log);
+        } else {
+            log.say(Event::Activation(item.controller, p.number, p.card, ability, target));
+        }
         self.passed = false;
         let ghost held = state_of(*self);
         let pool = self.seats[k].pool;
@@ -2585,6 +2880,10 @@ impl Table {
             self.stack.push(item);
             assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
         }
+        assert(log@ =~= old(log)@ + activate_events(
+            s,
+            Move::Activate(p.number as nat, ability as nat, widen(spend), target_in(target)),
+        ));
     }
 }
 
@@ -2760,11 +3059,585 @@ impl Game for Magic {
         Seen { me, game }
     }
 
+    fn apply(table: Table, m: Action) -> (step: Step<Table>) {
+        Self::play_move(table, m, &mut Log::off())
+    }
+}
+
+impl Magic {
+    /// Makes a legal move, reporting its events.
     #[verifier::spinoff_prover]
-    #[verifier::rlimit(400)]
+    #[verifier::rlimit(100)]
+    fn play_move(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+        ensures
+            match step {
+                Step::Next(next) => fits(next) && apply(state_of(table), m@) == Step::Next(
+                    state_of(next),
+                ),
+                Step::Won(side) => apply(state_of(table), m@) == Step::<State>::Won(side),
+            },
+            final(log)@ == old(log)@ + events(state_of(table), m@),
+    {
+        hide(events);
+        hide(apply);
+        hide(move_rest);
+        hide(grant_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_move_events(s, act);
+        }
+        let side = Self::whose(&table);
+        table.report_opening(side, &m, log);
+        match Self::perform(table, m, log) {
+            Step::Won(side) => {
+                proof {
+                    reveal(apply);
+                }
+                Step::Won(side)
+            },
+            Step::Next(table) => {
+                let step = Self::after_move(table, Ghost(s), Ghost(act), log);
+                assert(log@ =~= old(log)@ + events(s, act));
+                step
+            },
+        }
+    }
+
+    /// What the move itself does, before state-based actions.
+    fn perform(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        match &m {
+            AnyMove::PlayLand(..) => Self::make_play_land(table, m, log),
+            AnyMove::Cast(..) => Self::make_cast(table, m, log),
+            AnyMove::Activate(..) => Self::make_activation(table, m, log),
+            AnyMove::Attack(..) => Self::make_attack(table, m, log),
+            AnyMove::Block(..) => Self::make_block(table, m, log),
+            AnyMove::Assign(..) => Self::make_assign(table, m, log),
+            AnyMove::Discard(..) => Self::make_discard(table, m, log),
+            AnyMove::Keep(..) => Self::make_keep_one(table, m, log),
+            AnyMove::Pass => Self::make_pass(table, m, log),
+            AnyMove::Done => Self::make_done(table, m, log),
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_play_land(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is PlayLand,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::PlayLand(card) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        table.passed = false;
+        let ghost hand = table.seats@[k as int].hand@;
+        discard_from(&mut table.seats[k].hand, card);
+        table.seats[k].lands_played += 1;
+        let ghost u = state_of(table);
+        assert(u == State { passed: false, ..s }.with(
+            side,
+            Player {
+                hand: without(me.hand, card as nat),
+                lands_played: me.lands_played + 1,
+                ..me
+            },
+        ));
+        table.arrive(k, card);
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_cast(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Cast,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Cast(card, spend, target) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        table.passed = false;
+        let pool = table.seats[k].pool;
+        assert(spend.w <= pool.w && spend.u <= pool.u && spend.b <= pool.b && spend.r
+            <= pool.r && spend.g <= pool.g) by {
+            assert(widen(spend).at(0) <= me.pool.at(0));
+            assert(widen(spend).at(1) <= me.pool.at(1));
+            assert(widen(spend).at(2) <= me.pool.at(2));
+            assert(widen(spend).at(3) <= me.pool.at(3));
+            assert(widen(spend).at(4) <= me.pool.at(4));
+        }
+        discard_from(&mut table.seats[k].hand, card);
+        table.seats[k].pool = Five {
+            w: pool.w - spend.w,
+            u: pool.u - spend.u,
+            b: pool.b - spend.b,
+            r: pool.r - spend.r,
+            g: pool.g - spend.g,
+        };
+        assert(widen(table.seats@[k as int].pool) =~= spend_mana(me, widen(spend)).pool);
+        let item = StackItem { controller: side, card, ability: None, source: 0, target };
+        let ghost stacked = table.stack@;
+        table.stack.push(item);
+        assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(300)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_activation(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Activate,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Activate(number, ability, spend, target) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        let i = find_on(table.seats[k].battlefield.as_slice(), number);
+        assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+        table.activate(k, i, ability, spend, target, log);
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_attack(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Attack,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Attack(number) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        let i = find_on(table.seats[k].battlefield.as_slice(), number);
+        assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+        let p = table.seats[k].battlefield[i];
+        assert(me.battlefield[i as int] == permanent(p));
+        assert(s.cards[p.card as int] == table.catalog.cards@[p.card as int]@);
+        let tapped = !(table.catalog.cards[p.card].keywords.vigilance || p.granted.vigilance);
+        table.set_permanent(
+            k,
+            i,
+            Permanent { tapped, combat: Combat::Attacking { blocked: false }, ..p },
+        );
+        table.attacked = true;
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_block(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Block,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Block(blocker, attacker) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        let i = find_on(table.seats[k].battlefield.as_slice(), blocker);
+        assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+        let p = table.seats[k].battlefield[i];
+        assert(me.battlefield[i as int] == permanent(p));
+        table.set_permanent(
+            k,
+            i,
+            Permanent { combat: Combat::Blocking { attacker, assigned: 0 }, ..p },
+        );
+        let ghost u = state_of(table);
+        let (j, x) = table.locate(attacker);
+        proof {
+            lemma_find(u.a.battlefield, attacker as nat);
+            lemma_find(u.b.battlefield, attacker as nat);
+        }
+        let q = table.seats[j].battlefield[x];
+        table.set_permanent(
+            j,
+            x,
+            Permanent { combat: Combat::Attacking { blocked: true }, ..q },
+        );
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(300)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
     // Verus spells out the fields of a `let`-`else` pattern.
     #[allow(non_shorthand_field_patterns)]
-    fn apply(table: Table, m: Action) -> (step: Step<Table>) {
+    fn make_assign(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Assign,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Assign(blocker) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        let (j, x) = table.locate(blocker);
+        proof {
+            lemma_find(s.a.battlefield, blocker as nat);
+            lemma_find(s.b.battlefield, blocker as nat);
+        }
+        let q = table.seats[j].battlefield[x];
+        let ghost before = table.seats@[j as int].battlefield@;
+        assert(fine(s.cards, before[x as int]));
+        let ghost theirs = s.player(side.spec_other()).battlefield;
+        // A number names one permanent, so `q` is the defender's.
+        proof {
+            lemma_parts(s);
+            lemma_on_one_side(s, blocker as nat, side.spec_other());
+        }
+        assert(theirs[find(theirs, blocker as nat)] == permanent(q));
+        let Combat::Blocking { attacker, assigned } = q.combat else { return unreached() };
+        table.set_permanent(
+            j,
+            x,
+            Permanent {
+                combat: Combat::Blocking { attacker, assigned: assigned + 1 },
+                ..q
+            },
+        );
+        proof {
+            let u = state_of(table);
+            let v = on_creature(s, blocker as nat, assign_one());
+            assert(u.a.battlefield =~= v.a.battlefield);
+            assert(u.b.battlefield =~= v.b.battlefield);
+            assert(u == v);
+            lemma_assign_bounded(s, blocker as nat, u);
+            table.lemma_fit();
+        }
+        let ghost dealt = state_of(table);
+        table.damage_step(log);
+        proof {
+            let t = combat_damage(dealt);
+            lemma_priority_unseen(t, Some(t.active), false);
+        }
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_discard(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Discard,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Discard(card) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        let ghost yard = table.seats@[k as int].graveyard@;
+        discard_from(&mut table.seats[k].hand, card);
+        table.seats[k].graveyard.push(card);
+        assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
+        table.cleanup(log);
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_keep_one(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Keep,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let AnyMove::Keep(number) = m else { return unreached() };
+        let mut table = table;
+        let side = Self::whose(&table);
+        let k = seat_of(side);
+        let ghost me = s.player(side);
+        assert(me == table.seats@[k as int]@);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        let i = find_on(table.seats[k].battlefield.as_slice(), number);
+        assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+        table.passed = false;
+        table.priority = Some(table.active);
+        table.keep(k, i);
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_pass(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Pass,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
         let ghost s = state_of(table);
         let ghost act = m@;
         proof {
@@ -2776,174 +3649,77 @@ impl Game for Magic {
         }
         let mut table = table;
         let side = Self::whose(&table);
-        let k = seat_of(side);
-        let ghost me = s.player(side);
-        assert(me == table.seats@[k as int]@);
         assert(s.next <= 4 * MOST_CARDS);
         assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
-        match m {
-            AnyMove::PlayLand(card) => {
-                table.passed = false;
-                let ghost hand = table.seats@[k as int].hand@;
-                discard_from(&mut table.seats[k].hand, card);
-                table.seats[k].lands_played += 1;
-                let ghost u = state_of(table);
-                assert(u == State { passed: false, ..s }.with(
-                    side,
-                    Player {
-                        hand: without(me.hand, card as nat),
-                        lands_played: me.lands_played + 1,
-                        ..me
-                    },
-                ));
-                table.arrive(k, card);
-            },
-            AnyMove::Cast(card, spend, target) => {
-                table.passed = false;
-                let pool = table.seats[k].pool;
-                assert(spend.w <= pool.w && spend.u <= pool.u && spend.b <= pool.b && spend.r
-                    <= pool.r && spend.g <= pool.g) by {
-                    assert(widen(spend).at(0) <= me.pool.at(0));
-                    assert(widen(spend).at(1) <= me.pool.at(1));
-                    assert(widen(spend).at(2) <= me.pool.at(2));
-                    assert(widen(spend).at(3) <= me.pool.at(3));
-                    assert(widen(spend).at(4) <= me.pool.at(4));
-                }
-                discard_from(&mut table.seats[k].hand, card);
-                table.seats[k].pool = Five {
-                    w: pool.w - spend.w,
-                    u: pool.u - spend.u,
-                    b: pool.b - spend.b,
-                    r: pool.r - spend.r,
-                    g: pool.g - spend.g,
-                };
-                assert(widen(table.seats@[k as int].pool) =~= spend_mana(me, widen(spend)).pool);
-                let item = StackItem { controller: side, card, ability: None, source: 0, target };
-                let ghost stacked = table.stack@;
-                table.stack.push(item);
-                assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
-            },
-            AnyMove::Activate(number, ability, spend, target) => {
-                let i = find_on(table.seats[k].battlefield.as_slice(), number);
-                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
-                table.activate(k, i, ability, spend, target);
-            },
-            AnyMove::Attack(number) => {
-                let i = find_on(table.seats[k].battlefield.as_slice(), number);
-                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
-                let p = table.seats[k].battlefield[i];
-                assert(me.battlefield[i as int] == permanent(p));
-                assert(s.cards[p.card as int] == table.catalog.cards@[p.card as int]@);
-                let tapped = !(table.catalog.cards[p.card].keywords.vigilance || p.granted.vigilance);
-                table.set_permanent(
-                    k,
-                    i,
-                    Permanent { tapped, combat: Combat::Attacking { blocked: false }, ..p },
-                );
-                table.attacked = true;
-            },
-            AnyMove::Block(blocker, attacker) => {
-                let i = find_on(table.seats[k].battlefield.as_slice(), blocker);
-                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
-                let p = table.seats[k].battlefield[i];
-                assert(me.battlefield[i as int] == permanent(p));
-                table.set_permanent(
-                    k,
-                    i,
-                    Permanent { combat: Combat::Blocking { attacker, assigned: 0 }, ..p },
-                );
-                let ghost u = state_of(table);
-                let (j, x) = table.locate(attacker);
-                proof {
-                    lemma_find(u.a.battlefield, attacker as nat);
-                    lemma_find(u.b.battlefield, attacker as nat);
-                }
-                let q = table.seats[j].battlefield[x];
-                table.set_permanent(
-                    j,
-                    x,
-                    Permanent { combat: Combat::Attacking { blocked: true }, ..q },
-                );
-            },
-            AnyMove::Assign(blocker) => {
-                let (j, x) = table.locate(blocker);
-                proof {
-                    lemma_find(s.a.battlefield, blocker as nat);
-                    lemma_find(s.b.battlefield, blocker as nat);
-                }
-                let q = table.seats[j].battlefield[x];
-                let ghost before = table.seats@[j as int].battlefield@;
-                assert(fine(s.cards, before[x as int]));
-                let ghost theirs = s.player(side.spec_other()).battlefield;
-                // A number names one permanent, so `q` is the defender's.
-                proof {
-                    lemma_parts(s);
-                    lemma_on_one_side(s, blocker as nat, side.spec_other());
-                }
-                assert(theirs[find(theirs, blocker as nat)] == permanent(q));
-                let Combat::Blocking { attacker, assigned } = q.combat else { return unreached() };
-                table.set_permanent(
-                    j,
-                    x,
-                    Permanent {
-                        combat: Combat::Blocking { attacker, assigned: assigned + 1 },
-                        ..q
-                    },
-                );
-                proof {
-                    let u = state_of(table);
-                    let v = on_creature(s, blocker as nat, assign_one());
-                    assert(u.a.battlefield =~= v.a.battlefield);
-                    assert(u.b.battlefield =~= v.b.battlefield);
-                    assert(u == v);
-                    lemma_assign_bounded(s, blocker as nat, u);
-                    table.lemma_fit();
-                }
-                table.damage_step();
-            },
-            AnyMove::Discard(card) => {
-                let ghost yard = table.seats@[k as int].graveyard@;
-                discard_from(&mut table.seats[k].hand, card);
-                table.seats[k].graveyard.push(card);
-                assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
-                table.cleanup();
-            },
-            AnyMove::Keep(number) => {
-                let i = find_on(table.seats[k].battlefield.as_slice(), number);
-                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
-                table.passed = false;
-                table.priority = Some(table.active);
-                table.keep(k, i);
-            },
-            AnyMove::Pass => {
-                if !table.passed {
-                    table.priority = Some(side.other());
-                    table.passed = true;
-                } else if !table.stack.is_empty() {
-                    table.resolve();
-                } else {
-                    return match table.advance() {
-                        Step::Won(side) => Step::Won(side),
-                        Step::Next(table) => Self::after_move(table, Ghost(s), Ghost(act)),
-                    };
-                }
-            },
-            AnyMove::Done => {
-                if matches!(table.phase, Phase::EarlyDamage | Phase::CombatDamage) {
-                    table.combat_damage();
-                }
-                let active = table.active;
-                table.give(active);
-            },
+        if !table.passed {
+            table.priority = Some(side.other());
+            table.passed = true;
+        } else if !table.stack.is_empty() {
+            table.resolve(log);
+        } else {
+            return table.advance(log);
         }
-        Self::after_move(table, Ghost(s), Ghost(act))
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
     }
-}
 
-impl Magic {
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(100)]
+    #[cfg_attr(not(verus_only), allow(unused_variables))]
+    fn make_done(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+        requires
+            fits(table),
+            legal(state_of(table), m@),
+            m is Done,
+        ensures
+            match step {
+                Step::Next(next) => shaped(next) && effect_of_move(state_of(table), m@)
+                    == Step::Next(state_of(next)) && final(log)@ + owed(state_of(next))
+                    == old(log)@ + move_rest(state_of(table), m@),
+                Step::Won(side) => effect_of_move(state_of(table), m@) == Step::<State>::Won(side)
+                    && final(log)@ == old(log)@ + move_rest(state_of(table), m@),
+            },
+    {
+        hide(grant_events);
+        hide(combat_events);
+        hide(advance_events);
+        hide(resolve_events);
+        hide(activate_events);
+        hide(finish_turn_events);
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        proof {
+            table.lemma_fit();
+            lemma_budget(s);
+            lemma_keeps_formed(s, act);
+            lemma_keeps_bounded(s, act);
+            lemma_keeps_playable(s, act);
+        }
+        let mut table = table;
+        let side = Self::whose(&table);
+        assert(s.next <= 4 * MOST_CARDS);
+        assert(s.turn + s.a.library.len() + s.b.library.len() <= 1 + 2 * MOST_CARDS + 1);
+        if matches!(table.phase, Phase::EarlyDamage | Phase::CombatDamage) {
+            table.report_combat(log);
+            table.combat_damage();
+            proof {
+                let t = state_of(table);
+                lemma_priority_unseen(t, Some(t.active), false);
+            }
+        }
+        let active = table.active;
+        table.give(active);
+        assert(effect_of_move(s, act) == Step::Next(state_of(table)));
+        assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));
+        Step::Next(table)
+    }
+
     /// State-based actions, if a player would receive priority.
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn after_move(table: Table, s: Ghost<State>, m: Ghost<Move>) -> (step: Step<Table>)
+    fn after_move(table: Table, s: Ghost<State>, m: Ghost<Move>, log: &mut Log) -> (step: Step<
+        Table,
+    >)
         requires
             shaped(table),
             effect_of_move(s@, m@) == Step::Next(state_of(table)),
@@ -2956,6 +3732,7 @@ impl Magic {
                 Step::Next(next) => fits(next) && apply(s@, m@) == Step::Next(state_of(next)),
                 Step::Won(side) => apply(s@, m@) == Step::<State>::Won(side),
             },
+            final(log)@ == old(log)@ + owed(state_of(table)),
     {
         proof {
             lemma_keeps_formed(s@, m@);
@@ -2966,8 +3743,9 @@ impl Magic {
             proof {
                 table.lemma_fit();
             }
-            table.settle()
+            table.settle(log)
         } else {
+            assert(old(log)@ + owed(state_of(table)) =~= old(log)@);
             Step::Next(table)
         }
     }
@@ -3313,6 +4091,10 @@ fn play(cards: Vec<Card>, a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners
 }
 
 } // verus!
+
+mod report;
+#[cfg(verus_only)]
+use report::*;
 
 #[cfg(test)]
 mod tests;

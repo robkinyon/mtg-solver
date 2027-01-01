@@ -17,6 +17,10 @@ use crate::counting::*;
 #[cfg(verus_only)]
 use crate::deck_list::*;
 #[cfg(verus_only)]
+use crate::event_proofs::*;
+#[cfg(verus_only)]
+use crate::events::*;
+#[cfg(verus_only)]
 use crate::game::Magic;
 #[cfg(verus_only)]
 use crate::greedy::{lemma_first, lemma_least};
@@ -3489,6 +3493,231 @@ pub proof fn key_1_16()
         assert(sound(v, kept_legend(v))) by {
             reveal(kept_legend);
         }
+    }
+}
+
+// ---- Events. ----
+
+// Spec: LOG-1.1
+// Why: replaying a move is making it.
+pub proof fn log_1_1()
+    ensures LOG_1_1(),
+{
+    assert forall|s: State, m: Move| playable(s) && calm(s) && #[trigger] legal(s, m) implies replay(
+        s,
+        events(s, m),
+    ) == Some(apply(s, m)) by {
+        lemma_replays(s, m);
+    }
+}
+
+// Spec: LOG-1.2
+// Why: a legend's chooser has priority after every move.
+pub proof fn lemma_calm(s: State, m: Move)
+    ensures
+        apply(s, m) matches Step::Next(t) ==> calm(t),
+{
+    if let Step::Next(t) = effect_of_move(s, m) {
+        if t.priority is Some && t.a.life != 0 && t.b.life != 0 {
+            let u = State { a: bury(t.cards, t.a), b: bury(t.cards, t.b), ..t };
+            if let Some(side) = chooser(u) {
+                assert(chooser(State { priority: Some(side), ..u }) == chooser(u));
+            }
+        }
+    }
+}
+
+// Spec: LOG-1.2
+// Why: a game's log replays as far as the game has come, move by move.
+pub proof fn lemma_logged(start: State, moves: Seq<Move>)
+    requires
+        playable(start),
+        calm(start),
+    ensures
+        replay(start, logged(start, moves).1) == Some(logged(start, moves).0),
+        logged(start, moves).0 matches Step::Next(s) ==> playable(s) && calm(s),
+    decreases moves.len(),
+{
+    hide(legal);
+    hide(events);
+    hide(apply);
+    hide(playable);
+    hide(calm);
+    hide(replay);
+    if moves.len() == 0 {
+        reveal(replay);
+    } else {
+        lemma_logged(start, moves.drop_last());
+        let (reached, said) = logged(start, moves.drop_last());
+        let m = moves.last();
+        if let Step::Next(s) = reached {
+            if legal(s, m) {
+                lemma_replays(s, m);
+                lemma_keeps_playable(s, m);
+                lemma_then(start, said, events(s, m), s);
+                lemma_calm(s, m);
+            }
+        }
+    }
+}
+
+// Spec: LOG-1.2
+// Why: a game's start is one such start.
+pub proof fn log_1_2()
+    ensures LOG_1_2(),
+{
+    assert forall|start: State, moves: Seq<Move>| playable(start) && calm(start) implies replay(
+        start,
+        (#[trigger] logged(start, moves)).1,
+    ) == Some(logged(start, moves).0) by {
+        lemma_logged(start, moves);
+    }
+    assert forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
+        dealable(cards, a) && dealable(cards, b) && cards_sound(cards) implies {
+        let start = #[trigger] opening(cards, a, b, seed, g);
+        playable(start) && calm(start)
+    } by {
+        lemma_opening(cards, a, b, seed, g);
+        let start = opening(cards, a, b, seed, g);
+        assert(!conflicted(cards, start.a.battlefield));
+        assert(!conflicted(cards, start.b.battlefield));
+    }
+}
+
+// Spec: LOG-1.3
+// Why: priority and keeping are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_priority()
+    ensures order_of_priority(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: a land and casting are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_plays()
+    ensures order_of_plays(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: activating are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_activating()
+    ensures order_of_activating(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: attacks and blocks are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_declaring()
+    ensures order_of_declaring(),
+{
+    hide(effect_of_move);
+    hide(strike_events);
+    hide(advance_events);
+    hide(resolve_events);
+    hide(grant_events);
+    hide(finish_turn_events);
+    hide(activate_events);
+}
+
+// Spec: LOG-1.3
+// Why: discarding and done are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_discarding()
+    ensures order_of_discarding(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: the passes are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_passes()
+    ensures order_of_passes(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: resolving and effects are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_resolving()
+    ensures order_of_resolving(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: the steps are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_steps()
+    ensures order_of_steps(),
+{
+    assert forall|s: State| #[trigger] enter(s, Phase::Cleanup).player(s.active).hand == s.player(
+        s.active,
+    ).hand by {}
+}
+
+// Spec: LOG-1.3
+// Why: combat's events are written as that order.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order_of_combat()
+    ensures order_of_combat(),
+{
+}
+
+// Spec: LOG-1.3
+// Why: what the rules report is written as that order.
+pub proof fn log_1_3()
+    ensures LOG_1_3(),
+{
+    lemma_order_of_priority();
+    lemma_order_of_plays();
+    lemma_order_of_activating();
+    lemma_order_of_declaring();
+    lemma_order_of_discarding();
+    lemma_order_of_passes();
+    lemma_order_of_resolving();
+    lemma_order_of_steps();
+    lemma_order_of_combat();
+}
+
+// Spec: LOG-1.4
+// Why: each move's rules are said where they apply, and each hit is listed under
+// what deals it.
+pub proof fn log_1_4()
+    ensures LOG_1_4(),
+{
+    assert forall|s: State, m: Move, k: int|
+        playable(s) && calm(s) && legal(s, m) && 0 <= k < events(s, m).len() implies (
+    #[trigger] replay(s, events(s, m).take(k)) matches Some(Step::Next(mid)) && justified(
+        mid,
+        events(s, m)[k],
+    )) by {
+        lemma_replays(s, m);
+        lemma_fair_prefix(s, events(s, m), k);
+    }
+    assert forall|s: State, i: int|
+        s.stack.len() > 0 && 0 <= i < resolve_events(s).len() implies (#[trigger] resolve_events(
+        s,
+    )[i] matches Event::Damaged(source, _, _, _) ==> source == if s.stack.last().ability is None {
+        Source::Spell(s.stack.last().card)
+    } else {
+        Source::Permanent(s.stack.last().source)
+    }) by {
+        lemma_resolving_source(s, i);
+    }
+    assert forall|s: State, i: int|
+        0 <= i < combat_events(s).len() && (#[trigger] combat_events(s)[i]) is Damaged implies exists|
+        p: Permanent<nat>,
+    |
+        {
+            &&& s.a.battlefield.contains(p) || s.b.battlefield.contains(p)
+            &&& !(p.combat is Idle)
+            &&& #[trigger] dealt_by(s.cards, p, combat_events(s)[i])
+        } by {
+        let p = lemma_combat_source(s, i);
+        assert(dealt_by(s.cards, p, combat_events(s)[i]));
     }
 }
 

@@ -8,6 +8,8 @@ use crate::cards::*;
 #[cfg(verus_only)]
 use crate::deck::*;
 #[cfg(verus_only)]
+use crate::events::*;
+#[cfg(verus_only)]
 use crate::game::Magic;
 #[cfg(verus_only)]
 use crate::rules::*;
@@ -1917,6 +1919,500 @@ pub open spec fn SAMPLE_1_2() -> bool {
             cards,
             x,
         ) == deck_of(cards, y)
+}
+
+// ---- Events. ----
+
+/// LOG-1.1: applying the events of a legal move, in order, to the state it is
+/// made in gives the state and the winner making it gives. Of states in which
+/// no two permanents share a number, as `playable` has it.
+pub open spec fn LOG_1_1() -> bool {
+    forall|s: State, m: Move|
+        playable(s) && calm(s) && #[trigger] legal(s, m) ==> replay(s, events(s, m)) == Some(
+            apply(s, m),
+        )
+}
+
+/// A game's moves from `start`: where it has come to and what they reported.
+/// A move that is not legal where it is tried is not made.
+pub open spec fn logged(start: State, moves: Seq<Move>) -> (Step<State>, Seq<Event>)
+    decreases moves.len(),
+{
+    if moves.len() == 0 {
+        (Step::Next(start), Seq::empty())
+    } else {
+        let (reached, said) = logged(start, moves.drop_last());
+        match reached {
+            Step::Next(s) if legal(s, moves.last()) => (
+                apply(s, moves.last()),
+                said + events(s, moves.last()),
+            ),
+            _ => (reached, said),
+        }
+    }
+}
+
+/// LOG-1.2: the events of a game's moves, applied in order to its start, give
+/// each state the game passes through, and its winner; and a game's opening is
+/// such a start.
+pub open spec fn LOG_1_2() -> bool {
+    &&& forall|start: State, moves: Seq<Move>|
+        playable(start) && calm(start) ==> replay(start, (#[trigger] logged(start, moves)).1)
+            == Some(logged(start, moves).0)
+    &&& forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
+        dealable(cards, a) && dealable(cards, b) && cards_sound(cards) ==> {
+            let start = #[trigger] opening(cards, a, b, seed, g);
+            playable(start) && calm(start)
+        }
+}
+
+/// A deck of cards the table has, of a size that can be shuffled.
+pub open spec fn dealable(cards: Seq<Face>, deck: Seq<nat>) -> bool {
+    &&& card_order(deck).len() <= MOST_CARDS
+    &&& forall|i: int| 0 <= i < card_order(deck).len() ==> #[trigger] card_order(deck)[i]
+        < cards.len()
+}
+
+/// The state a move other than a pass has made before priority is given.
+pub open spec fn made_of(s: State, m: Move) -> State {
+    effect_of_move(s, m)->Next_0
+}
+
+/// LOG-1.3: each move reports the events of events.md, in its order. This is
+/// that section, bullet by bullet.
+pub open spec fn LOG_1_3() -> bool {
+    &&& order_of_priority()
+    &&& order_of_plays()
+    &&& order_of_activating()
+    &&& order_of_declaring()
+    &&& order_of_discarding()
+    &&& order_of_passes()
+    &&& order_of_resolving()
+    &&& order_of_steps()
+    &&& order_of_combat()
+}
+
+/// Priority, and keeping a legend.
+pub open spec fn order_of_priority() -> bool {
+    &&& forall|s: State, side: Side, passed: bool|
+        {
+            let said = #[trigger] grant_events(s, side, passed);
+            let after = State { a: bury(s.cards, s.a), b: bury(s.cards, s.b), ..s };
+            &&& s.a.life == 0 ==> said == seq![Event::Lost(Side::A, Loss::NoLife)]
+            &&& s.a.life != 0 && s.b.life == 0 ==> said == seq![
+                Event::Lost(Side::B, Loss::NoLife),
+            ]
+            &&& s.a.life != 0 && s.b.life != 0 ==> said == deaths(s.cards, s.a, Side::A) + deaths(
+                s.cards,
+                s.b,
+                Side::B,
+            ) + seq![
+                match chooser(after) {
+                    Some(owner) => Event::Await(owner, Awaited::Keep(side)),
+                    None => Event::GivenPriority(side, passed),
+                },
+            ]
+        }
+    &&& forall|s: State, number: nat|
+        {
+            let me = s.player(s.actor());
+            let card = me.battlefield[find(me.battlefield, number)].card;
+            #[trigger] events(s, Move::Keep(number)) == me.battlefield.filter(
+                goes_with(card, number),
+            ).map_values(
+                |p: Permanent<nat>| Event::Died(s.actor(), p.number, p.card, Death::Legend),
+            ) + grant_events(made_of(s, Move::Keep(number)), s.active, false)
+        }
+}
+
+/// A land, and casting.
+pub open spec fn order_of_plays() -> bool {
+    &&& forall|s: State, card: nat|
+        #[trigger] events(s, Move::PlayLand(card)) == seq![
+            Event::LandPlayed(s.actor(), card, s.next),
+        ] + grant_events(made_of(s, Move::PlayLand(card)), s.actor(), false)
+    &&& forall|s: State, card: nat, spend: Five<nat>, target: Option<Target<nat>>|
+        #[trigger] events(s, Move::Cast(card, spend, target)) == seq![
+            Event::SpellCast(s.actor(), card, target),
+            Event::ManaSpent(s.actor(), spend),
+        ] + grant_events(made_of(s, Move::Cast(card, spend, target)), s.actor(), false)
+}
+
+/// Activating an ability.
+pub open spec fn order_of_activating() -> bool {
+    forall|
+        s: State,
+        number: nat,
+        ability: nat,
+        spend: Five<nat>,
+        target: Option<Target<nat>>,
+    |
+        {
+            let m = Move::Activate(number, ability, spend, target);
+            let side = s.actor();
+            let me = s.player(side);
+            let card = me.battlefield[find(me.battlefield, number)].card;
+            let used = s.cards[card as int].abilities[ability as int];
+            #[trigger] events(s, Move::Activate(number, ability, spend, target)) == (if used.cost.filter(|part: Part| part is Mana).len() > 0 {
+                seq![Event::ManaSpent(side, spend)]
+            } else {
+                Seq::empty()
+            }) + (if taps_in(used.cost) > 0 {
+                seq![Event::BecameTapped(number)]
+            } else {
+                Seq::empty()
+            }) + (if sacrifices_in(used.cost) > 0 {
+                seq![Event::Sacrificed(side, number, card)]
+            } else {
+                Seq::empty()
+            }) + (if mana_only(used.effects) {
+                used.effects.map_values(
+                    |e: Effect|
+                        match e {
+                            Effect::AddMana(mana) => Event::ManaAdded(side, mana),
+                            _ => Event::IllegalTarget,
+                        },
+                )
+            } else {
+                seq![Event::Activation(side, number, card, ability, target)]
+            }) + grant_events(made_of(s, m), side, false)
+        }
+}
+
+/// Attacks, blocks and assigning damage.
+pub open spec fn order_of_declaring() -> bool {
+    &&& forall|s: State, number: nat|
+        {
+            let me = s.player(s.actor());
+            let p = me.battlefield[find(me.battlefield, number)];
+            #[trigger] events(s, Move::Attack(number)) == (if s.cards[p.card as int].keywords.vigilance
+                || p.granted.vigilance {
+                Seq::empty()
+            } else {
+                seq![Event::BecameTapped(number)]
+            }) + seq![Event::Declared(number)]
+        }
+    &&& forall|s: State, blocker: nat, attacker: nat|
+        #[trigger] events(s, Move::Block(blocker, attacker)) == seq![
+            Event::Blocked(blocker, attacker),
+        ]
+    &&& forall|s: State, blocker: nat|
+        {
+            let t = on_creature(s, blocker, assign_one());
+            #[trigger] events(s, Move::Assign(blocker)) == seq![Event::Assigned(blocker)]
+                + if left_to_give(t) > 0 {
+                Seq::empty()
+            } else {
+                strike_events(t)
+            }
+        }
+}
+
+/// A discard, and `done` after attacks or blocks.
+pub open spec fn order_of_discarding() -> bool {
+    &&& forall|s: State, card: nat|
+        {
+            let side = s.actor();
+            let me = s.player(side);
+            let t = s.with(
+                side,
+                Player { hand: without(me.hand, card), graveyard: me.graveyard.push(card), ..me },
+            );
+            #[trigger] events(s, Move::Discard(card)) == seq![Event::Discarded(side, card)]
+                + if t.player(t.active).hand.len() > HAND_LIMIT {
+                Seq::empty()
+            } else {
+                finish_turn_events(t)
+            }
+        }
+    &&& forall|s: State|
+        !(s.phase is EarlyDamage || s.phase is CombatDamage) ==> #[trigger] events(s, Move::Done)
+            == grant_events(made_of(s, Move::Done), s.active, false)
+}
+
+/// The two passes.
+pub open spec fn order_of_passes() -> bool {
+    forall|s: State|
+        {
+            let said = #[trigger] events(s, Move::Pass);
+            let other = s.actor().spec_other();
+            &&& !s.passed ==> said == grant_events(
+                State { priority: Some(other), passed: true, ..s },
+                other,
+                true,
+            )
+            &&& s.passed && s.stack.len() > 0 ==> said == resolve_events(s)
+            &&& s.passed && s.stack.len() == 0 ==> said == advance_events(s)
+        }
+}
+
+/// Resolving, and each effect.
+pub open spec fn order_of_resolving() -> bool {
+    &&& forall|s: State|
+        {
+            let item = s.stack.last();
+            let popped = State { stack: s.stack.drop_last(), ..s };
+            let effects = effects_of_item(s.cards, item);
+            #[trigger] resolve_events(s) == seq![Event::Resolving] + (if creature_spell(
+                s.cards,
+                item,
+            ) {
+                seq![Event::Entering(item.controller, item.card, s.next)]
+            } else {
+                (if mana_only(effects) || has_legal_target(popped, item) {
+                    effect_events(popped, item, effects)
+                } else {
+                    seq![Event::IllegalTarget]
+                }) + (if item.ability is None {
+                    seq![Event::PutInGraveyard(item.controller, item.card)]
+                } else {
+                    Seq::empty()
+                })
+            }) + grant_events(resolve(s), s.active, false)
+        }
+    &&& forall|s: State, item: StackItem<nat>, effects: Seq<Effect>|
+        #[trigger] effect_events(s, item, effects) == if effects.len() == 0 {
+            Seq::empty()
+        } else {
+            effect_events(s, item, effects.drop_last()) + act_events(
+                run_effects(s, item, effects.drop_last()),
+                item,
+                effects.last(),
+            )
+        }
+    &&& forall|s: State, item: StackItem<nat>, effect: Effect|
+        #[trigger] act_events(s, item, effect) == match effect {
+            Effect::AddMana(mana) => seq![Event::ManaAdded(item.controller, mana)],
+            _ => match item.target {
+                Some(target) => if still_there(s, target) {
+                    affect_events(s, item, effect, target)
+                } else {
+                    Seq::empty()
+                },
+                None => Seq::empty(),
+            },
+        }
+    &&& forall|s: State, item: StackItem<nat>, n: nat, target: Target<nat>|
+        {
+            let traits = s.cards[item.card as int].keywords;
+            let source = if item.ability is None {
+                Source::Spell(item.card)
+            } else {
+                Source::Permanent(item.source)
+            };
+            let link = traits.lifelink || source_has(s, item, Grant::Lifelink);
+            #[trigger] affect_events(s, item, Effect::Damage(n), target) == gained(
+                item.controller,
+                if link {
+                    n
+                } else {
+                    0
+                },
+            ) + dealt(
+                source,
+                target,
+                n,
+                traits.deathtouch || source_has(s, item, Grant::Deathtouch),
+            )
+        }
+    &&& forall|s: State, item: StackItem<nat>, g: Grant, c: nat|
+        #[trigger] affect_events(s, item, Effect::Grant(g), Target::Creature(c)) == seq![
+            Event::Granting(c, g),
+        ]
+    &&& forall|s: State, item: StackItem<nat>, p: nat, t: nat, c: nat|
+        #[trigger] affect_events(s, item, Effect::Pump(p, t), Target::Creature(c)) == seq![
+            Event::Pumped(c, p, t),
+        ]
+}
+
+/// A step ending and the next beginning, and the end of a turn.
+pub open spec fn order_of_steps() -> bool {
+    &&& forall|s: State, phase: Phase|
+        #[trigger] enter_events(s, phase) == (if s.a.pool == no_mana() {
+            Seq::empty()
+        } else {
+            seq![Event::PoolEmptied(Side::A)]
+        }) + (if s.b.pool == no_mana() {
+            Seq::empty()
+        } else {
+            seq![Event::PoolEmptied(Side::B)]
+        }) + seq![Event::StepBegun(phase)]
+    &&& forall|s: State|
+        {
+            let said = #[trigger] advance_events(s);
+            let then = |phase: Phase|
+                enter_events(s, phase) + grant_events(
+                    give(enter(s, phase), s.active),
+                    s.active,
+                    false,
+                );
+            let drawing = give(enter(s, Phase::Draw), s.active);
+            let library = drawing.player(s.active).library;
+            let damage = enter(s, next_damage(s));
+            let main = give(enter(s, Phase::SecondMain), s.active);
+            let cleaning = enter(s, Phase::Cleanup);
+            &&& s.phase is Upkeep && s.turn == 1 ==> said == then(Phase::Draw)
+            &&& s.phase is Upkeep && s.turn != 1 && library.len() == 0 ==> said == enter_events(
+                s,
+                Phase::Draw,
+            ) + seq![Event::Lost(s.active, Loss::EmptyLibrary)]
+            &&& s.phase is Upkeep && s.turn != 1 && library.len() > 0 ==> said == enter_events(
+                s,
+                Phase::Draw,
+            ) + seq![Event::Drawn(s.active, library[0])] + grant_events(
+                drawing.with(s.active, draw(drawing.player(s.active))),
+                s.active,
+                false,
+            )
+            &&& s.phase is Draw ==> said == then(Phase::FirstMain)
+            &&& s.phase is FirstMain ==> said == then(Phase::BeginCombat)
+            &&& s.phase is BeginCombat ==> said == enter_events(s, Phase::DeclareAttackers)
+                + seq![Event::Await(s.active, Awaited::Attacks)]
+            &&& s.phase is DeclareAttackers && s.attacked ==> said == enter_events(
+                s,
+                Phase::DeclareBlockers,
+            ) + seq![Event::Await(s.active.spec_other(), Awaited::Blocks)]
+            &&& s.phase is DeclareAttackers && !s.attacked ==> said == then(Phase::EndCombat)
+            &&& (s.phase is DeclareBlockers || s.phase is EarlyDamage) ==> said == enter_events(
+                s,
+                next_damage(s),
+            ) + if left_to_give(damage) > 0 {
+                seq![Event::Await(s.active, Awaited::Division)]
+            } else {
+                strike_events(damage)
+            }
+            &&& s.phase is CombatDamage ==> said == then(Phase::EndCombat)
+            &&& s.phase is EndCombat ==> said == enter_events(s, Phase::SecondMain) + seq![
+                Event::CombatEnded,
+            ] + grant_events(
+                State {
+                    a: all_permanents(main.a, |p: Permanent<nat>| leave_combat(p)),
+                    b: all_permanents(main.b, |p: Permanent<nat>| leave_combat(p)),
+                    ..main
+                },
+                s.active,
+                false,
+            )
+            &&& s.phase is SecondMain ==> said == then(Phase::End)
+            &&& s.phase is End ==> said == enter_events(s, Phase::Cleanup) + if cleaning.player(
+                s.active,
+            ).hand.len() > HAND_LIMIT {
+                seq![Event::Await(s.active, Awaited::Discard)]
+            } else {
+                finish_turn_events(cleaning)
+            }
+        }
+    &&& forall|s: State|
+        {
+            let other = s.active.spec_other();
+            #[trigger] finish_turn_events(s) == seq![
+                Event::CleanedUp,
+                Event::TurnBegun(s.turn + 1, other),
+                Event::Untapped(other),
+            ] + enter_events(s, Phase::Upkeep) + grant_events(end_turn(s), other, false)
+        }
+}
+
+/// Combat damage, and the priority after it.
+pub open spec fn order_of_combat() -> bool {
+    &&& forall|s: State|
+        #[trigger] combat_events(s) == seq![Event::CombatDealt] + gained(Side::A, gain(s, Side::A))
+            + gained(Side::B, gain(s, Side::B)) + s.player(s.active).battlefield.map_values(
+            |p: Permanent<nat>| attacker_events(s, p),
+        ).flatten() + s.player(s.active.spec_other()).battlefield.map_values(
+            |q: Permanent<nat>| blocker_events(s, q),
+        ).flatten()
+    &&& forall|s: State|
+        #[trigger] strike_events(s) == combat_events(s) + grant_events(
+            combat_damage(s),
+            s.active,
+            false,
+        )
+    &&& forall|s: State|
+        s.phase is EarlyDamage || s.phase is CombatDamage ==> #[trigger] events(s, Move::Done)
+            == strike_events(s)
+    &&& forall|source: Source, to: Target<nat>, deathtouch: bool|
+        #[trigger] dealt(source, to, 0, deathtouch) == Seq::<Event>::empty()
+}
+
+/// A `die` or `lose` says a rule that applies to the state it is applied to.
+pub open spec fn justified(s: State, e: Event) -> bool {
+    match e {
+        Event::Died(side, number, card, rule) => exists|i: int|
+            0 <= i < s.player(side).battlefield.len() && {
+                let p = #[trigger] s.player(side).battlefield[i];
+                &&& p.number == number && p.card == card
+                &&& ground(s.cards, s.player(side).battlefield, i, rule)
+            },
+        Event::Lost(side, Loss::NoLife) => s.player(side).life == 0,
+        Event::Lost(side, Loss::EmptyLibrary) => s.player(side).library.len() == 0,
+        _ => true,
+    }
+}
+
+/// Why the permanent in place `i` leaves.
+pub open spec fn ground(cards: Seq<Face>, field: Seq<Permanent<nat>>, i: int, rule: Death) -> bool {
+    let p = field[i];
+    match rule {
+        Death::Toughness => is_creature(cards, p) && toughness(cards, p) == 0,
+        Death::Damage => {
+            &&& is_creature(cards, p) && toughness(cards, p) > 0
+            &&& !(cards[p.card as int].keywords.indestructible || p.granted.indestructible)
+            &&& p.touched || p.damage >= toughness(cards, p)
+        },
+        Death::Legend => cards[p.card as int].supertypes.legendary && exists|j: int|
+            0 <= j < field.len() && j != i && (#[trigger] field[j]).card == p.card,
+    }
+}
+
+/// `e`, if damage, is `p`'s, with deathtouch when `p` has it.
+pub open spec fn dealt_by(cards: Seq<Face>, p: Permanent<nat>, e: Event) -> bool {
+    e matches Event::Damaged(source, _, _, deathtouch) ==> source == Source::Permanent(p.number)
+        && deathtouch == has_deathtouch(cards, p)
+}
+
+/// LOG-1.4: the rule on a `die` or `lose` applies where it is reported, and the
+/// source of `damage` is what dealt it: the instant or the permanent whose
+/// ability is resolving, or in combat a permanent attacking or blocking, which
+/// only a creature is declared to do.
+pub open spec fn LOG_1_4() -> bool {
+    &&& forall|s: State, m: Move, k: int|
+        playable(s) && calm(s) && legal(s, m) && 0 <= k < events(s, m).len() ==> (#[trigger] replay(
+            s,
+            events(s, m).take(k),
+        ) matches Some(Step::Next(mid)) && justified(mid, events(s, m)[k]))
+    &&& forall|s: State, i: int|
+        s.stack.len() > 0 && 0 <= i < resolve_events(s).len() ==> (#[trigger] resolve_events(s)[i]
+            matches Event::Damaged(source, _, _, _) ==> source == if s.stack.last().ability is None {
+            Source::Spell(s.stack.last().card)
+        } else {
+            Source::Permanent(s.stack.last().source)
+        })
+    &&& forall|s: State, i: int|
+        0 <= i < combat_events(s).len() && (#[trigger] combat_events(s)[i]) is Damaged ==> exists|
+            p: Permanent<nat>,
+        |
+            {
+                &&& s.a.battlefield.contains(p) || s.b.battlefield.contains(p)
+                &&& !(p.combat is Idle)
+                &&& #[trigger] dealt_by(s.cards, p, combat_events(s)[i])
+            }
+    &&& forall|s: State, number: nat|
+        {
+            let field = s.player(s.actor()).battlefield;
+            #[trigger] legal(s, Move::Attack(number)) ==> is_creature(
+                s.cards,
+                field[find(field, number)],
+            )
+        }
+    &&& forall|s: State, blocker: nat, attacker: nat|
+        {
+            let field = s.player(s.actor()).battlefield;
+            #[trigger] legal(s, Move::Block(blocker, attacker)) ==> is_creature(
+                s.cards,
+                field[find(field, blocker)],
+            )
+        }
 }
 
 } // verus!

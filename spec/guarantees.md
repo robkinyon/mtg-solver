@@ -100,10 +100,12 @@ What is not promised or not built, as of milestone 7A.
 - Lean proves MANA-1.3 only where no instant held adds mana, no creature held
   has toughness 0, and nothing held or on the battlefield has damage enough to
   finish the opponent. One example tests a mana spell that cannot be paid for.
-- LOG-1 is not yet demonstrated in Rust with Verus. Lean's proofs cover the
-  legal moves of states reached from the deal, not each function of the rules on
-  any state: replaying relies on no two permanents sharing a number. Haskell and
-  C++ test it on sampled states and moves.
+- LOG-1 is proved for less than every state. Lean's proofs cover the legal
+  moves of states reached from the deal, and Rust with Verus the legal moves of
+  states that could arise in a game, with any legend choice already given to its
+  chooser. Neither covers each function of the rules on any state: replaying
+  relies on no two permanents sharing a number. Haskell and C++ test it on
+  sampled states and moves.
 - [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
   their guarantee is a person's judgement.
 
