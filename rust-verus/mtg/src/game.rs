@@ -5,7 +5,7 @@
 use crate::bounds::*;
 #[cfg(verus_only)]
 use crate::cards::*;
-use crate::cards::{Five, Kind};
+use crate::cards::{Five, Grant, Keywords, Kind, NO_KEYWORDS};
 #[cfg(verus_only)]
 use crate::cards::MOST_CARDS;
 #[cfg(verus_only)]
@@ -20,6 +20,8 @@ use crate::deck_list::entries_of;
 use crate::greedy::Catalog;
 #[cfg(verus_only)]
 use crate::greedy::{lemma_tame, MOST_POOL};
+#[cfg(verus_only)]
+use crate::invariants::{formed, lemma_run_formed};
 #[cfg(verus_only)]
 use crate::proofs::*;
 #[cfg(verus_only)]
@@ -80,9 +82,70 @@ impl View for AnyMove<usize, Five<usize>> {
             AnyMove::Block(blocker, attacker) => AnyMove::Block(blocker as nat, attacker as nat),
             AnyMove::Assign(blocker) => AnyMove::Assign(blocker as nat),
             AnyMove::Discard(card) => AnyMove::Discard(card as nat),
+            AnyMove::Keep(number) => AnyMove::Keep(number as nat),
             AnyMove::Pass => AnyMove::Pass,
             AnyMove::Done => AnyMove::Done,
         }
+    }
+}
+
+/// `keywords` with one more granted.
+fn grant_to(keywords: Keywords, g: Grant) -> (all: Keywords)
+    ensures
+        all == granted(keywords, g),
+{
+    let mut all = keywords;
+    match g {
+        Grant::FirstStrike => all.first_strike = true,
+        Grant::Trample => all.trample = true,
+        Grant::Indestructible => all.indestructible = true,
+        Grant::Hexproof => all.hexproof = true,
+        Grant::Deathtouch => all.deathtouch = true,
+        Grant::Lifelink => all.lifelink = true,
+        Grant::Vigilance => all.vigilance = true,
+    }
+    all
+}
+
+/// What an effect does to a creature, as `affect` has it.
+pub open spec fn struck(s: State, effect: Effect, c: nat, touched: bool) -> State {
+    match effect {
+        Effect::Damage(n) => on_creature(
+            s,
+            c,
+            |x: Permanent<nat>| Permanent { damage: x.damage + n, touched: x.touched || touched, ..x },
+        ),
+        Effect::Grant(g) => on_creature(
+            State { grants: s.grants.push((c, g)), ..s },
+            c,
+            |x: Permanent<nat>| Permanent { granted: granted(x.granted, g), ..x },
+        ),
+        Effect::Pump(p, t) => on_creature(
+            s,
+            c,
+            |x: Permanent<nat>| Permanent {
+                bonus_power: x.bonus_power + p,
+                bonus_toughness: x.bonus_toughness + t,
+                ..x
+            },
+        ),
+        Effect::Destroy(..) => {
+            let side = if on_field(s.a.battlefield, c) {
+                Side::A
+            } else {
+                Side::B
+            };
+            let field = s.player(side).battlefield;
+            if s.cards[field[find(field, c)].card as int].keywords.indestructible || field[find(
+                field,
+                c,
+            )].granted.indestructible {
+                s
+            } else {
+                s.with(side, destroyed(s.player(side), c))
+            }
+        },
+        Effect::AddMana(_) => s,
     }
 }
 
@@ -111,6 +174,9 @@ pub open spec fn permanent(p: Permanent<usize>) -> Permanent<nat> {
         tapped: p.tapped,
         since_turn_began: p.since_turn_began,
         damage: p.damage as nat,
+        touched: p.touched,
+        granted: p.granted,
+        struck_early: p.struck_early,
         bonus_power: p.bonus_power as nat,
         bonus_toughness: p.bonus_toughness as nat,
         combat: combat_in(p.combat),
@@ -121,6 +187,7 @@ pub open spec fn item_in(x: StackItem<usize>) -> StackItem<nat> {
     StackItem {
         controller: x.controller,
         card: x.card as nat,
+        source: x.source as nat,
         ability: match x.ability {
             Some(a) => Some(a as nat),
             None => None,
@@ -190,6 +257,7 @@ pub struct Table {
     pub passed: bool,
     pub attacked: bool,
     pub stack: Vec<StackItem<usize>>,
+    pub grants: Vec<(usize, Grant)>,
     pub next: usize,
     pub seats: Vec<Seat>,
 }
@@ -204,6 +272,7 @@ pub open spec fn state_of(table: Table) -> State {
         passed: table.passed,
         attacked: table.attacked,
         stack: stack_of(table.stack@),
+        grants: table.grants@.map_values(|x: (usize, Grant)| (x.0 as nat, x.1)),
         next: table.next as nat,
         a: table.seats@[0]@,
         b: table.seats@[1]@,
@@ -430,6 +499,7 @@ impl Table {
                 self.passed == old(self).passed,
                 self.attacked == old(self).attacked,
                 self.stack == old(self).stack,
+                self.grants == old(self).grants,
                 self.next == old(self).next,
                 self.seats@[1 - k] == old(self).seats@[1 - k],
                 self.seats@[k as int] == (Seat {
@@ -443,6 +513,9 @@ impl Table {
                 Refresh::LeaveCombat => Permanent { combat: Combat::Idle, ..p },
                 Refresh::Mend => Permanent {
                     damage: 0,
+                    touched: false,
+                    granted: NO_KEYWORDS,
+                    struck_early: false,
                     bonus_power: 0,
                     bonus_toughness: 0,
                     ..p
@@ -476,6 +549,7 @@ impl Table {
         self.refresh(0, Refresh::Mend);
         self.refresh(1, Refresh::Mend);
         self.turn += 1;
+        self.grants.clear();
         self.active = self.active.other();
         let k = seat_of(self.active);
         self.refresh(k, Refresh::Untap);
@@ -485,6 +559,7 @@ impl Table {
         proof {
             assert((|p: Permanent<nat>| mend(p)) =~= Refresh::Mend.change());
             assert((|p: Permanent<nat>| untapped(p)) =~= Refresh::Untap.change());
+            assert(state_of(*self).grants =~= Seq::empty());
         }
     }
 
@@ -505,7 +580,46 @@ impl Table {
         }
     }
 
-    /// The power of a creature.
+    /// Only creatures still in combat can add an earlier damage step.
+    fn has_early(&self, k: usize) -> (found: bool)
+        requires
+            self.fit(),
+            k < 2,
+        ensures
+            found == has_early(faces_of(self.catalog.cards@), field_of(self.seats@[k as int].battlefield@)),
+    {
+        let ghost field = field_of(self.seats@[k as int].battlefield@);
+        let ghost cards = faces_of(self.catalog.cards@);
+        let mut i = 0;
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit(),
+                k < 2,
+                i <= field.len(),
+                field == field_of(self.seats@[k as int].battlefield@),
+                cards == faces_of(self.catalog.cards@),
+                forall|j: int| 0 <= j < i ==> {
+                    let p = #[trigger] field[j];
+                    let kw = cards[p.card as int].keywords;
+                    p.combat is Idle || !(kw.first_strike || p.granted.first_strike || kw.double_strike)
+                },
+            decreases field.len() - i,
+        {
+            let p = self.seats[k].battlefield[i];
+            assert(field[i as int] == permanent(p));
+            assert(fine(cards, p));
+            assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            let kw = self.catalog.cards[p.card].keywords;
+            if !matches!(p.combat, Combat::Idle) && (kw.first_strike || p.granted.first_strike || kw.double_strike) {
+                assert(has_early(cards, field));
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The power available in this damage step.
     fn power_of(&self, p: Permanent<usize>) -> (power: usize)
         requires
             shaped(*self),
@@ -513,11 +627,21 @@ impl Table {
             faces_of(self.catalog.cards@)[p.card as int].power <= 20,
             p.bonus_power <= MOST_POWER,
         ensures
-            power == crate::rules::power(faces_of(self.catalog.cards@), permanent(p)),
+            power == combat_power(faces_of(self.catalog.cards@), permanent(p), self.phase),
             power <= MOST_POWER + 20,
     {
         assert(faces_of(self.catalog.cards@)[p.card as int] == self.catalog.cards@[p.card as int]@);
-        self.catalog.cards[p.card].power + p.bonus_power
+        let card = &self.catalog.cards[p.card];
+        let strikes = if matches!(self.phase, Phase::EarlyDamage) {
+            card.keywords.first_strike || p.granted.first_strike
+        } else {
+            !p.struck_early
+        };
+        if card.keywords.double_strike || strikes {
+            card.power + p.bonus_power
+        } else {
+            0
+        }
     }
 
     /// Whether what is added to a permanent's numbers is in range.
@@ -532,12 +656,14 @@ impl Table {
         &&& self.seats@[1].battlefield@.len() <= MOST_CARDS
     }
 
-    /// And the damage too.
+    /// Enough room for combat damage and simultaneous life gain.
     pub open spec fn fit_to_add(&self) -> bool {
         &&& self.fit()
+        &&& self.seats@[0].life <= MOST_LIFE
+        &&& self.seats@[1].life <= MOST_LIFE
         &&& forall|k: int, i: int|
             0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() ==> (
-            #[trigger] self.seats@[k].battlefield@[i]).damage <= 20 + 20 * 6 * MOST_CARDS
+            #[trigger] self.seats@[k].battlefield@[i]).damage <= MOST_DAMAGE
     }
 
     // Spec: SAFE-1, no number overflows.
@@ -547,18 +673,37 @@ impl Table {
             shaped(*self),
             cards_known(state_of(*self).cards.len(), state_of(*self).a),
             cards_known(state_of(*self).cards.len(), state_of(*self).b),
-            loosely_bounded(state_of(*self)),
+            bounded(state_of(*self)),
             tame(state_of(*self).cards),
         ensures
-            self.fit(),
-            bounded(state_of(*self)) ==> self.fit_to_add(),
+            self.fit_to_add(),
     {
-        let s = state_of(*self);
+        self.lemma_fit_as(state_of(*self));
+    }
+
+    // Spec: SAFE-1, no number overflows.
+    // Why: part way through a list, the bounds are those of the state with the
+    // spell already in its graveyard, which has the same numbers.
+    proof fn lemma_fit_as(&self, s: State)
+        requires
+            shaped(*self),
+            cards_known(s.cards.len(), s.a),
+            cards_known(s.cards.len(), s.b),
+            bounded(s),
+            tame(s.cards),
+            s.cards == state_of(*self).cards,
+            s.a.battlefield == state_of(*self).a.battlefield,
+            s.b.battlefield == state_of(*self).b.battlefield,
+            s.a.life == state_of(*self).a.life,
+            s.b.life == state_of(*self).b.life,
+        ensures
+            self.fit_to_add(),
+    {
         lemma_budget(s);
         assert forall|k: int, i: int|
             0 <= k < 2 && 0 <= i < self.seats@[k].battlefield@.len() implies {
             &&& fine(faces_of(self.catalog.cards@), #[trigger] self.seats@[k].battlefield@[i])
-            &&& bounded(s) ==> self.seats@[k].battlefield@[i].damage <= 20 + 20 * 6 * MOST_CARDS
+            &&& self.seats@[k].battlefield@[i].damage <= MOST_DAMAGE
         } by {
             let side = if k == 0 {
                 Side::A
@@ -568,13 +713,11 @@ impl Table {
             let field = s.player(side).battlefield;
             let p = self.seats@[k].battlefield@[i];
             assert(field[i] == permanent(p));
-            assert(permanent_bounded(s.cards, field[i], budget(s), s.stack.len()));
+            assert(permanent_bounded(s.cards, combat_limit(s), field[i], budget(s), s.stack.len()));
             assert(cards_known(s.cards.len(), s.player(side)));
             assert(p.card < s.cards.len());
             assert(s.cards[p.card as int].power <= 20);
-            if bounded(s) {
-                assert(field[i].damage <= 20 + 20 * budget(s));
-            }
+            assert(field[i].damage <= combat_limit(s) + MOST_ADDED * budget(s));
         }
         assert(s.a.battlefield.len() <= zones(s, Side::A));
         assert(s.b.battlefield.len() <= zones(s, Side::B));
@@ -583,22 +726,25 @@ impl Table {
     /// The power of the creatures blocking the permanent of this number.
     // Verus has no `let` chains.
     #[allow(clippy::collapsible_if)]
-    fn blocking_power(&self, k: usize, number: usize) -> (sum: usize)
+    fn blocking_power(&self, k: usize, number: usize) -> (result: (usize, bool))
         requires
             self.fit_to_add(),
             k < 2,
         ensures
-            sum == total(
+            result.0 == total(
                 blockers(field_of(self.seats@[k as int].battlefield@), number as nat).map_values(
-                    |q: Permanent<nat>| power(faces_of(self.catalog.cards@), q),
+                    |q: Permanent<nat>| combat_power(faces_of(self.catalog.cards@), q, self.phase),
                 ),
             ),
-            sum <= MOST_CARDS * (MOST_POWER + 20),
+            result.0 <= MOST_CARDS * (MOST_POWER + 20),
+            result.1 == touched_by_blockers(self.phase, faces_of(self.catalog.cards@),
+                field_of(self.seats@[k as int].battlefield@), number as nat,
+                self.seats@[k as int].battlefield@.len() as int),
     {
         let ghost field = field_of(self.seats@[k as int].battlefield@);
         let ghost cards = faces_of(self.catalog.cards@);
         let ghost holds = |p: Permanent<nat>| blocks(p, number as nat);
-        let ghost each = |q: Permanent<nat>| power(cards, q);
+        let ghost each = |q: Permanent<nat>| combat_power(cards, q, self.phase);
         let ghost shares = field.map_values(
             |p: Permanent<nat>|
                 if holds(p) {
@@ -608,6 +754,7 @@ impl Table {
                 },
         );
         let mut sum = 0;
+        let mut touched = false;
         let mut i = 0;
         assert(shares.take(0) =~= Seq::empty());
         while i < self.seats[k].battlefield.len()
@@ -618,7 +765,7 @@ impl Table {
                 field == field_of(self.seats@[k as int].battlefield@),
                 cards == faces_of(self.catalog.cards@),
                 holds == (|p: Permanent<nat>| blocks(p, number as nat)),
-                each == (|q: Permanent<nat>| power(cards, q)),
+                each == (|q: Permanent<nat>| combat_power(cards, q, self.phase)),
                 shares == field.map_values(
                     |p: Permanent<nat>|
                         if holds(p) {
@@ -628,6 +775,7 @@ impl Table {
                         },
                 ),
                 sum == total(shares.take(i as int)),
+                touched == touched_by_blockers(self.phase, cards, field, number as nat, i as int),
                 sum <= i * (MOST_POWER + 20),
                 i <= field.len() <= MOST_CARDS,
             decreases field.len() - i,
@@ -640,9 +788,15 @@ impl Table {
             assert(field[i as int] == permanent(q));
             if let Combat::Blocking { attacker, .. } = q.combat {
                 if attacker == number {
-                    sum += self.power_of(q);
+                    let amount = self.power_of(q);
+                    sum += amount;
+                    assert(cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+                    if amount > 0 && (self.catalog.cards[q.card].keywords.deathtouch || q.granted.deathtouch) {
+                        touched = true;
+                    }
                 }
             }
+            assert(touched == touched_by_blockers(self.phase, cards, field, number as nat, i + 1));
             i += 1;
         }
         proof {
@@ -652,7 +806,7 @@ impl Table {
                 assert(holds =~= (|p: Permanent<nat>| blocks(p, number as nat)));
             }
         }
-        sum
+        (sum, touched)
     }
 
     /// How many creatures block it, and the damage divided among them.
@@ -780,12 +934,45 @@ impl Table {
         let p = self.seats[mine].battlefield[i];
         assert(s.player(self.active).battlefield[i as int] == permanent(p));
         let (count, given) = self.blockers_of(theirs, number);
-        if matches!(p.combat, Combat::Attacking { .. }) && count >= 2 {
+        assert(fine(s.cards, p));
+        assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+        if matches!(p.combat, Combat::Attacking { .. }) && count > 0
+            && (count >= 2 || (self.catalog.cards[p.card].keywords.trample || p.granted.trample)) {
             let power = self.power_of(p);
             power.saturating_sub(given)
         } else {
             0
         }
+    }
+
+    /// A trampler may stop assigning to this blocker when it has lethal damage.
+    pub fn needs_point(&self, q: Permanent<usize>) -> (needed: bool)
+        requires
+            self.fit_to_add(),
+            fine(state_of(*self).cards, q),
+            q.damage <= MOST_DAMAGE,
+        ensures
+            needed == needs_point(state_of(*self), permanent(q)),
+    {
+        if let Combat::Blocking { attacker, assigned } = q.combat {
+            if self.to_give(attacker) == 0 {
+                return false;
+            }
+            let ghost s = state_of(*self);
+            let k = seat_of(self.active);
+            let field = &self.seats[k].battlefield;
+            assert(s.player(self.active).battlefield == field_of(field@));
+            let i = find_on(field.as_slice(), attacker);
+            let p = field[i];
+            assert(fine(s.cards, p));
+            assert(s.player(self.active).battlefield[i as int] == permanent(p));
+            assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            assert(s.cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+            let kw = self.catalog.cards[p.card].keywords;
+            let toughness = self.catalog.cards[q.card].toughness + q.bonus_toughness;
+            return !(kw.trample || p.granted.trample) || (q.damage + assigned < toughness && !((kw.deathtouch || p.granted.deathtouch) && assigned > 0));
+        }
+        false
     }
 
     /// Whether any attacker's damage is still to be divided.
@@ -829,7 +1016,67 @@ impl Table {
         false
     }
 
+    /// Sum only lifelink sources that still have a damage recipient.
+    fn life_gain(&self, side: Side) -> (result: usize)
+        requires self.fit_to_add(),
+        ensures
+            result == gain(state_of(*self), side),
+            result <= MOST_CARDS * (MOST_POWER + 20),
+    {
+        let k = seat_of(side);
+        let other = 1 - k;
+        let ghost s = state_of(*self);
+        let ghost own = s.player(side).battlefield;
+        let ghost linked = own.map_values(|p: Permanent<nat>| linked_power(s, side, p));
+        let mut amount = 0;
+        let mut i = 0;
+        assert(linked.take(0) =~= Seq::empty());
+        while i < self.seats[k].battlefield.len()
+            invariant
+                self.fit_to_add(),
+                s == state_of(*self),
+                k == place(side),
+                k < 2,
+                other == 1 - k,
+                own == s.player(side).battlefield,
+                own == field_of(self.seats@[k as int].battlefield@),
+                s.player(side.spec_other()).battlefield == field_of(self.seats@[other as int].battlefield@),
+                linked == own.map_values(|p: Permanent<nat>| linked_power(s, side, p)),
+                i <= own.len() <= MOST_CARDS,
+                amount == total(linked.take(i as int)),
+                amount <= i * (MOST_POWER + 20),
+            decreases own.len() - i,
+        {
+            proof { lemma_room(i as int); }
+            let p = self.seats[k].battlefield[i];
+            assert(own[i as int] == permanent(p));
+            assert(fine(s.cards, p));
+            assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            assert(linked.take(i + 1).drop_last() =~= linked.take(i as int));
+            if self.catalog.cards[p.card].keywords.lifelink || p.granted.lifelink {
+                let deals = match p.combat {
+                    Combat::Idle => false,
+                    Combat::Attacking { blocked } => !blocked || (self.catalog.cards[p.card].keywords.trample || p.granted.trample)
+                        || self.blockers_of(other, p.number).0 > 0,
+                    Combat::Blocking { attacker, .. } => {
+                        let field = &self.seats[other].battlefield;
+                        let j = find_on(field.as_slice(), attacker);
+                        j < field.len() && matches!(field[j].combat, Combat::Attacking { .. })
+                    },
+                };
+                if deals {
+                    amount += self.power_of(p);
+                }
+            }
+            i += 1;
+        }
+        assert(linked.take(i as int) =~= linked);
+        amount
+    }
+
     /// Every attacking and blocking creature deals its damage at once.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
     fn combat_damage(&mut self)
         requires
             old(self).fit_to_add(),
@@ -845,15 +1092,7 @@ impl Table {
         let ghost blocking = s.player(self.active.spec_other()).battlefield;
         assert(attackers == field_of(self.seats@[mine as int].battlefield@));
         assert(blocking == field_of(self.seats@[theirs as int].battlefield@));
-        let ghost open_power = Seq::new(
-            attackers.len(),
-            |i: int|
-                if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                    power(cards, attackers[i])
-                } else {
-                    0
-                },
-        );
+        let ghost open_power = attackers.map_values(|p: Permanent<nat>| player_damage(s, p));
         // What each creature takes, worked out before any of it is dealt.
         let mut to_attackers: Vec<Permanent<usize>> = Vec::new();
         let mut unblocked = 0;
@@ -868,22 +1107,13 @@ impl Table {
                 cards == faces_of(self.catalog.cards@),
                 attackers == field_of(self.seats@[mine as int].battlefield@),
                 blocking == field_of(self.seats@[theirs as int].battlefield@),
-                open_power == Seq::new(
-                    attackers.len(),
-                    |i: int|
-                        if attackers[i].combat == (Combat::<nat>::Attacking { blocked: false }) {
-                            power(cards, attackers[i])
-                        } else {
-                            0
-                        },
-                ),
+                s == state_of(*self),
+                blocking == s.player(s.active.spec_other()).battlefield,
+                open_power == attackers.map_values(|p: Permanent<nat>| player_damage(s, p)),
                 i <= attackers.len() <= MOST_CARDS,
                 to_attackers@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == (Permanent {
-                        damage: attackers[j].damage + blocking_power(cards, blocking, attackers[j]),
-                        ..attackers[j]
-                    }),
+                    0 <= j < i ==> permanent(#[trigger] to_attackers@[j]) == struck_attacker(self.phase, cards, blocking, attackers[j]),
                 unblocked == total(open_power.take(i as int)),
                 unblocked <= i * (MOST_POWER + 20),
             decreases attackers.len() - i,
@@ -895,11 +1125,19 @@ impl Table {
             assert(attackers[i as int] == permanent(p));
             assert(open_power.take(i + 1).drop_last() =~= open_power.take(i as int));
             let mut struck = p;
+            assert(fine(cards, p));
+            assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+            struck.struck_early = self.catalog.cards[p.card].keywords.first_strike || p.granted.first_strike;
+            struck.touched = false;
             if let Combat::Attacking { blocked } = p.combat {
-                let taken = self.blocking_power(theirs, p.number);
+                let (taken, touched) = self.blocking_power(theirs, p.number);
+                struck.touched = touched;
                 struck.damage = p.damage + taken;
                 if !blocked {
                     unblocked += self.power_of(p);
+                } else if self.catalog.cards[p.card].keywords.trample || p.granted.trample {
+                    let (_, given) = self.blockers_of(theirs, p.number);
+                    unblocked += self.power_of(p).saturating_sub(given);
                 }
             }
             to_attackers.push(struck);
@@ -920,22 +1158,21 @@ impl Table {
                 i <= blocking.len(),
                 to_blockers@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == (Permanent {
-                        damage: blocking[j].damage + dealt_to(
-                            cards,
-                            attackers,
-                            blocking,
-                            blocking[j],
-                        ),
-                        ..blocking[j]
-                    }),
+                    0 <= j < i ==> permanent(#[trigger] to_blockers@[j]) == struck_blocker(self.phase, cards, attackers, blocking, blocking[j]),
             decreases blocking.len() - i,
         {
             let q = self.seats[theirs].battlefield[i];
             assert(blocking[i as int] == permanent(q));
             assert(assigned(permanent(q)) <= MOST_POWER);
             let mut struck = q;
+            assert(fine(cards, q));
+            assert(cards[q.card as int] == self.catalog.cards@[q.card as int]@);
+            struck.struck_early = self.catalog.cards[q.card].keywords.first_strike || q.granted.first_strike;
+            struck.touched = false;
             if let Combat::Blocking { attacker, assigned } = q.combat {
+                if matches!(self.phase, Phase::EarlyDamage) {
+                    struck.combat = Combat::Blocking { attacker, assigned: 0 };
+                }
                 let j = find_on(self.seats[mine].battlefield.as_slice(), attacker);
                 // Its attacker may have left the battlefield.
                 if j < self.seats[mine].battlefield.len() && matches!(
@@ -945,18 +1182,24 @@ impl Table {
                     let p = self.seats[mine].battlefield[j];
                     assert(attackers[j as int] == permanent(p));
                     let (count, _) = self.blockers_of(theirs, attacker);
-                    let dealt = if count == 1 {
+                    assert(fine(cards, p));
+                    assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    let dealt = if count == 1 && !(self.catalog.cards[p.card].keywords.trample || p.granted.trample) {
                         self.power_of(p)
                     } else {
                         assigned
                     };
                     struck.damage = q.damage + dealt;
+                    struck.touched = dealt > 0 && (self.catalog.cards[p.card].keywords.deathtouch || p.granted.deathtouch);
                 }
             }
             to_blockers.push(struck);
             i += 1;
         }
-        let life = self.seats[theirs].life;
+        let attacking_gain = self.life_gain(self.active);
+        let defending_gain = self.life_gain(self.active.other());
+        self.seats[mine].life += attacking_gain;
+        let life = self.seats[theirs].life + defending_gain;
         self.seats[theirs].life = life.saturating_sub(unblocked);
         self.seats[mine].battlefield = to_attackers;
         self.seats[theirs].battlefield = to_blockers;
@@ -1072,11 +1315,14 @@ impl Table {
                     table.give(active);
                 }
             },
-            Phase::DeclareBlockers => {
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
                 proof {
                     table.lemma_fit();
                 }
-                table.enter(Phase::CombatDamage);
+                let early = matches!(table.phase, Phase::DeclareBlockers) &&
+                    (table.has_early(0) || table.has_early(1));
+                table.enter(if early { Phase::EarlyDamage } else { Phase::CombatDamage });
+                table.priority = None;
                 table.damage_step();
             },
             Phase::CombatDamage => {
@@ -1108,9 +1354,44 @@ impl Table {
 
     // ---- The stack. ----
 
-    /// The card comes onto the battlefield of seat `k`.
+    /// Does this seat already control the legend?
+    pub fn duplicate_legend_of(&self, k: usize, card: usize) -> (duplicate: bool)
+        requires
+            shaped(*self),
+            k < 2,
+            card < self.catalog.cards@.len(),
+            state_of(*self).cards[card as int].supertypes.legendary,
+        ensures
+            duplicate == duplicate_legend(state_of(*self).cards,
+                field_of(self.seats@[k as int].battlefield@), card as nat),
+    {
+        let field = &self.seats[k].battlefield;
+        let ghost ps = field_of(field@);
+        let mut i = 0;
+        while i < field.len()
+            invariant
+                i <= field@.len(),
+                shaped(*self),
+                k < 2,
+                field@ == self.seats@[k as int].battlefield@,
+                state_of(*self).cards[card as int].supertypes.legendary,
+                ps == field_of(field@),
+                forall|j: int| 0 <= j < i ==> (#[trigger] ps[j]).card != card,
+            decreases field@.len() - i,
+        {
+            assert(ps[i as int] == permanent(field@[i as int]));
+            if field[i].card == card {
+                assert(exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).card == card);
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     fn arrive(&mut self, k: usize, card: usize)
         requires
+            card < old(self).catalog.cards@.len(),
             shaped(*old(self)),
             k < 2,
             old(self).next <= 4 * MOST_CARDS,
@@ -1133,6 +1414,9 @@ impl Table {
             tapped: false,
             since_turn_began: false,
             damage: 0,
+            touched: false,
+            granted: NO_KEYWORDS,
+            struck_early: false,
             bonus_power: 0,
             bonus_toughness: 0,
             combat: Combat::Idle,
@@ -1202,63 +1486,364 @@ impl Table {
         assert(cards_of(yard.push(p.card)) =~= cards_of(yard).push(p.card as nat));
     }
 
-    /// What an effect does to its target.
-    fn affect(&mut self, effect: Deed, target: Target<usize>)
+    /// Whether the permanent in place `i` is a legend with another of its name.
+    pub fn shared_at(&self, k: usize, i: usize) -> (shared: bool)
+        requires
+            shaped(*self),
+            k < 2,
+            i < self.seats@[k as int].battlefield@.len(),
+            forall|x: int|
+                0 <= x < self.seats@[k as int].battlefield@.len() ==> (
+                #[trigger] self.seats@[k as int].battlefield@[x]).card < self.catalog.cards@.len(),
+        ensures
+            shared == shares(
+                state_of(*self).cards,
+                field_of(self.seats@[k as int].battlefield@),
+                i as int,
+            ),
+    {
+        let ghost cards = state_of(*self).cards;
+        let field = &self.seats[k].battlefield;
+        let ghost ps = field_of(field@);
+        let card = field[i].card;
+        assert(ps[i as int] == permanent(field@[i as int]));
+        assert(cards == faces_of(self.catalog.cards@));
+        assert(self.seats@[k as int].battlefield@[i as int].card < self.catalog.cards@.len());
+        assert(card < cards.len());
+        assert(cards[card as int] == self.catalog.cards@[card as int]@);
+        assert(ps[i as int].card == card);
+        if !self.catalog.cards[card].supertypes.legendary {
+            assert(!cards[card as int].supertypes.legendary);
+            assert(!shares(cards, ps, i as int));
+            return false;
+        }
+        let mut j = 0;
+        while j < field.len()
+            invariant
+                j <= field@.len(),
+                i < field@.len(),
+                ps == field_of(field@),
+                card == field@[i as int].card,
+                cards == state_of(*self).cards,
+                k < 2,
+                field@ == self.seats@[k as int].battlefield@,
+                cards[card as int].supertypes.legendary,
+                forall|x: int| 0 <= x < j && x != i ==> (#[trigger] ps[x]).card != card,
+            decreases field@.len() - j,
+        {
+            assert(ps[j as int] == permanent(field@[j as int]));
+            if j != i && field[j].card == card {
+                assert(ps[i as int] == permanent(field@[i as int]));
+                assert(ps[j as int].card == ps[i as int].card);
+                assert(shares(cards, ps, i as int));
+                return true;
+            }
+            j += 1;
+        }
+        assert(ps[i as int] == permanent(field@[i as int]));
+        assert(!shares(cards, ps, i as int)) by {
+            if shares(cards, ps, i as int) {
+                let x = choose|x: int|
+                    0 <= x < ps.len() && x != i && (#[trigger] ps[x]).card == ps[i as int].card;
+                assert(ps[x].card != card);
+            }
+        }
+        false
+    }
+
+    /// Whether the seat has a legend to choose.
+    pub fn shares_a_legend(&self, k: usize) -> (some: bool)
+        requires
+            shaped(*self),
+            k < 2,
+            forall|x: int|
+                0 <= x < self.seats@[k as int].battlefield@.len() ==> (
+                #[trigger] self.seats@[k as int].battlefield@[x]).card < self.catalog.cards@.len(),
+        ensures
+            some == conflicted(
+                state_of(*self).cards,
+                field_of(self.seats@[k as int].battlefield@),
+            ),
+    {
+        let ghost cards = state_of(*self).cards;
+        let ghost ps = field_of(self.seats@[k as int].battlefield@);
+        let mut i = 0;
+        while i < self.seats[k].battlefield.len()
+            invariant
+                i <= ps.len(),
+                shaped(*self),
+                k < 2,
+                cards == state_of(*self).cards,
+                ps == field_of(self.seats@[k as int].battlefield@),
+                forall|x: int|
+                    0 <= x < self.seats@[k as int].battlefield@.len() ==> (
+                    #[trigger] self.seats@[k as int].battlefield@[x]).card < self.catalog.cards@.len(),
+                forall|x: int| 0 <= x < i ==> !#[trigger] shares(cards, ps, x),
+            decreases ps.len() - i,
+        {
+            if self.shared_at(k, i) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The permanent in place `i` stays; the others of its card go to the
+    /// graveyard.
+    fn keep(&mut self, k: usize, i: usize)
         requires
             shaped(*old(self)),
+            k < 2,
+            i < old(self).seats@[k as int].battlefield@.len(),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == ({
+                let s = state_of(*old(self));
+                let side = if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                };
+                let chosen = s.player(side).battlefield[i as int];
+                s.with(side, keep(s.player(side), chosen.card, chosen.number))
+            }),
+    {
+        let ghost s = state_of(*self);
+        let ghost side = if k == 0 {
+            Side::A
+        } else {
+            Side::B
+        };
+        let ghost p = s.player(side);
+        let ghost field = self.seats@[k as int].battlefield@;
+        let chosen = self.seats[k].battlefield[i];
+        let ghost card = chosen.card as nat;
+        let ghost number = chosen.number as nat;
+        let ghost stays = stays_with(card, number);
+        let ghost goes = goes_with(card, number);
+        assert(p.battlefield == field_of(field));
+        let mut kept: Vec<Permanent<usize>> = Vec::new();
+        let mut j = 0;
+        proof {
+            reveal(Seq::filter);
+            assert(p.battlefield.take(0) =~= Seq::empty());
+            assert(field_of(kept@) =~= p.battlefield.take(0).filter(stays));
+            assert(cards_of(self.seats@[k as int].graveyard@) =~= p.graveyard
+                + p.battlefield.take(0).filter(goes).map_values(|x: Permanent<nat>| x.card));
+        }
+        while j < self.seats[k].battlefield.len()
+            invariant
+                shaped(*self),
+                k < 2,
+                s == state_of(*old(self)),
+                p == s.player(side),
+                side == if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                card == chosen.card as nat,
+                number == chosen.number as nat,
+                p.battlefield == field_of(field),
+                stays == stays_with(card, number),
+                goes == goes_with(card, number),
+                self.seats@[k as int].battlefield@ == field,
+                self.seats@[1 - k] == old(self).seats@[1 - k],
+                self.seats@[k as int] == (Seat {
+                    graveyard: self.seats@[k as int].graveyard,
+                    ..old(self).seats@[k as int]
+                }),
+                self.catalog == old(self).catalog,
+                self.turn == old(self).turn,
+                self.phase == old(self).phase,
+                self.active == old(self).active,
+                self.priority == old(self).priority,
+                self.passed == old(self).passed,
+                self.attacked == old(self).attacked,
+                self.stack == old(self).stack,
+                self.grants == old(self).grants,
+                self.next == old(self).next,
+                j <= field.len(),
+                field_of(kept@) == p.battlefield.take(j as int).filter(stays),
+                cards_of(self.seats@[k as int].graveyard@) == p.graveyard + p.battlefield.take(
+                    j as int,
+                ).filter(goes).map_values(|x: Permanent<nat>| x.card),
+            decreases field.len() - j,
+        {
+            let x = self.seats[k].battlefield[j];
+            let ghost was = p.battlefield.take(j as int);
+            let ghost now = p.battlefield.take(j + 1);
+            assert(p.battlefield[j as int] == permanent(x));
+            assert(now =~= was.push(permanent(x)));
+            proof {
+                reveal(Seq::filter);
+                assert(now.drop_last() =~= was);
+            }
+            if x.card != chosen.card || x.number == chosen.number {
+                let ghost held = kept@;
+                kept.push(x);
+                proof {
+                    assert(now.filter(stays) =~= was.filter(stays).push(permanent(x)));
+                    assert(now.filter(goes) =~= was.filter(goes));
+                    assert(field_of(held.push(x)) =~= field_of(held).push(permanent(x)));
+                }
+            } else {
+                let ghost held = self.seats@[k as int].graveyard@;
+                self.seats[k].graveyard.push(x.card);
+                proof {
+                    assert(now.filter(stays) =~= was.filter(stays));
+                    assert(now.filter(goes) =~= was.filter(goes).push(permanent(x)));
+                    assert(cards_of(held.push(x.card)) =~= cards_of(held).push(x.card as nat));
+                    assert(now.filter(goes).map_values(|x: Permanent<nat>| x.card) =~= was.filter(
+                        goes,
+                    ).map_values(|x: Permanent<nat>| x.card).push(x.card as nat));
+                }
+            }
+            j += 1;
+        }
+        assert(p.battlefield.take(j as int) =~= p.battlefield);
+        self.seats[k].battlefield = kept;
+    }
+
+    /// Look up the source by permanent number, never by the printed card.
+    fn source_has(&self, item: StackItem<usize>, g: Grant) -> (found: bool)
+        ensures
+            found == source_has(state_of(*self), item_in(item), g),
+    {
+        if item.ability.is_none() {
+            return false;
+        }
+        let ghost gifts = state_of(*self).grants;
+        let mut i = 0;
+        while i < self.grants.len()
+            invariant
+                i <= gifts.len(),
+                gifts == state_of(*self).grants,
+                item.ability is Some,
+                forall|j: int| 0 <= j < i ==> #[trigger] gifts[j] != (item.source as nat, g),
+            decreases gifts.len() - i,
+        {
+            let (n, grant) = self.grants[i];
+            assert(gifts[i as int] == (n as nat, grant));
+            if n == item.source && grant == g {
+                assert(gifts.contains((item.source as nat, g)));
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// What an effect does to its target.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
+    fn affect(&mut self, item: StackItem<usize>, effect: Deed, target: Target<usize>)
+        requires
+            shaped(*old(self)),
+            item.card < old(self).catalog.cards@.len(),
             small(effect@),
-            legal_target(state_of(*old(self)), effect@, target_in(Some(target))->0),
+            targeted(effect@),
+            still_there(state_of(*old(self)), target_in(Some(target))->0),
             old(self).fit_to_add(),
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == affect(
                 state_of(*old(self)),
+                item_in(item),
                 effect@,
                 target_in(Some(target))->0,
             ),
     {
         let ghost s = state_of(*self);
+        let traits = self.catalog.cards[item.card].keywords;
+        assert(s.cards[item.card as int] == self.catalog.cards@[item.card as int]@);
+        if let (Deed::Damage(n), true) = (effect, traits.lifelink || self.source_has(item, Grant::Lifelink)) {
+            let k = seat_of(item.controller);
+            self.seats[k].life += n;
+        }
         match target {
             Target::Player(side) => {
-                // Only damage may name a player.
-                let Deed::Damage(n) = effect else { return unreached() };
+                // Only damage does anything to a player.
+                let n = if let Deed::Damage(n) = effect { n } else { 0 };
                 let k = seat_of(side);
                 let life = self.seats[k].life;
                 self.seats[k].life = life.saturating_sub(n);
             },
             Target::Creature(number) => {
-                let (k, i) = self.locate(number);
-                proof {
-                    lemma_find(s.a.battlefield, number as nat);
-                    lemma_find(s.b.battlefield, number as nat);
-                }
-                let p = self.seats[k].battlefield[i];
-                let ghost side = if k == 0 {
-                    Side::A
-                } else {
-                    Side::B
-                };
-                assert(s.player(side).battlefield[i as int] == permanent(p));
-                assert(fine(faces_of(self.catalog.cards@), p));
-                match effect {
-                    Deed::Damage(n) => {
-                        self.set_permanent(k, i, Permanent { damage: p.damage + n, ..p });
+                assert(state_of(*self).a.battlefield == s.a.battlefield);
+                let touched = matches!(effect, Deed::Damage(n) if n > 0) && (traits.deathtouch
+                    || self.source_has(item, Grant::Deathtouch));
+                self.affect_creature(effect, number, touched);
+            },
+        }
+    }
+
+    /// What an effect does to a creature, `touched` saying whether its damage
+    /// is from a source with deathtouch.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
+    fn affect_creature(&mut self, effect: Deed, number: usize, touched: bool)
+        requires
+            shaped(*old(self)),
+            old(self).fit(),
+            small(effect@),
+            targeted(effect@),
+            still_there(state_of(*old(self)), Target::Creature(number as nat)),
+            forall|k: int, i: int|
+                0 <= k < 2 && 0 <= i < old(self).seats@[k].battlefield@.len() ==> (
+                #[trigger] old(self).seats@[k].battlefield@[i]).damage <= MOST_DAMAGE,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == struck(
+                state_of(*old(self)),
+                effect@,
+                number as nat,
+                touched,
+            ),
+    {
+        let ghost s = state_of(*self);
+        let (k, i) = self.locate(number);
+        proof {
+            lemma_find(s.a.battlefield, number as nat);
+            lemma_find(s.b.battlefield, number as nat);
+        }
+        let p = self.seats[k].battlefield[i];
+        let ghost side = if k == 0 {
+            Side::A
+        } else {
+            Side::B
+        };
+        assert(s.player(side).battlefield[i as int] == permanent(p));
+        assert(fine(faces_of(self.catalog.cards@), p));
+        match effect {
+            Deed::Damage(n) => {
+                self.set_permanent(k, i, Permanent { damage: p.damage + n, touched: p.touched || touched, ..p });
+                assert(state_of(*self) == struck(s, effect@, number as nat, touched));
+            },
+            Deed::Grant(g) => {
+                let granted = grant_to(p.granted, g);
+                self.grants.push((number, g));
+                assert(state_of(*self).grants =~= s.grants.push((number as nat, g)));
+                assert(state_of(*self) == (State { grants: s.grants.push((number as nat, g)), ..s }));
+                self.set_permanent(k, i, Permanent { granted, ..p });
+            },
+            Deed::Pump(power, toughness) => {
+                self.set_permanent(
+                    k,
+                    i,
+                    Permanent {
+                        bonus_power: p.bonus_power + power,
+                        bonus_toughness: p.bonus_toughness + toughness,
+                        ..p
                     },
-                    Deed::Pump(power, toughness) => {
-                        self.set_permanent(
-                            k,
-                            i,
-                            Permanent {
-                                bonus_power: p.bonus_power + power,
-                                bonus_toughness: p.bonus_toughness + toughness,
-                                ..p
-                            },
-                        );
-                    },
-                    // Mana has no target, so this destroys.
-                    Deed::Destroy(_) | Deed::AddMana(_) => {
-                        self.bury_one(k, i);
-                    },
+                );
+            },
+            // Mana has no target, so this destroys.
+            Deed::Destroy(..) | Deed::AddMana(_) => {
+                assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                if !(self.catalog.cards[p.card].keywords.indestructible || p.granted.indestructible) {
+                    self.bury_one(k, i);
                 }
             },
         }
@@ -1267,6 +1852,8 @@ impl Table {
     /// The object put on the stack last resolves.
     // Verus has no `let` chains.
     #[allow(clippy::unnecessary_unwrap)]
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(40)]
     fn resolve(&mut self)
         requires
             fits(*old(self)),
@@ -1298,23 +1885,16 @@ impl Table {
             self.arrive(k, item.card);
             return;
         }
-        let effect = match item.ability {
-            Some(a) => {
-                assert(card@.abilities[a as int] == card.abilities@[a as int]@);
-                card.abilities[a].effect
-            },
-            None => card.effect.unwrap(),
-        };
-        assert(effect@ == effect_of_item(s.cards, item_in(item)));
-        if let Deed::AddMana(mana) = effect {
-            proof {
-                lemma_budget(s);
-                assert(u.a.pool == s.a.pool && u.b.pool == s.b.pool);
-                assert(mana_total(u.player(item.controller).pool) <= MOST_POOL);
-            }
-            self.add_mana(seat_of(item.controller), mana);
-        } else if item.target.is_some() && self.still_legal(effect, item.target.unwrap()) {
-            self.affect(effect, item.target.unwrap());
+        proof {
+            lemma_ready_to_run(s);
+            lemma_run_formed(u, item_in(item), effects_of_item(s.cards, item_in(item)));
+        }
+        let runs = self.adds_only(item) || (item.target.is_some() && self.aim_legal(
+            item,
+            item.target.unwrap(),
+        ));
+        if runs {
+            self.run_list(item);
         }
         if item.ability.is_none() {
             let k = seat_of(item.controller);
@@ -1324,13 +1904,306 @@ impl Table {
         }
     }
 
+    /// How many effects the card's spell, or the ability in use, has.
+    fn effect_count(&self, item: StackItem<usize>) -> (n: usize)
+        requires
+            item.card < self.catalog.cards@.len(),
+            item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+        ensures
+            n == effects_of_item(faces_of(self.catalog.cards@), item_in(item)).len(),
+    {
+        let card = &self.catalog.cards[item.card];
+        assert(faces_of(self.catalog.cards@)[item.card as int] == card@);
+        match item.ability {
+            Some(a) => {
+                assert(card@.abilities[a as int] == card.abilities@[a as int]@);
+                card.abilities[a].effects.len()
+            },
+            None => card.effects.len(),
+        }
+    }
+
+    /// The effect in place `j` of that list.
+    fn effect_at(&self, item: StackItem<usize>, j: usize) -> (effect: Deed)
+        requires
+            item.card < self.catalog.cards@.len(),
+            item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+            j < effects_of_item(faces_of(self.catalog.cards@), item_in(item)).len(),
+        ensures
+            effect@ == effects_of_item(faces_of(self.catalog.cards@), item_in(item))[j as int],
+    {
+        let card = &self.catalog.cards[item.card];
+        assert(faces_of(self.catalog.cards@)[item.card as int] == card@);
+        match item.ability {
+            Some(a) => {
+                assert(card@.abilities[a as int] == card.abilities@[a as int]@);
+                card.abilities[a].effects[j]
+            },
+            None => card.effects[j],
+        }
+    }
+
+    /// Whether the list only adds mana.
+    fn adds_only(&self, item: StackItem<usize>) -> (only: bool)
+        requires
+            item.card < self.catalog.cards@.len(),
+            item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+        ensures
+            only == mana_only(effects_of_item(faces_of(self.catalog.cards@), item_in(item))),
+    {
+        let ghost effects = effects_of_item(faces_of(self.catalog.cards@), item_in(item));
+        let n = self.effect_count(item);
+        let mut j = 0;
+        while j < n
+            invariant
+                j <= n == effects.len(),
+                effects == effects_of_item(faces_of(self.catalog.cards@), item_in(item)),
+                item.card < self.catalog.cards@.len(),
+                item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+                forall|i: int| 0 <= i < j ==> !targeted(#[trigger] effects[i]),
+            decreases n - j,
+        {
+            if !matches!(self.effect_at(item, j), Deed::AddMana(_)) {
+                assert(targeted(effects[j as int]));
+                return false;
+            }
+            j += 1;
+        }
+        true
+    }
+
+    /// Whether the target is legal for every effect of the list that takes one.
+    fn aim_legal(&self, item: StackItem<usize>, target: Target<usize>) -> (legal: bool)
+        requires
+            shaped(*self),
+            cards_known(self.catalog.cards@.len(), state_of(*self).a),
+            cards_known(self.catalog.cards@.len(), state_of(*self).b),
+            item.card < self.catalog.cards@.len(),
+            item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+        ensures
+            legal == legal_aim(
+                state_of(*self),
+                item.controller,
+                effects_of_item(state_of(*self).cards, item_in(item)),
+                target_in(Some(target))->0,
+            ),
+    {
+        let ghost s = state_of(*self);
+        let ghost effects = effects_of_item(s.cards, item_in(item));
+        let ghost aim = target_in(Some(target))->0;
+        let n = self.effect_count(item);
+        let mut j = 0;
+        while j < n
+            invariant
+                j <= n == effects.len(),
+                s == state_of(*self),
+                effects == effects_of_item(s.cards, item_in(item)),
+                aim == target_in(Some(target))->0,
+                shaped(*self),
+                cards_known(self.catalog.cards@.len(), s.a),
+                cards_known(self.catalog.cards@.len(), s.b),
+                item.card < self.catalog.cards@.len(),
+                item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+                forall|i: int|
+                    0 <= i < j && targeted(#[trigger] effects[i]) ==> targetable(
+                        s,
+                        item.controller,
+                        effects[i],
+                        aim,
+                    ),
+            decreases n - j,
+        {
+            let effect = self.effect_at(item, j);
+            if !matches!(effect, Deed::AddMana(_)) && !self.still_legal(item.controller, effect, target) {
+                assert(targeted(effects[j as int]));
+                return false;
+            }
+            j += 1;
+        }
+        true
+    }
+
+    /// Whether a target is still there to be affected.
+    fn is_there(&self, target: Target<usize>) -> (there: bool)
+        requires
+            shaped(*self),
+        ensures
+            there == still_there(state_of(*self), target_in(Some(target))->0),
+    {
+        match target {
+            Target::Player(_) => true,
+            Target::Creature(number) => find_on(self.seats[0].battlefield.as_slice(), number)
+                < self.seats[0].battlefield.len() || find_on(
+                self.seats[1].battlefield.as_slice(),
+                number,
+            ) < self.seats[1].battlefield.len(),
+        }
+    }
+
+    /// The effects of the object resolving, in written order.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
+    fn run_list(&mut self, item: StackItem<usize>)
+        requires
+            shaped(*old(self)),
+            item.card < old(self).catalog.cards@.len(),
+            item.ability matches Some(a) ==> a < old(self).catalog.cards@[item.card as int]@.abilities.len(),
+            tame(state_of(*old(self)).cards),
+            formed(state_of(*old(self))),
+            small_list(effects_of_item(state_of(*old(self)).cards, item_in(item))),
+            spare(spent(state_of(*old(self)), item_in(item)), MOST_PARTS as nat),
+            forall|j: int|
+                0 <= j < effects_of_item(state_of(*old(self)).cards, item_in(item)).len()
+                    && targeted(
+                    #[trigger] effects_of_item(state_of(*old(self)).cards, item_in(item))[j],
+                ) && item_in(item).target is Some ==> names_creature(
+                    state_of(*old(self)),
+                    item_in(item).target->0,
+                ),
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == run_effects(
+                state_of(*old(self)),
+                item_in(item),
+                effects_of_item(state_of(*old(self)).cards, item_in(item)),
+            ),
+    {
+        let ghost u = state_of(*self);
+        let ghost entry = item_in(item);
+        let ghost effects = effects_of_item(u.cards, entry);
+        let n = self.effect_count(item);
+        let mut j = 0;
+        proof {
+            assert(effects.take(0) =~= Seq::empty());
+        }
+        while j < n
+            invariant
+                j <= n == effects.len() <= MOST_PARTS,
+                entry == item_in(item),
+                effects == effects_of_item(u.cards, entry),
+                shaped(*self),
+                self.catalog.cards@.len() == u.cards.len(),
+                faces_of(self.catalog.cards@) == u.cards,
+                item.card < self.catalog.cards@.len(),
+                item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+                tame(u.cards),
+                formed(u),
+                small_list(effects),
+                spare(spent(u, entry), MOST_PARTS as nat),
+                forall|i: int|
+                    0 <= i < effects.len() && targeted(#[trigger] effects[i]) && entry.target is Some
+                        ==> names_creature(u, entry.target->0),
+                state_of(*self) == run_effects(u, entry, effects.take(j as int)),
+            decreases n - j,
+        {
+            let ghost done = effects.take(j as int);
+            let ghost x = state_of(*self);
+            proof {
+                assert forall|i: int| 0 <= i < done.len() implies #[trigger] done[i] == effects[i] by {}
+                lemma_run_formed(u, entry, done);
+                lemma_run_bounded(u, entry, done, MOST_PARTS as nat);
+                let y = spent(x, entry);
+                lemma_budget(y);
+                self.lemma_fit_as(y);
+                assert(mana_total(y.a.pool) <= MOST_POOL && mana_total(y.b.pool) <= MOST_POOL);
+                assert(small(effects[j as int]));
+            }
+            let effect = self.effect_at(item, j);
+            match (effect, item.target) {
+                (Deed::AddMana(mana), _) => self.add_mana(seat_of(item.controller), mana),
+                (_, Some(target)) if self.is_there(target) => self.affect(item, effect, target),
+                _ => {},
+            }
+            proof {
+                assert(effects.take(j + 1).drop_last() =~= done);
+                assert(effects.take(j + 1).last() == effect@);
+            }
+            j += 1;
+        }
+        assert(effects.take(j as int) =~= effects);
+    }
+
+    /// The mana all the effects of a mana ability add, into the player's pool.
+    fn add_all(&mut self, k: usize, item: StackItem<usize>)
+        requires
+            shaped(*old(self)),
+            k < 2,
+            item.card < old(self).catalog.cards@.len(),
+            item.ability matches Some(a) ==> a < old(self).catalog.cards@[item.card as int]@.abilities.len(),
+            small_list(effects_of_item(state_of(*old(self)).cards, item_in(item))),
+            mana_total(widen(old(self).seats@[k as int].pool)) <= MOST_POOL,
+        ensures
+            shaped(*final(self)),
+            state_of(*final(self)) == add_mana(
+                state_of(*old(self)),
+                if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+                added(effects_of_item(state_of(*old(self)).cards, item_in(item))),
+            ),
+    {
+        let ghost s = state_of(*self);
+        let ghost side = if k == 0 {
+            Side::A
+        } else {
+            Side::B
+        };
+        let ghost effects = effects_of_item(s.cards, item_in(item));
+        let n = self.effect_count(item);
+        let mut j = 0;
+        proof {
+            assert(effects.take(0) =~= Seq::empty());
+            assert(add_mana(s, side, added(effects.take(0))).player(side).pool =~= s.player(side).pool);
+        }
+        while j < n
+            invariant
+                j <= n == effects.len() <= MOST_PARTS,
+                k < 2,
+                side == (if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                }),
+                effects == effects_of_item(s.cards, item_in(item)),
+                small_list(effects),
+                shaped(*self),
+                faces_of(self.catalog.cards@) == s.cards,
+                item.card < self.catalog.cards@.len(),
+                item.ability matches Some(a) ==> a < self.catalog.cards@[item.card as int]@.abilities.len(),
+                mana_total(s.player(side).pool) <= MOST_POOL,
+                mana_total(state_of(*self).player(side).pool) <= mana_total(s.player(side).pool) + 20 * j,
+                state_of(*self) == add_mana(s, side, added(effects.take(j as int))),
+            decreases n - j,
+        {
+            let effect = self.effect_at(item, j);
+            proof {
+                assert(effects.take(j + 1).drop_last() =~= effects.take(j as int));
+                assert(effects.take(j + 1).last() == effect@);
+                assert(small(effects[j as int]));
+            }
+            // The list only adds mana.
+            if let Deed::AddMana(mana) = effect { self.add_mana(k, mana); }
+            proof {
+                assert(state_of(*self).player(side).pool =~= add_mana(
+                    s,
+                    side,
+                    added(effects.take(j + 1)),
+                ).player(side).pool);
+            }
+            j += 1;
+        }
+        assert(effects.take(j as int) =~= effects);
+    }
+
     /// `mana` goes into the player's pool.
     fn add_mana(&mut self, k: usize, mana: Five<usize>)
         requires
             shaped(*old(self)),
             k < 2,
             mana_total(widen(mana)) <= 20,
-            mana_total(widen(old(self).seats@[k as int].pool)) <= MOST_POOL,
+            mana_total(widen(old(self).seats@[k as int].pool)) <= MOST_POOL + MOST_ADDED,
         ensures
             shaped(*final(self)),
             state_of(*final(self)) == add_mana(
@@ -1357,41 +2230,46 @@ impl Table {
     }
 
     /// Whether `target` is legal for `effect`.
-    pub fn still_legal(&self, effect: Deed, target: Target<usize>) -> (still: bool)
+    pub fn still_legal(&self, controller: Side, effect: Deed, target: Target<usize>) -> (still: bool)
         requires
             shaped(*self),
             cards_known(self.catalog.cards@.len(), state_of(*self).a),
             cards_known(self.catalog.cards@.len(), state_of(*self).b),
         ensures
-            still == legal_target(state_of(*self), effect@, target_in(Some(target))->0),
+            still == targetable(state_of(*self), controller, effect@, target_in(Some(target))->0),
     {
         match target {
             Target::Player(_) => matches!(effect, Deed::Damage(_)),
             Target::Creature(number) => {
                 let ghost s = state_of(*self);
+                let mut legal = false;
                 let i = find_on(self.seats[0].battlefield.as_slice(), number);
                 if i < self.seats[0].battlefield.len() {
                     let p = self.seats[0].battlefield[i];
                     assert(s.a.battlefield[i as int] == permanent(p));
-                    if self.targets(effect, p) {
-                        return true;
+                    assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    if matches!(controller, Side::B) && (self.catalog.cards[p.card].keywords.hexproof || p.granted.hexproof) {
+                        return false;
                     }
+                    legal = self.targets(effect, p);
                 }
                 let j = find_on(self.seats[1].battlefield.as_slice(), number);
                 if j < self.seats[1].battlefield.len() {
                     let p = self.seats[1].battlefield[j];
                     assert(s.b.battlefield[j as int] == permanent(p));
-                    if self.targets(effect, p) {
-                        return true;
+                    assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+                    if matches!(controller, Side::A) && (self.catalog.cards[p.card].keywords.hexproof || p.granted.hexproof) {
+                        return false;
                     }
+                    legal = legal || self.targets(effect, p);
                 }
-                false
+                legal
             },
         }
     }
 
     /// Whether a permanent may be the target of an effect.
-    fn targets(&self, effect: Deed, p: Permanent<usize>) -> (may: bool)
+    pub(crate) fn targets(&self, effect: Deed, p: Permanent<usize>) -> (may: bool)
         requires
             shaped(*self),
             p.card < self.catalog.cards@.len(),
@@ -1401,7 +2279,11 @@ impl Table {
         let card = &self.catalog.cards[p.card];
         assert(faces_of(self.catalog.cards@)[p.card as int] == card@);
         matches!(card.kind, Kind::Creature) && match effect {
-            Deed::Destroy(nonblack) => !(nonblack && card.colors.b),
+            Deed::Destroy(nonblack, nonartifact, limit) =>
+                !(nonblack && card.colors.b) && !(nonartifact && card.artifact) && match limit {
+                    None => true,
+                    Some(n) => card.toughness <= n && p.bonus_toughness <= n - card.toughness,
+                },
             _ => !matches!(effect, Deed::AddMana(_)),
         }
     }
@@ -1485,6 +2367,7 @@ impl Table {
                 self.priority == old(self).priority,
                 self.passed == old(self).passed,
                 self.stack == old(self).stack,
+                self.grants == old(self).grants,
                 self.next == old(self).next,
                 i <= field.len(),
                 field_of(kept@) == p.battlefield.take(i as int).filter(lives),
@@ -1506,8 +2389,9 @@ impl Table {
             }
             let card = &self.catalog.cards[x.card];
             assert(cards[x.card as int] == card@);
-            if matches!(card.kind, Kind::Creature) && x.damage >= card.toughness
-                + x.bonus_toughness {
+            let toughness = card.toughness + x.bonus_toughness;
+            if matches!(card.kind, Kind::Creature) &&
+                (toughness == 0 || (!(card.keywords.indestructible || x.granted.indestructible) && (x.touched || x.damage >= toughness))) {
                 let ghost held = self.seats@[k as int].graveyard@;
                 self.seats[k].graveyard.push(x.card);
                 proof {
@@ -1562,6 +2446,12 @@ impl Table {
             lemma_bury(s.cards, s.a);
         }
         table.bury(1);
+        let active = table.active;
+        if table.shares_a_legend(seat_of(active)) {
+            table.priority = Some(active);
+        } else if table.shares_a_legend(seat_of(active.other())) {
+            table.priority = Some(active.other());
+        }
         Step::Next(table)
     }
 
@@ -1644,9 +2534,20 @@ impl Table {
             j += 1;
         }
         assert(used.cost.take(j as int) =~= used.cost);
-        let effect = skill.effect;
-        assert(effect@ == used.effect);
-        assert(small(used.effect));
+        let item = StackItem {
+            controller: if k == 0 {
+                Side::A
+            } else {
+                Side::B
+            },
+            card: p.card,
+            ability: Some(ability),
+            source: p.number,
+            target,
+        };
+        assert(effects_of_item(s.cards, item_in(item)) == used.effects);
+        assert(small_list(used.effects));
+        let quiet = self.adds_only(item);
         self.passed = false;
         let ghost held = state_of(*self);
         let pool = self.seats[k].pool;
@@ -1673,29 +2574,16 @@ impl Table {
         }
         let ghost paid = pay(me, used.cost, i as int, widen(spend));
         assert(state_of(*self) == held.with(side, paid));
-        match effect {
-            Deed::AddMana(mana) => {
-                proof {
-                    lemma_budget(s);
-                    assert(mana_total(paid.pool) <= mana_total(me.pool));
-                }
-                self.add_mana(k, mana);
-            },
-            _ => {
-                let item = StackItem {
-                    controller: if k == 0 {
-                        Side::A
-                    } else {
-                        Side::B
-                    },
-                    card: p.card,
-                    ability: Some(ability),
-                    target,
-                };
-                let ghost stacked = self.stack@;
-                self.stack.push(item);
-                assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
-            },
+        if quiet {
+            proof {
+                lemma_budget(s);
+                assert(mana_total(paid.pool) <= mana_total(me.pool));
+            }
+            self.add_all(k, item);
+        } else {
+            let ghost stacked = self.stack@;
+            self.stack.push(item);
+            assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
         }
     }
 }
@@ -1741,24 +2629,6 @@ impl Refresh {
             Refresh::Untap => |p: Permanent<nat>| untapped(p),
         }
     }
-}
-
-// Spec: SAFE-1, no number overflows.
-// Why: dividing a point changes no card.
-proof fn lemma_assigned_known(s: State, blocker: nat, t: State, side: Side)
-    requires
-        t == on_creature(s, blocker, assign_one()),
-        playable(s),
-    ensures
-        cards_known(s.cards.len(), t.player(side)),
-{
-    lemma_find(s.a.battlefield, blocker);
-    lemma_find(s.b.battlefield, blocker);
-    let before = s.player(side);
-    let after = t.player(side);
-    assert(cards_known(s.cards.len(), before));
-    assert forall|i: int| 0 <= i < after.battlefield.len() implies (
-    #[trigger] after.battlefield[i]).card == before.battlefield[i].card by {}
 }
 
 // Spec: SAFE-1, no count goes wrong.
@@ -1880,10 +2750,12 @@ impl Game for Magic {
             passed: table.passed,
             attacked: table.attacked,
             stack: vstd::slice::slice_to_vec(table.stack.as_slice()),
+            grants: vstd::slice::slice_to_vec(table.grants.as_slice()),
             next: table.next,
             seats,
         };
         assert(game.stack@ =~= table.stack@);
+        assert(game.grants@ =~= table.grants@);
         assert(state_of(game) == view(s).game);
         Seen { me, game }
     }
@@ -1946,7 +2818,7 @@ impl Game for Magic {
                     g: pool.g - spend.g,
                 };
                 assert(widen(table.seats@[k as int].pool) =~= spend_mana(me, widen(spend)).pool);
-                let item = StackItem { controller: side, card, ability: None, target };
+                let item = StackItem { controller: side, card, ability: None, source: 0, target };
                 let ghost stacked = table.stack@;
                 table.stack.push(item);
                 assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
@@ -1961,10 +2833,12 @@ impl Game for Magic {
                 assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
                 let p = table.seats[k].battlefield[i];
                 assert(me.battlefield[i as int] == permanent(p));
+                assert(s.cards[p.card as int] == table.catalog.cards@[p.card as int]@);
+                let tapped = !(table.catalog.cards[p.card].keywords.vigilance || p.granted.vigilance);
                 table.set_permanent(
                     k,
                     i,
-                    Permanent { tapped: true, combat: Combat::Attacking { blocked: false }, ..p },
+                    Permanent { tapped, combat: Combat::Attacking { blocked: false }, ..p },
                 );
                 table.attacked = true;
             },
@@ -2023,10 +2897,6 @@ impl Game for Magic {
                     assert(u.b.battlefield =~= v.b.battlefield);
                     assert(u == v);
                     lemma_assign_bounded(s, blocker as nat, u);
-                    assert forall|side: Side| cards_known(s.cards.len(), #[trigger] u.player(side)) by {
-                        lemma_assigned_known(s, blocker as nat, u, side);
-                    }
-                    assert(u.a == u.player(Side::A) && u.b == u.player(Side::B));
                     table.lemma_fit();
                 }
                 table.damage_step();
@@ -2037,6 +2907,13 @@ impl Game for Magic {
                 table.seats[k].graveyard.push(card);
                 assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
                 table.cleanup();
+            },
+            AnyMove::Keep(number) => {
+                let i = find_on(table.seats[k].battlefield.as_slice(), number);
+                assert(me.battlefield == field_of(table.seats@[k as int].battlefield@));
+                table.passed = false;
+                table.priority = Some(table.active);
+                table.keep(k, i);
             },
             AnyMove::Pass => {
                 if !table.passed {
@@ -2052,6 +2929,9 @@ impl Game for Magic {
                 }
             },
             AnyMove::Done => {
+                if matches!(table.phase, Phase::EarlyDamage | Phase::CombatDamage) {
+                    table.combat_damage();
+                }
                 let active = table.active;
                 table.give(active);
             },
@@ -2292,7 +3172,7 @@ pub fn play_files(
     };
     proof {
         lemma_names_distinct(tree(*document));
-        lemma_abilities_run_out(tree(*document));
+        lemma_cards_sound(tree(*document));
     }
     let a = match Deck::new(cards.as_slice(), a) {
         Some(deck) => deck,
@@ -2320,7 +3200,7 @@ fn one_game(
     requires
         catalog.wf(),
         tame(faces_of(catalog.cards@)),
-        abilities_run_out(faces_of(catalog.cards@)),
+        cards_sound(faces_of(catalog.cards@)),
         a.0@.len() == catalog.cards@.len(),
         b.0@.len() == catalog.cards@.len(),
         cards_of(a.1@) == card_order(cards_of(a.0@)),
@@ -2357,11 +3237,13 @@ fn one_game(
         passed: false,
         attacked: false,
         stack: Vec::new(),
+        grants: Vec::new(),
         next: 0,
         seats,
     };
     proof {
         assert(stack_of(table.stack@) =~= Seq::empty());
+        assert(state_of(table).grants =~= Seq::empty());
         assert(state_of(table) == opening(faces, counts.0, counts.1, seed, g as nat));
         lemma_opening(faces, counts.0, counts.1, seed, g as nat);
     }
@@ -2377,7 +3259,7 @@ fn play(cards: Vec<Card>, a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners
         forall|j: int| 0 <= j < cards@.len() ==> crate::load::card_limited(#[trigger] cards@[j]),
         a@.len() == cards@.len(),
         b@.len() == cards@.len(),
-        abilities_run_out(faces_of(cards@)),
+        cards_sound(faces_of(cards@)),
     ensures
         winners@ == run(faces_of(cards@), a@, b@, seed, games as nat),
 {
@@ -2400,7 +3282,7 @@ fn play(cards: Vec<Card>, a: &Deck, b: &Deck, seed: u64, games: u32) -> (winners
             g <= games,
             catalog.wf(),
             faces_of(catalog.cards@) == faces,
-            abilities_run_out(faces),
+            cards_sound(faces),
             catalog.cards@.len() == n,
             tame(faces),
             cards_of(counts_a@) == a@,

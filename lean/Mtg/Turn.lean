@@ -32,11 +32,16 @@ structure Permanent where
   /-- What it has been given until end of turn. -/
   bonusPower : Nat
   bonusToughness : Nat
+  touched : Bool
+  granted : List Keyword
+  struckEarly : Bool
 deriving DecidableEq
 
 /-- A card as it enters the battlefield. -/
 def Permanent.entering (number : Nat) (card : Card) : Permanent :=
-  ⟨number, card, false, false, 0, 0, 0⟩
+  ⟨number, card, false, false, 0, 0, 0, false, [], false⟩
+
+def Permanent.keywords (p : Permanent) : List Keyword := p.card.keywords ++ p.granted
 
 def Permanent.power (permanent : Permanent) : Nat := permanent.card.power + permanent.bonusPower
 
@@ -45,12 +50,25 @@ def Permanent.toughness (permanent : Permanent) : Nat :=
 
 /-- A creature that state-based actions put into the graveyard. -/
 def Permanent.dies (permanent : Permanent) : Bool :=
-  permanent.card.isCreature && decide (permanent.toughness ≤ permanent.damage)
+  permanent.card.isCreature && decide (permanent.toughness = 0 ∨
+    ((permanent.toughness ≤ permanent.damage ∨ permanent.touched = true) ∧ .indestructible ∉ permanent.keywords))
 
 /-- Whether it may be declared as an attacker: an untapped creature its controller has had since
-their turn began. -/
+their turn began, without defender. -/
 def Permanent.attacks (permanent : Permanent) : Bool :=
-  permanent.card.isCreature && permanent.since && !permanent.tapped
+  permanent.card.isCreature && decide (.defender ∉ permanent.card.keywords) &&
+    permanent.since && !permanent.tapped
+
+def Permanent.mayDeclare (declared : List Nat) (p : Permanent) : Bool :=
+  p.attacks && decide (p.number ∉ declared)
+
+def Permanent.onAttack (p : Permanent) : Permanent :=
+  { p with tapped := p.tapped || decide (.vigilance ∉ p.keywords) }
+
+/-- A ground creature needs reach to block a flyer. -/
+def Permanent.canReach (blocker attacker : Permanent) : Bool :=
+  decide (.flying ∈ attacker.card.keywords →
+    .flying ∈ blocker.card.keywords ∨ .reach ∈ blocker.card.keywords)
 
 /-- Whether it can be tapped to pay a cost. A creature must have been its controller's since
 their turn began (302.6). -/
@@ -122,9 +140,9 @@ def useAbility (battlefield : List Permanent) (pool : List Color) (number : Nat)
     (ability : Ability) (spent : List Color) : Option Used := do
   let permanent ← lookup battlefield number
   let paid ← (pay ability.cost (some permanent) pool).find? (·.spent = spent)
-  let pool := match ability.effect with
-    | .addMana colors => Color.sorted (colors ++ paid.pool)
-    | _ => paid.pool
+  let pool := if ability.isMana then
+      Color.sorted (ability.effects.flatMap Effect.adds ++ paid.pool)
+    else paid.pool
   return match paid.source with
     | some after => ⟨battlefield.set (place battlefield number) after, [], pool⟩
     | none => ⟨battlefield.eraseIdx (place battlefield number), [permanent.card], pool⟩
@@ -154,6 +172,37 @@ structure Player where
   /-- In the order the cards arrived. -/
   graveyard : List Card
 
+def Player.enter (player : Player) (number : Nat) (card : Card) : Player :=
+  { player with battlefield := player.battlefield ++ [.entering number card] }
+
+/-- A legendary permanent of which the player controls more than one. CARDS-1 gives each name
+one card. -/
+def Player.shares (player : Player) (permanent : Permanent) : Bool :=
+  permanent.card.legendary && decide (1 < (player.battlefield.map (·.card)).count permanent.card)
+
+def Player.conflicted (player : Player) : Bool :=
+  let cards := player.battlefield.map (·.card)
+  cards.any fun card => card.legendary && decide (1 < cards.count card)
+
+/-- The permanents the legend rule lets the player keep. -/
+def Player.keepable (player : Player) : List Nat :=
+  (player.battlefield.map (·.number)).filter fun number =>
+    (lookup player.battlefield number).any player.shares
+
+/-- Keep this one: the others with its name go to the graveyard. -/
+def Player.keep (player : Player) (number : Nat) : Player :=
+  match lookup player.battlefield number with
+  | none => player
+  | some kept =>
+    let at_ := place player.battlefield number
+    let before := player.battlefield.take at_
+    let after := player.battlefield.drop (at_ + 1)
+    let other := fun p : Permanent => decide (p.card ≠ kept.card)
+    { player with
+      battlefield := before.filter other ++ kept :: after.filter other
+      graveyard := player.graveyard
+        ++ (before.filter (!other ·) ++ after.filter (!other ·)).map (·.card) }
+
 def startingLife : Nat := 20
 
 def handSize : Nat := 7
@@ -182,7 +231,7 @@ def Player.untap (player : Player) : Player :=
 /-- Marked damage is removed and bonuses end. -/
 def Player.heal (player : Player) : Player :=
   { player with battlefield := player.battlefield.map fun permanent =>
-      { permanent with damage := 0, bonusPower := 0, bonusToughness := 0 } }
+      { permanent with damage := 0, touched := false, granted := [], struckEarly := false, bonusPower := 0, bonusToughness := 0 } }
 
 /-- State-based actions: every creature that dies goes to the graveyard, all at once. -/
 def Player.sweep (player : Player) : Player :=
@@ -214,7 +263,8 @@ deriving DecidableEq
 that was `card`. A creature is a spell while there. -/
 inductive Object where
   | spell (controller : Side) (card : Card) (target : Option Target)
-  | ability (controller : Side) (card : Card) (effect : Effect) (target : Target)
+  | ability (controller : Side) (source : Nat × List Keyword) (effects : List Effect)
+      (target : Option Target)
 
 /-- The steps and phases of a turn, in order. -/
 inductive Phase where
@@ -225,7 +275,7 @@ inductive Phase where
   | beginCombat
   | attackers
   | blockers
-  | damage
+  | damage (early : Bool)
   | endCombat
   | secondMain
   | ending
@@ -244,6 +294,8 @@ inductive Stage where
   | blocking
   | dividing
   | discarding
+  /-- A choice of which legend to keep; `side` receives priority after it. -/
+  | keeping (side : Side)
 
 /-- The game between two moves. -/
 structure State where
@@ -267,6 +319,11 @@ structure State where
   number : Nat
   a : Player
   b : Player
+  /-- Grants stay associated with a source number even after sacrifice or destruction. -/
+  grants : List (Nat × Keyword) := []
+
+def State.sourceTraits (state : State) (source : Nat × List Keyword) : List Keyword :=
+  source.2 ++ state.grants.filterMap fun (n, trait) => if n = source.1 then some trait else none
 
 def State.player (state : State) : Side → Player
   | .a => state.a
@@ -292,22 +349,27 @@ def Effect.reaches (effect : Effect) (permanent : Permanent) : Bool :=
   permanent.card.isCreature &&
     match effect with
     | .addMana _ => false
-    | .damage _ | .pump .. => true
-    | .destroy nonblack => !(nonblack && decide (.black ∈ permanent.card.colors))
+    | .damage _ | .pump .. | .grant _ => true
+    | .destroy nonblack nonartifact limit =>
+      !(nonblack && decide (.black ∈ permanent.card.colors)) &&
+      !(nonartifact && permanent.card.artifact) &&
+      limit.all (fun bound => decide (permanent.toughness ≤ bound))
 
 /-- Whether the effect may be aimed there. -/
-def State.legal (state : State) (effect : Effect) : Target → Bool
+def State.legal (state : State) (controller : Side) (effect : Effect) : Target → Bool
   | .player _ => (effect matches .damage _)
   | .permanent number =>
     match state.find number with
     | none => false
-    | some permanent => effect.reaches permanent
+    | some permanent => effect.reaches permanent &&
+        !(state.player controller.other).battlefield.any (fun p =>
+          p.number == number && decide (.hexproof ∈ p.keywords))
 
 /-- Every legal target of the effect. -/
 def State.targets (state : State) (effect : Effect) : List Target :=
   ([Target.player .a, .player .b]
     ++ (state.a.battlefield ++ state.b.battlefield).map (Target.permanent ·.number)).filter
-      (state.legal effect)
+      (state.legal state.acting effect)
 
 /-! ## Combat -/
 
@@ -321,11 +383,23 @@ def State.blockersOf (state : State) (number : Nat) : List Permanent :=
   (state.player state.active.other).battlefield.filter fun permanent =>
     permanent.card.isCreature && decide ((permanent.number, number) ∈ state.blocks)
 
+/-- Double strike deals damage in both steps, first strike only in the earlier one. -/
+def Permanent.strikes (p : Permanent) (early : Bool) : Bool :=
+  decide (.doubleStrike ∈ p.card.keywords) || (if early then decide (.firstStrike ∈ p.keywords) else !p.struckEarly)
+
+def State.hasEarly (state : State) : Bool :=
+  state.attacking.any (·.strikes true) ||
+    (state.player state.active.other).battlefield.any fun p =>
+      p.strikes true && state.blocks.any (·.1 == p.number)
+
+def Permanent.combatPower (p : Permanent) (phase : Phase) : Nat :=
+  if p.strikes (decide (phase = .damage true)) then p.power else 0
+
 /-- The points of this attacker's damage still to be divided. -/
 def State.owed (state : State) (attacker : Permanent) : Nat :=
   let blockers := state.blockersOf attacker.number
-  if 2 ≤ blockers.length then
-    attacker.power - state.assigned.countP (· ∈ blockers.map (·.number))
+  if 2 ≤ blockers.length ∨ .trample ∈ attacker.keywords then
+    attacker.combatPower state.phase - state.assigned.countP (· ∈ blockers.map (·.number))
   else 0
 
 /-- The blockers a point of damage may be given to. -/
@@ -333,47 +407,89 @@ def State.divisions (state : State) : List Nat :=
   state.attacking.flatMap fun attacker =>
     if state.owed attacker = 0 then [] else (state.blockersOf attacker.number).map (·.number)
 
-/-- The damage the attackers deal to this blocker. -/
-def State.toBlocker (state : State) (blocker : Permanent) : Nat :=
-  (state.attacking.map fun attacker =>
+/-- Already marked damage counts, even if the blocker cannot be destroyed. -/
+def State.lethal (state : State) (attacker blocker : Permanent) : Bool :=
+  let given := state.assigned.count blocker.number
+  decide (blocker.toughness ≤ blocker.damage + given ∨
+    (.deathtouch ∈ attacker.keywords ∧ 0 < given))
+
+def State.required (state : State) (number : Nat) : Bool :=
+  state.attacking.any fun p =>
+    (state.blockersOf p.number).any fun q =>
+      q.number == number && !(decide (.trample ∈ p.keywords) && state.lethal p q)
+
+/-- Each source and its share of the simultaneous combat damage to one permanent. -/
+abbrev Strikes := List (Permanent × Nat)
+
+def State.toBlocker (state : State) (blocker : Permanent) : Strikes :=
+  state.attacking.filterMap fun attacker =>
     let blockers := state.blockersOf attacker.number
-    if blockers.any (·.number = blocker.number) then
-      if blockers.length = 1 then attacker.power else state.assigned.count blocker.number
-    else 0).sum
+    if attacker.strikes (decide (state.phase = .damage true)) && blockers.any (·.number = blocker.number) then
+      some (attacker, if blockers.length = 1 ∧ .trample ∉ attacker.keywords then attacker.power else state.assigned.count blocker.number)
+    else none
 
-/-- The damage the blockers deal to this attacker. -/
-def State.toAttacker (state : State) (attacker : Permanent) : Nat :=
+def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
   if attacker.card.isCreature && decide (attacker.number ∈ state.attackers) then
-    ((state.blockersOf attacker.number).map (·.power)).sum
-  else 0
+    (state.blockersOf attacker.number).map fun p => (p, p.combatPower state.phase)
+  else []
 
-/-- The damage to the defending player: that of the attackers no creature ever blocked. -/
-def State.unblocked (state : State) : Nat :=
-  ((state.attacking.filter fun attacker => !state.blocks.any (·.2 = attacker.number)).map
-    (·.power)).sum
+/-- Zero damage never triggers deathtouch. -/
+def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
+  { p with damage := p.damage + (hits.map Prod.snd).sum
+           struckEarly := p.strikes true
+           touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.keywords) }
 
-/-- Combat damage, all at once. -/
+/-- A trampler may send the balance to the player once every blocker has lethal damage. -/
+def State.toPlayer (state : State) (p : Permanent) : Nat :=
+  if state.blocks.any (·.2 = p.number) then
+    if .trample ∈ p.keywords ∧ (state.blockersOf p.number).all (state.lethal p) then
+      state.owed p
+    else 0
+  else p.combatPower state.phase
+
+def State.playerHits (state : State) : Strikes :=
+  state.attacking.map fun p => (p, state.toPlayer p)
+
+def lifelinkGain (hits : Strikes) : Nat :=
+  ((hits.filter fun hit => .lifelink ∈ hit.1.keywords).map Prod.snd).sum
+
+def State.attackerHits (state : State) : Strikes :=
+  state.playerHits ++ (state.player state.active.other).battlefield.flatMap state.toBlocker
+
+def State.blockerHits (state : State) : Strikes :=
+  (state.player state.active).battlefield.flatMap state.toAttacker
+
+def Player.struck (player : Player) (damage : Permanent → Strikes) (gain loss : Nat) : Player :=
+  { player with
+    life := player.life + gain - loss
+    battlefield := player.battlefield.map (fun p => p.mark (damage p)) }
+
+/-- Grant life before saturating the net loss at zero. -/
 def State.deal (state : State) : State :=
-  let mark (damage : Permanent → Nat) (permanent : Permanent) : Permanent :=
-    { permanent with damage := permanent.damage + damage permanent }
-  (state.update state.active fun player =>
-      { player with battlefield := player.battlefield.map (mark state.toAttacker) }).update
-    state.active.other fun player =>
-      { player with
-        life := player.life - state.unblocked
-        battlefield := player.battlefield.map (mark state.toBlocker) }
+  (state.update state.active (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+    state.active.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
+      (state.playerHits.map Prod.snd).sum)
 
 /-! ## Steps -/
 
-/-- Give priority: state-based actions first. A player with no life left has lost. -/
+/-- Who must choose a legend to keep: the player whose turn it is first. -/
+def State.chooser (state : State) : Option Side :=
+  [state.active, state.active.other].find? fun side => (state.player side).conflicted
+
+/-- Give priority: state-based actions first. A player with no life left has lost, and one with
+two legends of a name chooses before anyone receives priority. -/
 def State.grant (state : State) (side : Side) (passed : Bool) : Outcome State :=
   if state.a.life = 0 then .won .b
   else if state.b.life = 0 then .won .a
-  else .next { state.both Player.sweep with acting := side, stage := .priority passed }
+  else
+    let swept := state.both Player.sweep
+    match swept.chooser with
+    | some owner => .next { swept with acting := owner, stage := .keeping side }
+    | none => .next { swept with acting := side, stage := .priority passed }
 
 /-- A change of step or phase: both mana pools empty. -/
 def State.enter (state : State) (phase : Phase) : State :=
-  { state.both ({ · with pool := [] }) with phase }
+  { state.both ({ · with pool := [] }) with phase, assigned := [] }
 
 /-- A move awaited from `side` without priority. -/
 def State.await (state : State) (side : Side) (stage : Stage) : Outcome State :=
@@ -383,7 +499,7 @@ def State.await (state : State) (side : Side) (stage : Stage) : Outcome State :=
 upkeep. -/
 def State.finishTurn (state : State) : Outcome State :=
   let next := (state.both Player.heal).update state.active.other Player.untap
-  let next := { next with turn := state.turn + 1, active := state.active.other }
+  let next := { next with turn := state.turn + 1, active := state.active.other, grants := [] }
   (next.enter .upkeep).grant next.active false
 
 /-- The step or phase after this one. Declare blockers and combat damage are skipped when
@@ -397,8 +513,8 @@ def State.following (state : State) : Phase :=
   | .firstMain => .beginCombat
   | .beginCombat => .attackers
   | .attackers => if state.attackers.isEmpty then .endCombat else .blockers
-  | .blockers => if state.attackers.isEmpty then .endCombat else .damage
-  | .damage => .endCombat
+  | .blockers => if state.attackers.isEmpty then .endCombat else .damage state.hasEarly
+  | .damage early => if early then .damage false else .endCombat
   | .endCombat => .secondMain
   | .secondMain => .ending
   | .ending => .cleanup
@@ -416,7 +532,7 @@ def State.begin (state : State) (phase : Phase) : Outcome State :=
       | some drawn => (state.update state.active fun _ => drawn).grant state.active false
   | .attackers => state.await state.active .attacking
   | .blockers => state.await state.active.other .blocking
-  | .damage =>
+  | .damage _ =>
     if state.divisions.isEmpty then state.deal.grant state.active false
     else state.await state.active .dividing
   | .secondMain =>
@@ -434,39 +550,78 @@ def State.advance (state : State) : Outcome State :=
 
 /-! ## Resolving -/
 
-def State.affect (state : State) : Effect → Target → State
+def State.affect (state : State) (traits : List Keyword) : Effect → Target → State
   | .damage amount, .player side =>
     state.update side fun player => { player with life := player.life - amount }
   | .damage amount, .permanent number =>
     state.both (·.change number fun permanent =>
-      { permanent with damage := permanent.damage + amount })
+      { permanent with
+        damage := permanent.damage + amount
+        touched := permanent.touched || decide (0 < amount ∧ .deathtouch ∈ traits) })
   | .pump power toughness, .permanent number =>
     state.both (·.change number fun permanent =>
       { permanent with
         bonusPower := permanent.bonusPower + power
         bonusToughness := permanent.bonusToughness + toughness })
-  | .destroy _, .permanent number => state.both (·.bury number)
+  | .grant trait, .permanent number =>
+    let after := state.both (·.change number fun p => { p with granted := trait :: p.granted })
+    { after with grants := (number, trait) :: state.grants }
+  | .destroy .., .permanent number =>
+    if (state.find number).any (fun p => decide (.indestructible ∈ p.keywords)) then state
+    else state.both (·.bury number)
   | _, _ => state
 
-/-- An effect aimed at a target that is no longer legal does nothing. -/
-def State.attempt (state : State) (effect : Effect) (target : Target) : State :=
-  if state.legal effect target then state.affect effect target else state
+/-- Lifelink applies before life loss is clamped, including self-damage. -/
+def State.linked (state : State) (controller : Side) (traits : List Keyword) (effect : Effect) : State :=
+  let gain := match effect with
+    | .damage amount => if .lifelink ∈ traits then amount else 0
+    | _ => 0
+  state.update controller fun player => { player with life := player.life + gain }
+
+/-- Whether a target is still there to be affected: a creature destroyed earlier in the same
+resolution is not. -/
+def State.present (state : State) : Target → Bool
+  | .player _ => true
+  | .permanent number => (state.find number).isSome
+
+/-- One effect of a list. `target` is the one its aimed effects share, and `traits` are the
+source's. -/
+def State.act (controller : Side) (traits : List Keyword) (target : Option Target)
+    (state : State) : Effect → State
+  | .addMana colors =>
+    state.update controller fun player => { player with pool := Color.sorted (colors ++ player.pool) }
+  | effect =>
+    match target with
+    | some target =>
+      if state.present target then
+        (state.linked controller traits effect).affect traits effect target
+      else state
+    | none => state
+
+/-- Whether every aimed effect may still aim at the target. -/
+def State.legalAim (state : State) (controller : Side) (effects : List Effect) (target : Target) : Bool :=
+  (effects.filter Effect.targeted).all (state.legal controller · target)
+
+/-- The effects in written order. The target is checked once, before the first: if it is no
+longer legal, nothing happens. -/
+def State.attempt (state : State) (controller : Side) (traits : List Keyword)
+    (effects : List Effect) (target : Option Target) : State :=
+  if target.all (state.legalAim controller effects) then
+    effects.foldl (State.act controller traits target) state
+  else state
 
 /-- Resolve an object, already taken off the stack. -/
 def State.resolve (state : State) : Object → State
   | .spell controller card target =>
     if card.isCreature then
       { state.update controller (fun player =>
-          { player with battlefield := player.battlefield ++ [.entering state.number card] }) with
+          player.enter state.number card) with
         number := state.number + 1 }
     else
-      let after := match card.effect, target with
-        | some (.addMana colors), _ => state.update controller fun player =>
-            { player with pool := Color.sorted (colors ++ player.pool) }
-        | some effect, some target => state.attempt effect target
-        | _, _ => state
+      let after := state.attempt controller card.keywords card.effects target
       after.update controller fun player => { player with graveyard := player.graveyard ++ [card] }
-  | .ability _ _ effect target => state.attempt effect target
+  | .ability controller source effects target =>
+    state.attempt controller (state.sourceTraits source) effects target
 
 /-! ## Moves -/
 
@@ -484,23 +639,38 @@ inductive Move where
   /-- One point of combat damage to this blocker. -/
   | assign (blocker : Nat)
   | discard (card : Card)
+  /-- The legend kept. -/
+  | keep (number : Nat)
 deriving DecidableEq
 
-/-- What casting the card costs. -/
-def Card.castCost (card : Card) : Cost := [.mana card.cost]
+/-- Tapped targets save generic mana only. Both players' battlefields are visible. -/
+def Card.price (card : Card) (target : Option Target) (own theirs : List Permanent) : ManaCost :=
+  let tapped : Target → Bool
+    | .permanent number => ((lookup own number).or (lookup theirs number)).any (·.tapped)
+    | .player _ => false
+  let reduction := if target.any tapped then card.discount else 0
+  { card.cost with generic := card.cost.generic - reduction }
 
-/-- The casts of a card held. A creature is cast only when a land could be played; an instant
-whenever it has a legal target, or adds mana. -/
+def State.castCost (state : State) (card : Card) (target : Option Target) : ManaCost :=
+  card.price target state.a.battlefield state.b.battlefield
+
+/-- The ways to aim a list: one target that every aimed effect may take, or no target if none is
+aimed. -/
+def State.aims (state : State) (effects : List Effect) : List (Option Target) :=
+  match effects.filter Effect.targeted with
+  | [] => [none]
+  | first :: rest =>
+    ((state.targets first).filter fun target =>
+      rest.all fun effect => decide (target ∈ state.targets effect)).map some
+
+/-- A creature needs sorcery timing. For an instant, choose the target before paying. -/
 def State.casts (state : State) (sorcery : Bool) (card : Card) : List Move :=
-  let paid := pay card.castCost none (state.player state.acting).pool
+  let castsAt := fun target =>
+    (spends (state.castCost card target) (state.player state.acting).pool).map fun spent =>
+      Move.cast card spent target
   if card.isCreature then
-    if sorcery then paid.map fun paid => .cast card paid.spent none else []
-  else
-    match card.effect with
-    | none => []
-    | some (.addMana _) => paid.map fun paid => .cast card paid.spent none
-    | some effect => paid.flatMap fun paid =>
-        (state.targets effect).map fun target => .cast card paid.spent (some target)
+    if sorcery then castsAt none else []
+  else (state.aims card.effects).flatMap castsAt
 
 /-- The uses of the abilities of the permanent with this number. -/
 def State.uses (state : State) (number : Nat) : List Move :=
@@ -509,9 +679,7 @@ def State.uses (state : State) (number : Nat) : List Move :=
   | none => []
   | some permanent => permanent.card.abilities.flatMap fun ability =>
       (pay ability.cost (some permanent) player.pool).flatMap fun paid =>
-        if ability.isMana then [.activate number ability paid.spent none]
-        else (state.targets ability.effect).map fun target =>
-          .activate number ability paid.spent (some target)
+        (state.aims ability.effects).map (.activate number ability paid.spent)
 
 /-- The moves of a player with priority. -/
 def State.priorityMoves (state : State) : List Move :=
@@ -530,19 +698,51 @@ def orDone : List Move → List Move
   | [] => [.done]
   | moves => moves
 
+/-- Prefer lethal assignments. Only excess damage may be left unassigned. -/
+def State.divisionMoves (state : State) : List Move :=
+  orDone ((state.divisions.filter state.required).map .assign) ++
+    ((state.divisions.filter fun n => !state.required n).map .assign)
+
+def State.needsCompanion (state : State) (n : Nat) : Bool :=
+  (state.player state.acting).battlefield.any fun p =>
+    p.number == n && decide (.needsCompanion ∈ p.card.keywords)
+
+def Move.participant : Move → Option Nat
+  | .attack n | .block n _ => some n
+  | _ => none
+
+/-- One blocker may have multiple targets. Count distinct creatures, not targets. -/
+def State.canStart (state : State) (choices : List Move) (n : Nat) : Bool :=
+  !state.needsCompanion n || choices.any fun m => m.participant.any (· != n)
+
+/-- The first creature must have a partner available when it requires one.
+After declaring it, the player must declare another before finishing. -/
+def State.declare (state : State) (declared : List Nat) (choices : List Move) : List Move :=
+  match declared with
+  | [] => choices.filter (fun m => m.participant.any (state.canStart choices)) ++ [.done]
+  | [n] => if state.needsCompanion n then orDone choices else choices ++ [.done]
+  | _ => choices ++ [.done]
+
+def State.attackOptions (state : State) : List Move :=
+  ((state.player state.acting).battlefield.filter (Permanent.mayDeclare state.attackers)).map
+    (.attack ·.number)
+
+def State.blockOptions (state : State) : List Move :=
+  ((state.player state.acting).battlefield.filter fun permanent =>
+      permanent.card.isCreature && !permanent.tapped &&
+        !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
+    (state.attacking.filter blocker.canReach).map fun attacker => .block blocker.number attacker.number)
+
 def State.moves (state : State) : List Move :=
   let player := state.player state.acting
   match state.stage with
   | .priority _ => state.priorityMoves
-  | .attacking => (player.battlefield.filter Permanent.attacks).map (.attack ·.number) ++ [.done]
-  | .blocking =>
-    (player.battlefield.filter fun permanent =>
-        permanent.card.isCreature && !permanent.tapped &&
-          !state.blocks.any (·.1 = permanent.number)).flatMap (fun blocker =>
-      state.attacking.map fun attacker => .block blocker.number attacker.number) ++ [.done]
-  | .dividing => orDone (state.divisions.map .assign)
+  | .attacking => state.declare state.attackers state.attackOptions
+  | .blocking => state.declare (state.blocks.map Prod.fst) state.blockOptions
+  | .dividing => state.divisionMoves
   | .discarding =>
     orDone (if handSize < player.hand.length then player.hand.eraseDups.map .discard else [])
+  | .keeping _ => orDone (player.keepable.map .keep)
 
 /-- Passing: priority goes to the other player; when both have passed, the top of the stack
 resolves, or with nothing there the step ends. -/
@@ -559,9 +759,8 @@ def State.pass (state : State) : Outcome State :=
 def State.apply (state : State) : Move → Outcome State
   | .land card =>
     ({ state.update state.acting (fun player =>
-        { player with
+        { player.enter state.number card with
           hand := player.hand.erase card
-          battlefield := player.battlefield ++ [.entering state.number card]
           landsPlayed := player.landsPlayed + 1 }) with
       number := state.number + 1 } : State).grant state.acting false
   | .cast card spent target =>
@@ -580,16 +779,15 @@ def State.apply (state : State) : Move → Outcome State
           battlefield := used.battlefield
           graveyard := player.graveyard ++ used.buried
           pool := used.pool }
-      let pushed := match target with
-        | some target =>
-          { paid with
-            stack := .ability state.acting permanent.card ability.effect target :: paid.stack }
-        | none => paid
+      let pushed := if ability.isMana then paid else
+        { paid with
+          stack := .ability state.acting (permanent.number, permanent.card.keywords)
+            ability.effects target :: paid.stack }
       pushed.grant state.acting false
     | _, _ => .next state
   | .pass => state.pass
   | .attack number =>
-    .next { state.update state.acting (·.change number ({ · with tapped := true })) with
+    .next { state.update state.acting (·.change number Permanent.onAttack) with
       attackers := number :: state.attackers }
   | .block blocker attacker =>
     .next { state with blocks := (blocker, attacker) :: state.blocks }
@@ -597,7 +795,7 @@ def State.apply (state : State) : Move → Outcome State
     match state.stage with
     | .attacking | .blocking => state.grant state.active false
     | .dividing => state.deal.grant state.active false
-    | .discarding => state.advance
+    | .discarding | .keeping _ => state.advance
     | .priority _ => .next state
   | .assign blocker =>
     let next := { state with assigned := blocker :: state.assigned }
@@ -606,6 +804,10 @@ def State.apply (state : State) : Move → Outcome State
     let next := state.update state.acting fun player =>
       { player with hand := player.hand.erase card, graveyard := player.graveyard ++ [card] }
     if handSize < (next.player state.acting).hand.length then .next next else next.advance
+  | .keep number =>
+    match state.stage with
+    | .keeping side => (state.update state.acting (·.keep number)).grant side false
+    | _ => .next state
 
 /-! ## What the player to move sees -/
 
@@ -690,10 +892,12 @@ noncomputable def State.inStep (state : State) : Nat :=
   4 * (state.a.value state.blocks + state.b.value state.blocks
       + (state.stack.map Object.value).sum
       + match state.stage with
+        | .attacking => ((state.player state.acting).battlefield.map fun p =>
+            if p.number ∈ state.attackers then 0 else 1).sum
         | .dividing => (state.attacking.map state.owed).sum
         | _ => 0)
     + match state.stage with
-      | .priority true => 0
+      | .priority true | .keeping _ => 0
       | .priority false => 1
       | _ => 2
 
@@ -707,11 +911,11 @@ noncomputable def State.wait (state : State) : Nat :=
   | .beginCombat => 10
   | .attackers => 9
   | .blockers => 8
-  | .damage => 7
-  | .endCombat => 6
-  | .secondMain => 5
-  | .ending => 4
-  | .cleanup => 3
+  | .damage early => if early then 7 else 6
+  | .endCombat => 5
+  | .secondMain => 4
+  | .ending => 3
+  | .cleanup => 2
 
 noncomputable def State.measure (state : State) : Nat × Nat × Nat × Nat :=
   (if state.turn = 0 then 1 else 0,

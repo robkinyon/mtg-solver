@@ -272,9 +272,12 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
                 "add_mana"@,
                 "damage"@,
                 "pump"@,
+                "grant"@,
                 "destroy"@,
                 "target"@,
                 "nonblack"@,
+                "nonartifact"@,
+                "max_toughness"@,
             ];
             lemma_tables(x, y, equal, part_keys);
             lemma_tables(x, y, equal, effect_keys);
@@ -282,8 +285,11 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
                 assert(field(x, "add_mana"@) == field(y, "add_mana"@));
                 assert(field(x, "damage"@) == field(y, "damage"@));
                 assert(field(x, "pump"@) == field(y, "pump"@));
+                assert(field(x, "grant"@) == field(y, "grant"@));
                 assert(field(x, "destroy"@) == field(y, "destroy"@));
                 assert(field(x, "target"@) == field(y, "target"@));
+                assert(field(x, "nonartifact"@) == field(y, "nonartifact"@));
+                assert(field(x, "max_toughness"@) == field(y, "max_toughness"@));
                 assert(field(x, "nonblack"@) == field(y, "nonblack"@));
             }
             if table_of(a, part_keys) is Some && x.len() == 1 {
@@ -299,18 +305,30 @@ proof fn lemma_keys_moved(a: Toml, b: Toml)
 }
 
 // Spec: CARDS-2.1
-// Why: a list of one effect is the same effect.
-proof fn lemma_effect_moved(a: Option<Toml>, b: Option<Toml>)
+// Why: a list of the same effects in the same places reads the same.
+proof fn lemma_effects_moved(a: Option<Toml>, b: Option<Toml>)
     requires
         a is Some <==> b is Some,
         a is Some ==> in_step(a->0, b->0, keys_moved()),
     ensures
-        one_effect(a) == one_effect(b),
+        effects_of(a) == effects_of(b),
 {
     if let (Some(Toml::List(x)), Some(Toml::List(y))) = (a, b) {
-        if x.len() == 1 {
-            assert(keys_moved()(x[0], y[0]));
-            lemma_keys_moved(x[0], y[0]);
+        assert forall|i: int| 0 <= i < x.len() implies effect_of(#[trigger] x[i]) == effect_of(
+            y[i],
+        ) by {
+            assert(keys_moved()(x[i], y[i]));
+            lemma_keys_moved(x[i], y[i]);
+        }
+        let read = |item: Toml| effect_of(item);
+        if all_read(x, read) is Some {
+            assert forall|i: int| 0 <= i < y.len() implies read(#[trigger] y[i]) is Some by {
+                assert(read(x[i]) is Some);
+            }
+            assert(all_read(x, read)->0 =~= all_read(y, read)->0);
+        } else {
+            let i = choose|i: int| 0 <= i < x.len() && !(read(#[trigger] x[i]) is Some);
+            assert(read(y[i]) is None);
         }
     }
 }
@@ -337,7 +355,7 @@ proof fn lemma_ability_moved(a: Toml, b: Toml)
             }
             assert(field(x, "cost"@) is Some <==> field(y, "cost"@) is Some);
             assert(field(x, "effect"@) is Some <==> field(y, "effect"@) is Some);
-            lemma_effect_moved(field(x, "effect"@), field(y, "effect"@));
+            lemma_effects_moved(field(x, "effect"@), field(y, "effect"@));
             if let (Some(Toml::List(l)), Some(Toml::List(m))) = (
                 field(x, "cost"@),
                 field(y, "cost"@),
@@ -382,6 +400,9 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         reveal_strlit("ability");
         reveal_strlit("power");
         reveal_strlit("toughness");
+        reveal_strlit("keywords");
+        reveal_strlit("supertypes");
+        reveal_strlit("discount");
         reveal_strlit("effect");
         // Which type a card is does not depend on the order, and with a key
         // twice it is refused either way.
@@ -410,6 +431,15 @@ proof fn lemma_card_moved(a: Toml, b: Toml)
         assert("toughness"@ != "ability"@ && "toughness"@ != "effect"@) by {
             assert("toughness"@.len() != "ability"@.len() && "toughness"@.len() != "effect"@.len());
         }
+        assert("keywords"@ != "ability"@ && "keywords"@ != "effect"@) by {
+            assert("keywords"@.len() != "ability"@.len() && "keywords"@.len() != "effect"@.len());
+        }
+        assert("discount"@ != "ability"@ && "discount"@ != "effect"@) by {
+            assert("discount"@.len() != "ability"@.len() && "discount"@.len() != "effect"@.len());
+        }
+        assert("supertypes"@ != "ability"@ && "supertypes"@ != "effect"@) by {
+            assert("supertypes"@.len() != "ability"@.len() && "supertypes"@.len() != "effect"@.len());
+        }
         assert("ability"@ != "effect"@) by {
             assert("ability"@.len() != "effect"@.len());
         }
@@ -432,6 +462,9 @@ proof fn lemma_typed_moved(
         forall|a: Toml, b: Toml| #[trigger] alike("colors"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("power"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger] alike("toughness"@, a, b) ==> a == b,
+        forall|a: Toml, b: Toml| #[trigger] alike("keywords"@, a, b) ==> a == b,
+        forall|a: Toml, b: Toml| #[trigger] alike("discount"@, a, b) ==> a == b,
+        forall|a: Toml, b: Toml| #[trigger] alike("supertypes"@, a, b) ==> a == b,
         forall|a: Toml, b: Toml| #[trigger]
             alike("ability"@, a, b) ==> any_order(a, b, ability_moved()),
         forall|a: Toml, b: Toml| #[trigger]
@@ -457,6 +490,9 @@ proof fn lemma_typed_moved(
         assert(field(x, "colors"@) is Some <==> field(y, "colors"@) is Some);
         assert(field(x, "power"@) is Some <==> field(y, "power"@) is Some);
         assert(field(x, "toughness"@) is Some <==> field(y, "toughness"@) is Some);
+        assert(field(x, "keywords"@) is Some <==> field(y, "keywords"@) is Some);
+        assert(field(x, "discount"@) is Some <==> field(y, "discount"@) is Some);
+        assert(field(x, "supertypes"@) is Some <==> field(y, "supertypes"@) is Some);
         assert(field(x, "ability"@) is Some <==> field(y, "ability"@) is Some);
         assert(field(x, "effect"@) is Some <==> field(y, "effect"@) is Some);
         assert(field(x, "type"@) == field(y, "type"@));
@@ -465,7 +501,10 @@ proof fn lemma_typed_moved(
         assert(field(x, "colors"@) == field(y, "colors"@));
         assert(field(x, "power"@) == field(y, "power"@));
         assert(field(x, "toughness"@) == field(y, "toughness"@));
-        lemma_effect_moved(field(x, "effect"@), field(y, "effect"@));
+        assert(field(x, "keywords"@) == field(y, "keywords"@));
+        assert(field(x, "discount"@) == field(y, "discount"@));
+        assert(field(x, "supertypes"@) == field(y, "supertypes"@));
+        lemma_effects_moved(field(x, "effect"@), field(y, "effect"@));
         lemma_abilities_moved(field(x, "ability"@), field(y, "ability"@));
     }
     // A table some kind's keys refuse for a key twice is refused by all, and one

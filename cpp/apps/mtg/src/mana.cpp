@@ -134,10 +134,9 @@ std::vector<Tap> taps_of(const CardInfo& card) {
     std::vector<Tap> result;
     for (std::size_t ability = 0; ability < card.abilities.size(); ++ability) {
         const Ability& one = card.abilities.at(ability);
-        const auto* mana = std::get_if<AddMana>(&one.effect);
-        if (mana != nullptr && one.cost == Cost{TapThis{}}) {
+        if (is_mana_ability(one) && one.cost == Cost{TapThis{}}) {
             Tap tap{.ability = ability};
-            for (const std::size_t index : mana->colours) {
+            for (const std::size_t index : mana_added(one.effects).colours) {
                 ++tap.adds.at(index);
             }
             result.push_back(tap);
@@ -165,7 +164,8 @@ Means means_of(const Catalog& catalog, const View& view) {
         for (const HandCard& held : view.own.hand) {
             const Card card = std::get<Card>(held);
             std::vector<Tap> taps = taps_of(catalog.at(card));
-            if (is_land(catalog.at(card)) && !taps.empty()) {
+            if (is_land(catalog.at(card)) && !taps.empty() &&
+                !duplicate_legend(catalog, view, card)) {
                 means.lands.push_back({.card = card, .taps = std::move(taps)});
             }
         }

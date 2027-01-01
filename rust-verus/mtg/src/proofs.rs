@@ -19,6 +19,8 @@ use crate::deck_list::*;
 #[cfg(verus_only)]
 use crate::game::Magic;
 #[cfg(verus_only)]
+use crate::greedy::{lemma_first, lemma_least};
+#[cfg(verus_only)]
 use crate::holding::*;
 #[cfg(verus_only)]
 use crate::invariants::*;
@@ -169,12 +171,13 @@ pub proof fn lemma_names_distinct(doc: Toml)
 }
 
 // Spec: GAME-3.1
-// Why: a card file gives abilities that tap or sacrifice.
-pub proof fn lemma_abilities_run_out(doc: Toml)
+// Why: a card file gives abilities that tap or sacrifice, and lists that name
+// one target.
+pub proof fn lemma_cards_sound(doc: Toml)
     requires
         catalog(doc) is Some,
     ensures
-        abilities_run_out(catalog(doc)->0),
+        cards_sound(catalog(doc)->0),
 {
     broadcast use group_to_multiset_ensures;
 
@@ -185,13 +188,29 @@ pub proof fn lemma_abilities_run_out(doc: Toml)
     assert(ranked_by(|c: Face| card_key(c)) =~= before());
     assert forall|c: int, a: int|
         0 <= c < cards.len() && 0 <= a < cards[c].abilities.len() implies {
-        let cost = (#[trigger] cards[c].abilities[a]).cost;
-        taps_in(cost) > 0 || sacrifices_in(cost) > 0
+        let ability = #[trigger] cards[c].abilities[a];
+        &&& taps_in(ability.cost) > 0 || sacrifices_in(ability.cost) > 0
+        &&& !two_targets(ability.effects)
+        &&& !boosts_and_destroys(ability.effects)
     } by {
         assert(cards.to_multiset().count(cards[c]) > 0);
         let i = read.index_of(cards[c]);
         assert(card_of(list[i]) == Some(cards[c]));
         lemma_card_abilities(list[i], a);
+    }
+    assert forall|c: int| 0 <= c < cards.len() implies !two_targets(
+        (#[trigger] cards[c]).effects,
+    ) by {
+        assert(cards.to_multiset().count(cards[c]) > 0);
+        let i = read.index_of(cards[c]);
+        assert(card_of(list[i]) == Some(cards[c]));
+    }
+    assert forall|c: int| 0 <= c < cards.len() implies !boosts_and_destroys(
+        (#[trigger] cards[c]).effects,
+    ) by {
+        assert(cards.to_multiset().count(cards[c]) > 0);
+        let i = read.index_of(cards[c]);
+        assert(card_of(list[i]) == Some(cards[c]));
     }
 }
 
@@ -203,8 +222,10 @@ proof fn lemma_card_abilities(v: Toml, a: int)
         card_of(v) matches Some(card) && 0 <= a < card.abilities.len(),
     ensures
         ({
-            let cost = card_of(v)->0.abilities[a].cost;
-            taps_in(cost) > 0 || sacrifices_in(cost) > 0
+            let ability = card_of(v)->0.abilities[a];
+            &&& taps_in(ability.cost) > 0 || sacrifices_in(ability.cost) > 0
+            &&& !two_targets(ability.effects)
+            &&& !boosts_and_destroys(ability.effects)
         }),
 {
     broadcast use group_to_multiset_ensures;
@@ -260,7 +281,7 @@ proof fn lemma_part_counted(cost: Seq<Part>, part: Part)
 // Why: a game starts with every card in a hand or a library, and nothing used.
 pub proof fn lemma_opening(cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat)
     requires
-        abilities_run_out(cards),
+        cards_sound(cards),
         card_order(a).len() <= MOST_CARDS,
         card_order(b).len() <= MOST_CARDS,
         forall|i: int| 0 <= i < card_order(a).len() ==> #[trigger] card_order(a)[i] < cards.len(),
@@ -674,9 +695,39 @@ pub proof fn deck_3_1()
 
 // Spec: GAME-1.3
 // Why: the draw step of turn one takes nothing, and no other move draws.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn game_1_3()
     ensures GAME_1_3(),
 {
+    hide(apply);
+    assert forall|s: State, m: Move|
+        playable(s) && s.turn == 1 && legal(s, m) && !ends_turn(s, m) implies (#[trigger] apply(
+        s,
+        m,
+    ) matches Step::Next(t) ==> t.a.library == s.a.library && t.b.library == s.b.library) by {
+        lemma_libraries_kept(s, m);
+    }
+}
+
+// Spec: GAME-1.3
+// Why: each move of the first turn leaves both libraries alone.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_libraries_kept(s: State, m: Move)
+    requires
+        playable(s),
+        s.turn == 1,
+        legal(s, m),
+        !ends_turn(s, m),
+    ensures
+        apply(s, m) matches Step::Next(t) ==> t.a.library == s.a.library && t.b.library
+            == s.b.library,
+{
+    hide(resolve);
+    if resolves(s, m) {
+        lemma_resolve_keeps(s);
+    }
 }
 
 // Spec: GAME-1.4
@@ -733,7 +784,7 @@ pub proof fn game_3_1()
             && total(a) <= MOST_CARDS && total(b) <= MOST_CARDS implies playable(
         #[trigger] opening(catalog(doc)->0, a, b, seed, g),
     ) by {
-        lemma_abilities_run_out(doc);
+        lemma_cards_sound(doc);
         lemma_ordered(a);
         lemma_ordered(b);
         lemma_opening(catalog(doc)->0, a, b, seed, g);
@@ -904,27 +955,29 @@ pub proof fn mana_1_3()
     ensures MANA_1_3(),
 {
     assert forall|held: ManaCost, s: State|
-        playable(s) && s.priority == Some(s.active) && s.phase is SecondMain
+        playable(s) && chooser(s) is None && s.priority == Some(s.active) && s.phase is SecondMain
             && s.stack.len() == 0 && s.player(s.active).pool == no_mana() implies #[trigger] cast_by(
         held,
         s,
-    ) == walk(held, view(s), candidates(s.cards, s.player(s.active).hand), Seq::empty()) by {
+    ) == walk(held, view(s), candidates(view(s)), Seq::empty()) by {
         lemma_casts_plan(held, s);
     }
 }
 
 // Spec: MANA-3.1
 // Why: entering a step empties the pools, and only that changes the step.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn mana_3_1()
     ensures MANA_3_1(),
 {
-}
-
-// Spec: TURN-2.1
-// Why: damage lowers a life total and nothing raises one.
-pub proof fn turn_2_1()
-    ensures TURN_2_1(),
-{
+    hide(resolve);
+    assert forall|s: State, m: Move| legal(s, m) && resolves(s, m) implies (#[trigger] apply(
+        s,
+        m,
+    ) matches Step::Next(t) ==> t.phase == s.phase) by {
+        lemma_resolve_keeps(s);
+    }
 }
 
 // Spec: TURN-4.1
@@ -955,13 +1008,318 @@ pub proof fn turn_7_3()
 {
 }
 
+// Spec: KEY-1.11
+// Why: the partner that let the first creature start is still able to join, so
+// the declaration is not complete.
+proof fn lemma_stranded(s: State, m: Move)
+    requires
+        m is Attack || m is Block,
+        legal(s, m),
+        numbered(s),
+        ({
+            let field = s.player(s.actor()).battlefield;
+            let n = match m {
+                Move::Attack(n) => n,
+                Move::Block(n, _) => n,
+                _ => 0,
+            };
+            let i = find(field, n);
+            s.cards[field[i].card as int].keywords.needs_companion && !in_combat(field, i)
+        }),
+    ensures
+        effect_of_move(s, m) matches Step::Next(t) && !legal(t, Move::Done),
+{
+    let side = s.actor();
+    let field = s.player(side).battlefield;
+    let n = match m {
+        Move::Attack(n) => n,
+        Move::Block(n, _) => n,
+        _ => 0,
+    };
+    let i = find(field, n);
+    lemma_find(field, n);
+    assert(supported(s, field, i));
+    let j = choose|j: int| 0 <= j < field.len() && j != i && can_join(s, #[trigger] field[j]);
+    let t = effect_of_move(s, m)->Next_0;
+    let after = t.player(side).battlefield;
+    match m {
+        Move::Block(blocker, a) => {
+            let theirs = s.player(s.active).battlefield;
+            lemma_find(theirs, a);
+            lemma_find(s.a.battlefield, a);
+            lemma_parts(s);
+            let k = find(theirs, a);
+            let q = Permanent { combat: Combat::Blocking { attacker: a, assigned: 0 }, ..field[i] };
+            let u = s.with(side, Player { battlefield: field.update(i, q), ..s.player(side) });
+            if side == Side::A {
+                // The attacker is not among the blocker's side, before or after.
+                if on_field(s.a.battlefield, a) {
+                    let h = find(s.a.battlefield, a);
+                    assert(numbers(s.a.battlefield)[h] == numbers(s.b.battlefield)[k]);
+                    assert(false);
+                }
+                lemma_same_number(s.a.battlefield, i, q, a);
+            }
+            assert(after =~= field.update(i, q));
+        },
+        _ => {
+            assert(after =~= field.update(i, declared_attacker(s.cards, field[i])));
+        },
+    }
+    assert(after.len() == field.len());
+    assert(after[j] == field[j]);
+    assert(after[i].card == field[i].card);
+    assert(!(after[i].combat is Idle));
+    assert(!in_combat(after, i)) by {
+        assert forall|k: int| 0 <= k < after.len() && k != i implies (#[trigger] after[k]).combat is Idle by {
+            assert(after[k] == field[k]);
+            assert(field[k].combat is Idle);
+        }
+    }
+    assert(can_join(t, after[j])) by {
+        let theirs = s.player(s.active).battlefield;
+        let now = t.player(t.active).battlefield;
+        if s.phase is DeclareBlockers {
+            let k = choose|k: int| 0 <= k < theirs.len() && can_intercept(s.cards, field[j], #[trigger] theirs[k]);
+            assert(can_intercept(t.cards, after[j], now[k]));
+        }
+    }
+    assert(partner_available(t, after, i));
+    assert(solo(t.cards, after, i));
+    assert(!declaration_complete(t, after));
+}
+
+// Spec: KEY-1.11
+// Why: the second attacker is the partner the first one requires.
+proof fn lemma_first_attacker(s: State, i: int, j: int)
+    requires
+        s.priority is None && s.phase is DeclareAttackers && numbered(s) && s.actor() == s.active,
+        0 <= i < s.player(s.actor()).battlefield.len(),
+        0 <= j < s.player(s.actor()).battlefield.len(),
+        i != j,
+        may_attack(s.cards, s.player(s.actor()).battlefield[i]),
+        may_attack(s.cards, s.player(s.actor()).battlefield[j]),
+    ensures
+        legal(s, Move::Attack(s.player(s.actor()).battlefield[i].number)),
+{
+    let field = s.player(s.actor()).battlefield;
+    lemma_found(s, s.actor(), i);
+    assert(can_join(s, field[j]));
+}
+
+// Spec: KEY-1.11
+// Why: the second blocker is the partner the first one requires.
+proof fn lemma_first_blocker(s: State, i: int, j: int, k: int, l: int)
+    requires
+        s.priority is None && s.phase is DeclareBlockers && numbered(s),
+        s.actor() == s.active.spec_other(),
+        0 <= i < s.player(s.actor()).battlefield.len(),
+        0 <= j < s.player(s.actor()).battlefield.len(),
+        i != j,
+        0 <= k < s.player(s.active).battlefield.len(),
+        s.player(s.active).battlefield[k].combat is Attacking,
+        0 <= l < s.player(s.active).battlefield.len(),
+        s.player(s.active).battlefield[l].combat is Attacking,
+        may_block(s.cards, s.player(s.actor()).battlefield[i]),
+        may_block(s.cards, s.player(s.actor()).battlefield[j]),
+        can_intercept(s.cards, s.player(s.actor()).battlefield[i], s.player(s.active).battlefield[k]),
+        can_intercept(s.cards, s.player(s.actor()).battlefield[j], s.player(s.active).battlefield[l]),
+    ensures
+        legal(s, Move::Block(s.player(s.actor()).battlefield[i].number,
+            s.player(s.active).battlefield[k].number)),
+{
+    let field = s.player(s.actor()).battlefield;
+    lemma_found(s, s.actor(), i);
+    lemma_found(s, s.active, k);
+    assert(can_join(s, field[j]));
+}
+
+// Spec: KEY-1.11
+// Why: a move of a creature that needs a companion, or the end of a declaration,
+// is legal only with a partner.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_companion_kept(s: State, m: Move)
+    requires
+        legal(s, m),
+    ensures
+        ({
+            let field = s.player(s.actor()).battlefield;
+            match m {
+                Move::Attack(n) | Move::Block(n, _) => {
+                    let i = find(field, n);
+                    s.cards[field[i].card as int].keywords.needs_companion ==>
+                        in_combat(field, i) || partner_available(s, field, i)
+                },
+                Move::Done => s.phase is DeclareAttackers || s.phase is DeclareBlockers ==>
+                    declaration_complete(s, field),
+                _ => true,
+            }
+        }),
+{
+}
+
+// Spec: KEY-1.11
+// Why: check distinct partners for both kinds of declaration.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_partnered()
+    ensures KEY_1_11_partnered(),
+{
+    assert forall|s: State, m: Move| #[trigger] legal(s, m) implies {
+        let field = s.player(s.actor()).battlefield;
+        match m {
+            Move::Attack(n) | Move::Block(n, _) => {
+                let i = find(field, n);
+                s.cards[field[i].card as int].keywords.needs_companion ==>
+                    in_combat(field, i) || partner_available(s, field, i)
+            },
+            Move::Done => s.phase is DeclareAttackers || s.phase is DeclareBlockers ==>
+                declaration_complete(s, field),
+            _ => true,
+        }
+    } by {
+        lemma_companion_kept(s, m);
+    }
+    assert forall|s: State, n: nat|
+        #![trigger legal(s, Move::Attack(n))]
+        legal(s, Move::Attack(n)) && numbered(s) && {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, n);
+            s.cards[field[i].card as int].keywords.needs_companion && !in_combat(field, i)
+        } implies (effect_of_move(s, Move::Attack(n)) matches Step::Next(t) && !legal(t, Move::Done)) by {
+        lemma_stranded(s, Move::Attack(n));
+    }
+    assert forall|s: State, n: nat, a: nat|
+        #![trigger legal(s, Move::Block(n, a))]
+        legal(s, Move::Block(n, a)) && numbered(s) && {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, n);
+            s.cards[field[i].card as int].keywords.needs_companion && !in_combat(field, i)
+        } implies (effect_of_move(s, Move::Block(n, a)) matches Step::Next(t) && !legal(t, Move::Done)) by {
+        lemma_stranded(s, Move::Block(n, a));
+    }
+}
+
+// Spec: KEY-1.11
+// Why: a partner to hand is what a first declaration asks for.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_attacker_offered()
+    ensures KEY_1_11_attacker(),
+{
+    assert forall|s: State, i: int, j: int|
+        #![trigger s.player(s.actor()).battlefield[i], s.player(s.actor()).battlefield[j]]
+        {
+            let field = s.player(s.actor()).battlefield;
+            &&& s.priority is None && s.phase is DeclareAttackers && numbered(s) && s.actor() == s.active
+            &&& 0 <= i < field.len() && 0 <= j < field.len() && i != j
+            &&& may_attack(s.cards, field[i]) && may_attack(s.cards, field[j])
+        } implies legal(s, Move::Attack(s.player(s.actor()).battlefield[i].number)) by {
+        lemma_first_attacker(s, i, j);
+    }
+}
+
+// Spec: KEY-1.11
+// Why: the same for a first blocker.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_blocker_offered()
+    ensures KEY_1_11_blocker(),
+{
+    assert forall|s: State, i: int, j: int, k: int, l: int|
+        #![trigger s.player(s.actor()).battlefield[i], s.player(s.actor()).battlefield[j], s.player(s.active).battlefield[k], s.player(s.active).battlefield[l]]
+        {
+            let field = s.player(s.actor()).battlefield;
+            let attackers = s.player(s.active).battlefield;
+            let p = attackers[k];
+            &&& s.priority is None && s.phase is DeclareBlockers && numbered(s)
+            &&& s.actor() == s.active.spec_other()
+            &&& 0 <= i < field.len() && 0 <= j < field.len() && i != j
+            &&& 0 <= k < attackers.len() && p.combat is Attacking
+            &&& 0 <= l < attackers.len() && attackers[l].combat is Attacking
+            &&& fit_to_block(s.cards, field[i], p) && fit_to_block(s.cards, field[j], attackers[l])
+        } implies legal(s, Move::Block(s.player(s.actor()).battlefield[i].number,
+            s.player(s.active).battlefield[k].number)) by {
+        lemma_first_blocker(s, i, j, k, l);
+    }
+}
+
+// Spec: KEY-1.11
+// Why: each part has its own proof, so that no one solver holds them all.
+pub proof fn key_1_11()
+    ensures KEY_1_11(),
+{
+    lemma_partnered();
+    lemma_attacker_offered();
+    lemma_blocker_offered();
+}
+
+// Spec: KEY-1.1
+// Why: legal blocks check the abilities of the specific blocker and attacker.
+pub proof fn key_1_1()
+    ensures KEY_1_1(),
+{
+}
+
+// Spec: KEY-1.2
+// Why: the attacker's own card determines whether it has defender.
+pub proof fn key_1_2()
+    ensures KEY_1_2(),
+{
+}
+
+// Spec: KEY-1.3
+// Why: the declared attacker keeps its number, so it is found where it was.
+proof fn lemma_tapped_attacker(s: State, number: nat)
+    requires
+        legal(s, Move::Attack(number)),
+    ensures
+        ({
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, number);
+            effect_of_move(s, Move::Attack(number)) matches Step::Next(t) && {
+                let after = t.player(s.actor()).battlefield;
+                after[find(after, number)].tapped == !(s.cards[field[i].card as int].keywords.vigilance
+                    || field[i].granted.vigilance)
+            }
+        }),
+{
+    let field = s.player(s.actor()).battlefield;
+    let i = find(field, number);
+    lemma_find(field, number);
+    let after = field.update(i, declared_attacker(s.cards, field[i]));
+    lemma_find(after, number);
+    assert(after[i].number == number);
+    assert(find(after, number) == i);
+}
+
+// Spec: KEY-1.3
+// Why: look up the declared attacker in the battlefield that the move updates.
+pub proof fn key_1_3()
+    ensures KEY_1_3(),
+{
+    assert forall|s: State, number: nat|
+        #[trigger] legal(s, Move::Attack(number)) implies {
+            let field = s.player(s.actor()).battlefield;
+            let i = find(field, number);
+            effect_of_move(s, Move::Attack(number)) matches Step::Next(t) && {
+                let after = t.player(s.actor()).battlefield;
+                after[find(after, number)].tapped == !(s.cards[field[i].card as int].keywords.vigilance
+                    || field[i].granted.vigilance)
+            }
+        } by {
+        lemma_tapped_attacker(s, number);
+    }
+}
+
 // Spec: TURN-6.2
 // Why: a pool that covers a cost has a way of paying it.
 pub proof fn turn_6_2()
     ensures TURN_6_2(),
 {
     assert forall|s: State, card: nat|
-        s.priority is Some && own_main(s, s.actor()) && card < s.cards.len()
+        s.priority is Some && !choosing(s) && own_main(s, s.actor()) && card < s.cards.len()
             && s.cards[card as int].kind is Creature && #[trigger] copies_in(
             s.player(s.actor()).hand,
             card,
@@ -1225,17 +1583,14 @@ proof fn lemma_step(s: State, m: Move)
         Move::Pass => {
             if s.passed && s.stack.len() == 0 {
                 match s.phase {
-                    Phase::DeclareBlockers => {
-                        let u = enter(s, Phase::CombatDamage);
+                    Phase::DeclareBlockers | Phase::EarlyDamage => {
+                        let u = enter_damage(s);
                         assert(damage_step(u).phase == u.phase);
                     },
                     _ => {},
                 }
             } else if s.passed {
-                let item = s.stack.last();
-                let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
-                let t = resolve(s);
-                assert(t.turn == s.turn && t.active == s.active && t.phase == s.phase);
+                lemma_resolve_keeps(s);
             }
         },
         _ => {},
@@ -1261,6 +1616,8 @@ pub proof fn game_1_1()
 
 // Spec: GAME-1.2
 // Why: a new turn is numbered one more, and its upkeep draws.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 pub proof fn game_1_2()
     ensures GAME_1_2(),
 {
@@ -1296,6 +1653,8 @@ pub proof fn turn_1_1()
 
 // Spec: TURN-7.1
 // Why: a turn's end untaps the next player's permanents.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_new_turn(s: State, m: Move)
     requires
         playable(s),
@@ -1326,6 +1685,8 @@ proof fn lemma_new_turn(s: State, m: Move)
 
 // Spec: TURN-7.1
 // Why: a pass goes to the next step, and nothing is done in untap or cleanup.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub proof fn turn_7_1()
     ensures TURN_7_1(),
 {
@@ -1365,30 +1726,196 @@ pub proof fn combat_1_1()
 pub proof fn combat_3_1()
     ensures COMBAT_3_1(),
 {
-    assert forall|s: State| #[trigger] playable(s) && s.priority is Some implies forall|
-        side: Side,
-        i: int,
-    |
-        0 <= i < s.player(side).battlefield.len() && is_creature(
-            s.cards,
-            #[trigger] s.player(side).battlefield[i],
-        ) ==> toughness(s.cards, s.player(side).battlefield[i]) > s.player(
-            side,
-        ).battlefield[i].damage by {
+    assert forall|s: State, side: Side, i: int|
+        playable(s) && s.priority is Some && 0 <= i < s.player(side).battlefield.len() implies
+            survives_damage(s.cards, #[trigger] s.player(side).battlefield[i]) by {
         assert(standing(s));
-        assert forall|side: Side, i: int|
-            0 <= i < s.player(side).battlefield.len() && is_creature(
-                s.cards,
-                #[trigger] s.player(side).battlefield[i],
-            ) implies toughness(s.cards, s.player(side).battlefield[i]) > s.player(
-            side,
-        ).battlefield[i].damage by {
-            assert(!dies(s.cards, s.player(side).battlefield[i]));
+        assert(!dies(s.cards, s.player(side).battlefield[i]));
+    }
+}
+
+// Spec: KEY-1.4
+// Why: every combat damage calculation uses the power available in this step.
+pub proof fn key_1_4()
+    ensures KEY_1_4(),
+{
+    assert forall|s: State, i: int| 0 <= i < s.player(s.active).battlefield.len() implies {
+        let p = #[trigger] s.player(s.active).battlefield[i];
+        let blocking = s.player(s.active.spec_other()).battlefield;
+        combat_damage(s).player(s.active).battlefield.contains(
+            struck_attacker(s.phase, s.cards, blocking, p))
+    } by {
+        let after = combat_damage(s).player(s.active).battlefield;
+        assert(after[i] == struck_attacker(s.phase, s.cards,
+            s.player(s.active.spec_other()).battlefield, s.player(s.active).battlefield[i]));
+    }
+    assert forall|s: State, i: int| 0 <= i < s.player(s.active.spec_other()).battlefield.len() implies {
+        let p = #[trigger] s.player(s.active.spec_other()).battlefield[i];
+        let blocking = s.player(s.active.spec_other()).battlefield;
+        combat_damage(s).player(s.active.spec_other()).battlefield.contains(
+            struck_blocker(s.phase, s.cards, s.player(s.active).battlefield, blocking, p))
+    } by {
+        let after = combat_damage(s).player(s.active.spec_other()).battlefield;
+        assert(after[i] == struck_blocker(s.phase, s.cards, s.player(s.active).battlefield,
+            s.player(s.active.spec_other()).battlefield,
+            s.player(s.active.spec_other()).battlefield[i]));
+    }
+}
+
+// Spec: KEY-1.5
+// Why: a granted deathtouch marks what a pending ability damages.
+proof fn lemma_granted_touch(s: State, item: StackItem<nat>, n: nat, c: nat)
+    requires
+        n > 0 && source_has(s, item, Grant::Deathtouch) && on_field(s.a.battlefield, c),
+    ensures
+        affect(s, item, Effect::Damage(n), Target::Creature(c)).a.battlefield[find(
+            s.a.battlefield,
+            c,
+        )].touched,
+{
+    lemma_find(s.a.battlefield, c);
+}
+
+// Spec: KEY-1.5
+// Why: every survivor passed the simultaneous damage check.
+pub proof fn key_1_5()
+    ensures KEY_1_5(),
+{
+    assert forall|s: State, item: StackItem<nat>, n: nat, c: nat|
+        #![trigger affect(s, item, Effect::Damage(n), Target::Creature(c))]
+        n > 0 && source_has(s, item, Grant::Deathtouch) && on_field(s.a.battlefield, c)
+            implies affect(s, item, Effect::Damage(n), Target::Creature(c)).a.battlefield[find(
+            s.a.battlefield,
+            c,
+        )].touched by {
+        lemma_granted_touch(s, item, n, c);
+    }
+    assert forall|s: State, item: StackItem<nat>, n: nat, c: nat|
+        #![trigger affect(s, item, Effect::Damage(n), Target::Creature(c))]
+        n > 0 && source_has(s, item, Grant::Deathtouch) && !on_field(s.a.battlefield, c)
+            && on_field(s.b.battlefield, c) implies affect(s, item, Effect::Damage(n),
+            Target::Creature(c)).b.battlefield[find(s.b.battlefield, c)].touched by {
+        lemma_find(s.b.battlefield, c);
+    }
+    assert forall|cards: Seq<Face>, p: Player, i: int|
+        0 <= i < bury(cards, p).battlefield.len() implies {
+            let q = #[trigger] bury(cards, p).battlefield[i];
+            is_creature(cards, q) && q.touched ==> (cards[q.card as int].keywords.indestructible || q.granted.indestructible)
+        } by {
+        lemma_bury(cards, p);
+    }
+    assert forall|s: State, item: StackItem<nat>, n: nat, c: nat|
+        #![trigger affect(s, item, Effect::Damage(n), Target::Creature(c))]
+        {
+            let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
+            let field = s.player(side).battlefield;
+            n > 0 && s.cards[item.card as int].keywords.deathtouch && on_field(field, c)
+        } implies {
+            let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
+            let t = affect(s, item, Effect::Damage(n), Target::Creature(c));
+            t.player(side).battlefield[find(s.player(side).battlefield, c)].touched
+        } by {
+        lemma_find(s.a.battlefield, c);
+        lemma_find(s.b.battlefield, c);
+    }
+    assert forall|s: State, side: Side, i: int|
+        playable(s) && s.priority is Some && 0 <= i < s.player(side).battlefield.len() implies {
+            let q = #[trigger] s.player(side).battlefield[i];
+            is_creature(s.cards, q) && q.touched ==> (s.cards[q.card as int].keywords.indestructible
+                || q.granted.indestructible)
+        } by {
+        assert(all_alive(s.cards, s.player(side).battlefield));
+        assert(!dies(s.cards, s.player(side).battlefield[i]));
+    }
+}
+
+// Spec: KEY-1.6
+// Why: any surviving blocker makes the trampler's balance a choice to divide.
+pub proof fn key_1_6()
+    ensures KEY_1_6(),
+{
+    assert forall|field: Seq<Permanent<nat>>, n: nat, j: int|
+        0 <= j < field.len() && blocks(#[trigger] field[j], n) implies
+        #[trigger] blockers(field, n).len() > 0 by {
+        field.lemma_filter_contains(|q: Permanent<nat>| blocks(q, n), j);
+    }
+    assert forall|held: ManaCost, v: Sight|
+        v.game.priority is None && (v.game.phase is EarlyDamage || v.game.phase is CombatDamage)
+            implies (#[trigger] choice(held, v) matches Move::Assign(b) ==> {
+            let field = theirs(v).battlefield;
+            exists|i: int|
+                0 <= i < field.len() && (#[trigger] field[i]).number == b && needs_point(v.game, field[i])
+        }) by {
+        let field = theirs(v).battlefield;
+        let holds = |i: int| needs_point(v.game, field[i]);
+        let keys = Seq::new(field.len(), |i: int| if holds(i) { Some(Seq::<int>::empty()) } else { None });
+        assert(choice(held, v) == assign(v));
+        assert(first(field.len(), holds) =~= least(keys)) by {
+            assert(keys =~= Seq::new(field.len(), |i: int| if holds(i) { Some(Seq::<int>::empty()) } else { None }));
         }
+        lemma_least(keys);
+    }
+}
+
+// Spec: KEY-1.7
+// Why: apply both armies' gains before checking either player's life.
+pub proof fn key_1_7()
+    ensures KEY_1_7(),
+{
+    assert forall|s: State, item: StackItem<nat>, n: nat|
+        #![trigger act(s, item, Effect::Damage(n))]
+        s.cards[item.card as int].keywords.lifelink && (item.target matches Some(target)
+            && still_there(s, target)) implies act(s, item, Effect::Damage(n)).player(item.controller).life
+            == less_by(
+            s.player(item.controller).life + n,
+            if item.target == Some(Target::<nat>::Player(item.controller)) {
+                n
+            } else {
+                0
+            },
+        ) by {
+    }
+}
+
+// Spec: KEY-1.8
+// Why: the state-based filter keeps the original creature regardless of its damage.
+pub proof fn key_1_8()
+    ensures KEY_1_8(),
+{
+    assert forall|cards: Seq<Face>, p: Player, i: int|
+        0 <= i < p.battlefield.len() && toughness(cards, p.battlefield[i]) > 0
+        && (cards[p.battlefield[i].card as int].keywords.indestructible || p.battlefield[i].granted.indestructible) implies
+            #[trigger] stays(bury(cards, p).battlefield, p.battlefield[i]) by {
+        p.battlefield.lemma_filter_contains(|x: Permanent<nat>| !dies(cards, x), i);
+        let after = bury(cards, p).battlefield;
+        assert(after.contains(p.battlefield[i]));
+        let j = choose|j: int| 0 <= j < after.len() && after[j] == p.battlefield[i];
+        assert(after[j] == p.battlefield[i]);
     }
 }
 
 // ---- Spells. ----
+
+// Spec: SPELL-1.1
+// Why: resolving takes the last object off the stack, and neither ends a step
+// or a turn nor draws.
+proof fn lemma_resolve_keeps(s: State)
+    requires
+        s.stack.len() > 0,
+    ensures
+        resolve(s).turn == s.turn,
+        resolve(s).phase == s.phase,
+        resolve(s).active == s.active,
+        resolve(s).stack == s.stack.drop_last(),
+        !resolve(s).passed,
+        resolve(s).attacked == s.attacked,
+        resolve(s).a.library == s.a.library,
+        resolve(s).b.library == s.b.library,
+{
+    let item = s.stack.last();
+    let popped = popped(s);
+    lemma_run_in_step(popped, item, effects_of_item(s.cards, item));
+}
 
 // Spec: SPELL-1.1
 // Why: resolving neither ends a step nor a turn.
@@ -1399,7 +1926,356 @@ pub proof fn spell_1_1()
         s,
         m,
     ) matches Step::Next(t) ==> t.turn == s.turn && t.phase == s.phase) by {
-        assert(resolve(s).turn == s.turn && resolve(s).phase == s.phase);
+        lemma_resolve_keeps(s);
+    }
+}
+
+// Spec: KEY-1.9
+// Why: the opposing permanent's unique number identifies it in the target check.
+pub proof fn key_1_9()
+    ensures KEY_1_9(),
+{
+    assert forall|s: State, m: Move, i: int|
+        numbered(s) && legal(s, m) && 0 <= i < s.player(s.actor().spec_other()).battlefield.len()
+        && #[trigger] aims_at(m, s.player(s.actor().spec_other()).battlefield[i])
+        implies !(s.cards[s.player(s.actor().spec_other()).battlefield[i].card as int].keywords.hexproof || s.player(s.actor().spec_other()).battlefield[i].granted.hexproof) by {
+        lemma_found(s, s.actor().spec_other(), i);
+    }
+}
+
+// Spec: KEY-1.12
+// Why: the pass and the last point are the moves that deal.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_key_1_12_dealt()
+    ensures KEY_1_12_dealt(),
+{
+}
+
+// Spec: KEY-1.12
+// Why: an idle creature is not counted.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_key_1_12_early()
+    ensures KEY_1_12_early(),
+{
+}
+
+// Spec: KEY-1.12
+// Why: each damage step enters the phase the strike keywords ask for.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub proof fn key_1_12()
+    ensures KEY_1_12(),
+{
+    assert forall|s: State|
+        s.priority == Some(s.active) && !s.passed && legal(s, Move::Pass) implies (#[trigger] effect_of_move(
+            s,
+            Move::Pass,
+        ) matches Step::Next(t) && t.priority == Some(s.active.spec_other()) && t.passed && t.phase
+            == s.phase) by {
+    }
+    lemma_key_1_12_dealt();
+    lemma_key_1_12_early();
+}
+
+// Spec: KEY-1.13
+// Why: an effect changes one permanent in place, or removes it.
+proof fn lemma_marks_kept(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>, side: Side, j: int)
+    requires
+        still_there(s, target),
+        0 <= j < affect(s, item, effect, target).player(side).battlefield.len(),
+    ensures
+        exists|i: int|
+            0 <= i < s.player(side).battlefield.len() && marks_kept(
+                #[trigger] s.player(side).battlefield[i],
+                affect(s, item, effect, target).player(side).battlefield[j],
+            ),
+{
+    let field = s.player(side).battlefield;
+    let after = affect(s, item, effect, target).player(side).battlefield;
+    let c = if let Target::Creature(c) = target { c } else { 0 };
+    lemma_find(s.a.battlefield, c);
+    lemma_find(s.b.battlefield, c);
+    let i = if after.len() < field.len() && j >= find(field, c) { j + 1 } else { j };
+    assert(marks_kept(field[i], after[j]));
+}
+
+// Spec: KEY-1.13
+// Why: only a grant touches the record of grants, and it adds to it.
+proof fn lemma_grants_stay(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>, grant: (nat, Grant))
+    requires
+        s.grants.contains(grant),
+    ensures
+        affect(s, item, effect, target).grants.contains(grant),
+{
+    let after = affect(s, item, effect, target).grants;
+    let k = choose|k: int| 0 <= k < s.grants.len() && s.grants[k] == grant;
+    assert(after[k] == grant);
+}
+
+// Spec: KEY-1.13
+// Why: the grant is recorded by number, whether or not the source is still there.
+proof fn lemma_source_granted(s: State, item: StackItem<nat>, g: Grant)
+    requires
+        item.ability is Some,
+    ensures
+        source_has(affect(s, item, Effect::Grant(g), Target::Creature(item.source)), item, g),
+{
+    let after = affect(s, item, Effect::Grant(g), Target::Creature(item.source)).grants;
+    assert(after[s.grants.len() as int] == (item.source, g));
+}
+
+// Spec: KEY-1.13
+// Why: a grant is recorded on the creature, and cleanup mends every permanent.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub proof fn key_1_13()
+    ensures KEY_1_13(),
+{
+    assert forall|s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>, side: Side, j: int|
+        #![trigger affect(s, item, effect, target).player(side).battlefield[j]]
+        still_there(s, target) && 0 <= j < affect(s, item, effect, target).player(side).battlefield.len() implies {
+            let q = affect(s, item, effect, target).player(side).battlefield[j];
+            exists|i: int|
+                0 <= i < s.player(side).battlefield.len() && marks_kept(
+                    #[trigger] s.player(side).battlefield[i],
+                    q,
+                )
+        } by {
+        lemma_marks_kept(s, item, effect, target, side, j);
+    }
+    assert forall|s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>, grant: (nat, Grant)|
+        s.grants.contains(grant) implies #[trigger] affect(s, item, effect, target).grants.contains(grant) by {
+        lemma_grants_stay(s, item, effect, target, grant);
+    }
+    assert forall|s: State, item: StackItem<nat>, g: Grant|
+        item.ability is Some implies #[trigger] source_has(
+            affect(s, item, Effect::Grant(g), Target::Creature(item.source)), item, g) by {
+        lemma_source_granted(s, item, g);
+    }
+    assert forall|s: State, item: StackItem<nat>, g: Grant, c: nat|
+        #![trigger affect(s, item, Effect::Grant(g), Target::Creature(c))]
+        {
+            let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
+            on_field(s.player(side).battlefield, c)
+        } implies {
+            let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
+            let i = find(s.player(side).battlefield, c);
+            let t = affect(s, item, Effect::Grant(g), Target::Creature(c));
+            t.player(side).battlefield[i].granted == granted(s.player(side).battlefield[i].granted, g)
+        } by {
+        lemma_find(s.a.battlefield, c);
+        lemma_find(s.b.battlefield, c);
+    }
+}
+
+// Spec: KEY-1.14
+// Why: the only effect finds its target legal, and removes it from the one side it is on.
+proof fn lemma_destroy_resolves(s: State, nb: bool, na: bool, lim: Option<nat>, c: nat)
+    requires
+        destroy_resolving(s, nb, na, lim, c),
+    ensures
+        !present(resolve(s), c),
+{
+    let item = s.stack.last();
+    let effect = Effect::Destroy(nb, na, lim);
+    let effects = seq![effect];
+    let popped = popped(s);
+    let side = if on_field(s.a.battlefield, c) { Side::A } else { Side::B };
+    assert(targetable(popped, item.controller, effect, Target::Creature(c)));
+    assert(has_legal_target(popped, item));
+    assert(effects.drop_last() =~= Seq::<Effect>::empty());
+    reveal_with_fuel(run_effects, 2);
+    assert(run_effects(popped, item, effects) == act(popped, item, effect));
+    lemma_gone(popped, side, c);
+    lemma_parts(s);
+    lemma_on_one_side(s, c, side);
+}
+
+// Spec: KEY-1.14
+// Why: each effect of a list acts on the result of those before it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_key_1_14_list()
+    ensures KEY_1_14_list(),
+{
+}
+
+// Spec: KEY-1.14
+// Why: one effect that may not take the target stops the whole list.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_key_1_14_whole()
+    ensures KEY_1_14_whole(),
+{
+    assert forall|s: State, target: Target<nat>, j: int|
+        #![trigger targetable(popped(s), s.stack.last().controller,
+            effects_of_item(s.cards, s.stack.last())[j], target)]
+        {
+            let item = s.stack.last();
+            let effects = effects_of_item(s.cards, item);
+            &&& s.stack.len() > 0 && !creature_spell(s.cards, item) && item.target == Some(target)
+            &&& 0 <= j < effects.len() && targeted(effects[j])
+            &&& !targetable(popped(s), item.controller, effects[j], target)
+        } implies resolve(s) == spent(popped(s), s.stack.last()) by {
+        let effects = effects_of_item(s.cards, s.stack.last());
+        assert(!mana_only(effects)) by {
+            assert(targeted(effects[j]));
+        }
+        assert(!has_legal_target(popped(s), s.stack.last()));
+    }
+}
+
+// Spec: KEY-1.14
+// Why: a cast is legal only where every targeted effect may take the target.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_key_1_14_offered()
+    ensures KEY_1_14_offered(),
+{
+}
+
+// Spec: KEY-1.14
+// Why: the restrictions are part of the target check, and a destroyed permanent
+// was the only one of its number.
+pub proof fn key_1_14()
+    ensures KEY_1_14(),
+{
+    hide(KEY_1_14_list);
+    hide(KEY_1_14_whole);
+    hide(KEY_1_14_offered);
+    assert forall|s: State, nb: bool, na: bool, lim: Option<nat>, c: nat|
+        #[trigger] destroy_resolving(s, nb, na, lim, c) implies !present(resolve(s), c) by {
+        lemma_destroy_resolves(s, nb, na, lim, c);
+    }
+    assert forall|s: State, who: Side, nb: bool, na: bool, lim: Option<nat>, c: nat|
+        #[trigger] targetable(s, who, Effect::Destroy(nb, na, lim), Target::Creature(c)) implies exists|side: Side|
+            {
+                let field = #[trigger] s.player(side).battlefield;
+                let p = field[find(field, c)];
+                &&& on_field(field, c) && is_creature(s.cards, p)
+                &&& !(nb && s.cards[p.card as int].colors.b)
+                &&& !(na && s.cards[p.card as int].artifact)
+                &&& lim is Some ==> toughness(s.cards, p) <= lim->0
+            } by {
+        let e = Effect::Destroy(nb, na, lim);
+        if on_field(s.a.battlefield, c) && can_target(s.cards, e, s.a.battlefield[find(s.a.battlefield, c)]) {
+            assert(s.player(Side::A).battlefield == s.a.battlefield);
+        } else {
+            assert(s.player(Side::B).battlefield == s.b.battlefield);
+        }
+    }
+    assert forall|s: State, item: StackItem<nat>, nb: bool, na: bool, lim: Option<nat>, c: nat|
+        #![trigger affect(s, item, Effect::Destroy(nb, na, lim), Target::Creature(c))]
+        numbered(s) && on_field(s.a.battlefield, c) && {
+            let p = s.a.battlefield[find(s.a.battlefield, c)];
+            !(s.cards[p.card as int].keywords.indestructible || p.granted.indestructible)
+        } implies {
+            let t = affect(s, item, Effect::Destroy(nb, na, lim), Target::Creature(c));
+            &&& t.a == destroyed(s.a, c) && !on_field(t.a.battlefield, c)
+        } by {
+        lemma_gone(s, Side::A, c);
+    }
+    assert forall|s: State, item: StackItem<nat>, nb: bool, na: bool, lim: Option<nat>, c: nat|
+        #![trigger affect(s, item, Effect::Destroy(nb, na, lim), Target::Creature(c))]
+        numbered(s) && !on_field(s.a.battlefield, c) && on_field(s.b.battlefield, c) && {
+            let p = s.b.battlefield[find(s.b.battlefield, c)];
+            !(s.cards[p.card as int].keywords.indestructible || p.granted.indestructible)
+        } implies {
+            let t = affect(s, item, Effect::Destroy(nb, na, lim), Target::Creature(c));
+            &&& t.b == destroyed(s.b, c) && !on_field(t.b.battlefield, c)
+        } by {
+        lemma_gone(s, Side::B, c);
+    }
+    lemma_key_1_14_list();
+    lemma_key_1_14_whole();
+    lemma_key_1_14_offered();
+}
+
+// Spec: KEY-1.14
+// Why: numbers are not shared, so removing the permanent found leaves none.
+proof fn lemma_gone(s: State, side: Side, c: nat)
+    requires
+        numbered(s),
+        on_field(s.player(side).battlefield, c),
+    ensures
+        !on_field(destroyed(s.player(side), c).battlefield, c),
+{
+    let field = s.player(side).battlefield;
+    let i = find(field, c);
+    lemma_find(field, c);
+    let rest = field.remove(i);
+    lemma_find(rest, c);
+    if on_field(rest, c) {
+        let k = find(rest, c);
+        let j = if k < i { k } else { k + 1 };
+        assert(rest[k] == field[j]);
+        lemma_found(s, side, i);
+        lemma_found(s, side, j);
+    }
+}
+
+// Spec: KEY-1.15
+// Why: the price changes only the generic part.
+pub proof fn key_1_15()
+    ensures KEY_1_15(),
+{
+}
+
+// Spec: KEY-1.10
+// Why: the move applies the legend rule to the player who chose.
+proof fn lemma_chosen_kept(s: State, n: nat)
+    requires
+        legal(s, Move::Keep(n)),
+    ensures
+        ({
+            let field = s.player(s.actor()).battlefield;
+            let card = field[find(field, n)].card;
+            effect_of_move(s, Move::Keep(n)) matches Step::Next(t) && {
+                let me = t.player(s.actor());
+                &&& me.battlefield == field.filter(stays_with(card, n))
+                &&& me.graveyard == s.player(s.actor()).graveyard + field.filter(goes_with(card, n))
+                    .map_values(|x: Permanent<nat>| x.card)
+            }
+        }),
+{
+}
+
+// Spec: KEY-1.10
+// Why: state-based actions give priority to a player with two legends of a name.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub proof fn key_1_10()
+    ensures KEY_1_10(),
+{
+    assert forall|s: State, n: nat|
+        #[trigger] legal(s, Move::Keep(n)) implies {
+            let field = s.player(s.actor()).battlefield;
+            let card = field[find(field, n)].card;
+            effect_of_move(s, Move::Keep(n)) matches Step::Next(t) && {
+                let me = t.player(s.actor());
+                &&& me.battlefield == field.filter(stays_with(card, n))
+                &&& me.graveyard == s.player(s.actor()).graveyard + field.filter(goes_with(card, n))
+                    .map_values(|x: Permanent<nat>| x.card)
+            }
+        } by {
+        lemma_chosen_kept(s, n);
+    }
+    assert forall|s: State, m: Move|
+        (#[trigger] apply(s, m) matches Step::Next(t) && t.priority is Some && (conflicted(
+            t.cards,
+            t.a.battlefield,
+        ) || conflicted(t.cards, t.b.battlefield))) implies choosing(apply(s, m)->Next_0) by {
+        assert(effect_of_move(s, m) is Next);
+    }
+    assert forall|s: State, i: int|
+        s.priority is Some && numbered(s) && #[trigger] shares(
+            s.cards,
+            s.player(s.actor()).battlefield,
+            i,
+        ) implies legal(s, Move::Keep(s.player(s.actor()).battlefield[i].number)) by {
+        lemma_found(s, s.actor(), i);
     }
 }
 
@@ -1429,21 +2305,32 @@ proof fn lemma_stacked(s: State, m: Move)
 {
     match m {
         Move::Cast(card, spend, target) => {
-            let item = StackItem { controller: s.actor(), card, ability: None, target };
+            let item = StackItem { controller: s.actor(), card, ability: None, source: 0, target };
             assert(s.stack.push(item).drop_last() =~= s.stack);
         },
         Move::Activate(number, ability, spend, target) => {
             let me = s.player(s.actor());
             let card = me.battlefield[find(me.battlefield, number)].card;
-            let item = StackItem { controller: s.actor(), card, ability: Some(ability), target };
+            let item = StackItem { controller: s.actor(), card, ability: Some(ability), source: number, target };
             assert(s.stack.push(item).drop_last() =~= s.stack);
         },
+        Move::Keep(number) => {
+            if effect_of_move(s, m) is Next {
+                let t = effect_of_move(s, m)->Next_0;
+                assert(t.stack == s.stack && !t.passed);
+            }
+        },
         Move::Pass => {
+            // Only the other player can have a legend to choose.
+            if playable(s) && !s.passed {
+                lemma_nothing_dies(s.cards, s.a);
+                lemma_nothing_dies(s.cards, s.b);
+            }
             if s.passed && s.stack.len() > 0 {
-                assert(resolve(s).stack == s.stack.drop_last() && !resolve(s).passed);
+                lemma_resolve_keeps(s);
             } else if s.passed {
-                if s.phase is DeclareBlockers {
-                    let u = enter(s, Phase::CombatDamage);
+                if (s.phase is DeclareBlockers || s.phase is EarlyDamage) {
+                    let u = enter_damage(s);
                     assert(damage_step(u).stack == u.stack && !damage_step(u).passed);
                 }
             }
@@ -1454,6 +2341,8 @@ proof fn lemma_stacked(s: State, m: Move)
 
 // Spec: SPELL-3.1
 // Why: each move is followed in `lemma_stacked`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn spell_3_1()
     ensures SPELL_3_1(),
 {
@@ -1498,8 +2387,8 @@ pub proof fn spell_4_1()
     ensures SPELL_4_1(),
 {
     assert forall|s: State, m: Move|
-        playable(s) && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
-            && !has_legal_target(s, s.stack.last()) && !(effect_of_item(s.cards, s.stack.last()) is AddMana) implies {
+        playable(s) && chooser(s) is None && legal(s, m) && resolves(s, m) && !creature_spell(s.cards, s.stack.last())
+            && !has_legal_target(s, s.stack.last()) && !mana_only(effects_of_item(s.cards, s.stack.last())) implies {
         let item = s.stack.last();
         let owner = s.player(item.controller);
         let popped = State {
@@ -1520,7 +2409,7 @@ pub proof fn spell_4_1()
         )
     } by {
         let item = s.stack.last();
-        let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
+        let popped = popped(s);
         assert(has_legal_target(popped, item) == has_legal_target(s, item));
         let t = effect_of_move(s, m)->Next_0;
         assert(t == spent(popped, item));
@@ -1572,14 +2461,13 @@ proof fn lemma_blocked(s: State, blocker: nat, attacker: nat)
 }
 
 // Spec: TURN-5.1
-// Why: a point divided is one more on a blocker, and dealing the damage takes
-// none away.
+// Why: a point changes just the designated blocker before damage is dealt.
 proof fn lemma_divided(s: State, blocker: nat)
     requires
         playable(s),
         legal(s, Move::Assign(blocker)),
     ensures
-        effect_of_move(s, Move::Assign(blocker)) matches Step::Next(t) && gave_a_point(s, t),
+        effect_of_move(s, Move::Assign(blocker)) matches Step::Next(t) && gave_a_point(s, Move::Assign(blocker), t),
 {
     let other = s.actor().spec_other();
     let field = s.player(other).battlefield;
@@ -1595,23 +2483,63 @@ proof fn lemma_divided(s: State, blocker: nat)
         assigned(field[i]) + 1,
     ));
     lemma_total_update(field.map_values(count), i, assigned(field[i]) + 1);
-    let t = damage_step(u);
-    assert(t.player(other).battlefield.map_values(count) =~= u.player(other).battlefield.map_values(
-        count,
-    ));
+}
+
+// Spec: TURN-5.1
+// Why: a sequence with one element failing the test loses at least that one.
+proof fn lemma_filter_shorter<T>(s: Seq<T>, keep: spec_fn(T) -> bool, j: int)
+    requires
+        0 <= j < s.len(),
+        !keep(s[j]),
+    ensures
+        s.filter(keep).len() < s.len(),
+    decreases s.len(),
+{
+    reveal(Seq::filter);
+    let rest = s.drop_last();
+    rest.lemma_filter_len(keep);
+    if j < s.len() - 1 {
+        lemma_filter_shorter(rest, keep, j);
+    }
+}
+
+// Spec: TURN-5.1
+// Why: the legend that shares the kept one's name has another number, so it goes.
+proof fn lemma_keep_removes(s: State, n: nat)
+    requires
+        numbered(s),
+        legal(s, Move::Keep(n)),
+    ensures
+        effect_of_move(s, Move::Keep(n)) matches Step::Next(t)
+            && t.player(s.actor()).battlefield.len() < s.player(s.actor()).battlefield.len(),
+{
+    let field = s.player(s.actor()).battlefield;
+    let i = find(field, n);
+    lemma_find(field, n);
+    let j = choose|j: int| 0 <= j < field.len() && j != i && (#[trigger] field[j]).card == field[i].card;
+    lemma_found(s, s.actor(), j);
+    lemma_filter_shorter(field, stays_with(field[i].card, n), j);
 }
 
 // Spec: TURN-5.1
 // Why: a play, cast or discard takes a card from the hand; an ability taps or
 // sacrifices; an attack taps; a block and a point of damage are each new.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn turn_5_1()
     ensures TURN_5_1(),
 {
+    assert forall|s: State, n: nat|
+        #![trigger legal(s, Move::Keep(n))]
+        numbered(s) && legal(s, Move::Keep(n)) implies (effect_of_move(s, Move::Keep(n)) matches Step::Next(t)
+            && t.player(s.actor()).battlefield.len() < s.player(s.actor()).battlefield.len()) by {
+        lemma_keep_removes(s, n);
+    }
     assert forall|doc: Toml, s: State, m: Move|
         #![trigger catalog(doc), legal(s, m)]
         catalog(doc) == Some(s.cards) && playable(s) && legal(s, m) && !(m is Pass) && !(
-        m is Done) implies (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
-        || used_a_permanent(s, t) || gave_a_point(s, t) || made_a_block(s, t))) by {
+        m is Done) && !(m is Keep) implies (effect_of_move(s, m) matches Step::Next(t) && (played_a_card(s, t)
+        || used_a_permanent(s, t) || gave_a_point(s, m, t) || made_a_block(s, t) || made_an_attack(s, t))) by {
         let side = s.actor();
         let me = s.player(side);
         match m {
@@ -1642,7 +2570,7 @@ pub proof fn turn_5_1()
                 let i = find(me.battlefield, number);
                 lemma_find(me.battlefield, number);
                 let t = effect_of_move(s, m)->Next_0;
-                assert(!me.battlefield[i].tapped && t.player(side).battlefield[i].tapped);
+                assert(me.battlefield[i].combat is Idle && t.player(side).battlefield[i].combat is Attacking);
             },
             Move::Block(blocker, attacker) => {
                 lemma_blocked(s, blocker, attacker);
@@ -1700,8 +2628,61 @@ proof fn lemma_within_removed(field: Seq<Permanent<nat>>, i: int)
 }
 
 // Spec: COMBAT-2.1
+// Why: an effect changes a permanent or takes it away.
+proof fn lemma_act_within(s: State, item: StackItem<nat>, effect: Effect)
+    requires
+        formed(s),
+    ensures
+        within(act(s, item, effect).a.battlefield, s.a.battlefield),
+        within(act(s, item, effect).b.battlefield, s.b.battlefield),
+{
+    let u = act(s, item, effect);
+    if !(effect is AddMana) && item.target is Some && still_there(s, item.target->0) {
+        let target = item.target->0;
+        match (effect, target) {
+            (Effect::Destroy(..), Target::Creature(c)) => {
+                lemma_find(s.a.battlefield, c);
+                lemma_find(s.b.battlefield, c);
+                if on_field(s.a.battlefield, c) {
+                    lemma_within_removed(s.a.battlefield, find(s.a.battlefield, c));
+                } else {
+                    lemma_within_removed(s.b.battlefield, find(s.b.battlefield, c));
+                }
+            },
+            _ => {
+                lemma_find(s.a.battlefield, c_of(target));
+                lemma_find(s.b.battlefield, c_of(target));
+                assert(numbers(u.a.battlefield) =~= numbers(s.a.battlefield));
+                assert(numbers(u.b.battlefield) =~= numbers(s.b.battlefield));
+            },
+        }
+    } else {
+        assert(u.a.battlefield == s.a.battlefield && u.b.battlefield == s.b.battlefield);
+    }
+}
+
+// Spec: COMBAT-2.1
+// Why: nor does a list bring one.
+proof fn lemma_run_within(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    requires
+        formed(s),
+    ensures
+        within(run_effects(s, item, effects).a.battlefield, s.a.battlefield),
+        within(run_effects(s, item, effects).b.battlefield, s.b.battlefield),
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_within(s, item, effects.drop_last());
+        lemma_run_formed(s, item, effects.drop_last());
+        lemma_act_within(run_effects(s, item, effects.drop_last()), item, effects.last());
+    }
+}
+
+// Spec: COMBAT-2.1
 // Why: a move brings a permanent only by playing a land or resolving a
 // creature, and then none leaves.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_no_new(s: State, m: Move)
     requires
         playable(s),
@@ -1730,31 +2711,40 @@ proof fn lemma_no_new(s: State, m: Move)
             },
             Move::Pass if resolves(s, m) => {
                 let item = s.stack.last();
-                let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
-                if has_legal_target(popped, item) {
-                    let effect = effect_of_item(s.cards, item);
-                    let target = item.target->0;
-                    let u = affect(popped, effect, target);
+                let popped = popped(s);
+                let effects = effects_of_item(s.cards, item);
+                if mana_only(effects) || has_legal_target(popped, item) {
+                    let u = run_effects(popped, item, effects);
                     assert(t.a.battlefield == u.a.battlefield && t.b.battlefield
                         == u.b.battlefield);
-                    match (effect, target) {
-                        (Effect::Destroy(_), Target::Creature(c)) => {
-                            lemma_find(s.a.battlefield, c);
-                            lemma_find(s.b.battlefield, c);
-                            if on_field(s.a.battlefield, c) {
-                                lemma_within_removed(s.a.battlefield, find(s.a.battlefield, c));
-                            } else {
-                                lemma_within_removed(s.b.battlefield, find(s.b.battlefield, c));
-                            }
-                        },
-                        _ => {
-                            lemma_find(s.a.battlefield, c_of(target));
-                            lemma_find(s.b.battlefield, c_of(target));
-                            assert(numbers(u.a.battlefield) =~= numbers(s.a.battlefield));
-                            assert(numbers(u.b.battlefield) =~= numbers(s.b.battlefield));
-                        },
+                    assert(s.stack[s.stack.len() - 1].card < s.cards.len());
+                    assert forall|k: int| 0 <= k < popped.stack.len() implies (
+                    #[trigger] popped.stack[k]).card < s.cards.len() by {
+                        assert(popped.stack[k] == s.stack[k]);
+                    }
+                    lemma_rearranged(s, popped);
+                    lemma_run_within(popped, item, effects);
+                }
+            },
+            Move::Keep(number) => {
+                lemma_find(me.battlefield, number);
+                let card = me.battlefield[find(me.battlefield, number)].card;
+                let stays = stays_with(card, number);
+                lemma_parted(me.battlefield, stays, goes_with(card, number));
+                let kept = me.battlefield.filter(stays);
+                assert(t.player(side).battlefield == kept);
+                assert(within(kept, me.battlefield)) by {
+                    assert forall|n: nat| #[trigger] numbers(kept).contains(n) implies numbers(
+                        me.battlefield,
+                    ).contains(n) by {
+                        let j = choose|j: int| 0 <= j < kept.len() && numbers(kept)[j] == n;
+                        assert(me.battlefield.contains(kept[j]));
+                        let k = choose|k: int|
+                            0 <= k < me.battlefield.len() && me.battlefield[k] == kept[j];
+                        assert(numbers(me.battlefield)[k] == n);
                     }
                 }
+                assert(t.player(side.spec_other()) == s.player(side.spec_other()));
             },
             _ => {
                 assert(numbers(t.a.battlefield) =~= numbers(s.a.battlefield)) by {
@@ -1777,12 +2767,15 @@ pub open spec fn c_of(target: Target<nat>) -> nat {
 
 // Spec: COMBAT-2.1
 // Why: the other moves change what permanents are doing, not which there are.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_kept(s: State, m: Move)
     requires
         playable(s),
         legal(s, m),
         !(m is PlayLand),
         !(m is Activate),
+        !(m is Keep),
         !resolves(s, m),
     ensures
         effect_of_move(s, m) matches Step::Next(t) ==> numbers(t.a.battlefield) == numbers(
@@ -1971,6 +2964,7 @@ proof fn lemma_part_there(cost: Seq<Part>)
 proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>)
     requires
         playable(s),
+        chooser(s) is None,
         legal(s, Move::Activate(number, ability, spend, target)),
     ensures
         ({
@@ -1985,11 +2979,11 @@ proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, targe
             &&& apply(s, Move::Activate(number, ability, spend, target)) == Step::Next(
                 State {
                     passed: false,
-                    stack: if used.effect is AddMana {
+                    stack: if mana_only(used.effects) {
                         s.stack
                     } else {
                         s.stack.push(
-                            StackItem { controller: side, card, ability: Some(ability), target },
+                            StackItem { controller: side, card, ability: Some(ability), source: number, target },
                         )
                     },
                     ..s
@@ -2008,9 +3002,10 @@ proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, targe
     lemma_part_there(used.cost);
     assert(taps_in(used.cost) > 0 || sacrifices_in(used.cost) > 0);
     let mana = |k: int|
-        match used.effect {
-            Effect::AddMana(mana) => mana.at(k) as int,
-            _ => 0,
+        if mana_only(used.effects) {
+            added(used.effects).at(k) as int
+        } else {
+            0
         };
     assert(spend.at(0) <= me.pool.at(0) && spend.at(1) <= me.pool.at(1));
     assert(spend.at(2) <= me.pool.at(2) && spend.at(3) <= me.pool.at(3));
@@ -2035,7 +3030,46 @@ proof fn lemma_used(s: State, number: nat, ability: nat, spend: Five<nat>, targe
         }
     }
     assert(t.player(side.spec_other()) == s.player(side.spec_other()));
+    if used.cost.contains(Part::Sacrifice) {
+        assert(after.battlefield =~= field.remove(i));
+        lemma_unshared_left(s.cards, field, i);
+    } else {
+        assert(after.battlefield.map_values(|p: Permanent<nat>| p.card) =~= field.map_values(
+            |p: Permanent<nat>| p.card,
+        ));
+        lemma_same_names(s.cards, after.battlefield, field);
+    }
     lemma_settled_alive(s, m, t);
+}
+
+// Spec: MANA-4.1
+// Why: a list adds to its controller's pool what its effects add, and to no
+// other.
+proof fn lemma_run_pool(s: State, item: StackItem<nat>, effects: Seq<Effect>, side: Side, k: int)
+    requires
+        0 <= k < 5,
+    ensures
+        run_effects(s, item, effects).player(side).pool.at(k) == s.player(side).pool.at(k) + if side
+            == item.controller {
+            added(effects).at(k)
+        } else {
+            0
+        },
+        run_effects(s, item, effects).phase == s.phase,
+        !(exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is AddMana) ==> added(
+            effects,
+        ).at(k) == 0,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        let before = effects.drop_last();
+        lemma_run_pool(s, item, before, side, k);
+        assert forall|j: int| 0 <= j < before.len() implies #[trigger] before[j] == effects[j] by {}
+        assert(effects.last() == effects[effects.len() - 1]);
+        let x = run_effects(s, item, before);
+        let t = act(x, item, effects.last());
+        assert(t.phase == x.phase);
+    }
 }
 
 // Spec: MANA-4.1
@@ -2056,11 +3090,46 @@ proof fn lemma_pool_does_not_grow()
         if let Move::Cast(card, spend, target) = m {
             assert(spend.at(k) <= s.player(s.actor()).pool.at(k));
         }
-        if m is Pass && s.passed && s.stack.len() == 0 && s.phase is DeclareBlockers {
-            let u = enter(s, Phase::CombatDamage);
+        if resolves(s, m) && !creature_spell(s.cards, s.stack.last()) {
+            let popped = popped(s);
+            lemma_run_pool(popped, s.stack.last(), effects_of_item(s.cards, s.stack.last()), side, k);
+        }
+        if m is Pass && s.passed && s.stack.len() == 0 && (s.phase is DeclareBlockers || s.phase is EarlyDamage) {
+            let u = enter_damage(s);
             assert(damage_step(u).player(side).pool == u.player(side).pool);
         }
     }
+}
+
+// Spec: MANA-4.1
+// Why: a resolving mana spell adds to its controller's pool, unless the step
+// moves on and empties it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_pool_after_resolving(s: State, side: Side, k: int)
+    requires
+        playable(s),
+        legal(s, Move::Pass),
+        resolves_mana(s, Move::Pass),
+        0 <= k < 5,
+    ensures
+        apply(s, Move::Pass) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase
+            != s.phase {
+            0
+        } else if side == s.stack.last().controller && (mana_only(
+            effects_of_item(s.cards, s.stack.last()),
+        ) || has_legal_target(s, s.stack.last())) {
+            s.player(side).pool.at(k) + added(effects_of_item(s.cards, s.stack.last())).at(k)
+        } else {
+            s.player(side).pool.at(k)
+        },
+{
+    let item = s.stack.last();
+    let popped = popped(s);
+    let effects = effects_of_item(s.cards, item);
+    assert(has_legal_target(popped, item) == has_legal_target(s, item));
+    lemma_resolve_keeps(s);
+    lemma_run_pool(popped, item, effects, side, k);
 }
 
 // Spec: MANA-4.1
@@ -2071,7 +3140,10 @@ pub proof fn mana_4_1()
     ensures MANA_4_1(),
 {
     assert forall|s: State, number: nat, ability: nat, spend: Five<nat>, target: Option<Target<nat>>|
-        playable(s) && #[trigger] legal(s, Move::Activate(number, ability, spend, target)) implies {
+        playable(s) && chooser(s) is None && #[trigger] legal(
+            s,
+            Move::Activate(number, ability, spend, target),
+        ) implies {
         let side = s.actor();
         let me = s.player(side);
         let i = find(me.battlefield, number);
@@ -2083,10 +3155,10 @@ pub proof fn mana_4_1()
         &&& apply(s, Move::Activate(number, ability, spend, target)) matches Step::Next(t)
         &&& t == State {
             passed: false,
-            stack: if used.effect is AddMana {
+            stack: if mana_only(used.effects) {
                 s.stack
             } else {
-                s.stack.push(StackItem { controller: side, card, ability: Some(ability), target })
+                s.stack.push(StackItem { controller: side, card, ability: Some(ability), source: number, target })
             },
             ..s
         }.with(side, after_using(me, used, i, spend))
@@ -2097,18 +3169,326 @@ pub proof fn mana_4_1()
     assert forall|s: State, side: Side, k: int|
         #![trigger apply(s, Move::Pass), s.player(side).pool.at(k)]
         playable(s) && legal(s, Move::Pass) && resolves_mana(s, Move::Pass) && 0 <= k < 5 implies
-        (apply(s, Move::Pass) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase != s.phase {
-            0
-        } else if side == s.stack.last().controller {
-            s.player(side).pool.at(k) + effect_of_item(s.cards, s.stack.last())->AddMana_0.at(k)
+        (apply(s, Move::Pass) matches Step::Next(t) ==> t.player(side).pool.at(k) == if t.phase
+        != s.phase {
+        0
+    } else if side == s.stack.last().controller && (mana_only(
+        effects_of_item(s.cards, s.stack.last()),
+    ) || has_legal_target(s, s.stack.last())) {
+        s.player(side).pool.at(k) + added(effects_of_item(s.cards, s.stack.last())).at(k)
+    } else {
+        s.player(side).pool.at(k)
+    }) by {
+        lemma_pool_after_resolving(s, side, k);
+    }
+}
+
+// Spec: KEY-1.16
+// Why: what the walk chooses it had already chosen or found in the queue.
+proof fn lemma_walk_from(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat>, i: int)
+    requires
+        0 <= i < walk(held, v, queue, chosen).len(),
+    ensures
+        chosen.contains(walk(held, v, queue, chosen)[i]) || queue.contains(
+            walk(held, v, queue, chosen)[i],
+        ),
+    decreases queue.len(),
+{
+    if queue.len() == 0 {
+        assert(chosen.contains(chosen[i]));
+    } else {
+        let tail = queue.drop_first();
+        let longer = chosen.push(queue[0]);
+        let next = if counts(held, v, together(v.game.cards, longer), None) { longer } else { chosen };
+        let x = walk(held, v, queue, chosen)[i];
+        lemma_walk_from(held, v, tail, next, i);
+        if tail.contains(x) {
+            let j = choose|j: int| 0 <= j < tail.len() && tail[j] == x;
+            assert(queue[j + 1] == x);
         } else {
-            s.player(side).pool.at(k)
-        }) by {
-        let item = s.stack.last();
-        let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
-        let effect = effect_of_item(s.cards, item);
-        let t = spent(add_mana(popped, item.controller, effect->AddMana_0), item);
-        assert(effect_of_move(s, Move::Pass) == Step::Next(t));
+            let j = choose|j: int| 0 <= j < next.len() && next[j] == x;
+            if j < chosen.len() {
+                assert(chosen[j] == x);
+            } else {
+                assert(queue[0] == x);
+            }
+        }
+    }
+}
+
+// Spec: KEY-1.16
+// Why: the first creature of the plan is one that can stay on the battlefield.
+proof fn lemma_planned(held: ManaCost, v: Sight)
+    requires
+        plan(held, v).len() > 0,
+    ensures
+        ({
+            let c = plan(held, v)[0];
+            c < v.game.cards.len() && v.game.cards[c as int].kind is Creature ==> !duplicate_legend(
+                v.game.cards,
+                mine(v).battlefield,
+                c,
+            )
+        }),
+{
+    let c = plan(held, v)[0];
+    lemma_walk_from(held, v, candidates(v), Seq::empty(), 0);
+    let j = choose|j: int| 0 <= j < candidates(v).len() && candidates(v)[j] == c;
+    let cards = v.game.cards;
+    let order = Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards));
+    lemma_listing_from(creature_runs(v, order), j);
+}
+
+/// A cast that leaves no name shared: all but a legendary creature already had.
+pub open spec fn sound(v: Sight, m: Move) -> bool {
+    m matches Move::Cast(c, _, _) ==> (c < v.game.cards.len() && v.game.cards[c as int].kind is Creature
+        && v.game.cards[c as int].supertypes.legendary ==> !duplicate_legend(
+        v.game.cards,
+        mine(v).battlefield,
+        c,
+    ))
+}
+
+pub open spec fn sound_step(v: Sight, m: Option<Move>) -> bool {
+    m matches Some(x) ==> sound(v, x)
+}
+
+// Spec: KEY-1.16
+// Why: making mana towards a sound use casts nothing else.
+proof fn lemma_toward_sound(
+    held: ManaCost,
+    v: Sight,
+    cost: ManaCost,
+    later: ManaCost,
+    used: Seq<nat>,
+    source: Option<int>,
+    deed: Use,
+)
+    requires
+        deed matches Use::Cast(card, target) ==> sound(v, Move::Cast(card, no_mana(), target)),
+    ensures
+        sound(v, toward(held, v, cost, later, used, source, deed)),
+{
+}
+
+// Spec: KEY-1.16
+// Why: an instant is no creature, so casting the one chosen is sound.
+proof fn lemma_instant_sound(held: ManaCost, v: Sight, wish: Wish, target: Option<Target<nat>>)
+    ensures
+        instant(held, v, wish) matches Some(c) ==> sound(v, casting(held, v, c, target)),
+{
+    hide(toward);
+    hide(wanted_instant);
+    lemma_first(v.game.cards.len(), |c: int| wanted_instant(held, v, wish, c));
+    if let Some(c) = instant(held, v, wish) {
+        reveal(wanted_instant);
+        lemma_toward_sound(
+            held,
+            v,
+            cast_price(v.game, c, target),
+            ManaCost::zero(),
+            seq![c as nat],
+            None,
+            Use::Cast(c as nat, target),
+        );
+    }
+}
+
+// Spec: KEY-1.16
+// Why: an ability casts nothing.
+proof fn lemma_using_sound(held: ManaCost, v: Sight, i: int, ability: int, target: Target<nat>)
+    ensures
+        sound(v, using(held, v, i, ability, target)),
+{
+    hide(toward);
+    let p = mine(v).battlefield[i];
+    let parts = v.game.cards[p.card as int].abilities[ability].cost;
+    lemma_toward_sound(
+        held,
+        v,
+        mana_in(parts),
+        ManaCost::zero(),
+        Seq::empty(),
+        own_source(held, parts, i),
+        Use::Activate(p.number, ability as nat, Some(target)),
+    );
+}
+
+// Spec: KEY-1.16
+// Why: the finishing step casts only instants.
+proof fn lemma_finish_sound(held: ManaCost, v: Sight)
+    ensures
+        sound_step(v, finish(held, v)),
+{
+    hide(casting);
+    hide(using);
+    hide(instant);
+    hide(source);
+    hide(usable);
+    let face = Target::<nat>::Player(v.me.spec_other());
+    lemma_instant_sound(held, v, Wish::Kills, Some(face));
+    assert forall|i: int, a: int| #[trigger] sound(v, using(held, v, i, a, face)) by {
+        lemma_using_sound(held, v, i, a, face);
+    }
+}
+
+// Spec: KEY-1.16
+// Why: removal casts only instants.
+proof fn lemma_remove_sound(held: ManaCost, v: Sight)
+    ensures
+        sound_step(v, remove(held, v)),
+{
+    hide(casting);
+    hide(using);
+    hide(instant);
+    hide(least);
+    hide(usable);
+    hide(victim);
+    hide(prey);
+    if let Some(c) = instant(held, v, Wish::Removes) {
+        lemma_instant_sound(
+            held,
+            v,
+            Wish::Removes,
+            Some(creature_at(theirs(v).battlefield, prey(held, v, c)->0)),
+        );
+    }
+    assert forall|i: int, a: int, t: Target<nat>| #[trigger] sound(v, using(held, v, i, a, t)) by {
+        lemma_using_sound(held, v, i, a, t);
+    }
+}
+
+// Spec: KEY-1.16
+// Why: answering, clearing and pumping cast only instants.
+proof fn lemma_attack_steps_sound(held: ManaCost, v: Sight)
+    ensures
+        sound_step(v, answer(held, v)),
+        sound_step(v, clear(held, v)),
+        sound_step(v, ready_pump(held, v)),
+        sound_step(v, pump(held, v)),
+{
+    hide(remove);
+    hide(casting);
+    hide(instant);
+    hide(lands_needed);
+    hide(sources);
+    hide(prepares);
+    hide(pumped);
+    lemma_remove_sound(held, v);
+    lemma_instant_sound(held, v, Wish::Pumps, pumped(v));
+}
+
+// Spec: KEY-1.16
+// Why: a mana spell is an instant.
+proof fn lemma_ritual_sound(held: ManaCost, v: Sight)
+    ensures
+        sound_step(v, ritual(held, v)),
+{
+    hide(toward);
+    hide(brings);
+    hide(ritual_target);
+    hide(unlocked);
+    hide(candidates);
+    lemma_first(v.game.cards.len(), |c: int| brings(held, v, c));
+    if let Some(c) = first(v.game.cards.len(), |c: int| brings(held, v, c)) {
+        reveal(brings);
+        let mana = added(v.game.cards[c].effects);
+        let target = ritual_target(held, v, c)->0;
+        let price = cast_price(v.game, c, target);
+        let creature = candidates(v)[unlocked(held, v, price, mana)->0];
+        lemma_toward_sound(
+            held,
+            v,
+            price,
+            rest(v.game.cards[creature as int].cost, mana),
+            seq![c as nat],
+            None,
+            Use::Cast(c as nat, target),
+        );
+    }
+}
+
+// Spec: KEY-1.16
+// Why: creatures are cast from the plan.
+proof fn lemma_creatures_sound(held: ManaCost, v: Sight)
+    ensures
+        sound_step(v, creatures(held, v)),
+{
+    hide(toward);
+    hide(plan);
+    let chosen = plan(held, v);
+    if chosen.len() > 0 {
+        lemma_planned(held, v);
+        lemma_toward_sound(
+            held,
+            v,
+            v.game.cards[chosen[0] as int].cost,
+            together(v.game.cards, chosen.drop_first()),
+            chosen,
+            None,
+            Use::Cast(chosen[0], None),
+        );
+    }
+}
+
+// Spec: KEY-1.16
+// Why: burning casts instants, and playing a land casts nothing.
+proof fn lemma_burn_sound(held: ManaCost, v: Sight)
+    ensures
+        sound_step(v, burn(held, v)),
+        sound_step(v, land(v)),
+{
+    hide(casting);
+    hide(instant);
+    hide(price_target);
+    hide(land_wanted);
+    hide(best_land);
+    if let Some(c) = instant(held, v, Wish::Damages) {
+        let target = match price_target(held, v, Wish::Damages, c) {
+            Some(target) => target,
+            None => Target::Player(v.me.spec_other()),
+        };
+        lemma_instant_sound(held, v, Wish::Damages, Some(target));
+    }
+}
+
+// Spec: KEY-1.16
+// Why: every step with priority is sound, so the first that applies is.
+proof fn lemma_priority_sound(held: ManaCost, v: Sight)
+    ensures
+        sound(v, with_priority(held, v)),
+{
+    hide(finish);
+    hide(answer);
+    hide(clear);
+    hide(ready_pump);
+    hide(pump);
+    hide(ritual);
+    hide(creatures);
+    hide(burn);
+    hide(land);
+    lemma_finish_sound(held, v);
+    lemma_attack_steps_sound(held, v);
+    lemma_ritual_sound(held, v);
+    lemma_creatures_sound(held, v);
+    lemma_burn_sound(held, v);
+}
+
+// Spec: KEY-1.16
+// Why: a legendary creature already controlled is never the card cast.
+pub proof fn key_1_16()
+    ensures KEY_1_16(),
+{
+    hide(with_priority);
+    hide(kept_legend);
+    assert forall|held: ManaCost, v: Sight| v.game.priority is Some implies sound(
+        v,
+        #[trigger] choice(held, v),
+    ) by {
+        lemma_priority_sound(held, v);
+        assert(sound(v, kept_legend(v))) by {
+            reveal(kept_legend);
+        }
     }
 }
 

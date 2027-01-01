@@ -7,6 +7,7 @@ module Mtg.Game
   , Combat (..)
   , Permanent (..)
   , strength
+  , effective
   , endurance
   , Player (..)
   , Phase (..)
@@ -23,17 +24,24 @@ module Mtg.Game
   , deal
   , draw
   , mayAttack
-  , mayBlock
+  , attackMoves
+  , blockMoves
+  , canReach
+  , assignments
   , mayPay
+  , duplicateLegend
+  , destructible
   , mayAffect
+  , castingCost
   , payments
   , creatureGame
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, genericTake, group, partition, sort, (\\))
+import Data.List (delete, find, genericLength, genericTake, group, partition, sort, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Mtg.Card
 import Numeric.Natural (Natural)
@@ -67,9 +75,15 @@ data Permanent = Permanent
   , damage :: Natural
   , bonus :: (Natural, Natural)
   -- ^ Added to power and toughness until end of turn.
+  , granted :: Set.Set Keyword
+  , struckEarly :: Bool
   , combat :: Combat
   }
   deriving (Eq)
+
+-- | Printed and temporary abilities. The underlying card stays unmodified.
+effective :: Permanent -> Set.Set Keyword
+effective own = Set.union (keywords (permanentCard own)) (granted own)
 
 strength, endurance :: Permanent -> Natural
 strength own = power (permanentCard own) + fst (bonus own)
@@ -81,8 +95,16 @@ isAttacking own = case combat own of
   _ -> False
 
 mayAttack, mayBlock :: Permanent -> Bool
-mayAttack own = isCreature (permanentCard own) && ready own && mayBlock own
+mayAttack own = ready own && mayBlock own && Set.notMember Defender (keywords (permanentCard own))
 mayBlock own = isCreature (permanentCard own) && not (tapped own) && combat own == Out
+
+-- | Whether the blocker's abilities let it block this attacker.
+canReach :: Permanent -> Permanent -> Bool
+canReach blocker attacker =
+  Set.notMember Flying (keywords (permanentCard attacker))
+    || Set.member Flying traits || Set.member Reach traits
+  where
+    traits = keywords (permanentCard blocker)
 
 -- | Whether the parts of a cost that fall on the permanent can all be paid: it
 -- is tapped at most once, a creature only if its controller has had it since
@@ -120,6 +142,7 @@ data Phase
   | BeginCombat
   | DeclareAttackers
   | DeclareBlockers
+  | EarlyDamage
   | CombatDamage
   | EndCombat
   | SecondMain
@@ -137,6 +160,7 @@ phases =
   , BeginCombat
   , DeclareAttackers
   , DeclareBlockers
+  , EarlyDamage
   , CombatDamage
   , EndCombat
   , SecondMain
@@ -154,6 +178,8 @@ data Window
     Declaring
   | -- | That player has priority. 'True' if the other has just passed.
     Priority Side Bool
+  | -- | A legend to keep is being chosen; that player receives priority after.
+    Keeping Side
   deriving (Eq)
 
 data Target = AtPlayer Side | AtPermanent Natural
@@ -164,7 +190,7 @@ data Thing
   = -- | A card that has been cast and has not yet resolved.
     Spell Card
   | -- | An ability of the card, with its effect.
-    Activated Card Effect
+    Activated Natural Card [Effect] (Set.Set Keyword)
   deriving (Eq)
 
 data Object = Object
@@ -212,6 +238,8 @@ data Move
   | -- | End a declaration.
     Done
   | Discard Card
+  | -- | Keep the legend of that number over the others of its name.
+    Keep Natural
   deriving (Eq)
 
 -- | What the player to move can see. The fields are lazy: a strategy that does
@@ -291,7 +319,8 @@ enter next before = case next of
   Draw -> drawStep state >>= begin
   DeclareAttackers -> Right declaring
   DeclareBlockers -> Right declaring
-  CombatDamage -> if null (assignable state) then combatDamage state else Right declaring
+  EarlyDamage -> damageStep state
+  CombatDamage -> damageStep state
   SecondMain -> begin (onBoth (onPermanents (\own -> own {combat = Out})) state)
   Cleanup -> if length (hand (active state)) > 7 then Right declaring else endTurn state
   _ -> begin state
@@ -308,7 +337,15 @@ advance state = case phase state of
   FirstMain -> enter BeginCombat state
   BeginCombat -> enter DeclareAttackers state
   DeclareAttackers -> enter (if attacked state then DeclareBlockers else EndCombat) state
-  DeclareBlockers -> enter CombatDamage state
+  DeclareBlockers ->
+    let early p = combat p /= Out && strikes EarlyDamage p
+        fighting = battlefield (active state) <> battlefield (inactive state)
+     in enter (if any early fighting then EarlyDamage else CombatDamage) state
+  EarlyDamage ->
+    let clear own = case combat own of
+          Blocking n _ -> own {combat = Blocking n 0}
+          _ -> own
+     in enter CombatDamage state {inactive = onPermanents clear (inactive state)}
   CombatDamage -> enter EndCombat state
   EndCombat -> enter SecondMain state
   SecondMain -> enter End state
@@ -329,7 +366,7 @@ endTurn state =
       , attacked = False
       }
   where
-    worn = onBoth (onPermanents (\own -> own {damage = 0, bonus = (0, 0), combat = Out})) state
+    worn = onBoth (onPermanents (\own -> own {damage = 0, bonus = (0, 0), granted = Set.empty, struckEarly = False, combat = Out})) state
 
 untapStep :: State -> State
 untapStep state =
@@ -353,18 +390,55 @@ drawStep state =
 
 -- * State-based actions
 
+-- | Destruction and lethal damage leave an indestructible permanent in place.
+destructible :: Permanent -> Bool
+destructible = Set.notMember Indestructible . effective
+
+-- | Whether the field has a legend of that card's name. Catalog names are unique.
+duplicateLegend :: [Permanent] -> Card -> Bool
+duplicateLegend field card = Set.member Legendary (supertypes card)
+  && any ((== cardName card) . cardName . permanentCard) field
+
 -- | A player is about to receive priority: state-based actions first (704).
-grant :: Window -> State -> Either Side State
-grant next state = case (life (active state) == 0, life (inactive state) == 0) of
+grant :: Set.Set Natural -> Window -> State -> Either Side State
+grant touched next state = case (life (active state) == 0, life (inactive state) == 0) of
   (True, _) -> Left (other (activeSide state))
   (_, True) -> Left (activeSide state)
-  _ -> Right (onBoth dying state {window = next})
+  _ -> Right (choosing (onBoth (bury remove) state {window = next}))
   where
-    dying = bury (\own -> isCreature (permanentCard own) && damage own >= endurance own)
+    remove own =
+      isCreature (permanentCard own) && (endurance own == 0
+        || (destructible own && (damage own >= endurance own || Set.member (number own) touched)))
+    -- Two legends of a name are chosen between before anyone has priority.
+    choosing swept = case (next, chooser swept) of
+      (Priority side _, Just _) -> swept {window = Keeping side}
+      _ -> swept
+
+-- | The permanents the legend rule lets the player keep (704.5j).
+keepable :: Player -> [Natural]
+keepable player = [number own | own <- battlefield player, shared (permanentCard own)]
+  where
+    shared card =
+      duplicateLegend (battlefield player) card
+        && length (filter ((== cardName card) . cardName . permanentCard) (battlefield player)) > 1
+
+-- | Who must choose a legend to keep: the player whose turn it is first.
+chooser :: State -> Maybe Side
+chooser state =
+  find
+    (\side -> not (null (keepable (playerOf side state))))
+    [activeSide state, other (activeSide state)]
+
+-- | Keeps that permanent: the others with its name go to the graveyard.
+keepOne :: Natural -> Player -> Player
+keepOne wanted player = bury other' player
+  where
+    kept = [cardName (permanentCard own) | own <- battlefield player, number own == wanted]
+    other' own = number own /= wanted && cardName (permanentCard own) `elem` kept
 
 -- | That player receives priority.
 priority :: Side -> State -> Either Side State
-priority side = grant (Priority side False)
+priority side = grant Set.empty (Priority side False)
 
 -- | Puts the permanents picked out into the graveyard, all at once.
 bury :: (Permanent -> Bool) -> Player -> Player
@@ -378,27 +452,48 @@ bury picked player =
 
 -- * Combat
 
--- | The defending player's blockers of the attacker of that number.
-blockersOf :: Natural -> State -> [Permanent]
-blockersOf attacker state =
-  [own | own <- battlefield (inactive state), blocks (combat own)]
-  where
-    blocks = \case
-      Blocking blocked _ -> blocked == attacker
-      _ -> False
+-- | Double strike participates twice, first strike only in the earlier step.
+strikes :: Phase -> Permanent -> Bool
+strikes damagePhase own =
+  let traits = effective own
+   in Set.member DoubleStrike traits ||
+        if damagePhase == EarlyDamage then Set.member FirstStrike traits else not (struckEarly own)
 
--- | The blockers that may be given a point of damage: those of an attacker with
--- several blockers and power not yet divided among them (510.1c).
-assignable :: State -> [Permanent]
-assignable state =
-  concat
-    [ several
-    | attacker <- battlefield (active state)
-    , isAttacking attacker
-    , let several = blockersOf (number attacker) state
-    , length several > 1
-    , sum (map given several) < strength attacker
-    ]
+blockersOf :: Natural -> [Permanent] -> [Permanent]
+blockersOf attacker defenders =
+  [own | own <- defenders, Blocking blocked _ <- [combat own], blocked == attacker]
+
+tramples :: Permanent -> Bool
+tramples = Set.member Trample . effective
+
+-- | Marked damage counts toward lethal even on an indestructible blocker.
+needsDamage :: Permanent -> Permanent -> Bool
+needsDamage attacker blocker =
+  damage blocker + given blocker < endurance blocker
+    && (given blocker == 0 || Set.notMember Deathtouch (effective attacker))
+
+-- | Put the strategy's preferred moves first. Once every remaining point
+-- can trample over, Done sends the excess to the defending player.
+assignments :: Phase -> [Permanent] -> [Permanent] -> [Move]
+assignments damagePhase attackers defenders =
+  case partition fst choices of
+    ([], []) -> []
+    ([], extra) -> Done : map snd extra
+    (needed, extra) -> map snd (needed <> extra)
+  where
+    choices =
+      [ (not (tramples attacker) || needsDamage attacker blocker, Assign (number blocker))
+      | attacker <- attackers
+      , isAttacking attacker && strikes damagePhase attacker
+      , let several = blockersOf (number attacker) defenders
+      , tramples attacker || length several > 1
+      , sum (map given several) < strength attacker
+      , blocker <- several
+      ]
+
+damageStep :: State -> Either Side State
+damageStep state =
+  if null (declarations state) then combatDamage state else Right state {window = Declaring}
 
 -- | The points of damage given to a blocker.
 given :: Permanent -> Natural
@@ -409,28 +504,40 @@ given own = case combat own of
 -- | All combat damage at once (510.2).
 combatDamage :: State -> Either Side State
 combatDamage state =
-  priority
-    (activeSide state)
+  grant touched (Priority (activeSide state) False)
     state
-      { active = onPermanents struck (active state)
-      , inactive = (onPermanents blocker (inactive state)) {life = less (life (inactive state)) unblocked}
+      { active = (onPermanents struck (active state)) {life = life (active state) + lifelinkGain True}
+      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state) + lifelinkGain False) (sum (map snd openHits))}
       }
   where
     attackers = filter isAttacking (battlefield (active state))
-    unblocked = sum [strength own | own <- attackers, combat own == Attacking False]
-    struck own =
-      if isAttacking own then hurt (sum (map strength (blockersOf (number own) state))) own else own
-    blocker own = case combat own of
-      Blocking blocked points ->
-        hurt
-          ( sum
-              [ if length (blockersOf blocked state) == 1 then strength attacker else points
-              | attacker <- attackers
-              , number attacker == blocked
-              ]
-          )
-          own
-      _ -> own
+    openHits =
+      [ (own, strength own `less` sum (map given blockers))
+      | own <- attackers
+      , strikes (phase state) own
+      , let blockers = blockersOf (number own) (battlefield (inactive state))
+      , combat own == Attacking False || (tramples own && not (any (needsDamage own) blockers))
+      ]
+    -- Both sides deal damage before the state-based check for deathtouch.
+    hits =
+      [ hit
+      | attacker <- attackers
+      , let blockers = blockersOf (number attacker) (battlefield (inactive state))
+      , blocker <- blockers
+      , hit@(source, _, _) <- [(attacker, number blocker, if not (tramples attacker) && length blockers == 1 then strength attacker else given blocker)
+               , (blocker, number attacker, strength blocker)]
+      , strikes (phase state) source
+      ]
+    lifelinkGain attackingSide = sum
+      [ amount | (source, amount) <- openHits <> [(own, points) | (own, _, points) <- hits]
+      , isAttacking source == attackingSide
+      , Set.member Lifelink (effective source) ]
+    touched = Set.fromList
+      [ victim | (source, victim, amount) <- hits, amount > 0
+      , Set.member Deathtouch (effective source) ]
+    -- First strike gained after this step cannot take away the regular strike.
+    struck own = (hurt (sum [amount | (_, victim, amount) <- hits, victim == number own]) own)
+      {struckEarly = phase state == EarlyDamage && strikes EarlyDamage own}
 
 hurt :: Natural -> Permanent -> Permanent
 hurt points own = own {damage = damage own + points}
@@ -442,46 +549,86 @@ less a b = if a > b then a - b else 0
 -- * Spells and abilities
 
 -- | Whether the effect may be aimed at that permanent's card.
-mayAffect :: Effect -> Card -> Bool
-mayAffect effect card = case effect of
-  Destroy True -> isCreature card && Set.notMember Black (colours card)
-  _ -> isCreature card
+mayAffect :: Bool -> Effect -> Permanent -> Bool
+mayAffect opposing effect own =
+  isCreature card
+    && (not opposing || Set.notMember Hexproof (effective own))
+    && case effect of
+      Destroy nonblack nonartifact limit ->
+        (not nonblack || Set.notMember Black (colours card))
+          && (not nonartifact || kind card /= ArtifactCreature)
+          && maybe True (endurance own <=) limit
+      _ -> True
+  where
+    card = permanentCard own
 
 -- | What an effect that goes on the stack may be aimed at.
-targets :: Effect -> State -> [Target]
-targets effect state = case effect of
+targets :: Side -> Effect -> State -> [Target]
+targets controller effect state = case effect of
   Damage _ -> AtPlayer A : AtPlayer B : creatures
   _ -> creatures
   where
     creatures =
       [ AtPermanent (number own)
-      | player <- [active state, inactive state]
-      , own <- battlefield player
-      , mayAffect effect (permanentCard own)
+      | side <- [activeSide state, other (activeSide state)]
+      , own <- battlefield (playerOf side state)
+      , mayAffect (side /= controller) effect own
       ]
 
--- | Does the effect to its target, or nothing if that is no longer legal.
-affect :: Effect -> Maybe Target -> State -> State
-affect effect aim state = case aim of
-  Just at | at `elem` targets effect state -> case effect of
-    Damage points -> case at of
-      AtPlayer side -> onPlayer side (\player -> player {life = less (life player) points}) state
-      AtPermanent wanted -> onBoth (onNumber wanted (hurt points)) state
-    Pump more tougher ->
-      onBoth (onPermanents (aimedAt at (\own -> own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}))) state
-    _ -> onBoth (bury ((== at) . AtPermanent . number)) state
-  _ -> state
-  where
-    aimedAt at change own = if AtPermanent (number own) == at then change own else own
+-- | Each way to aim a list: its effects share one target, which every one that
+-- takes a target must accept. A single empty way if none takes one.
+aims :: Side -> [Effect] -> State -> [Maybe Target]
+aims side effects state =
+  case [targets side effect state | effect <- effects, targeted effect] of
+    [] -> [Nothing]
+    first : rest -> map Just (foldl' (\shared allowed -> filter (`elem` allowed) shared) first rest)
 
--- | Resolves the last object put on the stack.
-resolve :: Object -> State -> State
+-- | Resolve with the source's abilities even if it was sacrificed to pay the cost.
+resolve :: Object -> State -> Either Side State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
-    Instant (AddMana made) -> onPlayer side (discarded card . gain made) state
-    Instant effect -> onPlayer side (discarded card) (affect effect aim state)
-    _ -> arrive side card state
-  Activated _ effect -> affect effect aim state
+    Instant effects -> run (keywords card) effects (onPlayer side (discarded card) state)
+    _ -> priority (activeSide state) (arrive side card state)
+  Activated _ card effects extra -> run (Set.union extra (keywords card)) effects state
+  where
+    -- The target is checked once. State-based actions wait until the whole object resolves.
+    run traits effects initial =
+      if aim `elem` aims side effects state
+        then uncurry finish (foldl' (perform traits) (Set.empty, initial) effects)
+        else finish Set.empty initial
+    finish touched = grant touched (Priority (activeSide state) False)
+    perform _ (touched, current) (AddMana made) = (touched, onPlayer side (gain made) current)
+    perform traits (touched, current) effect = case aim of
+      Just at
+        | not (gone current at) ->
+            let (next, hit) = affect traits effect at current
+             in (Set.union touched hit, next)
+      _ -> (touched, current)
+    gone current (AtPermanent wanted) =
+      all ((/= wanted) . number) (battlefield (active current) <> battlefield (inactive current))
+    gone _ _ = False
+    affect traits (Damage points) at current =
+      let linked =
+            if Set.member Lifelink traits
+              then onPlayer side (\player -> player {life = life player + points}) current
+              else current
+       in case at of
+            AtPlayer victim -> (onPlayer victim (\player -> player {life = less (life player) points}) linked, Set.empty)
+            AtPermanent wanted ->
+              let touched = if points > 0 && Set.member Deathtouch traits then Set.singleton wanted else Set.empty
+               in (onBoth (onNumber wanted (hurt points)) linked, touched)
+    affect _ (Grant trait) (AtPermanent wanted) current =
+      let give own = own {granted = Set.insert trait (granted own)}
+          update object = case thing object of
+            Activated n card ability extra
+              | wanted == n -> object {thing = Activated n card ability (Set.insert trait extra)}
+            _ -> object
+       in (onBoth (onNumber wanted give) current {stack = map update (stack current)}, Set.empty)
+    affect _ (Pump more tougher) (AtPermanent wanted) current =
+      let boost own = own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
+       in (onBoth (onNumber wanted boost) current, Set.empty)
+    affect _ _ at current =
+      (onBoth (bury (\own -> AtPermanent (number own) == at && destructible own)) current, Set.empty)
 
 -- | Adds mana to the player's pool.
 gain :: [Colour] -> Player -> Player
@@ -498,7 +645,7 @@ arrive side card state =
   where
     with player =
       player
-        { battlefield = battlefield player <> [Permanent (entered state) card False False 0 (0, 0) Out]
+        { battlefield = battlefield player <> [Permanent (entered state) card False False 0 (0, 0) Set.empty False Out]
         }
 
 leaveHand :: Card -> Player -> Player
@@ -526,6 +673,7 @@ mover :: State -> Side
 mover state = case window state of
   Priority side _ -> side
   Declaring -> if phase state == DeclareBlockers then other (activeSide state) else activeSide state
+  Keeping side -> fromMaybe side (chooser state)
 
 legal :: State -> NonEmpty Move
 legal state = case window state of
@@ -533,22 +681,58 @@ legal state = case window state of
     [] -> Done :| []
     first : rest -> first :| rest
   Priority side _ -> foldr NonEmpty.cons (Pass :| []) (plays side state)
+  Keeping _ -> case map Keep (keepable (playerOf (mover state) state)) of
+    [] -> Done :| []
+    first : rest -> first :| rest
+
+-- | Declarations are built one creature at a time. A lone companion must
+-- have a distinct partner available, and cannot finish until it has one.
+combatMoves :: [Permanent] -> [(Permanent, Move)] -> [(Permanent, Move)] -> [Move]
+combatMoves field preferred extra =
+  case filter ((/= Out) . combat) field of
+    [] -> case preferred <> extra of
+      (own, _) : rest | dependent own && all ((== number own) . number . fst) rest -> [Done]
+      _ -> choices [Done]
+    [own] | dependent own -> choices []
+    _ -> choices [Done]
+  where
+    dependent = Set.member NeedsCompanion . keywords . permanentCard
+    choices finish = map snd preferred <> finish <> map snd extra
+
+attackMoves :: [Permanent] -> [Move]
+attackMoves field = combatMoves field [(own, Attack (number own)) | own <- field, mayAttack own] []
+
+-- | Prefer one blocker per attacker but allow a second one to accompany the first.
+blockMoves :: [Permanent] -> [Permanent] -> [Move]
+blockMoves field attackers = combatMoves field (against False) (against True)
+  where
+    against blocked =
+      [ (own, Block (number own) (number attacker))
+      | attacker <- attackers
+      , combat attacker == Attacking blocked
+      , own <- field
+      , mayBlock own
+      , canReach own attacker
+      ]
 
 declarations :: State -> [Move]
 declarations state = case phase state of
-  DeclareAttackers ->
-    [Attack (number own) | own <- battlefield (active state), mayAttack own] <> [Done]
-  DeclareBlockers ->
-    [ Block (number own) (number attacker)
-    | own <- battlefield (inactive state)
-    , mayBlock own
-    , attacker <- battlefield (active state)
-    , isAttacking attacker
-    ]
-      <> [Done]
-  CombatDamage -> map (Assign . number) (assignable state)
+  DeclareAttackers -> attackMoves (battlefield (active state))
+  DeclareBlockers -> blockMoves (battlefield (inactive state)) (battlefield (active state))
+  damagePhase | damagePhase `elem` [EarlyDamage, CombatDamage] ->
+    assignments damagePhase (battlefield (active state)) (battlefield (inactive state))
   Cleanup -> map Discard (nubOrd (knownCards (hand (active state))))
   _ -> []
+
+-- | Reduce only the generic cost, using the target at casting time.
+castingCost :: [Permanent] -> Card -> Maybe Target -> ManaCost
+castingCost field card aim =
+  if discount card > 0 && any discounted field
+    then cost {generic = generic cost `less` discount card}
+    else cost
+  where
+    cost = manaCost card
+    discounted own = tapped own && aim == Just (AtPermanent (number own))
 
 -- | What the player with priority may do besides passing.
 plays :: Side -> State -> [Move]
@@ -571,21 +755,18 @@ plays side state = lands <> activations <> casts
       , ability@(Ability price effect) <- nubOrd (abilities (permanentCard own))
       , mayPay price own
       , spent <- payments (manaIn price) (pool player)
-      , aim <- aims effect
+      , aim <- aims side effect state
       ]
+    field = battlefield (active state) <> battlefield (inactive state)
     casts =
       [ Cast card spent aim
       | card <- held
       , aim <- case kind card of
           Land -> []
-          Creature -> [Nothing | sorcery]
-          Instant effect -> aims effect
-      , spent <- payments (manaCost card) (pool player)
+          Instant effect -> aims side effect state
+          _ -> [Nothing | sorcery]
+      , spent <- payments (castingCost field card aim) (pool player)
       ]
-    -- What an effect may be aimed at; adding mana takes no target.
-    aims = \case
-      AddMana _ -> [Nothing]
-      effect -> map Just (targets effect state)
 
 -- | Makes a legal move.
 make :: Move -> State -> Either Side State
@@ -602,20 +783,21 @@ make move state = case move of
     let pay own = if TapSelf `elem` price then own {tapped = True} else own
         gone = bury (\own -> SacrificeSelf `elem` price && number own == source)
         paid = onPlayer mine (gone . onNumber source pay . spend spent) state
-     in keep $ case effect of
-          AddMana made -> onPlayer mine (gain made) paid
+     in keep $ case manaOnly effect of
+          Just made -> onPlayer mine (gain made) paid
           -- The source was on the battlefield when the ability was activated.
           _ ->
             foldr
-              (\own -> push (Activated (permanentCard own) effect) aim)
+              (\own -> push (Activated source (permanentCard own) effect (granted own)) aim)
               paid
               (filter ((== source) . number) (battlefield (playerOf mine state)))
   Pass -> case (window state, stack state) of
     (Priority _ True, []) -> advance state
-    (Priority _ True, top : rest) -> priority (activeSide state) (resolve top state {stack = rest})
-    _ -> grant (Priority (other mine) True) state
+    (Priority _ True, top : rest) -> resolve top state {stack = rest}
+    _ -> grant Set.empty (Priority (other mine) True) state
   Attack attacker ->
-    Right (onPlayer mine (onNumber attacker (\own -> own {tapped = True, combat = Attacking False})) state {attacked = True})
+    let declare own = own {tapped = Set.notMember Vigilance (effective own), combat = Attacking False}
+     in Right (onPlayer mine (onNumber attacker declare) state {attacked = True})
   Block blocker attacker ->
     Right $
       onBoth
@@ -628,9 +810,12 @@ make move state = case move of
           Blocking blocked points | number own == blocker -> own {combat = Blocking blocked (points + 1)}
           _ -> own
         next = onPlayer (other mine) (onPermanents one) state
-     in if null (assignable next) then combatDamage next else Right next
-  -- Only a declaration of attackers or blockers can be ended.
+     in damageStep next
+  Done | phase state `elem` [EarlyDamage, CombatDamage] -> combatDamage state
   Done -> priority (activeSide state) state
+  Keep kept -> case window state of
+    Keeping side -> priority side (onPlayer mine (keepOne kept) state)
+    _ -> Right state
   Discard card ->
     let next = onPlayer mine (discarded card . leaveHand card) state
      in if length (hand (active next)) > 7 then Right next else endTurn next
@@ -646,7 +831,7 @@ make move state = case move of
 -- come, the steps left in the turn, what there is left to use up, and who is to
 -- move.
 measure :: State -> Natural
-measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
+measure state = ((drawsLeft * genericLength phases + stepsLeft) * above + unused) * 3 + urgency
   where
     players = [active state, inactive state]
     total :: (Player -> [a]) -> Natural
@@ -664,15 +849,16 @@ measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
     stepsLeft = genericLength (filter (> phase state) phases)
     unused =
       6 * total hand
-        + sum [case what of Spell _ -> 5; Activated _ _ -> 1 | Object _ what _ <- stack state]
+        + sum [case what of Spell _ -> 5; Activated {} -> 1 | Object _ what _ <- stack state]
         + sum (map worth (concatMap battlefield players))
         + points
-    -- An untapped permanent counts more, and a blocker has used a block.
+    -- A declaration spends a choice even without tapping. Outside declarations
+    -- a tapped attacker still outweighs an ability it can be sacrificed for.
     worth own =
-      (if tapped own then 2 else 4) - (case combat own of Blocking _ _ -> 1; _ -> 0)
+      (if tapped own then 2 else 4) + (if window state == Declaring && combat own == Out then 1 else 0)
     -- The points of combat damage still to be divided.
     points =
-      if window state == Declaring && phase state == CombatDamage
+      if window state == Declaring && phase state `elem` [EarlyDamage, CombatDamage]
         then
           sum (map strength (battlefield (active state)))
             `less` sum (map given (battlefield (inactive state)))
@@ -680,6 +866,7 @@ measure state = ((drawsLeft * 13 + stepsLeft) * above + unused) * 3 + urgency
     urgency = case window state of
       Declaring -> 2
       Priority _ passed -> if passed then 0 else 1
+      Keeping _ -> 0
 
 -- | The game of lands, creatures and instants.
 creatureGame :: Game State Move View

@@ -59,7 +59,7 @@ one.
 ### G1. A matchup's reported win rate is within its stated error, at the stated confidence
 
 - **G1.1 Games follow the rules.** The GAME, DECK, CARDS, MANA, TURN, COMBAT and
-  SPELL and PLAY guarantees. Proved or tested against these chapters; that the chapters
+  SPELL, PLAY and KEY guarantees. Proved or tested against these chapters; that the chapters
   match the real game is checked by examples and rulings only.
 - **G1.2 Each game is a fair, independent sample.** SHUFFLE-1 to 4, SAMPLE-1.
   Given that the generator's draws behave as uniform and independent.
@@ -149,15 +149,15 @@ The game's rules, which sampling and exact solving both rest on.
 | DECK-2.1 | 5 | Game n starts on turn one with A opening on even n and B on odd n. Streams 2n and 2n+1 give A and B their first seven cards (or all if fewer) in hand and the rest in order in the library, preserving every copy. | proved | proved |
 | MANA-1.1 | 5 | A legal cast spends from the pool as much mana as the cost's total. | proved | proved |
 | MANA-1.2 | 5 | Each colour letter of the cost is paid with its own mana of that colour from the pool. | proved | proved |
-| MANA-1.3 | 5 | Starting from an empty pool, every creature the strategy chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
+| MANA-1.3 | 5 | Once the strategy starts casting creatures from an empty pool, every one it chooses is cast: no mana it makes for one leaves a later one unpayable. | proved | proved |
 | MANA-2.1 | 5 | The mana a cast does not spend stays in the pool, and a cast taps nothing. | proved | proved |
 | MANA-3.1 | 6 | The pool is empty after a step or phase ends. | proved | none |
-| MANA-4.1 | 6 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and, for a mana ability, adds its mana, changing nothing else; another goes on the stack. | proved | none |
+| MANA-4.1 | 6 | An ability is legal only when every part of its cost can be paid; activating it pays exactly those parts and, for a mana ability, adds its mana, changing nothing else; another goes on the stack. A spell or ability that resolves adds exactly its mana to its controller's pool, and nothing if its target is illegal. | proved | none |
 | TURN-1.1 | 6 | The end of a cleanup, when the game goes on, raises the turn number by one; no move that does not end it changes it. | proved | none |
-| TURN-2.1 | 5 | No move raises a life total. | proved | proved |
+| TURN-2.1 | 5 | No move raises a life total. Withdrawn at milestone 7. | proved | proved |
 | TURN-3.1 | 5 | Playing a card adds no card to a hand. | proved | proved |
 | TURN-4.1 | 5 | A land play is legal only while fewer lands have been played this turn than the player's allowance. | proved | proved |
-| TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block. | proved | none |
+| TURN-5.1 | 6 | With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage, declares a previously undeclared attacker or blocker, or removes a legendary permanent. | proved | none |
 | TURN-6.1 | 5 | A legal play is of a card the mover holds. | proved | proved |
 | TURN-6.2 | 6 | In a main phase of their own turn, with the stack empty, a player with priority may cast a creature held exactly when the pool can pay its cost, with each way of paying it. | proved | none |
 | TURN-7.1 | 6 | A turn goes through its steps and phases in order, skipping declare blockers and combat damage only when no creature was declared as an attacker, and no player has priority in untap or cleanup. | proved | none |
@@ -165,7 +165,7 @@ The game's rules, which sampling and exact solving both rest on.
 | TURN-7.3 | 5 | A creature attacks only if it is untapped and its player has had it since the turn began. In milestone 5 all such creatures attack, become tapped, and deal exactly their total power. Lethal damage wins for the mover. | proved | none |
 | COMBAT-1.1 | 6 | A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker. | proved | none |
 | COMBAT-2.1 | 6 | A move that takes a creature from the battlefield adds no permanent. | proved | none |
-| COMBAT-3.1 | 6 | In every state where a player has priority, every creature has toughness above its marked damage. | proved | none |
+| COMBAT-3.1 | 6 | In every state where a player has priority, every creature has positive toughness, and every creature without indestructible has toughness above its marked damage. | proved | none |
 | SPELL-1.1 | 6 | Resolving an object on the stack leaves the turn number and the phase as they were. | proved | none |
 | SPELL-2.1 | 6 | A legal cast or activation with a target names a player or a permanent on the battlefield. | proved | none |
 | SPELL-3.1 | 6 | The object that resolves is the last one put on the stack. | proved | none |
@@ -173,6 +173,25 @@ The game's rules, which sampling and exact solving both rest on.
 | SPELL-4.1 | 6 | Resolving with an illegal target changes only the stack and, for a spell, its owner's graveyard. | proved | none |
 | DECK-3.1 | 6 | In every state reached from the deal, each player's library, hand, spells on the stack, permanents and graveyard together hold each card as often as their deck. | proved | none |
 | HOLD-1.1 | 6 | If a held cost can be paid before the strategy casts or activates, it can be paid after. | proved | none |
+| KEY-1.1 | 7 | A block of a flying attacker is legal only for a blocker with flying or reach. | proved | none |
+| KEY-1.2 | 7 | A creature with defender is never a legal attacker. | proved | none |
+| KEY-1.3 | 7 | Attacking taps a creature exactly when it lacks vigilance. | proved | none |
+| KEY-1.4 | 7 | Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike. | proved | none |
+| KEY-1.5 | 7 | A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible. | proved | none |
+| KEY-1.6 | 7 | A trampling attacker deals the player damage only when every blocker left has been given lethal damage. | proved | none |
+| KEY-1.7 | 7 | A player's life rises by the damage their lifelink creatures deal. | proved | none |
+| KEY-1.8 | 7 | Damage never takes an indestructible creature from the battlefield. | proved | none |
+| KEY-1.9 | 7 | No target of a player's spell or ability is a hexproof creature of the opponent's. | proved | none |
+| KEY-1.10 | 7 | In every state where a player has priority, no player controls two legendary permanents of one name. | proved | none |
+| KEY-1.11 | 7 | A creature that requires a companion neither attacks nor blocks alone. | proved | none |
+| KEY-1.12 | 7 | A second combat damage step happens exactly when a creature in combat had first strike or double strike as the first began, and both players get priority between the two. | proved | none |
+| KEY-1.13 | 7 | A granted keyword acts as a printed one until cleanup and is then gone; a printed one stays. | proved | none |
+| KEY-1.14 | 7 | A destroy effect takes only a target meeting its restrictions when it is cast and as resolution begins, and then destroys it unless it is indestructible. | proved | none |
+| KEY-1.15 | 7 | A spell costs its printed cost, less its discount in generic mana while its target is tapped. | proved | none |
+| KEY-1.16 | 7 | The default strategy casts no legendary card it already controls. | proved | none |
+| TRIG-1.1 | 7 | Each event adds each ability it triggers to the stack exactly once, the active player's first. | to do | to do |
+| LAND-1.1 | 7 | A permanent that entered tapped has no legal tap ability until it has untapped. | to do | to do |
+| SHUFFLE-5.1 | 7 | Two libraries holding the same cards, shuffled in the same game by the same player for the same time, come out alike. | to do | to do |
 
 ### Sampling
 

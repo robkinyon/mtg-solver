@@ -62,5 +62,9 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | SPELL-3 | not covered | |
 | SPELL-4 | not covered | |
 | DECK-3 | not covered | |
+| KEY-1 | not covered | |
+| TRIG-1 | not covered | |
+| LAND-1 | not covered | |
+| SHUFFLE-5 | not covered | |
 
 Every result also relies on the two assumed modules, `Shuffle` and `ParallelMap`.

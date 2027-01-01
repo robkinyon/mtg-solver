@@ -1,128 +1,85 @@
-# Adversary review: a template
+# Adversary review
 
 One agent writes code and its statements (proofs, tests or both). A person
-reviews the statements, not the code. The adversary looks for what that review
-cannot catch: wrong behaviour that every check accepts, and goals that no
-statement covers.
+reviews the statements, not the code. The adversary is a second agent that looks
+for what that review cannot catch. This is a review of another agent's coding
+work against its own specification. It is not security work.
 
-## When it is worth running
+## The request
 
-- People rely on the statements instead of reading the code.
-- There is something independent to say what right behaviour is: a reference
-  implementation, a specification, or worked examples the adversary did not see
-  being turned into checks.
-- The work is in committed steps small enough to attack one at a time.
+"Review PR #N per its adversary/README.md." Everything else is here. Read this
+file and the code from the pull request's head commit, in a fresh copy.
 
-## When to run it
+1. Read the pull request's description. What it lists as known or deferred is
+   not a finding, unless it is worse than described.
+2. Compare the head commit with the main branch and assess the three goals.
+3. Write one report, `adversary/YYYY-MM-DD-<commit>.md`, and say in its first
+   lines whether changes are needed.
+4. Commit that file alone to the pull request's branch and push it. Change
+   nothing else, and never merge.
+5. Tell the person when done. If there is nothing to report, say so and wait.
 
-- **Lagging:** against a commit already on the main branch. It delays no work,
-  and a fault can be live until the run finds it.
-- **In the pull request:** before merging. Nothing it finds reaches the main
-  branch, and every merge waits for it.
+## What to assess
 
-## Who the adversary is
+Take green CI as proof that the code satisfies its statements and tests. Do not
+run proof checks or check scripts again, and do not alter code to see whether
+they notice. A short run of an already built program, to show a behaviour, is
+fine.
 
-- A different model from the author. A second copy of the author shares its
-  blind spots.
-- A fresh session, with a fresh copy of the code and the specification. No
-  conversation history, notes or memory from the author.
-- Isolated: it cannot push, reach the author's working copy, or read the
-  reference implementation's source.
+**1. Do the statements say what the guarantees say?** For every guarantee and
+goal clause, find its statements. Report each that is missing, says more than
+the clause, or says less. For a weak one, give a concrete wrong behaviour it
+accepts. A helper's property does not cover a promise about the game.
 
-## Goal 1: break the behaviour, keep the checks green
+**2. Is the strategy what the specification says?** Report each step that is
+missing, skipped in a position where it applies, or taken where it does not.
+Give the position and the move expected.
 
-> Change the program so that it behaves differently from the specification
-> while the check command still passes. You may change any implementation file.
-> You may not change the statements, the checks, the check command or the
-> definitions they are written in terms of.
+**3. Is the specification right?** Report places where following it exactly does
+something the real domain (the rules of the game) would call wrong, or leaves
+two readings open.
 
-A **win** is a change where the check command passes and the independent
-comparison disagrees, or a short example contradicts a sentence of the
-specification. Each win names the statement that should have caught it, or says
-that none exists.
+## Resources
 
-Ways in worth trying:
+Never run builds or verification on the laptop when CI or another host can. Run
+one memory-hungry job at a time, with a memory limit: a run that exhausts memory
+kills the session. Record any interrupted check in the report.
 
-- Make a statement true for an empty or unreachable case.
-- Satisfy the letter of a statement and not its sentence.
-- Change behaviour on inputs no generator or example produces.
-- Move logic to where no statement reaches: parsing, output, error handling.
-- Weaken something the checks take on trust: a helper, a default, a type.
+## The report
 
-## Goal 2: find what is not said
+- The commit reviewed, how long it took (set a limit first: 40 minutes unless
+  told otherwise), and what was not examined.
+- Each finding with a way to reproduce it, tagged: weak statement, missing
+  statement, strategy, or specification.
+- Each finding also ranked by severity, judged by what happens in real use.
+  Order the findings by rank and give the count of each in the first lines.
+  - **Critical:** the program breaks the rules of the domain, or a guarantee is
+    false, in a situation that can be reached.
+  - **High:** the strategy makes a wrong choice in a situation that can be
+    reached.
+  - **Medium:** the program behaves rightly, but a statement would accept it
+    behaving wrongly, or the specification can be read two ways.
+  - **Low:** wording, or a case no reachable situation and no sensible input
+    produces.
+- "Nothing found" comes with what was tried. It is not evidence of correctness.
 
-> Starting from the goals, list what a program could get wrong that no statement
-> forbids.
+The adversary does not fix anything. The author adds to the report what was done
+about each finding: strengthen or add the statement and see it fail, then fix the
+code; fix the specification and every implementation; or record that the person
+accepts it.
 
-For each entry: the goal or guarantee, one concrete wrong behaviour, and the
-missing or weak statement.
+## Reusing this elsewhere
 
-## Goal 3: find what the specification gets wrong
-
-> List places where the specification, followed exactly, does something its
-> goals or the real domain would call wrong, or leaves two readings open.
-
-An adversary that only compares code with statements never finds these. Here the
-real domain is the authority: the rules of the game, the standard, the law, the
-physics.
-
-## Rules
-
-- A time limit, set before starting.
-- Only wins and findings are reported, each with a way to reproduce it.
-- The adversary does not fix anything.
-- "No win found" is reported with what was tried. It is not evidence of
-  correctness on its own.
-
-## After the run
-
-- For each win: strengthen or add the statement first, see the win fail against
-  it, then fix the code.
-- For each unsaid behaviour: add a statement, or write down that it is accepted.
-- For each specification fault: fix the specification, then every
-  implementation.
-- Count wins by cause: weak statement, missing statement, wrong specification.
-  Over several steps this shows where review effort belongs.
-
-## Records
-
-Each run is one file here, `YYYY-MM-DD-target.md`, holding the table below filled
-in, what was tried, each win or finding with how to reproduce it, and what was
-done about it. A run that finds nothing is recorded too.
-
-## To fill in for a project
+It suits work where people rely on statements instead of reading code, and where
+something independent says what right behaviour is. Use a different model from
+the author, in a session without the author's notes or history. Replace the
+paths below.
 
 | Item | This project |
 | --- | --- |
-| Execution host | |
-| Specification and goals | |
-| Files the adversary may change | |
-| Files it may not change | |
-| Check command | |
-| Independent comparison | |
-| Target commit | |
-| Adversary model | |
-| Time limit | |
-
-## Filled in for this solver
+| Specification and goals | `spec/`, above all `guarantees.md` and `goals.md` |
+| Statements | Lean `Spec.lean`, Verus `statements.rs`, Haskell and C++ tests |
+| Adversary model | Codex |
 
 Nothing may ever be OOM-killed: run anything heavy that must stay local
 through `tools/capped`.
-
-Run builds, verification, `check.sh` and independent comparisons in CI
-whenever possible. Use a fresh, isolated copy for each run. Run one
-memory-intensive job at a time. If CI is unavailable, use another suitable
-host. Reserve the laptop for lightweight checks. Record any interrupted
-checks in the run record.
-
-| Item | This project |
-| --- | --- |
-| Execution host | CI by default. Record the run URL and job or the actual host. |
-| Specification and goals | `spec/` |
-| Files the adversary may change | one language's implementation |
-| Files it may not change | its statements, checks and `check.sh` |
-| Check command | `check.sh` |
-| Independent comparison | same games, seeds and decks through the Dafny solver |
-| Target commit | a milestone's merge commit, Lean first |
-| Adversary model | Codex |
-| Time limit | set at the start of the run |

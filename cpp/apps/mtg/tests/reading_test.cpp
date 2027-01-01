@@ -1,10 +1,12 @@
 // What a card file may hold, and the order its cards are kept in.
 #include <algorithm>
+#include <array>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <mtg/cards.hpp>
 #include <mtg/reading.hpp>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -44,7 +46,35 @@ std::string ability(const std::string& cost, const std::string& effect) {
     return land("ability = [{ cost = " + cost + ", effect = " + effect + " }]");
 }
 
+// An effect list of this many effects.
+std::string effects(int count) {
+    std::string list = "{ add_mana = \"R\" }";
+    for (int added = 1; added < count; ++added) {
+        list += ", { add_mana = \"R\" }";
+    }
+    return "effect = [" + list + "]";
+}
+
+// A land whose ability's cost has this many items.
+std::string paying(int count) {
+    std::string cost = "{ tap = true }";
+    for (int added = 1; added < count; ++added) {
+        cost += ", { tap = true }";
+    }
+    return ability("[" + cost + "]", "[{ add_mana = \"R\" }]");
+}
+
 }  // namespace
+
+TEST_CASE("a cost holds at most six items") {
+    CHECK(mtg::read_catalog(paying(6)).front().abilities.front().cost.size() == 6);
+    CHECK_THROWS_AS(mtg::read_catalog(paying(7)), std::invalid_argument);
+}
+
+TEST_CASE("an effect list holds at most six") {
+    CHECK(mtg::read_catalog(instant(effects(6))).front().effects.size() == 6);
+    CHECK_THROWS_AS(mtg::read_catalog(instant(effects(7))), std::invalid_argument);
+}
 
 TEST_CASE("a card is read from its table") {
     const mtg::Catalog cards =
@@ -86,11 +116,52 @@ TEST_CASE("a card is read from its table") {
     CHECK(named("Grove").abilities ==
           std::vector<mtg::Ability>{{.cost = {mtg::Mana{.generic = 1, .coloured = {1, 0, 0, 0, 0}},
                                               mtg::TapThis{}, mtg::SacrificeThis{}},
-                                     .effect = mtg::AddMana{{0, 4}}}});
-    CHECK(named("Zap").effect == mtg::Effect{mtg::Damage{3}});
+                                     .effects = {mtg::AddMana{{0, 4}}}}});
+    CHECK(named("Zap").effects == mtg::Effects{mtg::Damage{3}});
     // A card's colours default to those of its cost.
     CHECK(named("Zap").colours == mtg::colour(3));
-    CHECK(named("Rite").effect == mtg::Effect{mtg::AddMana{{2, 2, 2}}});
+    CHECK(named("Rite").effects == mtg::Effects{mtg::AddMana{{2, 2, 2}}});
+}
+
+// Abilities of one cost are put in order by their effects, down to what each
+// one grants.
+TEST_CASE("the order abilities are written in changes nothing") {
+    const auto read = [](std::string_view first, std::string_view second) {
+        std::string file = "[[card]]\nname='Guide'\ntype='Land'\nmana_cost='0'\n";
+        for (const std::string_view trait : {first, second}) {
+            file += "[[card.ability]]\ncost=[{tap=true}]\neffect=[{grant='";
+            file += trait;
+            file += "',target='creature'}]\n";
+        }
+        return mtg::read_catalog(file);
+    };
+    CHECK(read("trample", "lifelink") == read("lifelink", "trample"));
+    CHECK(read("trample", "trample").front().abilities.size() == 2);
+}
+
+TEST_CASE("grants sort between pumps and destroys, in the order chapter 7 lists them") {
+    const std::array ordered{
+        std::string_view{"pump=[1,1]"},       std::string_view{"grant='first_strike'"},
+        std::string_view{"grant='trample'"},  std::string_view{"grant='indestructible'"},
+        std::string_view{"grant='hexproof'"}, std::string_view{"grant='deathtouch'"},
+        std::string_view{"grant='lifelink'"}, std::string_view{"grant='vigilance'"},
+        std::string_view{"destroy=true"},
+    };
+    const auto read = [](const auto& effects) {
+        std::string file = "[[card]]\nname='Guide'\ntype='Land'\nmana_cost='0'\n";
+        for (const std::string_view effect : effects) {
+            file += "[[card.ability]]\ncost=[{tap=true}]\neffect=[{";
+            file += effect;
+            file += ",target='creature'}]\n";
+        }
+        return mtg::read_catalog(file).front().abilities;
+    };
+    std::vector<mtg::Ability> expected;
+    expected.reserve(ordered.size());
+    for (const std::string_view effect : ordered) {
+        expected.push_back(read(std::array{effect}).front());
+    }
+    CHECK(read(ordered | std::views::reverse) == expected);
 }
 
 TEST_CASE("a card file that breaks a rule is refused") {
@@ -104,6 +175,14 @@ TEST_CASE("a card file that breaks a rule is refused") {
         creature("colors = \"C\""),
         creature("colors = 1"),
         creature("ability = 1"),
+        creature("keywords = 'defender'"),
+        creature("keywords = ['unknown']"),
+        creature("keywords = ['defender', 'defender']"),
+        land("supertypes = ['Basic','Basic']"),
+        land("supertypes = ['Unknown']"),
+        card({"name = \"a\"", "type = \"Instant\"", "mana_cost = \"R\"",
+              "supertypes = ['Legendary']", "effect = [{ damage = 1, target = 'any' }]"}),
+        land("keywords = ['vigilance']"),
         creature("") + creature(""),
         card({"name = \"\"", "type = \"Land\"", "mana_cost = \"0\""}),
         card({"name = \"a,b\"", "type = \"Land\"", "mana_cost = \"0\""}),
@@ -124,6 +203,12 @@ TEST_CASE("a card file that breaks a rule is refused") {
         land("power = 1"),
         instant(""),
         instant("effect = []"),
+        instant("effect = [{ damage = 1, target = \"any\" }, "
+                "{ pump = [1, 1], target = \"creature\" }]"),
+        instant("effect = [{ pump = [1, 1], target = \"creature\" }, "
+                "{ destroy = true, target = \"creature\" }]"),
+        instant("effect = [{ destroy = true, target = \"creature\" }, "
+                "{ grant = \"indestructible\", target = \"creature\" }]"),
         instant("effect = [{ damage = 0, target = \"any\" }]"),
         instant("effect = [{ damage = 1, target = \"creature\" }]"),
         instant("effect = [{ damage = 1 }]"),

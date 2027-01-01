@@ -22,7 +22,7 @@ pub const MOST_CARDS: usize = 10_000;
 pub const MOST_COST: usize = 10_000;
 
 /// No ability's cost has more parts than this.
-pub const MOST_PARTS: usize = 100;
+pub const MOST_PARTS: usize = 6;
 
 /// One thing for each colour.
 #[derive(Clone, Copy)]
@@ -89,20 +89,44 @@ pub enum Part {
     Sacrifice,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Structural)]
+pub enum Grant {
+    FirstStrike,
+    Trample,
+    Indestructible,
+    Hexproof,
+    Deathtouch,
+    Lifelink,
+    Vigilance,
+}
+
+pub open spec fn grant_rank(g: Grant) -> int {
+    match g {
+        Grant::FirstStrike => 0,
+        Grant::Trample => 1,
+        Grant::Indestructible => 2,
+        Grant::Hexproof => 3,
+        Grant::Deathtouch => 4,
+        Grant::Lifelink => 5,
+        Grant::Vigilance => 6,
+    }
+}
+
 pub enum Effect {
+    Grant(Grant),
     /// So much mana of each colour.
     AddMana(Five<nat>),
     /// To a player or a creature.
     Damage(nat),
     /// To a creature's power and toughness, until end of turn.
     Pump(nat, nat),
-    /// A creature; with `true`, not a black one.
-    Destroy(bool),
+    /// Restrictions on color, artifact type and current toughness.
+    Destroy(bool, bool, Option<nat>),
 }
 
 pub struct Ability {
     pub cost: Seq<Part>,
-    pub effect: Effect,
+    pub effects: Seq<Effect>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,10 +136,55 @@ pub enum Kind {
     Instant,
 }
 
+#[derive(Clone, Copy)]
+pub struct Supertypes {
+    pub basic: bool,
+    pub legendary: bool,
+}
+
+pub const NO_SUPERTYPES: Supertypes = Supertypes { basic: false, legendary: false };
+
+#[derive(Clone, Copy)]
+pub struct Keywords {
+    pub flying: bool,
+    pub reach: bool,
+    pub defender: bool,
+    pub vigilance: bool,
+    pub hexproof: bool,
+    pub indestructible: bool,
+    pub deathtouch: bool,
+    pub first_strike: bool,
+    pub double_strike: bool,
+    pub lifelink: bool,
+    pub trample: bool,
+    pub needs_companion: bool,
+}
+
+pub const NO_KEYWORDS: Keywords = Keywords {
+    flying: false, reach: false, defender: false, vigilance: false, hexproof: false, indestructible: false, deathtouch: false,
+    first_strike: false, double_strike: false, lifelink: false, trample: false, needs_companion: false,
+};
+
+pub open spec fn granted(k: Keywords, g: Grant) -> Keywords {
+    match g {
+        Grant::FirstStrike => Keywords { first_strike: true, ..k },
+        Grant::Trample => Keywords { trample: true, ..k },
+        Grant::Indestructible => Keywords { indestructible: true, ..k },
+        Grant::Hexproof => Keywords { hexproof: true, ..k },
+        Grant::Deathtouch => Keywords { deathtouch: true, ..k },
+        Grant::Lifelink => Keywords { lifelink: true, ..k },
+        Grant::Vigilance => Keywords { vigilance: true, ..k },
+    }
+}
+
 pub struct Face {
     /// Card order's last word is the name, by character code.
     pub name: Seq<char>,
     pub kind: Kind,
+    pub discount: nat,
+    pub artifact: bool,
+    pub supertypes: Supertypes,
+    pub keywords: Keywords,
     /// The mana that casting it costs.
     pub cost: ManaCost,
     pub colors: Five<bool>,
@@ -124,7 +193,7 @@ pub struct Face {
     /// In ability order.
     pub abilities: Seq<Ability>,
     /// An instant's.
-    pub effect: Option<Effect>,
+    pub effects: Seq<Effect>,
 }
 
 // ---- Orders. ----
@@ -167,8 +236,13 @@ pub open spec fn effect_key(e: Effect) -> Seq<int> {
     match e {
         Effect::AddMana(m) => seq![0int] + letters(m),
         Effect::Damage(n) => seq![1int, n as int],
+        Effect::Grant(g) => seq![3int, grant_rank(g)],
         Effect::Pump(p, t) => seq![2int, p as int, t as int],
-        Effect::Destroy(nonblack) => seq![3int, flag(nonblack)],
+        Effect::Destroy(nonblack, nonartifact, limit) =>
+            seq![4int, flag(nonblack), flag(nonartifact)] + match limit {
+                Some(n) => seq![n as int],
+                None => seq![-1int],
+            },
     }
 }
 
@@ -183,9 +257,20 @@ pub open spec fn cost_key(cost: Seq<Part>) -> Seq<int>
     }
 }
 
+/// The keys of a list's effects one after another, ended as a cost's are.
+pub open spec fn effects_key(effects: Seq<Effect>) -> Seq<int>
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        seq![-1int]
+    } else {
+        effect_key(effects[0]) + effects_key(effects.drop_first())
+    }
+}
+
 /// Abilities compare by their cost items and then their effects.
 pub open spec fn ability_key(a: Ability) -> Seq<int> {
-    cost_key(a.cost) + effect_key(a.effect)
+    cost_key(a.cost) + effects_key(a.effects)
 }
 
 pub open spec fn part_order() -> spec_fn(Part, Part) -> bool {
@@ -200,9 +285,82 @@ pub open spec fn ability_order() -> spec_fn(Ability, Ability) -> bool {
 /// by its effect.
 pub open spec fn can_make(c: Face, k: int) -> bool {
     ||| exists|i: int|
-        0 <= i < c.abilities.len() && (#[trigger] c.abilities[i].effect matches Effect::AddMana(m)
-            && m.at(k) > 0)
-    ||| c.effect matches Some(Effect::AddMana(m)) && m.at(k) > 0
+        0 <= i < c.abilities.len() && makes(#[trigger] c.abilities[i].effects, k)
+    ||| makes(c.effects, k)
+}
+
+/// Whether some effect of the list adds mana of colour `k`.
+pub open spec fn makes(effects: Seq<Effect>, k: int) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && (#[trigger] effects[j] matches Effect::AddMana(m) && m.at(k) > 0)
+}
+
+/// Whether the effect takes the list's target.
+pub open spec fn targeted(e: Effect) -> bool {
+    !(e is AddMana)
+}
+
+/// Whether all the effects only add mana: such a list takes no target.
+pub open spec fn mana_only(effects: Seq<Effect>) -> bool {
+    forall|j: int| 0 <= j < effects.len() ==> !targeted(#[trigger] effects[j])
+}
+
+/// The mana all the effects add.
+pub open spec fn added(effects: Seq<Effect>) -> Five<nat>
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        five(|k: int| 0nat)
+    } else {
+        let before = added(effects.drop_last());
+        match effects.last() {
+            Effect::AddMana(mana) => five(|k: int| before.at(k) + mana.at(k)),
+            _ => before,
+        }
+    }
+}
+
+/// The damage all the effects do.
+pub open spec fn damage_total(effects: Seq<Effect>) -> nat
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        0
+    } else {
+        damage_total(effects.drop_last()) + match effects.last() {
+            Effect::Damage(n) => n,
+            _ => 0,
+        }
+    }
+}
+
+pub open spec fn destroys(effects: Seq<Effect>) -> bool {
+    exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is Destroy
+}
+
+/// Damage takes any target and every other targeted effect a creature, so a
+/// list with both would name two targets.
+pub open spec fn two_targets(effects: Seq<Effect>) -> bool {
+    has_damage(effects) && has_creature_effect(effects)
+}
+
+/// Nothing is both made larger or given a keyword and destroyed.
+pub open spec fn boosts_and_destroys(effects: Seq<Effect>) -> bool {
+    has_boost(effects) && destroys(effects)
+}
+
+pub open spec fn has_boost(effects: Seq<Effect>) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && (#[trigger] effects[j] is Pump || effects[j] is Grant)
+}
+
+pub open spec fn has_damage(effects: Seq<Effect>) -> bool {
+    exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is Damage
+}
+
+pub open spec fn has_creature_effect(effects: Seq<Effect>) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && targeted(#[trigger] effects[j]) && !(effects[j] is Damage)
 }
 
 pub open spec fn kind_rank(kind: Kind) -> int {
@@ -415,7 +573,7 @@ pub open spec fn aimed(t: Seq<(Seq<char>, Toml)>, word: Seq<char>) -> bool {
 }
 
 pub open spec fn effect_of(v: Toml) -> Option<Effect> {
-    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "destroy"@, "target"@, "nonblack"@]) {
+    match table_of(v, seq!["add_mana"@, "damage"@, "pump"@, "grant"@, "destroy"@, "target"@, "nonblack"@, "nonartifact"@, "max_toughness"@]) {
         Some(t) => if field(t, "add_mana"@) is Some {
             // 1 to 20 letters, and no other key.
             match text_of(field(t, "add_mana"@)) {
@@ -450,19 +608,29 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
                 },
                 _ => None,
             }
+        } else if field(t, "grant"@) is Some {
+            if t.len() == 2 && aimed(t, "creature"@) {
+                let name = text_of(field(t, "grant"@));
+                if name == Some("first_strike"@) { Some(Effect::Grant(Grant::FirstStrike)) }
+                else if name == Some("trample"@) { Some(Effect::Grant(Grant::Trample)) }
+                else if name == Some("indestructible"@) { Some(Effect::Grant(Grant::Indestructible)) }
+                else if name == Some("hexproof"@) { Some(Effect::Grant(Grant::Hexproof)) }
+                else if name == Some("deathtouch"@) { Some(Effect::Grant(Grant::Deathtouch)) }
+                else if name == Some("lifelink"@) { Some(Effect::Grant(Grant::Lifelink)) }
+                else if name == Some("vigilance"@) { Some(Effect::Grant(Grant::Vigilance)) }
+                else { None }
+            } else { None }
         } else if field(t, "destroy"@) == Some(Toml::Flag(true)) && aimed(t, "creature"@) {
-            match field(t, "nonblack"@) {
-                None => if t.len() == 2 {
-                    Some(Effect::Destroy(false))
-                } else {
-                    None
-                },
-                Some(Toml::Flag(nonblack)) => if t.len() == 3 {
-                    Some(Effect::Destroy(nonblack))
-                } else {
-                    None
-                },
-                _ => None,
+            let black = field(t, "nonblack"@);
+            let artifact = field(t, "nonartifact"@);
+            let limit = field(t, "max_toughness"@);
+            let bound = number_of(limit, 0, 20);
+            if (black is None || black->0 is Flag)
+                && (artifact is None || artifact == Some(Toml::Flag(true)))
+                && (limit is None || bound is Some) {
+                Some(Effect::Destroy(black == Some(Toml::Flag(true)), artifact is Some, bound))
+            } else {
+                None
             }
         } else {
             None
@@ -471,13 +639,17 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
     }
 }
 
-/// A list of exactly one effect.
-pub open spec fn one_effect(v: Option<Toml>) -> Option<Effect> {
+/// A list of one to six effects with one target at most, in written order.
+pub open spec fn effects_of(v: Option<Toml>) -> Option<Seq<Effect>> {
     match v {
-        Some(Toml::List(l)) => if l.len() == 1 {
-            effect_of(l[0])
-        } else {
-            None
+        Some(Toml::List(l)) => match all_read(l, |item: Toml| effect_of(item)) {
+            Some(effects) => if 1 <= l.len() <= MOST_PARTS && !two_targets(effects)
+                && !boosts_and_destroys(effects) {
+                Some(effects)
+            } else {
+                None
+            },
+            None => None,
         },
         _ => None,
     }
@@ -490,11 +662,11 @@ pub open spec fn ability_of(v: Toml) -> Option<Ability> {
         Some(t) => match field(t, "cost"@) {
             Some(Toml::List(l)) => match (
                 all_read(l, |item: Toml| part_of(item)),
-                one_effect(field(t, "effect"@)),
+                effects_of(field(t, "effect"@)),
             ) {
-                (Some(cost), Some(effect)) => if l.len() <= MOST_PARTS && (cost.contains(Part::Tap)
+                (Some(cost), Some(effects)) => if l.len() <= MOST_PARTS && (cost.contains(Part::Tap)
                     || cost.contains(Part::Sacrifice)) {
-                    Some(Ability { cost: in_order(cost, part_order()), effect })
+                    Some(Ability { cost: in_order(cost, part_order()), effects })
                 } else {
                     None
                 },
@@ -521,7 +693,7 @@ pub open spec fn abilities_of(v: Option<Toml>) -> Option<Seq<Ability>> {
 pub open spec fn kind_of(v: Option<Toml>) -> Option<Kind> {
     if text_of(v) == Some("Land"@) {
         Some(Kind::Land)
-    } else if text_of(v) == Some("Creature"@) {
+    } else if text_of(v) == Some("Creature"@) || text_of(v) == Some("Artifact Creature"@) {
         Some(Kind::Creature)
     } else if text_of(v) == Some("Instant"@) {
         Some(Kind::Instant)
@@ -532,11 +704,11 @@ pub open spec fn kind_of(v: Option<Toml>) -> Option<Kind> {
 
 /// The keys a card of each type may have.
 pub open spec fn keys_of(kind: Kind) -> Seq<Seq<char>> {
-    let every = seq!["name"@, "type"@, "mana_cost"@, "colors"@];
+    let every = seq!["name"@, "type"@, "mana_cost"@, "colors"@, "supertypes"@];
     match kind {
         Kind::Land => every + seq!["ability"@],
-        Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@],
-        Kind::Instant => every + seq!["effect"@],
+        Kind::Creature => every + seq!["ability"@, "power"@, "toughness"@, "keywords"@],
+        Kind::Instant => every + seq!["effect"@, "discount"@],
     }
 }
 
@@ -553,6 +725,95 @@ pub open spec fn well_named(name: Seq<char>) -> bool {
     name.len() > 0 && !name.contains(',') && !name.contains('=')
 }
 
+/// Read each supertype once. A bad entry invalidates the whole list.
+pub open spec fn supertype_prefix(items: Seq<Toml>, n: nat) -> Option<Supertypes>
+    recommends n <= items.len(),
+    decreases n,
+{
+    if n == 0 {
+        Some(NO_SUPERTYPES)
+    } else {
+        match (supertype_prefix(items, (n - 1) as nat), items[n - 1]) {
+            (Some(k), Toml::Text(name)) => if name == "Basic"@ && !k.basic {
+                Some(Supertypes { basic: true, ..k })
+            } else if name == "Legendary"@ && !k.legendary {
+                Some(Supertypes { legendary: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+pub open spec fn supertypes_of(value: Option<Toml>) -> Option<Supertypes> {
+    match value {
+        None => Some(NO_SUPERTYPES),
+        Some(Toml::List(items)) => supertype_prefix(items, items.len()),
+        _ => None,
+    }
+}
+
+/// Read each keyword once. A bad entry invalidates the whole list.
+pub open spec fn keyword_prefix(items: Seq<Toml>, n: nat) -> Option<Keywords>
+    recommends n <= items.len(),
+    decreases n,
+{
+    if n == 0 {
+        Some(NO_KEYWORDS)
+    } else {
+        match (keyword_prefix(items, (n - 1) as nat), items[n - 1]) {
+            (Some(k), Toml::Text(name)) => if name == "flying"@ && !k.flying {
+                Some(Keywords { flying: true, ..k })
+            } else if name == "reach"@ && !k.reach {
+                Some(Keywords { reach: true, ..k })
+            } else if name == "defender"@ && !k.defender {
+                Some(Keywords { defender: true, ..k })
+            } else if name == "vigilance"@ && !k.vigilance {
+                Some(Keywords { vigilance: true, ..k })
+            } else if name == "hexproof"@ && !k.hexproof {
+                Some(Keywords { hexproof: true, ..k })
+            } else if name == "indestructible"@ && !k.indestructible {
+                Some(Keywords { indestructible: true, ..k })
+            } else if name == "deathtouch"@ && !k.deathtouch {
+                Some(Keywords { deathtouch: true, ..k })
+            } else if name == "first_strike"@ && !k.first_strike {
+                Some(Keywords { first_strike: true, ..k })
+            } else if name == "double_strike"@ && !k.double_strike {
+                Some(Keywords { double_strike: true, ..k })
+            } else if name == "lifelink"@ && !k.lifelink {
+                Some(Keywords { lifelink: true, ..k })
+            } else if name == "trample"@ && !k.trample {
+                Some(Keywords { trample: true, ..k })
+            } else if name == "needs_companion"@ && !k.needs_companion {
+                Some(Keywords { needs_companion: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+pub open spec fn keywords_of(value: Option<Toml>) -> Option<Keywords> {
+    match value {
+        None => Some(NO_KEYWORDS),
+        Some(Toml::List(items)) => keyword_prefix(items, items.len()),
+        _ => None,
+    }
+}
+
+/// Only instants can reduce their generic cost for a tapped target.
+pub open spec fn discount_of(value: Option<Toml>) -> Option<nat> {
+    match value {
+        None => Some(0),
+        Some(v) => match table_of(v, seq!["target"@, "generic"@]) {
+            Some(t) if aimed(t, "tapped"@) => number_of(field(t, "generic"@), 0, 20),
+            _ => None,
+        },
+    }
+}
+
 /// What a card of each type states beyond the keys every card has.
 pub open spec fn typed(
     t: Seq<(Seq<char>, Toml)>,
@@ -561,39 +822,54 @@ pub open spec fn typed(
     cost: ManaCost,
     colors: Five<bool>,
 ) -> Option<Face> {
-    let bare = Face {
-        name,
-        kind,
-        cost,
-        colors,
-        power: 0,
-        toughness: 0,
-        abilities: Seq::empty(),
-        effect: None,
-    };
-    match kind {
-        Kind::Land => match abilities_of(field(t, "ability"@)) {
-            Some(abilities) => if cost.total() == 0 {
-                Some(Face { abilities, ..bare })
-            } else {
-                None
+    let types = supertypes_of(field(t, "supertypes"@));
+    if types is None {
+        None
+    } else {
+        let bare = Face {
+            discount: 0,
+            artifact: text_of(field(t, "type"@)) == Some("Artifact Creature"@),
+            supertypes: types->0,
+            keywords: NO_KEYWORDS,
+            name,
+            kind,
+            cost,
+            colors,
+            power: 0,
+            toughness: 0,
+            abilities: Seq::empty(),
+            effects: Seq::empty(),
+        };
+        match kind {
+            Kind::Land => match abilities_of(field(t, "ability"@)) {
+                Some(abilities) => if cost.total() == 0 {
+                    Some(Face { abilities, ..bare })
+                } else {
+                    None
+                },
+                None => None,
             },
-            None => None,
-        },
-        Kind::Creature => match (
-            number_of(field(t, "power"@), 0, 20),
-            number_of(field(t, "toughness"@), 0, 20),
-            abilities_of(field(t, "ability"@)),
-        ) {
-            (Some(power), Some(toughness), Some(abilities)) => Some(
-                Face { power, toughness, abilities, ..bare },
-            ),
-            _ => None,
-        },
-        Kind::Instant => match one_effect(field(t, "effect"@)) {
-            Some(effect) => Some(Face { effect: Some(effect), ..bare }),
-            None => None,
-        },
+            Kind::Creature => match (
+                number_of(field(t, "power"@), 0, 20),
+                number_of(field(t, "toughness"@), 0, 20),
+                keywords_of(field(t, "keywords"@)),
+                abilities_of(field(t, "ability"@)),
+            ) {
+                (Some(power), Some(toughness), Some(keywords), Some(abilities)) => Some(
+                    Face { power, toughness, keywords, abilities, ..bare },
+                ),
+                _ => None,
+            },
+            // Casting a legendary one asks for a legendary creature, which is not supported.
+            Kind::Instant => match (effects_of(field(t, "effect"@)), discount_of(field(t, "discount"@))) {
+                (Some(effects), Some(discount)) => if bare.supertypes.legendary {
+                    None
+                } else {
+                    Some(Face { effects, discount, ..bare })
+                },
+                _ => None,
+            },
+        }
     }
 }
 

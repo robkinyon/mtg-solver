@@ -50,8 +50,14 @@ struct Permanent {
     std::optional<std::size_t> blocking = std::nullopt;  // the number of the attacker
     std::size_t assigned = 0;                            // combat damage its attacker has given it
 
+    Traits granted{};
+    bool struck_early = false;
     friend bool operator==(const Permanent&, const Permanent&) = default;
 };
+
+inline Traits traits_of(const Catalog& catalog, const Permanent& permanent) {
+    return catalog.at(permanent.card).traits | permanent.granted;
+}
 
 inline std::size_t power_of(const Catalog& catalog, const Permanent& permanent) {
     return catalog.at(permanent.card).power + permanent.power_bonus;
@@ -92,6 +98,7 @@ enum class Phase : std::uint8_t {
     beginning_of_combat,
     declare_attackers,
     declare_blockers,
+    first_strike_damage,
     combat_damage,
     end_of_combat,
     second_main,
@@ -105,7 +112,17 @@ constexpr bool is_main(Phase phase) {
 
 // The kind of move the game waits for: one with priority, or one of a
 // declaration, of dividing combat damage or of discarding.
-enum class Awaits : std::uint8_t { priority, attackers, blockers, damage, discard };
+// legend_a and legend_b: that player chooses a legend to keep, and then the one
+// named as having priority receives it.
+enum class Awaits : std::uint8_t {
+    priority,
+    attackers,
+    blockers,
+    damage,
+    discard,
+    legend_a,
+    legend_b,
+};
 
 // A player, or the number of a permanent.
 using Target = std::variant<Player, std::size_t>;
@@ -117,6 +134,8 @@ struct StackObject {
     std::optional<std::size_t> ability = std::nullopt;  // among its card's; none for a spell
     std::optional<Target> target = std::nullopt;
 
+    std::optional<std::size_t> source = std::nullopt;
+    Traits granted{};  // Last known grants, even if the source leaves play.
     friend bool operator==(const StackObject&, const StackObject&) = default;
 };
 
@@ -189,12 +208,20 @@ struct Discard {
     friend bool operator==(const Discard&, const Discard&) = default;
 };
 
+// Keeping one of the mover's legends over the others of its name.
+struct Keep {
+    std::size_t number = 0;
+
+    friend bool operator==(const Keep&, const Keep&) = default;
+};
+
 // The end of a declaration.
 struct Done {
     friend bool operator==(const Done&, const Done&) = default;
 };
 
-using Move = std::variant<Pass, PlayLand, Activate, Cast, Attack, Block, Assign, Discard, Done>;
+using Move =
+    std::variant<Pass, PlayLand, Activate, Cast, Attack, Block, Assign, Discard, Keep, Done>;
 
 // Whether the parts of a cost other than mana can be paid with the permanent: a
 // creature taps only if its player has had it since their turn began (302.6).
@@ -202,7 +229,12 @@ bool can_use(const CardInfo& card, const Permanent& permanent, const Cost& cost)
 
 // Whether the effect may aim at a permanent of the card. An effect that adds mana
 // aims at nothing; every other can aim at some creature.
-bool may_target(const CardInfo& card, const Effect& effect);
+bool may_target(const Catalog& catalog, const Permanent& permanent, const Effect& effect,
+                bool opposing);
+
+// Only generic mana can be discounted, using the target at casting time.
+Mana casting_cost(const CardInfo& card, const std::optional<Target>& chosen, const Battlefield& own,
+                  const Battlefield& theirs);
 
 // What the player to move sees of one side.
 struct Seen {
@@ -230,6 +262,12 @@ struct View {
 
     friend bool operator==(const View&, const View&) = default;
 };
+
+// A second copy may be played, but the strategy declines it.
+bool duplicate_legend(const Catalog& catalog, const View& view, Card card);
+
+// The permanents the legend rule lets their player keep (704.5j).
+std::vector<std::size_t> keepable(const Catalog& catalog, const Battlefield& own);
 
 // The rules, as turn_game takes them, over the cards of a catalog. The catalog
 // must outlive them.

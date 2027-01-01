@@ -2,6 +2,7 @@
 #ifndef MTG_CARDS_HPP
 #define MTG_CARDS_HPP
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <compare>
@@ -94,6 +95,30 @@ struct Damage {
     friend auto operator<=>(const Damage&, const Damage&) = default;
 };
 
+struct Traits {
+    bool vigilance = false;
+    bool hexproof = false;
+    bool indestructible = false;
+    bool deathtouch = false;
+    bool first_strike = false;
+    bool lifelink = false;
+    bool trample = false;
+
+    friend auto operator<=>(const Traits&, const Traits&) = default;
+};
+
+inline Traits operator|(const Traits& left, const Traits& right) {
+    return {
+        .vigilance = left.vigilance || right.vigilance,
+        .hexproof = left.hexproof || right.hexproof,
+        .indestructible = left.indestructible || right.indestructible,
+        .deathtouch = left.deathtouch || right.deathtouch,
+        .first_strike = left.first_strike || right.first_strike,
+        .lifelink = left.lifelink || right.lifelink,
+        .trample = left.trample || right.trample,
+    };
+}
+
 // A bonus to a creature until end of turn.
 struct Pump {
     std::size_t power = 0;
@@ -102,24 +127,49 @@ struct Pump {
     friend auto operator<=>(const Pump&, const Pump&) = default;
 };
 
+// A keyword a creature has until end of turn.
+struct Grant {
+    std::size_t rank = 0;  // the keyword's place among those that can be granted
+    Traits traits{};
+
+    friend auto operator<=>(const Grant&, const Grant&) = default;
+};
+
 // Destroying a creature.
 struct Destroy {
-    bool nonblack = false;  // black creatures are spared
+    bool nonblack = false;
+    bool nonartifact = false;
+    std::optional<std::size_t> max_toughness = std::nullopt;
 
     friend auto operator<=>(const Destroy&, const Destroy&) = default;
 };
 
-using Effect = std::variant<AddMana, Damage, Pump, Destroy>;
+using Effect = std::variant<AddMana, Damage, Pump, Grant, Destroy>;
+
+using Effects = std::vector<Effect>;
 
 struct Ability {
     Cost cost;  // its parts in order
-    Effect effect;
+    Effects effects;
 
     friend auto operator<=>(const Ability&, const Ability&) = default;
 };
 
+inline bool adds_mana(const Effect& effect) { return std::holds_alternative<AddMana>(effect); }
+
 inline bool is_mana_ability(const Ability& ability) {
-    return std::holds_alternative<AddMana>(ability.effect);
+    return std::ranges::all_of(ability.effects, adds_mana);
+}
+
+// All the mana a list adds, which may be in more than one effect.
+inline AddMana mana_added(const Effects& effects) {
+    AddMana result;
+    for (const auto& effect : effects) {
+        if (const auto* added = std::get_if<AddMana>(&effect)) {
+            result.colours.append_range(added->colours);
+        }
+    }
+    return result;
 }
 
 // In the order card order puts them.
@@ -128,16 +178,28 @@ enum class CardType : std::uint8_t { land, creature, instant };
 struct CardInfo {
     std::string name;
     CardType type = CardType::creature;
-    Mana cost;                                    // of casting it; a land has none
-    std::optional<Effect> effect = std::nullopt;  // of an instant
+    Mana cost;          // of casting it; a land has none
+    Effects effects{};  // NOLINT(readability-redundant-member-init): empty except on instants
     // Left out of most cards, which g++ warns about without an initializer.
     std::vector<Ability> abilities{};  // NOLINT(readability-redundant-member-init): in order
     std::size_t power = 0;
     std::size_t toughness = 0;
     Colours colours = 0;
+    std::size_t discount = 0;  // Generic mana saved for a tapped target.
+    bool artifact = false;
+    bool basic = false;
+    bool legendary = false;
+    bool flying = false;
+    bool reach = false;
+    bool defender = false;
+    Traits traits{};
+    bool double_strike = false;
+    bool needs_companion = false;
 
     friend bool operator==(const CardInfo&, const CardInfo&) = default;
 };
+
+inline bool blocks_flying(const CardInfo& card) { return card.flying || card.reach; }
 
 inline bool is_land(const CardInfo& card) { return card.type == CardType::land; }
 inline bool is_creature(const CardInfo& card) { return card.type == CardType::creature; }
@@ -153,23 +215,23 @@ inline Mana mana_of(const Cost& cost) {
     return sum;
 }
 
-// The colours of the mana an ability adds: none unless it is a mana ability.
-inline Colours makes(const Ability& ability) {
+// Count every mana-producing instruction for card order.
+inline Colours makes(const Effects& effects) {
     Colours made = 0;
-    if (const auto* mana = std::get_if<AddMana>(&ability.effect)) {
-        for (const std::size_t index : mana->colours) {
-            made |= colour(index);
+    for (const auto& effect : effects) {
+        if (const auto* mana = std::get_if<AddMana>(&effect)) {
+            for (const auto index : mana->colours) {
+                made |= colour(index);
+            }
         }
     }
     return made;
 }
 
-// The colours of mana the card makes: by its mana abilities and, for an instant,
-// its effect.
 inline Colours makes(const CardInfo& card) {
-    Colours made = card.effect ? makes(Ability{.cost = {}, .effect = *card.effect}) : Colours{0};
+    Colours made = makes(card.effects);
     for (const Ability& ability : card.abilities) {
-        made |= makes(ability);
+        made |= makes(ability.effects);
     }
     return made;
 }

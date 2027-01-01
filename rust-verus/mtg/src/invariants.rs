@@ -86,36 +86,52 @@ pub proof fn lemma_bury(cards: Seq<Face>, p: Player)
             0 <= i < bury(cards, p).battlefield.len() ==> p.battlefield.contains(
                 #[trigger] bury(cards, p).battlefield[i],
             ) && !dies(cards, bury(cards, p).battlefield[i]),
-    decreases p.battlefield.len(),
+{
+    lemma_parted(p.battlefield, |x: Permanent<nat>| !dies(cards, x), |x: Permanent<nat>| dies(cards, x));
+}
+
+// Spec: COMBAT-3 and KEY-1.10, what leaves goes to the graveyard.
+// Why: what stays and what goes share what there was.
+pub proof fn lemma_parted(
+    field: Seq<Permanent<nat>>,
+    stays: spec_fn(Permanent<nat>) -> bool,
+    goes: spec_fn(Permanent<nat>) -> bool,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] goes(x) == !stays(x),
+    ensures
+        field.filter(stays).len() + field.filter(goes).len() == field.len(),
+        forall|i: int|
+            0 <= i < field.filter(stays).len() ==> field.contains(#[trigger] field.filter(stays)[i])
+                && stays(field.filter(stays)[i]),
+    decreases field.len(),
 {
     reveal(Seq::filter);
-    let field = p.battlefield;
-    let lives = |x: Permanent<nat>| !dies(cards, x);
-    let died = |x: Permanent<nat>| dies(cards, x);
     if field.len() > 0 {
-        let q = Player { battlefield: field.drop_last(), ..p };
-        lemma_bury(cards, q);
+        lemma_parted(field.drop_last(), stays, goes);
         let x = field.last();
         assert(field =~= field.drop_last().push(x));
-        if lives(x) {
-            assert(field.filter(lives) =~= field.drop_last().filter(lives).push(x));
-            assert(field.filter(died) =~= field.drop_last().filter(died));
+        if stays(x) {
+            assert(!goes(x));
+            assert(field.filter(stays) =~= field.drop_last().filter(stays).push(x));
+            assert(field.filter(goes) =~= field.drop_last().filter(goes));
         } else {
-            assert(field.filter(lives) =~= field.drop_last().filter(lives));
-            assert(field.filter(died) =~= field.drop_last().filter(died).push(x));
+            assert(goes(x));
+            assert(field.filter(stays) =~= field.drop_last().filter(stays));
+            assert(field.filter(goes) =~= field.drop_last().filter(goes).push(x));
         }
-        assert forall|i: int| 0 <= i < field.filter(lives).len() implies field.contains(
-            #[trigger] field.filter(lives)[i],
-        ) && lives(field.filter(lives)[i]) by {
-            let kept = field.drop_last().filter(lives);
+        assert forall|i: int| 0 <= i < field.filter(stays).len() implies field.contains(
+            #[trigger] field.filter(stays)[i],
+        ) && stays(field.filter(stays)[i]) by {
+            let kept = field.drop_last().filter(stays);
             if i < kept.len() {
                 let y = kept[i];
-                assert(field.filter(lives)[i] == y);
+                assert(field.filter(stays)[i] == y);
                 assert(field.drop_last().contains(y));
                 let j = choose|j: int| 0 <= j < field.len() - 1 && field.drop_last()[j] == y;
                 assert(field[j] == y);
             } else {
-                assert(field.filter(lives)[i] == x);
+                assert(field.filter(stays)[i] == x);
                 assert(field[field.len() - 1] == x);
             }
         }
@@ -237,8 +253,8 @@ proof fn lemma_numbered_filter(t: State, u: State, holds: spec_fn(Permanent<nat>
     requires
         numbered(t),
         u.next == t.next,
-        u.a.battlefield == t.a.battlefield.filter(holds),
-        u.b.battlefield == t.b.battlefield.filter(holds),
+        u.a.battlefield == t.a.battlefield.filter(holds) || u.a.battlefield == t.a.battlefield,
+        u.b.battlefield == t.b.battlefield.filter(holds) || u.b.battlefield == t.b.battlefield,
     ensures
         numbered(u),
 {
@@ -302,7 +318,7 @@ pub proof fn lemma_on_one_side(s: State, number: nat, side: Side)
 // Why: what is left to divide depends only on what is on the table.
 pub proof fn lemma_same_to_give(s: State, t: State)
     requires
-        s.a == t.a && s.b == t.b && s.active == t.active && s.cards == t.cards,
+        s.a == t.a && s.b == t.b && s.active == t.active && s.cards == t.cards && s.phase == t.phase,
     ensures
         left_to_give(s) == left_to_give(t),
 {
@@ -315,7 +331,7 @@ pub proof fn lemma_same_to_give(s: State, t: State)
 
 /// The parts of [`playable`] that hold before state-based actions too.
 pub open spec fn formed(s: State) -> bool {
-    &&& abilities_run_out(s.cards)
+    &&& cards_sound(s.cards)
     &&& !(s.phase is Untap) && s.turn >= 1
     &&& cards_known(s.cards.len(), s.a) && cards_known(s.cards.len(), s.b)
     &&& forall|i: int| 0 <= i < s.stack.len() ==> (#[trigger] s.stack[i]).card < s.cards.len()
@@ -331,7 +347,7 @@ pub open spec fn same_field(a: Seq<Permanent<nat>>, b: Seq<Permanent<nat>>) -> b
 
 // Spec: PLAY-2, every game ends.
 // Why: rearranged things are as well numbered and as well known as before.
-proof fn lemma_rearranged(s: State, t: State)
+pub proof fn lemma_rearranged(s: State, t: State)
     requires
         formed(s),
         t.cards == s.cards && t.next == s.next,
@@ -369,7 +385,9 @@ proof fn lemma_arrives(s: State, side: Side, card: nat)
     lemma_parts(s);
     let p = s.player(side);
     let q = t.player(side);
-    assert(numbers(q.battlefield) =~= numbers(p.battlefield).push(s.next));
+    if q.battlefield != p.battlefield {
+        assert(numbers(q.battlefield) =~= numbers(p.battlefield).push(s.next));
+    }
     assert(apart(t));
     assert forall|i: int| 0 <= i < q.battlefield.len() implies (
     #[trigger] q.battlefield[i]).card < s.cards.len() by {
@@ -475,31 +493,27 @@ proof fn lemma_settled(t: State)
 
 // Spec: PLAY-2, every game ends.
 // Why: what an effect does keeps a state well formed.
-proof fn lemma_affect_formed(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affect_formed(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
         formed(s),
-        legal_target(s, effect, target),
+        still_there(s, target),
     ensures
-        formed(affect(s, effect, target)),
-        affect(s, effect, target).phase == s.phase,
-        affect(s, effect, target).priority == s.priority,
+        formed(affect(s, item, effect, target)),
+        affect(s, item, effect, target).phase == s.phase,
+        affect(s, item, effect, target).priority == s.priority,
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
+    if t == s {
+        return;
+    }
     match (effect, target) {
-        (Effect::Damage(n), Target::Player(side)) => {
-            lemma_rearranged(s, t);
-        },
-        (Effect::Damage(_), Target::Creature(c)) => {
+        (Effect::Damage(_), Target::Player(_)) => lemma_rearranged(s, t),
+        (Effect::Damage(_) | Effect::Pump(..) | Effect::Grant(_), Target::Creature(c)) => {
             lemma_find(s.a.battlefield, c);
             lemma_find(s.b.battlefield, c);
             lemma_rearranged(s, t);
         },
-        (Effect::Pump(_, _), Target::Creature(c)) => {
-            lemma_find(s.a.battlefield, c);
-            lemma_find(s.b.battlefield, c);
-            lemma_rearranged(s, t);
-        },
-        (Effect::Destroy(_), Target::Creature(c)) => {
+        (Effect::Destroy(..), Target::Creature(c)) => {
             lemma_find(s.a.battlefield, c);
             lemma_find(s.b.battlefield, c);
             if on_field(s.a.battlefield, c) {
@@ -509,6 +523,49 @@ proof fn lemma_affect_formed(s: State, effect: Effect, target: Target<nat>)
             }
         },
         _ => {},
+    }
+}
+
+// Spec: SPELL-1.1
+// Why: no effect of a list ends a step or a turn, draws, or touches the stack
+// or the card list.
+pub proof fn lemma_run_in_step(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    ensures
+        run_effects(s, item, effects).turn == s.turn,
+        run_effects(s, item, effects).phase == s.phase,
+        run_effects(s, item, effects).cards == s.cards,
+        run_effects(s, item, effects).active == s.active,
+        run_effects(s, item, effects).stack == s.stack,
+        run_effects(s, item, effects).passed == s.passed,
+        run_effects(s, item, effects).attacked == s.attacked,
+        run_effects(s, item, effects).a.library == s.a.library,
+        run_effects(s, item, effects).b.library == s.b.library,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_in_step(s, item, effects.drop_last());
+    }
+}
+
+// Spec: PLAY-2, every game ends.
+// Why: a list of effects keeps a state well formed, effect by effect.
+pub proof fn lemma_run_formed(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    requires
+        formed(s),
+    ensures
+        formed(run_effects(s, item, effects)),
+        run_effects(s, item, effects).phase == s.phase,
+        run_effects(s, item, effects).priority == s.priority,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_formed(s, item, effects.drop_last());
+        let x = run_effects(s, item, effects.drop_last());
+        if effects.last() is AddMana {
+            lemma_rearranged(x, act(x, item, effects.last()));
+        } else if item.target is Some && still_there(x, item.target->0) {
+            lemma_affect_formed(x, item, effects.last(), item.target->0);
+        }
     }
 }
 
@@ -568,10 +625,10 @@ proof fn lemma_advance(s: State)
                     }
                 }
             },
-            Phase::DeclareBlockers => {
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
                 lemma_rearranged(s, t);
                 if t.priority is None {
-                    lemma_same_to_give(t, enter(s, Phase::CombatDamage));
+                    lemma_same_to_give(t, enter_damage(s));
                 }
             },
             _ => {
@@ -604,14 +661,13 @@ proof fn lemma_resolve(s: State)
     if creature_spell(s.cards, item) {
         lemma_arrives(u, item.controller, item.card);
     } else {
-        let after = if has_legal_target(u, item) {
-            affect(u, effect_of_item(u.cards, item), item.target->0)
+        let effects = effects_of_item(u.cards, item);
+        let after = if mana_only(effects) || has_legal_target(u, item) {
+            run_effects(u, item, effects)
         } else {
             u
         };
-        if has_legal_target(u, item) {
-            lemma_affect_formed(u, effect_of_item(u.cards, item), item.target->0);
-        }
+        lemma_run_formed(u, item, effects);
         if item.ability is None {
             lemma_rearranged(after, spent(after, item));
         }
@@ -741,6 +797,20 @@ pub proof fn lemma_keeps_formed(s: State, m: Move)
                 lemma_end_turn(u);
             } else {
                 lemma_rearranged(u, t);
+            }
+        },
+        Move::Keep(number) => {
+            lemma_find(me.battlefield, number);
+            let card = me.battlefield[find(me.battlefield, number)].card;
+            let stays = stays_with(card, number);
+            lemma_parted(me.battlefield, stays, goes_with(card, number));
+            lemma_numbered_filter(s, t, stays);
+            assert forall|i: int| 0 <= i < t.player(side).battlefield.len() implies (
+            #[trigger] t.player(side).battlefield[i]).card < s.cards.len() by {
+                let x = t.player(side).battlefield[i];
+                assert(me.battlefield.contains(x));
+                let j = choose|j: int| 0 <= j < me.battlefield.len() && me.battlefield[j] == x;
+                assert(me.battlefield[j].card < s.cards.len());
             }
         },
         Move::Pass => if !s.passed {

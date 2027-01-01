@@ -193,3 +193,184 @@ mana_cost = "0"
 [[card.ability]]
 cost = [{ tap = true }]
 effect = [{ add_mana = "GG" }]
+
+[[card]]
+name = "Test Drake"
+type = "Creature"
+mana_cost = "2U"
+power = 2
+toughness = 2
+keywords = ["flying"]
+
+[[card]]
+name = "Test Spider"
+type = "Creature"
+mana_cost = "1G"
+power = 1
+toughness = 3
+keywords = ["reach"]
+
+[[card]]
+name = "Test Wall"
+type = "Creature"
+mana_cost = "1R"
+power = 0
+toughness = 4
+keywords = ["defender"]
+
+[[card]]
+name = "Test Sentry"
+type = "Creature"
+mana_cost = "1G"
+power = 2
+toughness = 2
+keywords = ["vigilance"]
+
+[[card]]
+name = "Test Duelist"
+type = "Creature"
+mana_cost = "1R"
+power = 2
+toughness = 1
+keywords = ["first_strike"]
+
+[[card]]
+name = "Test Twinblade"
+type = "Creature"
+mana_cost = "2R"
+power = 2
+toughness = 2
+keywords = ["double_strike"]
+
+[[card]]
+name = "Test Wasp"
+type = "Creature"
+mana_cost = "G"
+power = 1
+toughness = 1
+keywords = ["deathtouch"]
+
+[[card]]
+name = "Test Rhino"
+type = "Creature"
+mana_cost = "2G"
+power = 4
+toughness = 3
+keywords = ["trample"]
+
+[[card]]
+name = "Test Cleric"
+type = "Creature"
+mana_cost = "1B"
+power = 2
+toughness = 2
+keywords = ["lifelink"]
+
+[[card]]
+name = "Test Colossus"
+type = "Artifact Creature"
+mana_cost = "3"
+power = 3
+toughness = 3
+keywords = ["indestructible"]
+
+[[card]]
+name = "Test Stalker"
+type = "Creature"
+mana_cost = "1U"
+power = 2
+toughness = 2
+keywords = ["hexproof"]
+
+[[card]]
+name = "Test Packmate"
+type = "Creature"
+mana_cost = "R"
+power = 3
+toughness = 2
+keywords = ["needs_companion"]
+
+[[card]]
+name = "Test Champion"
+type = "Creature"
+mana_cost = "G"
+power = 3
+toughness = 3
+supertypes = ["Legendary"]
+
+[[card]]
+name = "Test Adept"
+type = "Creature"
+mana_cost = "1G"
+power = 1
+toughness = 2
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "G" }, { add_mana = "R" }]
+
+[[card]]
+name = "Test Plateau"
+type = "Land"
+mana_cost = "0"
+supertypes = ["Basic"]
+
+[[card.ability]]
+cost = [{ tap = true }]
+effect = [{ add_mana = "R" }]
+
+[[card]]
+name = "Test Battle Rites"
+type = "Instant"
+mana_cost = "R"
+effect = [{ grant = "first_strike", target = "creature" }, { grant = "trample", target = "creature" }, { pump = [1, 0], target = "creature" }]
+
+[[card]]
+name = "Test Aegis"
+type = "Instant"
+mana_cost = "G"
+effect = [{ grant = "indestructible", target = "creature" }, { grant = "hexproof", target = "creature" }]
+
+[[card]]
+name = "Test Blessing"
+type = "Instant"
+mana_cost = "B"
+effect = [{ grant = "deathtouch", target = "creature" }, { grant = "lifelink", target = "creature" }, { grant = "vigilance", target = "creature" }]
+
+[[card]]
+name = "Test Shatter"
+type = "Instant"
+mana_cost = "1R"
+effect = [{ destroy = true, target = "creature", nonartifact = true }]
+
+[[card]]
+name = "Test Cull"
+type = "Instant"
+mana_cost = "B"
+effect = [{ destroy = true, target = "creature", max_toughness = 2 }]
+
+[[card]]
+name = "Test Rebuke"
+type = "Instant"
+mana_cost = "3B"
+effect = [{ destroy = true, target = "creature" }]
+discount = { target = "tapped", generic = 2 }
+
+[[card]]
+name = "Test Searing Rite"
+type = "Instant"
+mana_cost = "1R"
+effect = [{ damage = 2, target = "any" }, { add_mana = "R" }]
+
+[[card]]
+name = "Test Golem"
+type = "Artifact Creature"
+mana_cost = "3"
+power = 4
+toughness = 3
+
+[[card]]
+name = "Test Veil"
+type = "Instant"
+mana_cost = "G"
+effect = [{ grant = "hexproof", target = "creature" }]

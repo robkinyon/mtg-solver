@@ -29,8 +29,8 @@ module Generators
   ) where
 
 import Data.Bifunctor (bimap)
-import Data.Char (ord)
-import Data.List (mapAccumL, sort)
+import Data.Char (isUpper, ord, toLower)
+import Data.List (find, mapAccumL, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Set qualified as Set
@@ -74,7 +74,7 @@ harm =
   frequency
     [ (5, Damage <$> frequency [(4, upTo 1 3), (1, upTo 4 20)])
     , (2, Pump <$> upTo 0 3 <*> upTo 0 3)
-    , (2, Destroy <$> arbitrary)
+    , (2, Destroy <$> arbitrary <*> arbitrary <*> oneof [pure Nothing, Just <$> upTo 0 4])
     ]
 
 -- | The cost of an ability a card file can give: it taps or sacrifices.
@@ -92,8 +92,8 @@ made = sort <$> frequency [(4, between 1 1 colour), (1, between 2 3 colour)]
 ability :: Gen Ability
 ability =
   frequency
-    [ (3, Ability <$> fileCost <*> (AddMana <$> made))
-    , (4, Ability <$> fileCost <*> harm)
+    [ (3, Ability <$> fileCost <*> (pure . AddMana <$> made))
+    , (4, Ability <$> fileCost <*> (pure <$> harm))
     ]
 
 -- | An ability with any cost: nothing, tapping twice, mana alone and so on.
@@ -101,13 +101,13 @@ oddAbility :: Gen Ability
 oddAbility =
   Ability . sort
     <$> between 0 2 component
-    <*> oneof [AddMana <$> made, harm]
+    <*> (pure <$> oneof [AddMana <$> made, harm])
   where
     component =
       oneof [pure TapSelf, pure SacrificeSelf, Mana <$> manaCosts 1 1]
 
 manaAbility :: Colour -> Ability
-manaAbility one = Ability [TapSelf] (AddMana [one])
+manaAbility one = Ability [TapSelf] [AddMana [one]]
 
 land :: Gen Card
 land = do
@@ -115,25 +115,25 @@ land = do
   colourings <- frequency [(7, colourSet 1 1), (3, colourSet 2 3), (1, pure Set.empty)]
   extra <- frequency [(5, pure []), (1, between 1 2 ability)]
   Card name Land (ManaCost 0 []) (sort (map manaAbility (Set.toList colourings) <> extra)) 0 0
-    <$> colourSet 0 1
+    <$> colourSet 0 1 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 creature :: Gen Card
 creature =
   Card
     <$> elements cardNames
-    <*> pure Creature
+    <*> elements [Creature, ArtifactCreature]
     <*> manaCosts 2 2
     <*> frequency [(3, pure []), (1, sort <$> between 1 2 ability)]
     <*> oneof [upTo 0 3, upTo 0 20]
     <*> upTo 0 4
-    <*> colourSet 0 2
+    <*> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 instant :: Gen Card
 instant = do
   name <- elements cardNames
   effect <- frequency [(4, harm), (1, AddMana <$> made)]
   due <- manaCosts 1 1
-  Card name (Instant effect) due [] 0 0 <$> colourSet 0 2
+  Card name (Instant [effect]) due [] 0 0 <$> colourSet 0 2 <*> pure Set.empty <*> pure Set.empty <*> pure 0
 
 -- | A card as a card file can give it.
 fileCard :: Gen Card
@@ -192,7 +192,7 @@ player pool'@(Pool someLands someCreatures _) =
         if isCreature card && toughest > 1
           then frequency [(2, pure 0), (1, upTo 1 (fromIntegral toughest - 1))]
           else pure 0
-      pure (Permanent 0 card isTapped isReady marked more Out)
+      pure (Permanent 0 card isTapped isReady marked more Set.empty False Out)
 
 mana :: Int -> Int -> Gen [Colour]
 mana low high = sort <$> between low high colour
@@ -290,16 +290,14 @@ objects pool'@(Pool _ creatures instants) there =
           <> [ do
                  card <- elements instants
                  case kind card of
-                   -- Adding mana takes no target.
-                   Instant (AddMana _) -> pure (Object caster' (Spell card) Nothing)
-                   Instant effect -> Object caster' (Spell card) . Just <$> aim effect
+                   Instant effects -> Object caster' (Spell card) <$> traverse aim (find targeted effects)
                    _ -> pure (Object caster' (Spell card) Nothing)
              | not (null instants)
              ]
           <> [ do
                  card <- anyOf pool'
                  effect <- harm
-                 Object caster' (Activated card effect) . Just <$> aim effect
+                 Object caster' (Activated 0 card [effect] Set.empty) . Just <$> aim effect
              ]
     aim effect =
       frequency $
@@ -397,7 +395,7 @@ casting = do
         Card (Text.pack (show price)) Creature price []
           <$> upTo low (low + 1)
           <*> pure 1
-          <*> pure Set.empty
+          <*> pure Set.empty <*> pure Set.empty <*> pure Set.empty <*> pure 0
       -- Those that any colour pays for are the stronger, so are paid first.
       cheap =
         oneof
@@ -406,18 +404,18 @@ casting = do
           , creature' (ManaCost 2 [Red]) 1
           ]
       source kind' colourings =
-        Card (Text.pack (concatMap show colourings)) kind' (ManaCost 0 []) <$> ways colourings <*> pure 0 <*> pure 1 <*> pure Set.empty
+        Card (Text.pack (concatMap show colourings)) kind' (ManaCost 0 []) <$> ways colourings <*> pure 0 <*> pure 1 <*> pure Set.empty <*> pure Set.empty <*> pure Set.empty <*> pure 0
       ways colourings =
         frequency
           [ (6, pure (map manaAbility colourings))
-          , (1, pure [Ability [TapSelf] (AddMana (sort (take 2 (colourings <> colourings))))])
-          , (1, pure (sort (Ability [TapSelf] (AddMana (sort (take 2 (colourings <> colourings)))) : map manaAbility colourings)))
+          , (1, pure [Ability [TapSelf] [AddMana (sort (take 2 (colourings <> colourings)))]])
+          , (1, pure (sort (Ability [TapSelf] [AddMana (sort (take 2 (colourings <> colourings)))] : map manaAbility colourings)))
           ]
       colourings' = elements [[Red], [Green], [Red, Green]]
       ritual = do
         adds <- between 2 3 (elements [Red, Green])
         due <- elements [ManaCost 0 [Red], ManaCost 1 []]
-        pure (Card (Text.pack "ritual") (Instant (AddMana (sort adds))) due [] 0 0 Set.empty)
+        pure (Card (Text.pack "ritual") (Instant [AddMana (sort adds)]) due [] 0 0 Set.empty Set.empty Set.empty 0)
   creatures <- between 2 4 cheap
   rituals <- frequency [(2, pure []), (1, between 1 1 ritual)]
   inHand <- frequency [(2, pure []), (1, between 1 2 (colourings' >>= source Land))]
@@ -431,7 +429,7 @@ casting = do
           20
           (map Known (creatures <> rituals <> inHand))
           []
-          [Permanent n card False had 0 (0, 0) Out | (n, (card, had)) <- zip [0 ..] standing]
+          [Permanent n card False had 0 (0, 0) Set.empty False Out | (n, (card, had)) <- zip [0 ..] standing]
           []
           []
           1
@@ -570,23 +568,30 @@ cardTable card =
     ]
       <> [(key, I (toInteger held)) | isCreature card, (key, held) <- [("power", power card), ("toughness", toughness card)]]
       <> [("ability", L (map abilityTable (abilities card))) | not (null (abilities card))]
-      <> [("effect", L [T (effectKeys effect)]) | Instant effect <- [kind card]]
+      <> [("effect", L (map (T . effectKeys) effect)) | Instant effect <- [kind card]]
   where
     typeName = case kind card of
       Land -> "Land"
       Creature -> "Creature"
+      ArtifactCreature -> "Artifact Creature"
       Instant _ -> "Instant"
     abilityTable (Ability price effect) =
-      T [("cost", L (map componentTable price)), ("effect", L [T (effectKeys effect)])]
+      T [("cost", L (map componentTable price)), ("effect", L (map (T . effectKeys) effect))]
     componentTable = \case
       Mana due -> T [("mana", S (costText due))]
       TapSelf -> T [("tap", Flag True)]
       SacrificeSelf -> T [("sacrifice", Flag True)]
+    snake c = ['_' | isUpper c] <> [toLower c]
     effectKeys = \case
       AddMana colourings -> [("add_mana", S (quoted colourings))]
       Damage points -> [("damage", I (toInteger points)), ("target", S "any")]
       Pump more tougher -> [("pump", L [I (toInteger more), I (toInteger tougher)]), ("target", S "creature")]
-      Destroy spare -> [("destroy", Flag True), ("target", S "creature")] <> [("nonblack", Flag True) | spare]
+      Grant trait -> [("grant", S (drop 1 (concatMap snake (show trait)))), ("target", S "creature")]
+      Destroy spare metal limit ->
+        [("destroy", Flag True), ("target", S "creature")]
+          <> [("nonblack", Flag True) | spare]
+          <> [("nonartifact", Flag True) | metal]
+          <> [("max_toughness", I (toInteger n)) | Just n <- [limit]]
 
 -- | The cards of a file, no two with a name.
 validFile :: Gen [Toml]

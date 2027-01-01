@@ -21,7 +21,7 @@ milestone has a chapter here, merged before the work starts.
 | 4 | The general turn-game layer | [04-turn-game.md](04-turn-game.md) |
 | 5 | Cards, mana and turns | [05-cards-mana-turns.md](05-cards-mana-turns.md) |
 | 6 | Combat and spells, including responses on the opponent's turn | [06-combat-spells.md](06-combat-spells.md) |
-| 7 | Card mechanics, in three parts | |
+| 7 | Card mechanics, in three parts | [07-mechanics.md](07-mechanics.md) |
 | 8 | Strategy files and lookahead | |
 | 9 | Parallel runs, error bars and the full command line | |
 | 10 | Performance | |
@@ -39,7 +39,8 @@ if an ID from a finished milestone is missing.
 
 [goals.md](goals.md) sets those guarantees under the solver's goals and splits
 them into clauses, each with a statement that is reviewed apart from its proof.
-It covers milestone 3 so far.
+It covers everything through milestone 7, part 7A; a clause of later work
+reads *to do*.
 
 ## Rules of the comparison
 

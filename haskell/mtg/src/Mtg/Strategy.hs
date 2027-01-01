@@ -8,7 +8,7 @@ module Mtg.Strategy
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (delete, genericLength, sort, sortOn, (\\))
+import Data.List (delete, find, genericLength, sort, sortOn, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe, maybeToList)
@@ -36,6 +36,7 @@ holding held own = Strategy $ \name seen choices ->
 intent :: ManaCost -> [Card] -> View -> Move
 intent held own seen = case seenWindow seen of
   Declaring -> declaration seen
+  Keeping _ -> keeping seen
   -- While its own spell or ability is on top of the stack it passes.
   Priority _ _ ->
     if map caster (take 1 (seenStack seen)) == [mySide seen]
@@ -50,12 +51,13 @@ intent held own seen = case seenWindow seen of
     them = other (mySide seen)
     now = seenPhase seen
     quiet = null (seenStack seen)
-    handCards = sort (knownCards (myHand seen))
+    handCards = sort (filter (not . duplicateLegend mine) (knownCards (myHand seen)))
     instants = [(card, effect) | card <- nubOrd handCards, Instant effect <- [kind card]]
     mine = inCardOrder (myBattlefield seen)
     performFirst = listToMaybe . mapMaybe (perform held seen)
     spell card aim =
-      Plan (manaCost card) (ManaCost 0 []) [card] Nothing (\spent -> Cast card spent aim)
+      let cost = castingCost (myBattlefield seen <> theirBattlefield seen) card aim
+       in Plan cost (ManaCost 0 []) [card] Nothing (\spent -> Cast card spent aim)
     ability source used@(Ability price _) aim =
       Plan
         (manaIn price)
@@ -76,21 +78,31 @@ intent held own seen = case seenWindow seen of
       , mayPay price source
       ]
 
+    destroys = \case
+      Destroy {} -> True
+      _ -> False
+    damageTotal effects = sum [points | Damage points <- effects]
     -- 1. Damage that takes the opponent's life to 0.
     finish =
-      [spell card (Just (AtPlayer them)) | (card, Damage points) <- instants, points >= theirLife seen]
+      [ spell card (Just (AtPlayer them))
+      | (card, effects) <- instants
+      , damageTotal effects >= theirLife seen
+      ]
         <> [ ability source used (Just (AtPlayer them))
-           | (source, used, Damage points) <- abilitiesOf mine
-           , points >= theirLife seen
+           | (source, used, effects) <- abilitiesOf mine
+           , damageTotal effects >= theirLife seen
            ]
 
     -- 2. Destroy or kill a creature, with an instant or else by sacrificing.
     answer = if not quiet || any attacking (theirBattlefield seen) then remove else []
     -- A creature tapped to pay for removal still counts while that mana is in the pool.
-    preparingAttack = any prepares mine
+    preparingAttack = any companied attackers
+    attackers = filter prepares mine
+    -- One that needs a companion attacks only beside another.
+    companied there = Set.notMember NeedsCompanion (effective there) || length attackers >= 2
     prepares there =
       mayAttack there
-        || (not (null (myPool seen)) && ready there && isCreature (permanentCard there)
+        || (not (null (myPool seen)) && mayAttack there {tapped = False}
             && not (null (tapMana (permanentCard there))))
 
     -- 3. The same to clear a blocker before attacking.
@@ -103,32 +115,51 @@ intent held own seen = case seenWindow seen of
         then remove
         else []
     remove =
-      [ spell card (Just (AtPermanent (number victim)))
-      | (card, effect) <- instants
-      , victim <- take 1 (victims effect)
+      [ spell card aim
+      | (card, effects) <- instants
+      , aim <- Just <$> removal (keywords card) effects
       ]
-        <> [ ability source used (Just (AtPermanent (number victim)))
-           | (source, used@(Ability price _), effect@(Damage _)) <- abilitiesOf mine
+        <> [ ability source used aim
+           | (source, used@(Ability price _), effects) <- abilitiesOf mine
            , SacrificeSelf `elem` price
            , isCreature (permanentCard source)
-           , victim <- take 1 (victims effect)
+           , damageTotal effects > 0
+           , aim <- Just <$> removal (effective source) effects
            ]
-    -- The opponent's creatures the effect gets rid of, the strongest first.
-    victims effect =
+    harmful effects = any destroys effects || damageTotal effects > 0
+    -- The creatures of the opponent that every targeted effect may affect, the
+    -- strongest first.
+    exposed effects =
       [ there
       | there <- strongest (theirBattlefield seen)
-      , mayAffect effect (permanentCard there)
-      , case effect of
-          Destroy _ -> True
-          Damage points -> points + damage there >= endurance there
-          _ -> False
+      , all (\effect -> mayAffect True effect there) (filter targeted effects)
       ]
-
+    -- Those a destroy effect or the damage takes.
+    removal traits effects =
+      [ AtPermanent (number there)
+      | harmful effects
+      , there <- exposed effects
+      , destructible there
+      , Set.member Deathtouch traits
+          || any destroys effects
+          || damageTotal effects + damage there >= endurance there
+      ]
+    -- What the targeted effects may share, the preferred first; the first that
+    -- counts is taken.
+    aimed traits effects
+      | any destroys effects = removal traits effects
+      | damageTotal effects > 0 = removal traits effects <> [AtPlayer them]
+    aimed _ _ = AtPermanent . number <$> take 1 (filter (isCreature . permanentCard) mine)
     -- 4. The lands for a pump, before attacking.
+    pumps = [card | (card, effects) <- instants, any boosts effects]
+    boosts = \case
+      Pump {} -> True
+      Grant _ -> True
+      _ -> False
     readyPump =
       [ PlayLand card
       | myTurn seen && now == FirstMain && preparingAttack
-      , cost <- take 1 [manaCost card | (card, Pump _ _) <- instants, counts (manaCost card)]
+      , cost <- take 1 [manaCost card | card <- pumps, counts (manaCost card)]
       , lands <- maybeToList (landsFor held seen Nothing [] cost)
       , card <- take 1 lands
       ]
@@ -136,18 +167,33 @@ intent held own seen = case seenWindow seen of
     pump =
       if now == DeclareBlockers && quiet
         then
-          [ spell card (Just (AtPermanent (number aimed)))
-          | aimed <- take 1 (filter (if myTurn seen then attacking else blocking) mine)
-          , (card, Pump _ _) <- instants
+          [ spell card aim
+          | let recipients = filter (if myTurn seen then attacking else blocking) mine
+          , card <- pumps
+          , aim <- Just . AtPermanent . number <$> take 1 recipients
           ]
         else []
 
     -- 6. A spell that adds mana, if a creature would then count, which the mana
-    -- it is paid with must leave so. The lands for both are played first.
+    -- it is paid with must leave so. The lands for both are played first. One
+    -- that does more never aims where the rest would help the opponent.
     manaSpells =
-      [ (spell card Nothing) {later = rest}
+      [ plan {later = rest}
       | now == SecondMain && quiet && myTurn seen
-      , (card, AddMana made) <- instants
+      , (card, effects) <- instants
+      , let made = concat [adds | AddMana adds <- effects]
+      , not (null made)
+      , aim <-
+          if any targeted effects
+            then
+            Just
+              <$> aimed (keywords card) effects
+                <> [ AtPermanent (number there)
+                   | harmful effects && not (any boosts effects)
+                   , there <- exposed effects
+                   ]
+            else [Nothing]
+      , let plan = spell card aim
       , rest <-
           take
             1
@@ -155,7 +201,7 @@ intent held own seen = case seenWindow seen of
             | creature <- creatureOrder
             , not (counts (manaCost creature))
             , let rest = foldl' pay (manaCost creature) made
-            , counts (combined [manaCost card, rest])
+            , counts (combined [due plan, rest])
             ]
       ]
 
@@ -170,46 +216,87 @@ intent held own seen = case seenWindow seen of
     creatureOrder =
       sortOn (\c -> (Down (power c), totalCost (manaCost c), c)) (filter isCreature handCards)
     choose picked creature =
-      if counts (combined (map manaCost (creature : picked))) then picked <> [creature] else picked
+      if (Set.notMember Legendary (supertypes creature) || creature `notElem` picked)
+        && counts (combined (map manaCost (creature : picked)))
+        then picked <> [creature]
+        else picked
 
     -- 8. Burn in the second main.
     burn =
       if now == SecondMain && quiet
         then
-          [ spell card (Just (maybe (AtPlayer them) (AtPermanent . number) (listToMaybe (victims effect))))
-          | (card, effect@(Damage _)) <- instants
+          -- Damage that gets rid of no creature goes to the opponent.
+          [ spell card (Just aim)
+          | (card, effects) <- instants
+          , damageTotal effects > 0
+          , aim <- aimed (keywords card) effects
           ]
         else []
 
--- | Attacks with everything that may, blocks as many attackers as it can with
--- one blocker each, divides damage as it must and discards the last card in card
--- order.
+-- | Keeps an untapped copy of a shared legend, and among those the one that
+-- entered last.
+keeping :: View -> Move
+keeping seen = case [own | own <- field, shared (permanentCard own)] of
+  [] -> Done
+  first : _ ->
+    let same = [own | own <- field, cardName (permanentCard own) == cardName (permanentCard first)]
+        ready = filter (not . tapped) same
+     in Keep (foldl' max 0 (map number (if null ready then same else ready)))
+  where
+    field = myBattlefield seen
+    shared card =
+      duplicateLegend field card
+        && length (filter ((== cardName card) . cardName . permanentCard) field) > 1
+
+-- | Attacks with everything that may, declares the planned blocks, divides
+-- damage as it must and discards the last card in card order.
 declaration :: View -> Move
 declaration seen = fromMaybe Done $ case seenPhase seen of
-  DeclareAttackers ->
-    Attack . number <$> listToMaybe (inCardOrder (filter mayAttack (myBattlefield seen)))
+  DeclareAttackers -> listToMaybe (attackMoves (inCardOrder (myBattlefield seen)))
   DeclareBlockers ->
     listToMaybe
-      [ Block (number blocker) (number attacker)
-      | blocker <- take 1 (inCardOrder (filter mayBlock (myBattlefield seen)))
-      , attacker <-
-          take 1 (inCardOrder [there | there <- theirBattlefield seen, combat there == Attacking False])
+      [ Block (number own) (number attacker)
+      | (own, attacker) <- blockPlan hurting defenders
+      , not (blocking own)
       ]
-  CombatDamage ->
-    listToMaybe
-      [ Assign (number blocker)
-      | attacker <- myBattlefield seen
-      , attacking attacker
-      , let several = [there | there <- theirBattlefield seen, blocks (number attacker) there]
-      , length several > 1
-      , sum [points | there <- several, Blocking _ points <- [combat there]] < strength attacker
-      , blocker <- take 1 several
-      ]
+  damagePhase | damagePhase `elem` [EarlyDamage, CombatDamage] ->
+    listToMaybe (assignments damagePhase (myBattlefield seen) (theirBattlefield seen))
   _ -> Discard <$> listToMaybe (sortOn Down (knownCards (myHand seen)))
   where
-    blocks wanted there = case combat there of
-      Blocking blocked _ -> blocked == wanted
-      _ -> False
+    -- The attackers, the most hurtful first.
+    hurting = sortOn (Down . hurt) (inCardOrder (filter attacking (theirBattlefield seen)))
+    hurt there =
+      if Set.member DoubleStrike (effective there) then 2 * strength there else strength there
+    defenders =
+      inCardOrder
+        [there | there <- myBattlefield seen, isCreature (permanentCard there), not (tapped there)]
+
+-- | Each attacker in turn gets the first blocker left that can block it.
+pairUp :: [Permanent] -> [Permanent] -> [(Permanent, Permanent)]
+pairUp _ [] = []
+pairUp blockers (attacker : rest) = case find (`canReach` attacker) blockers of
+  Just own -> (own, attacker) : pairUp (filter ((/= number own) . number) blockers) rest
+  Nothing -> pairUp blockers rest
+
+-- | The blocks to declare, from these attackers, the most hurtful first, and
+-- these blockers: one blocker each, those that cannot block a flyer before those
+-- that can. A lone creature that needs a companion cannot block, so the blocks
+-- are then planned without such creatures, or two of them block one attacker.
+blockPlan :: [Permanent] -> [Permanent] -> [(Permanent, Permanent)]
+blockPlan attackers blockers = case pairUp ordered attackers of
+  [(own, _)] | alone own -> case pairUp (filter (not . alone) ordered) attackers of
+    [] ->
+      fromMaybe [] . listToMaybe $
+        [ [(first, attacker), (second, attacker)]
+        | attacker <- attackers
+        , first : second : _ <- [filter (`canReach` attacker) ordered]
+        ]
+    plan -> plan
+  plan -> plan
+  where
+    ordered = sortOn flies blockers
+    flies own = any (`Set.member` effective own) [Flying, Reach]
+    alone own = Set.member NeedsCompanion (effective own)
 
 attacking, blocking :: Permanent -> Bool
 attacking there = case combat there of
@@ -272,9 +359,9 @@ perform held seen plan =
       where
         tap wanted =
           listToMaybe
-            [ Activate (number there) (Ability [TapSelf] (AddMana made)) [] Nothing
-            | (there, options) <- lands
-            , made <- options
+            [ Activate (number there) used [] Nothing
+            | (there, _) <- lands
+            , (used, made) <- tapAbilities (permanentCard there)
             , colour <- wanted
             , colour `elem` made
             , payable
@@ -303,7 +390,7 @@ landsFor held seen but own cost =
     -- The lands held that could be played now.
     usable =
       if myTurn seen && mainPhase (seenPhase seen) && null (seenStack seen)
-        then sort [card | card <- knownCards (myHand seen), kind card == Land, not (null (tapMana card))]
+        then sort (usableLands seen)
         else []
     standing = map snd (sourcesBut but seen)
     paid owed extra = payable held owed (standing <> map tapMana extra) (myPool seen)
@@ -355,6 +442,15 @@ pay (ManaCost anyColour letters) colour =
     then ManaCost anyColour (delete colour letters)
     else ManaCost (anyColour - min 1 anyColour) letters
 
+usableLands :: View -> [Card]
+usableLands seen = landsBeside (myBattlefield seen) seen
+
+-- | The lands held that tap for mana, but no legend among these permanents.
+landsBeside :: [Permanent] -> View -> [Card]
+landsBeside field seen =
+  [ card | card <- knownCards (myHand seen), kind card == Land
+  , not (duplicateLegend field card), not (null (tapMana card)) ]
+
 -- | 9. In its own second main: the land to play, if one is wanted.
 land :: [Card] -> View -> [Move]
 land own seen =
@@ -368,7 +464,8 @@ land own seen =
   where
     spells = filter ((/= Land) . kind)
     held = spells (knownCards (myHand seen))
-    usable = [card | card <- knownCards (myHand seen), kind card == Land, not (null (tapMana card))]
+    -- A tapped legend does not bar its second copy: the new one is kept.
+    usable = landsBeside (filter (not . tapped) (myBattlefield seen)) seen
     letters = concatMap (pips . manaCost) held
     untapped = map snd (sources seen)
     canPay cost = payable (ManaCost 0 []) cost untapped []

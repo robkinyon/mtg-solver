@@ -76,6 +76,7 @@ power = 2
 toughness = 2
 [[card]]
 name = "Cub"
+keywords = ["reach"]
 type = "Creature"
 mana_cost = "G"
 power = 2
@@ -88,6 +89,7 @@ power = 4
 toughness = 4
 [[card]]
 name = "Shade"
+keywords = ["flying"]
 type = "Creature"
 mana_cost = "1B"
 power = 5
@@ -218,6 +220,7 @@ struct Words {
     std::string operator()(const mtg::Discard& discard) const {
         return "discard " + catalog.at(discard.card).name;
     }
+    std::string operator()(const mtg::Keep& keep) const { return "keep " + name(keep.number); }
     std::string operator()(const mtg::Done& /*move*/) const { return "done"; }
 };
 
@@ -249,8 +252,7 @@ mtg::State state_of(const mtg::Catalog& catalog, const Board& board) {
 // What player A, whose program holds what the board says, does on the board,
 // after tapping the sources it pays with: they are listed after the move, as in
 // "cast Ogre (Mountain Mountain Mountain)". The deck is what is out and held.
-std::string choice(const Board& board) {
-    const mtg::Catalog catalog = mtg::read_catalog(card_file);
+std::string choice_in(const mtg::Catalog& catalog, const Board& board) {
     const mtg::Rules rules{catalog};
     mtg::State state = state_of(catalog, board);
     const mtg::Side& side = state.sides.at(0);
@@ -276,6 +278,8 @@ std::string choice(const Board& board) {
         state = std::get<mtg::State>(rules.apply(state, move));
     }
 }
+
+std::string choice(const Board& board) { return choice_in(mtg::read_catalog(card_file), board); }
 
 struct Case {
     std::string_view says;
@@ -489,6 +493,20 @@ TEST_CASE("the program pumps, burns, attacks, blocks and discards as chapter 6 s
           .awaits = mtg::Awaits::blockers,
           .own_turn = false},
          "block Ogre > Raider"},
+        {"a ground blocker skips an earlier flyer",
+         {.own = {"Ogre"},
+          .theirs = {"Shade!", "Jackal!"},
+          .phase = mtg::Phase::declare_blockers,
+          .awaits = mtg::Awaits::blockers,
+          .own_turn = false},
+         "block Ogre > Jackal"},
+        {"reach blocks the earliest flyer ahead of a ground attacker",
+         {.own = {"Ogre", "Cub"},
+          .theirs = {"Shade!", "Jackal!"},
+          .phase = mtg::Phase::declare_blockers,
+          .awaits = mtg::Awaits::blockers,
+          .own_turn = false},
+         "block Cub > Shade"},
         {"with no blocker left the declaration is done",
          {.own = {"Kite*"},
           .theirs = {"Jackal!"},
@@ -524,4 +542,282 @@ TEST_CASE("the program divides damage among blockers it did not choose") {
     const std::vector<mtg::Move> moves = rules.legal_moves(state);
     const mtg::Program program{catalog, mtg::Cards(catalog.size())};
     CHECK(std::holds_alternative<mtg::Assign>(moves.at(program(rules.view(state), moves))));
+}
+
+// Spec: KEY-1.10. Why: the newer copy is kept while it is untapped, the older one otherwise.
+TEST_CASE("the program keeps an untapped legend, and among those the one that entered last") {
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Shrine'\nsupertypes = ['Legendary']\ntype = 'Land'\n"
+        "mana_cost = '0'\n");
+    const mtg::Rules rules{catalog};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.awaits = mtg::Awaits::legend_a;
+    state.sides.at(0).battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 0}};
+    const mtg::Program program{catalog, mtg::Cards(catalog.size())};
+    const auto kept = [&] {
+        const std::vector<mtg::Move> moves = rules.legal_moves(state);
+        return std::get<mtg::Keep>(moves.at(program(rules.view(state), moves))).number;
+    };
+    CHECK(kept() == 1);
+    state.sides.at(0).battlefield.back().tapped = true;
+    CHECK(kept() == 0);
+}
+
+// Spec: "In choosing which lands to play, the other spells held, and in step 9 every spell, cost
+// what is printed." Why: a second copy of a legend is not cast, but it is still held.
+TEST_CASE("the program counts every legend held when choosing a land") {
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Mountain'\ntype = 'Land'\nmana_cost = '0'\n"
+        "[[card.ability]]\ncost = [{ tap = true }]\neffect = [{ add_mana = 'R' }]\n"
+        "[[card]]\nname = 'Test Hero'\nsupertypes = ['Legendary']\ntype = 'Creature'\n"
+        "mana_cost = 'R'\npower = 2\ntoughness = 2\n");
+    const mtg::Card mountain = card_named(catalog, "Mountain");
+    const mtg::Card hero = card_named(catalog, "Test Hero");
+    const mtg::Rules rules{catalog};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = mtg::Phase::second_main;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = mtg::Player::a;
+    state.sides.at(0).battlefield = {{.number = 0, .card = mountain}, {.number = 1, .card = hero}};
+    state.sides.at(0).hand = {hero, hero, mountain};
+    mtg::Cards deck(catalog.size());
+    deck.at(mountain) = 2;
+    deck.at(hero) = 3;
+    const mtg::Program program{catalog, deck};
+    const std::vector<mtg::Move> moves = rules.legal_moves(state);
+    CHECK(std::holds_alternative<mtg::PlayLand>(moves.at(program(rules.view(state), moves))));
+}
+
+// Spec: step 9 plays a second copy of a legendary land only where the one controlled is tapped.
+// Why: the new copy is untapped and is the one kept.
+TEST_CASE("the program replaces a legendary land only when it is tapped") {
+    const bool tapped = GENERATE(true, false);
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Shrine'\nsupertypes = ['Legendary']\ntype = 'Land'\n"
+        "mana_cost = '0'\n"
+        "[[card.ability]]\ncost = [{ tap = true }]\neffect = [{ add_mana = 'R' }]\n"
+        "[[card]]\nname = 'Test Giant'\ntype = 'Creature'\nmana_cost = 'RR'\n"
+        "power = 2\ntoughness = 2\n");
+    const mtg::Card shrine = card_named(catalog, "Test Shrine");
+    const mtg::Card giant = card_named(catalog, "Test Giant");
+    const mtg::Rules rules{catalog};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = mtg::Phase::second_main;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = mtg::Player::a;
+    state.sides.at(0).battlefield = {{.number = 0, .card = shrine, .tapped = tapped}};
+    state.sides.at(0).hand = {shrine, giant};
+    mtg::Cards deck(catalog.size());
+    deck.at(shrine) = 2;
+    deck.at(giant) = 1;
+    const mtg::Program program{catalog, deck};
+    const std::vector<mtg::Move> moves = rules.legal_moves(state);
+    CHECK(std::holds_alternative<mtg::PlayLand>(moves.at(program(rules.view(state), moves))) ==
+          tapped);
+}
+
+// Spec: "A mana spell whose list also has a target is cast only where the rest cannot help the
+// opponent." Why: damage may go on a creature that survives it, a keyword may not.
+TEST_CASE("the program aims a mana spell only where it cannot help the opponent") {
+    const auto [effect, expected] = GENERATE(values<std::pair<std::string_view, std::string_view>>(
+        {{"{ damage = 1, target = 'any' }", "cast Test Spark > Test Bear"},
+         {"{ grant = 'lifelink', target = 'creature' }", "pass"}}));
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Spark'\ntype = 'Instant'\nmana_cost = '1'\n"
+        "discount = { target = 'tapped', generic = 1 }\n"
+        "effect = [" +
+        std::string{effect} +
+        ", { add_mana = 'R' }]\n"
+        "[[card]]\nname = 'Test Cub'\ntype = 'Creature'\nmana_cost = 'R'\npower = 2\ntoughness = "
+        "1\n"
+        "[[card]]\nname = 'Test Bear'\ntype = 'Creature'\nmana_cost = 'G'\npower = 2\ntoughness = "
+        "2\n");
+    CHECK(choice_in(catalog, {.theirs = {"Test Bear*"}, .hand = {"Test Spark", "Test Cub"}}) ==
+          expected);
+}
+
+namespace {
+
+// Free cards, so that each case below is only about the order of its moves.
+constexpr std::string_view free_cards = R"(
+[[card]]
+name = 'Test Quick'
+type = 'Creature'
+mana_cost = '0'
+power = 1
+toughness = 9
+keywords = ['first_strike']
+[[card]]
+name = 'Test Slow'
+type = 'Creature'
+mana_cost = '0'
+power = 3
+toughness = 9
+[[card]]
+name = 'Test Quicken'
+type = 'Instant'
+mana_cost = '0'
+effect = [{ grant = 'first_strike', target = 'creature' }]
+[[card]]
+name = 'Test Charge'
+type = 'Instant'
+mana_cost = '0'
+effect = [{ grant = 'trample', target = 'creature' }]
+[[card]]
+name = 'Test Veil'
+type = 'Instant'
+mana_cost = '0'
+effect = [{ grant = 'hexproof', target = 'creature' }]
+[[card]]
+name = 'Test Swell'
+type = 'Instant'
+mana_cost = '0'
+effect = [{ pump = [0, 1], target = 'creature' }]
+[[card]]
+name = 'Test Spark'
+type = 'Instant'
+mana_cost = '0'
+effect = [{ damage = 1, target = 'any' }]
+[[card]]
+name = 'Test Fell'
+type = 'Instant'
+mana_cost = '0'
+effect = [{ destroy = true, target = 'creature', max_toughness = 2 }]
+[[card]]
+name = 'Test Bear'
+type = 'Creature'
+mana_cost = '0'
+power = 2
+toughness = 2
+[[card]]
+name = 'Test Zap'
+type = 'Instant'
+mana_cost = '1R'
+discount = { target = 'tapped', generic = 1 }
+effect = [{ damage = 1, target = 'any' }]
+[[card]]
+name = 'Test Shrine'
+supertypes = ['Legendary']
+type = 'Land'
+mana_cost = '0'
+)";
+
+void play(const mtg::Rules& rules, mtg::State& state, const std::vector<mtg::Move>& moves) {
+    for (const mtg::Move& move : moves) {
+        const std::vector<mtg::Move> legal = rules.legal_moves(state);
+        REQUIRE(std::ranges::find(legal, move) != legal.end());
+        state = std::get<mtg::State>(rules.apply(state, move));
+    }
+}
+
+// A card of the player's cast at the permanent of that number.
+mtg::Move at(const mtg::Catalog& catalog, std::string_view card, std::size_t number) {
+    return mtg::Cast{.card = card_named(catalog, card), .target = mtg::Target{number}};
+}
+
+}  // namespace
+
+// Spec: "A second combat damage step happens exactly when a creature in combat had first strike or
+// double strike", with priority for both players between, and "creatures deal damage if they had
+// neither ability at the start of the first step". Why: the blocker gains it too late to strike
+// early, and so must still strike.
+TEST_CASE("a creature granted first strike between the damage steps still hits") {
+    const mtg::Catalog catalog = mtg::read_catalog(free_cards);
+    const mtg::Rules rules{catalog};
+    mtg::State state = state_of(catalog, {
+                                             .own = {"Test Quick"},
+                                             .theirs = {"Test Slow"},
+                                             .phase = mtg::Phase::declare_attackers,
+                                             .awaits = mtg::Awaits::attackers,
+                                         });
+    state.sides.at(1).hand.emplace_back(card_named(catalog, "Test Quicken"));
+    const mtg::Move pass = mtg::Pass{};
+    play(rules, state,
+         {
+             mtg::Attack{0},
+             mtg::Done{},
+             pass,
+             pass,
+             mtg::Block{.blocker = 1, .attacker = 0},
+             mtg::Done{},
+             pass,
+             pass,
+         });
+    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
+    play(rules, state, {pass});
+    CHECK(state.priority == mtg::Player::b);
+    play(rules, state, {at(catalog, "Test Quicken", 1), pass, pass, pass, pass});
+    CHECK(state.sides.at(0).battlefield.front().damage == 3);
+}
+
+// Spec: "A granted keyword acts as a printed one until cleanup", "No target of a player's spell or
+// ability is a hexproof creature of the opponent's" and "A destroy effect takes only a target
+// meeting its restrictions". Why: each is asked again as the spell resolves.
+TEST_CASE("a spell meets what was done to its target in response") {
+    const mtg::Catalog catalog = mtg::read_catalog(free_cards);
+    const mtg::Rules rules{catalog};
+    const mtg::Move pass = mtg::Pass{};
+    const auto board = [&](const std::vector<std::string>& own,
+                           const std::vector<std::string>& theirs,
+                           const std::vector<std::string>& hand) {
+        return state_of(catalog, {.own = own, .theirs = theirs, .hand = hand});
+    };
+
+    mtg::State grown = board({"Test Bear"}, {}, {"Test Charge", "Test Swell"});
+    play(rules, grown, {at(catalog, "Test Charge", 0), pass, pass});
+    play(rules, grown, {at(catalog, "Test Swell", 0), pass, pass});
+    CHECK(mtg::traits_of(catalog, grown.sides.at(0).battlefield.front()).trample);
+
+    mtg::State veiled = board({}, {"Test Bear"}, {"Test Spark"});
+    veiled.sides.at(1).hand.emplace_back(card_named(catalog, "Test Veil"));
+    play(rules, veiled,
+         {at(catalog, "Test Spark", 0), pass, at(catalog, "Test Veil", 0), pass, pass, pass, pass});
+    CHECK(veiled.stack.empty());
+    CHECK(veiled.sides.at(1).battlefield.front().damage == 0);
+
+    mtg::State felled = board({"Test Bear"}, {}, {"Test Fell"});
+    play(rules, felled, {at(catalog, "Test Fell", 0), pass, pass});
+    CHECK(felled.sides.at(0).battlefield.empty());
+
+    mtg::State saved = board({"Test Bear"}, {}, {"Test Fell", "Test Swell"});
+    play(rules, saved,
+         {at(catalog, "Test Fell", 0), at(catalog, "Test Swell", 0), pass, pass, pass, pass});
+    CHECK(saved.stack.empty());
+    CHECK(saved.sides.at(0).battlefield.size() == 1);
+}
+
+// Spec: "A spell costs its printed cost, less its discount in generic mana while its target is
+// tapped." Why: a player is never tapped, and the offered moves must follow the price.
+TEST_CASE("an instant is offered at its discounted price only against a tapped creature") {
+    const mtg::Catalog catalog = mtg::read_catalog(free_cards);
+    const mtg::Rules rules{catalog};
+    const auto offered = [&](const std::string& bear) {
+        mtg::State state = state_of(catalog, {.theirs = {bear}, .hand = {"Test Zap"}});
+        state.sides.at(0).pool = {0, 0, 0, 1, 0};
+        std::vector<mtg::Target> targets;
+        for (const mtg::Move& move : rules.legal_moves(state)) {
+            if (const auto* cast = std::get_if<mtg::Cast>(&move)) {
+                targets.push_back(cast->target.value());
+            }
+        }
+        return targets;
+    };
+    CHECK(offered("Test Bear*") == std::vector<mtg::Target>{mtg::Target{std::size_t{0}}});
+    CHECK(offered("Test Bear").empty());
+}
+
+// Spec: the default strategy keeps an untapped legend, and among those the one that entered last.
+TEST_CASE("the program keeps the newest untapped of three legends") {
+    const mtg::Catalog catalog = mtg::read_catalog(free_cards);
+    const mtg::Rules rules{catalog};
+    const mtg::State state =
+        state_of(catalog, {
+                              .own = {"Test Shrine", "Test Shrine", "Test Shrine*"},
+                              .awaits = mtg::Awaits::legend_a,
+                          });
+    const mtg::Program program{catalog, mtg::Cards(catalog.size())};
+    const std::vector<mtg::Move> moves = rules.legal_moves(state);
+    CHECK(moves.at(program(rules.view(state), moves)) == mtg::Move{mtg::Keep{1}});
 }

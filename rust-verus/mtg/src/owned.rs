@@ -84,28 +84,35 @@ proof fn lemma_changed(p: Player, q: Player)
 
 // Spec: DECK-3.1
 // Why: what dies goes from the battlefield to the graveyard.
-proof fn lemma_buried(cards: Seq<Face>, field: Seq<Permanent<nat>>, card: nat)
+proof fn lemma_buried(
+    field: Seq<Permanent<nat>>,
+    lives: spec_fn(Permanent<nat>) -> bool,
+    died: spec_fn(Permanent<nat>) -> bool,
+    card: nat,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] died(x) == !lives(x),
     ensures
-        cards_on(field.filter(|x: Permanent<nat>| !dies(cards, x))).to_multiset().count(card)
-            + cards_on(field.filter(|x: Permanent<nat>| dies(cards, x))).to_multiset().count(card)
-            == cards_on(field).to_multiset().count(card),
+        cards_on(field.filter(lives)).to_multiset().count(card) + cards_on(
+            field.filter(died),
+        ).to_multiset().count(card) == cards_on(field).to_multiset().count(card),
     decreases field.len(),
 {
     broadcast use group_to_multiset_ensures, vstd::multiset::group_multiset_axioms;
 
     reveal(Seq::filter);
-    let lives = |x: Permanent<nat>| !dies(cards, x);
-    let died = |x: Permanent<nat>| dies(cards, x);
     if field.len() > 0 {
         let front = field.drop_last();
         let x = field.last();
-        lemma_buried(cards, front, card);
+        lemma_buried(front, lives, died, card);
         assert(cards_on(field) =~= cards_on(front).push(x.card));
-        if dies(cards, x) {
+        if died(x) {
+            assert(!lives(x));
             assert(field.filter(died) == front.filter(died).push(x));
             assert(field.filter(lives) == front.filter(lives));
             assert(cards_on(field.filter(died)) =~= cards_on(front.filter(died)).push(x.card));
         } else {
+            assert(lives(x));
             assert(field.filter(lives) == front.filter(lives).push(x));
             assert(field.filter(died) == front.filter(died));
             assert(cards_on(field.filter(lives)) =~= cards_on(front.filter(lives)).push(x.card));
@@ -140,11 +147,40 @@ proof fn lemma_bury_keeps(cards: Seq<Face>, p: Player)
         forall|card: nat| #[trigger] kept_by(bury(cards, p), card) == kept_by(p, card),
         bury(cards, p).deck == p.deck,
 {
-    assert forall|card: nat| #[trigger] kept_by(bury(cards, p), card) == kept_by(p, card) by {
-        lemma_buried(cards, p.battlefield, card);
-        let died = p.battlefield.filter(|x: Permanent<nat>| dies(cards, x));
-        assert(died.map_values(|x: Permanent<nat>| x.card) == cards_on(died));
-        lemma_multiset_commutative(p.graveyard, cards_on(died));
+    lemma_parted_keeps(
+        p,
+        bury(cards, p),
+        |x: Permanent<nat>| !dies(cards, x),
+        |x: Permanent<nat>| dies(cards, x),
+    );
+}
+
+// Spec: DECK-3.1
+// Why: what leaves the battlefield is in the graveyard.
+proof fn lemma_parted_keeps(
+    p: Player,
+    q: Player,
+    stays: spec_fn(Permanent<nat>) -> bool,
+    goes: spec_fn(Permanent<nat>) -> bool,
+)
+    requires
+        forall|x: Permanent<nat>| #[trigger] goes(x) == !stays(x),
+        q == (Player {
+            battlefield: p.battlefield.filter(stays),
+            graveyard: p.graveyard + p.battlefield.filter(goes).map_values(
+                |x: Permanent<nat>| x.card,
+            ),
+            ..p
+        }),
+    ensures
+        forall|card: nat| #[trigger] kept_by(q, card) == kept_by(p, card),
+        q.deck == p.deck,
+{
+    assert forall|card: nat| #[trigger] kept_by(q, card) == kept_by(p, card) by {
+        lemma_buried(p.battlefield, stays, goes, card);
+        let gone = p.battlefield.filter(goes);
+        assert(gone.map_values(|x: Permanent<nat>| x.card) == cards_on(gone));
+        lemma_multiset_commutative(p.graveyard, cards_on(gone));
     }
 }
 
@@ -174,8 +210,8 @@ proof fn lemma_left(p: Player, i: int, q: Player)
 proof fn lemma_joined(p: Player, x: Permanent<nat>, q: Player)
     requires
         q.library == p.library,
-        q.graveyard == p.graveyard,
-        q.battlefield == p.battlefield.push(x),
+        (q.graveyard == p.graveyard && q.battlefield == p.battlefield.push(x))
+            || (q.graveyard == p.graveyard.push(x.card) && q.battlefield == p.battlefield),
     ensures
         forall|card: nat| #[trigger]
             kept_by(q, card) + copies_in(p.hand, card) == kept_by(p, card) + copies_in(q.hand, card)
@@ -187,7 +223,9 @@ proof fn lemma_joined(p: Player, x: Permanent<nat>, q: Player)
 {
     broadcast use group_to_multiset_ensures, vstd::multiset::group_multiset_axioms;
 
-    assert(cards_on(q.battlefield) =~= cards_on(p.battlefield).push(x.card));
+    if q.battlefield != p.battlefield {
+        assert(cards_on(q.battlefield) =~= cards_on(p.battlefield).push(x.card));
+    }
 }
 
 // Spec: DECK-3.1
@@ -236,22 +274,16 @@ proof fn lemma_spells_pushed(
 }
 
 // Spec: DECK-3.1
-// Why: combat damage marks creatures and takes life.
-proof fn lemma_fought(s: State)
+// Why: combat damage marks creatures and changes life.
+proof fn lemma_fought(s: State, t: State)
+    requires
+        t == damage_step(s) || t == give(combat_damage(s), s.active),
     ensures
-        same_cards(s, damage_step(s)),
+        same_cards(s, t),
 {
-    if left_to_give(s) > 0 {
-        lemma_same_players(s, damage_step(s));
-    } else {
-        let t = damage_step(s);
-        let other = s.active.spec_other();
-        lemma_changed(s.player(s.active), t.player(s.active));
-        let hurt = Player { life: t.player(other).life, ..s.player(other) };
-        lemma_changed(hurt, t.player(other));
-        assert forall|card: nat| #[trigger] kept_by(hurt, card) == kept_by(s.player(other), card) by {}
-        lemma_same_players(s, t);
-    }
+    lemma_changed(s.a, t.a);
+    lemma_changed(s.b, t.b);
+    lemma_same_players(s, t);
 }
 
 // Spec: DECK-3.1
@@ -279,10 +311,10 @@ proof fn lemma_advanced(s: State)
 
     if let Step::Next(t) = advance(s) {
         match s.phase {
-            Phase::DeclareBlockers => {
-                let u = enter(s, Phase::CombatDamage);
+            Phase::DeclareBlockers | Phase::EarlyDamage => {
+                let u = enter_damage(s);
                 lemma_same_players(s, u);
-                lemma_fought(u);
+                lemma_fought(u, damage_step(u));
             },
             Phase::End => {
                 let u = enter(s, Phase::Cleanup);
@@ -324,28 +356,24 @@ proof fn lemma_advanced(s: State)
 
 // Spec: DECK-3.1
 // Why: an effect marks a creature or moves it to the graveyard.
-proof fn lemma_affected(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affected(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
-        legal_target(s, effect, target),
+        still_there(s, target),
     ensures
-        same_cards(s, affect(s, effect, target)),
+        same_cards(s, affect(s, item, effect, target)),
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
+    if t == s {
+        lemma_same_players(s, t);
+        return;
+    }
     match (effect, target) {
-        (Effect::Damage(n), Target::Player(side)) => {
-            lemma_same_players(s, t);
-        },
-        (Effect::Damage(n), Target::Creature(c)) => {
+        (Effect::Damage(_) | Effect::Pump(..) | Effect::Grant(_), Target::Creature(c)) => {
             lemma_changed(s.a, t.a);
             lemma_changed(s.b, t.b);
             lemma_same_players(s, t);
         },
-        (Effect::Pump(p, q), Target::Creature(c)) => {
-            lemma_changed(s.a, t.a);
-            lemma_changed(s.b, t.b);
-            lemma_same_players(s, t);
-        },
-        (Effect::Destroy(_), Target::Creature(c)) => {
+        (Effect::Destroy(..), Target::Creature(c)) => {
             lemma_find(s.a.battlefield, c);
             lemma_find(s.b.battlefield, c);
             if on_field(s.a.battlefield, c) {
@@ -362,7 +390,32 @@ proof fn lemma_affected(s: State, effect: Effect, target: Target<nat>)
 }
 
 // Spec: DECK-3.1
+// Why: a list of effects moves no card to anyone else.
+proof fn lemma_run_cards(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    ensures
+        same_cards(s, run_effects(s, item, effects)),
+        run_effects(s, item, effects).stack == s.stack,
+    decreases effects.len(),
+{
+    if effects.len() == 0 {
+        lemma_same_players(s, s);
+    } else {
+        lemma_run_cards(s, item, effects.drop_last());
+        let x = run_effects(s, item, effects.drop_last());
+        let t = act(x, item, effects.last());
+        if !(effects.last() is AddMana) && item.target is Some && still_there(x, item.target->0) {
+            lemma_affected(x, item, effects.last(), item.target->0);
+        } else {
+            lemma_same_players(x, t);
+        }
+        assert(t.stack == x.stack);
+    }
+}
+
+// Spec: DECK-3.1
 // Why: a spell leaves the stack for the battlefield or the graveyard.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_resolved_cards(s: State)
     requires
         s.stack.len() > 0,
@@ -372,13 +425,16 @@ proof fn lemma_resolved_cards(s: State)
     let item = s.stack.last();
     let popped = give(State { stack: s.stack.drop_last(), ..s }, s.active);
     assert(s.stack =~= popped.stack.push(item));
-    let after = if !creature_spell(s.cards, item) && has_legal_target(popped, item) {
-        affect(popped, effect_of_item(s.cards, item), item.target->0)
+    let effects = effects_of_item(s.cards, item);
+    let runs = !creature_spell(s.cards, item) && (mana_only(effects) || has_legal_target(popped, item));
+    let after = if runs {
+        run_effects(popped, item, effects)
     } else {
         popped
     };
-    if !creature_spell(s.cards, item) && has_legal_target(popped, item) {
-        lemma_affected(popped, effect_of_item(s.cards, item), item.target->0);
+    lemma_run_cards(popped, item, effects);
+    if !runs {
+        lemma_same_players(popped, popped);
     }
     assert(same_cards(popped, after));
     assert(after.stack == popped.stack);
@@ -455,7 +511,7 @@ proof fn lemma_moved(s: State, m: Move)
             },
             Move::Cast(card, spend, target) => {
                 lemma_out_of_hand(me.hand, card);
-                let item = StackItem { controller: side, card, ability: None, target };
+                let item = StackItem { controller: side, card, ability: None, source: 0, target };
                 assert forall|who: Side, c: nat| #[trigger] owned(t, who, c) == owned(s, who, c) by {
                     lemma_owned_is(s, who, c);
                     lemma_owned_is(t, who, c);
@@ -482,7 +538,7 @@ proof fn lemma_moved(s: State, m: Move)
                 } else {
                     lemma_changed(me, q);
                 }
-                let item = StackItem { controller: side, card, ability: Some(ability), target };
+                let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
                 assert forall|who: Side, c: nat| #[trigger] owned(t, who, c) == owned(s, who, c) by {
                     lemma_owned_is(s, who, c);
                     lemma_owned_is(t, who, c);
@@ -522,7 +578,17 @@ proof fn lemma_moved(s: State, m: Move)
                 lemma_changed(s.a, u.a);
                 lemma_changed(s.b, u.b);
                 lemma_same_players(s, u);
-                lemma_fought(u);
+                lemma_fought(u, damage_step(u));
+            },
+            Move::Keep(number) => {
+                let chosen = me.battlefield[find(me.battlefield, number)].card;
+                lemma_parted_keeps(
+                    me,
+                    t.player(side),
+                    stays_with(chosen, number),
+                    goes_with(chosen, number),
+                );
+                lemma_same_players(s, t);
             },
             Move::Discard(card) => {
                 lemma_out_of_hand(me.hand, card);
@@ -554,7 +620,11 @@ proof fn lemma_moved(s: State, m: Move)
                 }
             },
             Move::Done => {
-                lemma_same_players(s, t);
+                if s.phase is EarlyDamage || s.phase is CombatDamage {
+                    lemma_fought(s, t);
+                } else {
+                    lemma_same_players(s, t);
+                }
             },
         }
     }

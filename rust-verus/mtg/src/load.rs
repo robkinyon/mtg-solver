@@ -106,7 +106,8 @@ pub enum Deed {
     AddMana(Five<usize>),
     Damage(usize),
     Pump(usize, usize),
-    Destroy(bool),
+    Grant(Grant),
+    Destroy(bool, bool, Option<usize>),
 }
 
 impl View for Deed {
@@ -116,8 +117,10 @@ impl View for Deed {
         match *self {
             Deed::AddMana(mana) => Effect::AddMana(widen(mana)),
             Deed::Damage(n) => Effect::Damage(n as nat),
+            Deed::Grant(g) => Effect::Grant(g),
             Deed::Pump(p, t) => Effect::Pump(p as nat, t as nat),
-            Deed::Destroy(nonblack) => Effect::Destroy(nonblack),
+            Deed::Destroy(nonblack, nonartifact, limit) => Effect::Destroy(nonblack, nonartifact,
+                match limit { Some(n) => Some(n as nat), None => None }),
         }
     }
 }
@@ -125,7 +128,7 @@ impl View for Deed {
 /// An [`Ability`].
 pub struct Skill {
     pub cost: Vec<Item>,
-    pub effect: Deed,
+    pub effects: Vec<Deed>,
 }
 
 pub open spec fn parts(items: Seq<Item>) -> Seq<Part> {
@@ -136,7 +139,7 @@ impl View for Skill {
     type V = Ability;
 
     open spec fn view(&self) -> Ability {
-        Ability { cost: parts(self.cost@), effect: self.effect@ }
+        Ability { cost: parts(self.cost@), effects: deeds(self.effects@) }
     }
 }
 
@@ -144,12 +147,26 @@ impl View for Skill {
 pub struct Card {
     pub name: Vec<char>,
     pub kind: Kind,
+    pub discount: usize,
+    pub artifact: bool,
+    pub supertypes: Supertypes,
+    pub keywords: Keywords,
     pub cost: Cost,
     pub colors: Five<bool>,
     pub power: usize,
     pub toughness: usize,
     pub abilities: Vec<Skill>,
-    pub effect: Option<Deed>,
+    pub effects: Vec<Deed>,
+}
+
+pub open spec fn deeds(effects: Seq<Deed>) -> Seq<Effect> {
+    viewed(effects)
+}
+
+/// What a card file keeps a list of effects to.
+pub open spec fn deeds_limited(effects: Seq<Deed>) -> bool {
+    &&& effects.len() <= MOST_PARTS
+    &&& forall|j: int| 0 <= j < effects.len() ==> (#[trigger] effects[j]).small()
 }
 
 pub open spec fn skills(abilities: Seq<Skill>) -> Seq<Ability> {
@@ -163,15 +180,16 @@ impl View for Card {
         Face {
             name: self.name@,
             kind: self.kind,
+            discount: self.discount as nat,
+            artifact: self.artifact,
+            supertypes: self.supertypes,
+            keywords: self.keywords,
             cost: self.cost@,
             colors: self.colors,
             power: self.power as nat,
             toughness: self.toughness as nat,
             abilities: skills(self.abilities@),
-            effect: match self.effect {
-                Some(deed) => Some(deed@),
-                None => None,
-            },
+            effects: deeds(self.effects@),
         }
     }
 }
@@ -625,14 +643,17 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
             None => effect_of(tree(*node)) is None,
         },
 {
-    let allowed = ["add_mana", "damage", "pump", "destroy", "target", "nonblack"];
+    let allowed = ["add_mana", "damage", "pump", "grant", "destroy", "target", "nonblack", "nonartifact", "max_toughness"];
     assert(allowed@.map_values(|word: &str| word@) =~= seq![
         "add_mana"@,
         "damage"@,
         "pump"@,
+        "grant"@,
         "destroy"@,
         "target"@,
         "nonblack"@,
+        "nonartifact"@,
+        "max_toughness"@,
     ]);
     let entries = table(node, allowed.as_slice())?;
     let entries = entries.as_slice();
@@ -680,13 +701,35 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
             _ => None,
         };
     }
+    if find_field(entries, "grant").is_some() {
+        if entries.len() != 2 || !aimed_at(entries, "creature") {
+            return None;
+        }
+        let name = text_field(entries, "grant")?;
+        return if is_word(name.as_slice(), "first_strike") { Some(Deed::Grant(Grant::FirstStrike)) }
+        else if is_word(name.as_slice(), "trample") { Some(Deed::Grant(Grant::Trample)) }
+        else if is_word(name.as_slice(), "indestructible") { Some(Deed::Grant(Grant::Indestructible)) }
+        else if is_word(name.as_slice(), "hexproof") { Some(Deed::Grant(Grant::Hexproof)) }
+        else if is_word(name.as_slice(), "deathtouch") { Some(Deed::Grant(Grant::Deathtouch)) }
+        else if is_word(name.as_slice(), "lifelink") { Some(Deed::Grant(Grant::Lifelink)) }
+        else if is_word(name.as_slice(), "vigilance") { Some(Deed::Grant(Grant::Vigilance)) }
+        else { None };
+    }
     let destroy = matches!(find_field(entries, "destroy"), Some(Node::Flag(true)));
     if destroy && aimed_at(entries, "creature") {
-        match find_field(entries, "nonblack") {
-            None => if entries.len() == 2 { Some(Deed::Destroy(false)) } else { None },
-            Some(Node::Flag(nonblack)) => if entries.len() == 3 { Some(Deed::Destroy(*nonblack)) } else { None },
-            _ => None,
-        }
+        let nonblack = match find_field(entries, "nonblack") {
+            None => false,
+            Some(Node::Flag(value)) => *value,
+            _ => return None,
+        };
+        let nonartifact = match find_field(entries, "nonartifact") {
+            None => false,
+            Some(Node::Flag(true)) => true,
+            _ => return None,
+        };
+        let limit = find_field(entries, "max_toughness");
+        let bound = if limit.is_some() { Some(number(limit, 0, 20)?) } else { None };
+        Some(Deed::Destroy(nonblack, nonartifact, bound))
     } else {
         None
     }
@@ -700,38 +743,146 @@ impl Deed {
                 && m.w + m.u + m.b + m.r + m.g <= 20,
             Deed::Damage(n) => n <= 20,
             Deed::Pump(p, t) => p <= 20 && t <= 20,
-            Deed::Destroy(_) => true,
+            Deed::Grant(_) | Deed::Destroy(..) => true,
         }
     }
 }
 
-fn read_one_effect(value: Option<&Node>) -> (effect: Option<Deed>)
+#[verifier::loop_isolation(false)]
+fn read_effects(value: Option<&Node>) -> (effects: Option<Vec<Deed>>)
     ensures
         ({
             let v = match value {
                 Some(node) => Some(tree(*node)),
                 None => None,
             };
-            match effect {
-                Some(effect) => one_effect(v) == Some(effect@) && effect.small(),
-                None => one_effect(v) is None,
+            match effects {
+                Some(effects) => effects_of(v) == Some(deeds(effects@)) && deeds_limited(effects@),
+                None => effects_of(v) is None,
             }
         }),
 {
-    match value {
-        Some(Node::List(l)) => if l.len() == 1 {
-            assert(tree(*value->0)->List_0[0] == tree(l@[0]));
-            read_effect(&l[0])
-        } else {
-            None
-        },
-        _ => None,
+    let list = match value {
+        Some(Node::List(list)) => list,
+        _ => return None,
+    };
+    let ghost items = tree(Node::List(*list))->List_0;
+    assert(items =~= trees(list@));
+    if list.is_empty() || list.len() > MOST_PARTS {
+        return None;
+    }
+    let ghost read = |item: Toml| effect_of(item);
+    let mut effects: Vec<Deed> = Vec::new();
+    let mut damage = false;
+    let mut other = false;
+    let mut boost = false;
+    let mut destroy = false;
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            effects@.len() == i,
+            forall|j: int| 0 <= j < i ==> read(#[trigger] items[j]) == Some(deeds(effects@)[j]),
+            forall|j: int| 0 <= j < i ==> (#[trigger] effects@[j]).small(),
+            damage == has_damage(deeds(effects@)),
+            other == has_creature_effect(deeds(effects@)),
+            boost == has_boost(deeds(effects@)),
+            destroy == destroys(deeds(effects@)),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        let effect = match read_effect(&list[i]) {
+            Some(effect) => effect,
+            None => {
+                assert(read(items[i as int]) is None);
+                return None;
+            },
+        };
+        let ghost before = deeds(effects@);
+        match effect {
+            Deed::Damage(_) => damage = true,
+            Deed::AddMana(_) => {},
+            _ => other = true,
+        }
+        match effect {
+            Deed::Pump(..) | Deed::Grant(_) => boost = true,
+            Deed::Destroy(..) => destroy = true,
+            _ => {},
+        }
+        effects.push(effect);
+        proof {
+            let after = deeds(effects@);
+            assert(after =~= before.push(effect@));
+            assert(after[i as int] == effect@);
+            assert(forall|j: int| 0 <= j < i ==> #[trigger] after[j] == before[j]);
+            lemma_listed(before, effect@);
+        }
+        i += 1;
+    }
+    proof {
+        lemma_all_read(items, read, deeds(effects@));
+    }
+    if damage && other || boost && destroy {
+        return None;
+    }
+    Some(effects)
+}
+
+// Spec: CARDS-1
+// Why: whether a list names two targets is found as it is read, effect by effect.
+proof fn lemma_listed(before: Seq<Effect>, effect: Effect)
+    ensures
+        has_damage(before.push(effect)) == (has_damage(before) || effect is Damage),
+        has_creature_effect(before.push(effect)) == (has_creature_effect(before) || (targeted(effect)
+            && !(effect is Damage))),
+        has_boost(before.push(effect)) == (has_boost(before) || effect is Pump || effect is Grant),
+        destroys(before.push(effect)) == (destroys(before) || effect is Destroy),
+{
+    let after = before.push(effect);
+    let n = before.len() as int;
+    assert(after[n] == effect);
+    assert forall|j: int| 0 <= j < n implies #[trigger] after[j] == before[j] by {}
+    if has_boost(before) {
+        let j = choose|j: int|
+            0 <= j < n && (#[trigger] before[j] is Pump || before[j] is Grant);
+        assert(after[j] == before[j]);
+    }
+    if destroys(before) {
+        let j = choose|j: int| 0 <= j < n && #[trigger] before[j] is Destroy;
+        assert(after[j] is Destroy);
+    }
+    if has_boost(after) && !(effect is Pump || effect is Grant) {
+        let j = choose|j: int|
+            0 <= j < after.len() && (#[trigger] after[j] is Pump || after[j] is Grant);
+        assert(before[j] == after[j]);
+    }
+    if destroys(after) && !(effect is Destroy) {
+        let j = choose|j: int| 0 <= j < after.len() && #[trigger] after[j] is Destroy;
+        assert(before[j] is Destroy);
+    }
+    if has_damage(before) {
+        let j = choose|j: int| 0 <= j < n && #[trigger] before[j] is Damage;
+        assert(after[j] is Damage);
+    }
+    if has_creature_effect(before) {
+        let j = choose|j: int|
+            0 <= j < n && targeted(#[trigger] before[j]) && !(before[j] is Damage);
+        assert(targeted(after[j]));
+    }
+    if has_damage(after) && !(effect is Damage) {
+        let j = choose|j: int| 0 <= j < after.len() && #[trigger] after[j] is Damage;
+        assert(before[j] is Damage);
+    }
+    if has_creature_effect(after) && !(targeted(effect) && !(effect is Damage)) {
+        let j = choose|j: int|
+            0 <= j < after.len() && targeted(#[trigger] after[j]) && !(after[j] is Damage);
+        assert(targeted(before[j]));
     }
 }
 
 /// What a card file keeps an ability to.
 pub open spec fn skill_limited(skill: Skill) -> bool {
-    &&& skill.effect.small()
+    &&& deeds_limited(skill.effects@)
     &&& skill.cost@.len() <= MOST_PARTS
     &&& forall|i: int|
         0 <= i < skill.cost@.len() ==> (#[trigger] skill.cost@[i] matches Item::Mana(cost)
@@ -805,7 +956,7 @@ fn read_ability(node: &Node) -> (ability: Option<Skill>)
     proof {
         lemma_all_read(items, read, seen);
     }
-    let effect = read_one_effect(find_field(entries.as_slice(), "effect"))?;
+    let effects = read_effects(find_field(entries.as_slice(), "effect"))?;
     if !ends {
         return None;
     }
@@ -821,7 +972,7 @@ fn read_ability(node: &Node) -> (ability: Option<Skill>)
         assert(parts(cost@).len() == parts(cost@).to_multiset().len());
         assert(seen.len() == seen.to_multiset().len());
     }
-    Some(Skill { cost, effect })
+    Some(Skill { cost, effects })
 }
 
 #[verifier::loop_isolation(false)]
@@ -902,7 +1053,7 @@ pub open spec fn card_limited(card: Card) -> bool {
     &&& card.cost@.total() <= MOST_COST
     &&& card.power <= 20 && card.toughness <= 20
     &&& forall|j: int| 0 <= j < card.abilities@.len() ==> skill_limited(#[trigger] card.abilities@[j])
-    &&& card.effect matches Some(effect) ==> effect.small()
+    &&& deeds_limited(card.effects@)
 }
 
 fn read_kind(entries: &[(Vec<char>, Node)]) -> (kind: Option<Kind>)
@@ -912,7 +1063,7 @@ fn read_kind(entries: &[(Vec<char>, Node)]) -> (kind: Option<Kind>)
     match text_field(entries, "type") {
         Some(text) => if is_word(text.as_slice(), "Land") {
             Some(Kind::Land)
-        } else if is_word(text.as_slice(), "Creature") {
+        } else if is_word(text.as_slice(), "Creature") || is_word(text.as_slice(), "Artifact Creature") {
             Some(Kind::Creature)
         } else if is_word(text.as_slice(), "Instant") {
             Some(Kind::Instant)
@@ -932,17 +1083,17 @@ fn kind_table(node: &Node, kind: Kind) -> (entries: Option<&Vec<(Vec<char>, Node
 {
     match kind {
         Kind::Land => {
-            let allowed = ["name", "type", "mana_cost", "colors", "ability"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "ability"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
         Kind::Creature => {
-            let allowed = ["name", "type", "mana_cost", "colors", "ability", "power", "toughness"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "ability", "power", "toughness", "keywords"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
         Kind::Instant => {
-            let allowed = ["name", "type", "mana_cost", "colors", "effect"];
+            let allowed = ["name", "type", "mana_cost", "colors", "supertypes", "effect", "discount"];
             assert(allowed@.map_values(|word: &str| word@) =~= keys_of(kind));
             table(node, allowed.as_slice())
         },
@@ -969,6 +1120,126 @@ fn read_name(text: &[char]) -> (name: Option<Vec<char>>)
     Some(vstd::slice::slice_to_vec(text))
 }
 
+fn read_supertypes(value: Option<&Node>) -> (result: Option<Supertypes>)
+    ensures
+        result == supertypes_of(match value {
+            Some(node) => Some(tree(*node)),
+            None => None,
+        }),
+{
+    let list = match value {
+        None => return Some(NO_SUPERTYPES),
+        Some(Node::List(items)) => items,
+        _ => return None,
+    };
+    let ghost items = tree(*value->0)->List_0;
+    assert(items =~= trees(list@));
+    let mut result = Some(NO_SUPERTYPES);
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            items == trees(list@),
+            result == supertype_prefix(items, i as nat),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        result = match (result, &list[i]) {
+            (Some(k), Node::Text(name)) => if is_word(name.as_slice(), "Basic") && !k.basic {
+                Some(Supertypes { basic: true, ..k })
+            } else if is_word(name.as_slice(), "Legendary") && !k.legendary {
+                Some(Supertypes { legendary: true, ..k })
+            } else {
+                None
+            },
+            _ => None,
+        };
+        i += 1;
+    }
+    result
+}
+
+fn read_keywords(value: Option<&Node>) -> (result: Option<Keywords>)
+    ensures
+        result == keywords_of(match value {
+            Some(node) => Some(tree(*node)),
+            None => None,
+        }),
+{
+    let list = match value {
+        None => return Some(NO_KEYWORDS),
+        Some(Node::List(items)) => items,
+        _ => return None,
+    };
+    let ghost items = tree(*value->0)->List_0;
+    assert(items =~= trees(list@));
+    let mut result = Some(NO_KEYWORDS);
+    let mut i = 0;
+    while i < list.len()
+        invariant
+            i <= list@.len(),
+            items == trees(list@),
+            result == keyword_prefix(items, i as nat),
+        decreases list@.len() - i,
+    {
+        assert(items[i as int] == tree(list@[i as int]));
+        result = match (result, &list[i]) {
+            (Some(k), Node::Text(name)) => if is_word(name.as_slice(), "flying") && !k.flying {
+                Some(Keywords { flying: true, ..k })
+            } else if is_word(name.as_slice(), "reach") && !k.reach {
+                Some(Keywords { reach: true, ..k })
+            } else if is_word(name.as_slice(), "defender") && !k.defender {
+                Some(Keywords { defender: true, ..k })
+            } else if is_word(name.as_slice(), "vigilance") && !k.vigilance {
+                Some(Keywords { vigilance: true, ..k })
+            } else if is_word(name.as_slice(), "hexproof") && !k.hexproof {
+                Some(Keywords { hexproof: true, ..k })
+            } else if is_word(name.as_slice(), "indestructible") && !k.indestructible {
+                Some(Keywords { indestructible: true, ..k })
+            } else if is_word(name.as_slice(), "deathtouch") && !k.deathtouch {
+                Some(Keywords { deathtouch: true, ..k })
+            } else if is_word(name.as_slice(), "first_strike") && !k.first_strike {
+                Some(Keywords { first_strike: true, ..k })
+            } else if is_word(name.as_slice(), "double_strike") && !k.double_strike {
+                Some(Keywords { double_strike: true, ..k })
+            } else if is_word(name.as_slice(), "lifelink") && !k.lifelink {
+                Some(Keywords { lifelink: true, ..k })
+            } else if is_word(name.as_slice(), "trample") && !k.trample {
+                Some(Keywords { trample: true, ..k })
+            } else if is_word(name.as_slice(), "needs_companion") && !k.needs_companion {
+                Some(Keywords { needs_companion: true, ..k })
+
+            } else {
+                None
+            },
+            _ => None,
+        };
+        i += 1;
+    }
+    result
+}
+
+fn read_discount(value: Option<&Node>) -> (result: Option<usize>)
+    ensures
+        discount_of(match value { Some(node) => Some(tree(*node)), None => None })
+            == match result { Some(n) => Some(n as nat), None => None },
+{
+    let node = match value {
+        None => return Some(0),
+        Some(node) => node,
+    };
+    let allowed = ["target", "generic"];
+    assert(allowed@.map_values(|word: &str| word@) =~= seq!["target"@, "generic"@]);
+    let entries = table(node, allowed.as_slice())?.as_slice();
+    if aimed_at(entries, "tapped") {
+        number(find_field(entries, "generic"), 0, 20)
+    } else {
+        None
+    }
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(80)]
 fn read_card(node: &Node) -> (card: Option<Card>)
     ensures
         match card {
@@ -1002,21 +1273,50 @@ fn read_card(node: &Node) -> (card: Option<Card>)
         _ => return None,
     };
     let name = read_name(name.as_slice())?;
+    assert(entries_tree(entries@) == entries_tree(all@));
+    read_typed(entries, name, kind, cost, colors)
+}
+
+/// The rest of a card, once what every type has is read.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(80)]
+fn read_typed(
+    entries: &[(Vec<char>, Node)],
+    name: Vec<char>,
+    kind: Kind,
+    cost: Cost,
+    colors: Five<bool>,
+) -> (card: Option<Card>)
+    requires
+        cost@.total() <= MOST_COST,
+        text_of(field(entries_tree(entries@), "type"@)) is Some,
+    ensures
+        match card {
+            Some(card) => typed(entries_tree(entries@), name@, kind, cost@, colors) == Some(card@)
+                && card_limited(card),
+            None => typed(entries_tree(entries@), name@, kind, cost@, colors) is None,
+        },
+{
+    let artifact = is_word(text_field(entries, "type")?.as_slice(), "Artifact Creature");
+    let supertypes = read_supertypes(find_field(entries, "supertypes"))?;
     match kind {
         Kind::Land => match read_abilities(find_field(entries, "ability")) {
             Some(abilities) => {
                 let p = cost.pips;
                 if cost.generic == 0 && p.w == 0 && p.u == 0 && p.b == 0 && p.r == 0 && p.g == 0 {
+                    let effects: Vec<Deed> = Vec::new();
+                    assert(deeds(effects@) =~= Seq::empty());
                     Some(
                         Card {
                             name,
                             kind,
                             cost,
                             colors,
+                            artifact, supertypes, keywords: NO_KEYWORDS, discount: 0,
                             power: 0,
                             toughness: 0,
                             abilities,
-                            effect: None,
+                            effects,
                         },
                     )
                 } else {
@@ -1028,15 +1328,23 @@ fn read_card(node: &Node) -> (card: Option<Card>)
         Kind::Creature => match (
             number(find_field(entries, "power"), 0, 20),
             number(find_field(entries, "toughness"), 0, 20),
+            read_keywords(find_field(entries, "keywords")),
             read_abilities(find_field(entries, "ability")),
         ) {
-            (Some(power), Some(toughness), Some(abilities)) => Some(
-                Card { name, kind, cost, colors, power, toughness, abilities, effect: None },
-            ),
+            (Some(power), Some(toughness), Some(keywords), Some(abilities)) => {
+                let effects: Vec<Deed> = Vec::new();
+                assert(deeds(effects@) =~= Seq::empty());
+                Some(
+                    Card { name, kind, cost, colors, power, toughness, discount: 0, artifact, supertypes, keywords, abilities, effects },
+                )
+            },
             _ => None,
         },
-        Kind::Instant => match read_one_effect(find_field(entries, "effect")) {
-            Some(effect) => {
+        Kind::Instant => match read_effects(find_field(entries, "effect")) {
+            Some(effects) => {
+                if supertypes.legendary {
+                    return None;
+                }
                 let abilities: Vec<Skill> = Vec::new();
                 assert(skills(abilities@) =~= Seq::empty());
                 Some(
@@ -1045,10 +1353,12 @@ fn read_card(node: &Node) -> (card: Option<Card>)
                         kind,
                         cost,
                         colors,
+                        artifact, supertypes, keywords: NO_KEYWORDS,
+                        discount: read_discount(find_field(entries, "discount"))?,
                         power: 0,
                         toughness: 0,
                         abilities,
-                        effect: Some(effect),
+                        effects,
                     },
                 )
             },

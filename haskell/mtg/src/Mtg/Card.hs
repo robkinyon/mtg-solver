@@ -7,17 +7,22 @@ module Mtg.Card
     Colour (..)
   , everyColour
   , Kind (..)
+  , Keyword (..)
+  , Supertype (..)
   , ManaCost (..)
   , totalCost
   , combined
   , Component (..)
   , Cost
   , Effect (..)
+  , targeted
+  , manaOnly
   , Ability (..)
   , Card (..)
   , manaIn
   , isCreature
   , makes
+  , tapAbilities
   , tapMana
 
     -- * The card file
@@ -32,7 +37,7 @@ module Mtg.Card
   , cards
   ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (unless, when, (>=>))
 import Data.Char (isDigit)
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (sort)
@@ -95,15 +100,23 @@ data Effect
     Damage Natural
   | -- | +power/+toughness to a creature until end of turn.
     Pump Natural Natural
-  | -- | Destroy a creature; if 'True', not a black one.
-    Destroy Bool
+  | Grant Keyword
+  | -- | Destroy with nonblack, nonartifact and maximum toughness filters.
+    Destroy Bool Bool (Maybe Natural)
   deriving (Eq, Ord)
 
 -- | A cost, and the effect paying it has.
-data Ability = Ability Cost Effect
+data Ability = Ability Cost [Effect]
   deriving (Eq, Ord)
 
-data Kind = Land | Creature | Instant Effect
+data Kind = Land | Creature | ArtifactCreature | Instant [Effect]
+  deriving (Eq, Ord)
+
+data Supertype = Basic | Legendary
+  deriving (Eq, Ord)
+
+-- | Those that can be granted come first, in the order grants are compared by.
+data Keyword = FirstStrike | Trample | Indestructible | Hexproof | Deathtouch | Lifelink | Vigilance | Flying | Reach | Defender | DoubleStrike | NeedsCompanion
   deriving (Eq, Ord)
 
 data Card = Card
@@ -116,23 +129,39 @@ data Card = Card
   , power :: Natural
   , toughness :: Natural
   , colours :: Set Colour
+  , keywords :: Set Keyword
+  , supertypes :: Set Supertype
+  , discount :: Natural
+  -- ^ Generic mana saved when the target is tapped.
   }
   deriving (Eq)
 
 isCreature :: Card -> Bool
-isCreature card = kind card == Creature
+isCreature card = kind card `elem` [Creature, ArtifactCreature]
 
--- | The colours of mana its mana abilities add, or it adds as an instant.
+-- | Whether the effect applies to the target its list names.
+targeted :: Effect -> Bool
+targeted (AddMana _) = False
+targeted _ = True
+
+manaOnly :: [Effect] -> Maybe [Colour]
+manaOnly effects =
+  if any targeted effects then Nothing else Just (concat [made | AddMana made <- effects])
+
+-- | All colours the card can produce, even as part of a longer spell.
 makes :: Card -> Set Colour
-makes card = Set.fromList (concat ([made | Ability _ (AddMana made) <- abilities card] <> spelled))
+makes card = Set.fromList [colour | AddMana made <- effects, colour <- made]
   where
-    spelled = case kind card of
-      Instant (AddMana made) -> [made]
+    effects = concat [items | Ability _ items <- abilities card] <> case kind card of
+      Instant items -> items
       _ -> []
 
--- | What each ability adds whose one cost is tapping.
+-- | What each mana ability adds whose one cost is tapping.
+tapAbilities :: Card -> [(Ability, [Colour])]
+tapAbilities card = [(used, made) | used@(Ability [TapSelf] items) <- abilities card, Just made <- [manaOnly items]]
+
 tapMana :: Card -> [[Colour]]
-tapMana card = [made | Ability [TapSelf] (AddMana made) <- abilities card]
+tapMana = map snd . tapAbilities
 
 -- | Card order.
 instance Ord Card where
@@ -146,12 +175,13 @@ instance Ord Card where
         , [Set.member colour (colours card) | colour <- everyColour]
         , cardName card
         , -- No two cards of a file share a name; this only agrees with '=='.
-          (kind card, abilities card)
+          (kind card, abilities card, keywords card, supertypes card)
         )
       rank :: Kind -> Int
       rank = \case
         Land -> 0
         Creature -> 1
+        ArtifactCreature -> 1
         Instant _ -> 2
 
 -- | The cards of a card file, in card order.
@@ -189,8 +219,9 @@ readCard entry = do
   colouring <- case Map.lookup "colors" entry of
     Nothing -> Right (Set.fromList (pips cost))
     Just value -> Set.fromList <$> coloured value
-  let card kind' = Card name kind' cost
-      common = ["name", "type", "mana_cost", "colors"]
+  supers <- distinct "supertype" readSupertype (Map.lookup "supertypes" entry)
+  let card k had strength endurance traits = Card name k cost had strength endurance colouring traits supers 0
+      common = ["name", "type", "mana_cost", "colors", "supertypes"]
       written = case Map.lookup "ability" entry of
         Nothing -> Right []
         Just value -> fmap sort . traverse readAbility =<< list value
@@ -198,26 +229,67 @@ readCard entry = do
     "Land" -> do
       onlyKeys ("ability" : common) entry
       unless (cost == ManaCost 0 []) $ Left "a land with a mana cost"
-      (\had -> card Land had 0 0 colouring) <$> written
-    "Creature" -> do
-      onlyKeys ("ability" : "power" : "toughness" : common) entry
+      (\had -> card Land had 0 0 Set.empty) <$> written
+    ty | ty `elem` ["Creature", "Artifact Creature"] -> do
+      onlyKeys ("keywords" : "ability" : "power" : "toughness" : common) entry
       strength <- required "power" (number 0 20) entry
       endurance <- required "toughness" (number 0 20) entry
-      (\had -> card Creature had strength endurance colouring) <$> written
+      traits <- distinct "keyword" readKeyword (Map.lookup "keywords" entry)
+      (\had -> card (if ty == "Creature" then Creature else ArtifactCreature) had strength endurance traits) <$> written
     "Instant" -> do
-      onlyKeys ("effect" : common) entry
-      effect <- required "effect" oneEffect entry
-      pure (card (Instant effect) [] 0 0 colouring)
+      onlyKeys ("discount" : "effect" : common) entry
+      -- Casting one asks for a legendary creature, which is not supported.
+      when (Set.member Legendary supers) $ Left "a legendary instant"
+      effect <- required "effect" readEffects entry
+      reduction <- case Map.lookup "discount" entry of
+        Nothing -> Right 0
+        Just value -> do
+          fields <- table value
+          onlyKeys ["target", "generic"] fields
+          required "target" (word "tapped") fields
+          required "generic" (number 0 20) fields
+      pure ((card (Instant effect) [] 0 0 Set.empty) {discount = reduction})
     _ -> Left "not a type"
+
+distinct :: Ord a => String -> Reader a -> Maybe Toml.Value -> Either String (Set a)
+distinct label parse values = do
+  items <- maybe (Right []) (list >=> traverse parse) values
+  let unique = Set.fromList items
+  unless (Set.size unique == length items) $ Left ("repeated " <> label)
+  pure unique
+
+readSupertype :: Reader Supertype
+readSupertype value = string value >>= \case
+  "Basic" -> Right Basic
+  "Legendary" -> Right Legendary
+  _ -> Left "unknown supertype"
+
+readKeyword :: Reader Keyword
+readKeyword value = string value >>= \case
+  "flying" -> Right Flying
+  "reach" -> Right Reach
+  "defender" -> Right Defender
+  "vigilance" -> Right Vigilance
+  "hexproof" -> Right Hexproof
+  "indestructible" -> Right Indestructible
+  "deathtouch" -> Right Deathtouch
+  "first_strike" -> Right FirstStrike
+  "double_strike" -> Right DoubleStrike
+  "lifelink" -> Right Lifelink
+  "trample" -> Right Trample
+  "needs_companion" -> Right NeedsCompanion
+  _ -> Left "unknown keyword"
 
 readAbility :: Reader Ability
 readAbility value = do
   entry <- table value
   onlyKeys ["cost", "effect"] entry
-  price <- sort <$> (traverse readComponent =<< required "cost" list entry)
+  written <- required "cost" list entry
+  when (length written > 6) $ Left "more than six items in a cost"
+  price <- sort <$> traverse readComponent written
   unless (TapSelf `elem` price || SacrificeSelf `elem` price) $
     Left "an ability that neither taps nor sacrifices"
-  Ability price <$> required "effect" oneEffect entry
+  Ability price <$> required "effect" readEffects entry
 
 readComponent :: Reader Component
 readComponent value =
@@ -227,15 +299,35 @@ readComponent value =
     [("sacrifice", yes)] -> SacrificeSelf <$ true yes
     _ -> Left "not a cost"
 
--- | A list of exactly one effect.
-oneEffect :: Reader Effect
-oneEffect value =
-  list value >>= \case
-    [single] -> readEffect =<< table single
-    _ -> Left "not exactly one effect"
+readEffects :: Reader [Effect]
+readEffects value = list value >>= \case
+  [] -> Left "empty effect list"
+  items ->
+    if length items > 6
+      then Left "more than six effects in a list"
+      else do
+        effects <- traverse (table >=> readEffect) items
+        -- Damage is to any target and every other targeted effect to a
+        -- creature: two clauses, which would need two targets.
+        let hits effect = case effect of
+              Damage _ -> True
+              _ -> False
+        when (any hits effects && any (\effect -> targeted effect && not (hits effect)) effects) $
+          Left "an effect list names one target"
+        -- Nothing is both made larger or given a keyword and destroyed.
+        let boosts effect = case effect of
+              Pump _ _ -> True
+              Grant _ -> True
+              _ -> False
+            destroys effect = case effect of
+              Destroy {} -> True
+              _ -> False
+        when (any boosts effects && any destroys effects) $
+          Left "an effect list cannot both pump or grant and destroy"
+        pure effects
 
 readEffect :: Table -> Either String Effect
-readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "destroy"] of
+readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump", "grant", "destroy"] of
   "add_mana" : _ -> do
       onlyKeys ["add_mana"] entry
       made <- required "add_mana" coloured entry
@@ -251,11 +343,20 @@ readEffect entry = case filter (`Map.member` entry) ["add_mana", "damage", "pump
       required "pump" list entry >>= \case
         [first, second] -> Pump <$> number 0 20 first <*> number 0 20 second
         _ -> Left "not a power and a toughness"
+  "grant" : _ -> do
+      onlyKeys ["grant", "target"] entry
+      required "target" (word "creature") entry
+      trait <- required "grant" readKeyword entry
+      unless (trait `elem` [FirstStrike, Trample, Indestructible, Hexproof, Deathtouch, Lifelink, Vigilance]) $
+        Left "keyword cannot be granted"
+      pure (Grant trait)
   "destroy" : _ -> do
-      onlyKeys ["destroy", "target", "nonblack"] entry
+      onlyKeys ["destroy", "target", "nonblack", "nonartifact", "max_toughness"] entry
       required "destroy" true entry
       required "target" (word "creature") entry
-      Destroy <$> maybe (Right False) boolean (Map.lookup "nonblack" entry)
+      nonblack <- maybe (Right False) boolean (Map.lookup "nonblack" entry)
+      nonartifact <- traverse true (Map.lookup "nonartifact" entry)
+      Destroy nonblack (nonartifact == Just ()) <$> traverse (number 0 20) (Map.lookup "max_toughness" entry)
   _ -> Left "not an effect"
 
 onlyKeys :: [Text] -> Table -> Either String ()

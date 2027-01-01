@@ -274,8 +274,9 @@ inline rc::Gen<mtg::Catalog> any_abilities(const mtg::Catalog& catalog) {
         for (mtg::CardInfo& card : changed) {
             card.abilities.clear();
             for (auto count = between(0, 2); count > 0; --count) {
-                mtg::Ability ability{.cost = {}, .effect = {}};
-                ability.effect = mtg::AddMana{{static_cast<std::size_t>(between(0, 4))}};
+                mtg::Ability ability{.cost = {}, .effects = {}};
+                ability.effects.emplace_back(
+                    mtg::AddMana{{static_cast<std::size_t>(between(0, 4))}});
                 for (auto parts = between(0, 2); parts > 0; --parts) {
                     mtg::Mana mana;
                     mana.generic = static_cast<std::size_t>(between(0, 1));
@@ -461,16 +462,17 @@ inline void push_object(mtg::State& state, const mtg::Catalog& catalog) {
     mtg::StackObject object = *rc::gen::elementOf(choices);
     object.controller = *rc::gen::element(mtg::Player::a, mtg::Player::b);
     const mtg::CardInfo& info = catalog.at(object.card);
-    const std::optional<mtg::Effect> effect =
-        object.ability ? std::optional{info.abilities.at(*object.ability).effect} : info.effect;
-    // A spell that adds mana aims at nothing.
-    if (effect && !statements::adds_mana(*effect)) {
+    const auto& effects =
+        object.ability ? info.abilities.at(*object.ability).effects : info.effects;
+    if (!std::ranges::all_of(effects, mtg::adds_mana)) {
         // A number no permanent has, among the targets.
         std::vector<mtg::Target> targets{state.next_number + 1};
         for (const auto& [player, permanent] : statements::permanents(state)) {
             targets.emplace_back(permanent.number);
         }
-        if (std::holds_alternative<mtg::Damage>(*effect)) {
+        if (std::ranges::any_of(effects, [](const mtg::Effect& effect) {
+                return std::holds_alternative<mtg::Damage>(effect);
+            })) {
             targets.emplace_back(mtg::Player::a);
             targets.emplace_back(mtg::Player::b);
         }
@@ -715,7 +717,7 @@ inline void about_to_resolve(Position& position) {
 // Often takes away what the top of the stack aims at.
 inline void lose_target(Position& position) {
     mtg::State& state = position.rest;
-    const std::optional<mtg::Target> target = state.stack.back().target;
+    const auto target = state.stack.back().target;
     if (!target || !std::holds_alternative<std::size_t>(*target) || between(0, 1) == 0) {
         return;
     }
@@ -766,8 +768,8 @@ inline void about_to_cast(Position& position) {
     for (mtg::Card card = 0; card < catalog.size(); ++card) {
         for (auto copies = between(0, 2); copies > 0; --copies) {
             const mtg::CardInfo& info = catalog.at(card);
-            const bool wanted = mtg::is_land(info) || mtg::is_creature(info) ||
-                                (info.effect && statements::adds_mana(*info.effect));
+            const bool wanted =
+                mtg::is_land(info) || mtg::is_creature(info) || statements::adds_mana(info.effects);
             if (mtg::is_land(info) && between(0, 3) != 0) {
                 own.battlefield.push_back({.number = state.next_number++, .card = card});
             } else if (wanted) {

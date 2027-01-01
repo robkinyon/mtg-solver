@@ -28,6 +28,9 @@ fn creature(catalog: &Catalog, number: usize, name: &str) -> Permanent<usize> {
         tapped: false,
         since_turn_began: true,
         damage: 0,
+        touched: false,
+        granted: NO_KEYWORDS,
+        struck_early: false,
         bonus_power: 0,
         bonus_toughness: 0,
         combat: Combat::Idle,
@@ -51,6 +54,7 @@ fn table(phase: Phase, catalog: Rc<Catalog>, a: Seat, b: Seat) -> Table {
         passed: false,
         attacked: false,
         stack: Vec::new(),
+        grants: Vec::new(),
         next,
         seats: vec![a, b],
     }
@@ -91,6 +95,354 @@ fn declaring() -> (Table, usize) {
     first.pool.r = 2;
     let second = seat(&[], Vec::new());
     (table(Phase::DeclareAttackers, catalog, first, second), bolt)
+}
+
+fn combat_catalog() -> Rc<Catalog> {
+    let text = r#"
+[[card]]
+name = "Wall"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["defender", "reach", "indestructible"]
+[[card]]
+name = "Guard"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["vigilance", "flying", "hexproof", "deathtouch"]
+[[card]]
+name = "Soldier"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+[[card]]
+name = "Knight"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["first_strike"]
+[[card]]
+name = "Twin"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["double_strike"]
+[[card]]
+name = "Cat"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["lifelink"]
+[[card]]
+name = "Beast"
+type = "Creature"
+mana_cost = "0"
+power = 4
+toughness = 4
+keywords = ["trample", "deathtouch", "lifelink"]
+[[card]]
+name = "Asp"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["deathtouch", "lifelink"]
+ability = [{cost = [{sacrifice = true}], effect = [{damage = 1, target = "any"}]}]
+[[card]]
+name = "Pack"
+type = "Creature"
+mana_cost = "0"
+power = 3
+toughness = 3
+keywords = ["needs_companion"]
+"#;
+    let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
+    Rc::new(Catalog::new(cards))
+}
+
+/// KEY-1.4: first strike hits once, double strike twice, and a blocker can
+/// kill an ordinary attacker before it deals damage.
+#[test]
+fn strike_steps() {
+    let cards = combat_catalog();
+    for (name, life) in [("Knight", 19), ("Twin", 18), ("Soldier", 20)] {
+        let mut attacker = creature(&cards, 0, name);
+        attacker.combat = Combat::Attacking { blocked: false };
+        let a = seat(&[], vec![attacker]);
+        let b = seat(&[], vec![creature(&cards, 1, "Knight")]);
+        let mut state = table(Phase::DeclareBlockers, cards.clone(), a, b);
+        state.attacked = true;
+        if name == "Soldier" {
+            state = after(state, Action::Block(1, 0));
+        }
+        state = after(state, Action::Done);
+        state = after(after(state, Action::Pass), Action::Pass);
+        assert!(matches!(state.phase, Phase::EarlyDamage));
+        assert_eq!(state.seats[1].life, if name == "Soldier" { 20 } else { 19 });
+        assert_eq!(state.seats[0].battlefield.is_empty(), name == "Soldier");
+        state = after(after(state, Action::Pass), Action::Pass);
+        assert!(matches!(state.phase, Phase::CombatDamage));
+        assert_eq!(state.seats[1].life, life);
+        assert_eq!(state.seats[1].battlefield.len(), 1);
+    }
+}
+
+/// KEY-1.4: a grant after early damage cannot cost a creature its regular hit.
+#[test]
+fn temporary_keywords() {
+    for name in ["first_strike", "trample", "indestructible", "hexproof", "deathtouch", "lifelink", "vigilance", "flying"] {
+        let text = format!(r#"
+[[card]]
+name = "Trainer"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+ability = [{{cost = [{{tap = true}}], effect = [{{grant = "{name}", target = "creature"}}]}}]
+"#);
+        let cards = read_catalog(&parse(text.as_bytes()).unwrap());
+        if name == "flying" {
+            assert!(cards.is_none());
+            continue;
+        }
+        let cards = Rc::new(Catalog::new(cards.unwrap()));
+        let a = seat(&[], vec![creature(&cards, 0, "Trainer")]);
+        let effect = cards.cards[0].abilities[0].effects[0];
+        let mut state = table(Phase::EarlyDamage, cards, a, seat(&[], vec![]));
+        let target = Target::Creature(0);
+        let item = StackItem { controller: Side::A, card: 0, ability: Some(0), source: 0, target: Some(target) };
+        state.affect(item, effect, target);
+        let p = state.seats[0].battlefield[0];
+        let k = p.granted;
+        assert!(match name {
+            "first_strike" => k.first_strike,
+            "trample" => k.trample,
+            "indestructible" => k.indestructible,
+            "hexproof" => k.hexproof,
+            "deathtouch" => k.deathtouch,
+            "lifelink" => k.lifelink,
+            _ => k.vigilance,
+        });
+        assert_eq!(state.power_of(p), usize::from(name == "first_strike"));
+        state.phase = Phase::CombatDamage;
+        assert_eq!(state.power_of(p), 1);
+        state.cleanup();
+        let k = state.seats[0].battlefield[0].granted;
+        assert!(!(k.first_strike || k.trample || k.indestructible || k.hexproof || k.deathtouch || k.lifelink || k.vigilance));
+    }
+}
+
+/// KEY-1.11: a companion can attack with a second companion. Two targets
+/// for a lone blocker do not count, but two blockers can share a target.
+#[test]
+fn combat_companions() {
+    let cards = combat_catalog();
+    let pack = |n| creature(&cards, n, "Pack");
+    let mut state = table(Phase::DeclareAttackers, cards.clone(), seat(&[], vec![pack(0)]), seat(&[], vec![pack(1)]));
+    assert!(matches!(chosen(&state), Action::Done));
+    state.seats[0].battlefield.push(pack(2));
+    state.next = 3;
+    assert!(matches!(chosen(&state), Action::Attack(0)));
+    state = after(state, Action::Attack(0));
+    assert!(matches!(chosen(&state), Action::Attack(2)));
+    state = after(state, Action::Attack(2));
+    state = after(after(after(state, Action::Done), Action::Pass), Action::Pass);
+    assert!(matches!(chosen(&state), Action::Done));
+
+    let mut attacker = creature(&cards, 0, "Soldier");
+    attacker.combat = Combat::Attacking { blocked: false };
+    let mut state = table(Phase::DeclareBlockers, cards.clone(), seat(&[], vec![attacker]), seat(&[], vec![pack(1), pack(2)]));
+    state.attacked = true;
+    assert!(matches!(chosen(&state), Action::Block(1, 0)));
+    state = after(state, Action::Block(1, 0));
+    assert!(matches!(chosen(&state), Action::Block(2, 0)));
+    state = after(state, Action::Block(2, 0));
+    assert!(matches!(chosen(&state), Action::Done));
+}
+
+/// KEY-1.6: one deathtouch point per blocker, then trample the rest.
+#[test]
+fn trample_excess() {
+    let cards = combat_catalog();
+    let mut beast = creature(&cards, 0, "Beast");
+    beast.combat = Combat::Attacking { blocked: true };
+    let blockers = [1, 2].map(|n| {
+        let mut p = creature(&cards, n, "Soldier");
+        p.bonus_toughness = 2;
+        p.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+        p
+    });
+    let mut state = table(Phase::CombatDamage, cards, seat(&[], vec![beast]), seat(&[], blockers.to_vec()));
+    state.attacked = true;
+    for n in [1, 2] {
+        assert!(matches!(chosen(&state), Action::Assign(i) if i == n));
+        state = after(state, Action::Assign(n));
+    }
+    assert!(matches!(chosen(&state), Action::Done));
+    state = after(state, Action::Done);
+    assert!(!state.needs_point(blockers[0]));
+    assert_eq!(state.seats[0].life, 24);
+    assert_eq!(state.seats[1].life, 18);
+    assert!(state.seats[1].battlefield.is_empty());
+}
+
+/// KEY-1.7: gain life for hits on either target, but not for an idle
+/// creature or an attacker whose blocker is gone.
+#[test]
+fn simultaneous_lifelink() {
+    let cards = combat_catalog();
+    let mut attackers = [0, 1, 2].map(|n| creature(&cards, n, "Cat"));
+    for p in &mut attackers {
+        p.combat = Combat::Attacking { blocked: p.number != 1 };
+    }
+    let mut blocker = creature(&cards, 3, "Cat");
+    blocker.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+    let mut b = seat(&[], vec![blocker, creature(&cards, 4, "Cat")]);
+    b.life = 1;
+    let mut state = table(Phase::CombatDamage, cards, seat(&[], attackers.to_vec()), b);
+    state.combat_damage();
+    assert_eq!(state.seats[0].life, 22);
+    assert_eq!(state.seats[1].life, 1);
+}
+
+/// KEY-1.5: a single point of deathtouch damage kills even a pumped attacker.
+#[test]
+fn lethal_blocker() {
+    let cards = combat_catalog();
+    let mut attacker = creature(&cards, 0, "Soldier");
+    attacker.combat = Combat::Attacking { blocked: true };
+    attacker.bonus_toughness = 4;
+    let mut blocker = creature(&cards, 1, "Guard");
+    blocker.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+    let mut state = table(Phase::DeclareBlockers, cards, seat(&[], vec![attacker]), seat(&[], vec![blocker]));
+    state.combat_damage();
+    assert_eq!(state.seats[0].battlefield[0].damage, 1);
+    state.bury(0);
+    assert!(state.seats[0].battlefield.is_empty());
+}
+
+/// MANA-1.1: price removal against its target before deciding whether it counts.
+#[test]
+fn discounted_removal() {
+    let text = br#"[[card]]
+name = "Kill"
+type = "Instant"
+mana_cost = "2B"
+discount = {target = "tapped", generic = 3}
+effect = [{destroy = true, target = "creature"}]
+[[card]]
+name = "Bear"
+type = "Creature"
+mana_cost = "0"
+power = 2
+toughness = 2
+"#;
+    let cards = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let kill = named(&cards, "Kill");
+    let mut bear = creature(&cards, 0, "Bear");
+    bear.combat = Combat::Attacking { blocked: false };
+    let mut state = table(Phase::DeclareAttackers, cards, seat(&[kill], vec![]), seat(&[], vec![bear]));
+    state.active = Side::B;
+    state.priority = Some(Side::A);
+    state.attacked = true;
+    state.seats[0].pool.b = 1;
+    assert!(matches!(chosen(&state), Action::Pass));
+    state.seats[1].battlefield[0].tapped = true;
+    let cast = chosen(&state);
+    assert!(matches!(cast, Action::Cast(c, paid, Some(Target::Creature(0))) if c == kill && paid.b == 1));
+    assert_eq!(after(state, cast).seats[0].pool.b, 0);
+}
+
+/// KEY-1.5 and KEY-1.7: a source need not remain on the battlefield.
+#[test]
+fn damage_from_a_departed_source() {
+    for granted in [false, true] {
+        let mut cards = combat_catalog();
+        let asp = creature(&cards, 1, "Asp");
+        let victim = creature(&cards, 0, "Beast");
+        if granted {
+            Rc::get_mut(&mut cards).unwrap().cards[asp.card].keywords = NO_KEYWORDS;
+        }
+        let mut state = table(Phase::FirstMain, cards, seat(&[], vec![asp]), seat(&[], vec![victim]));
+        if granted {
+            let target = Target::Creature(1);
+            let item = StackItem { controller: Side::A, card: asp.card, ability: None, source: 0, target: Some(target) };
+            for g in [Grant::Deathtouch, Grant::Lifelink] {
+                state.affect(item, Deed::Grant(g), target);
+            }
+        }
+        state.priority = Some(Side::A);
+        let action = chosen(&state);
+        assert!(matches!(action, Action::Activate(1, 0, _, Some(Target::Creature(0)))));
+        let state = after(state, action);
+        assert!(state.seats[0].battlefield.is_empty());
+        let state = after(after(state, Action::Pass), Action::Pass);
+        assert!(state.seats[1].battlefield.is_empty());
+        assert_eq!(state.seats[0].life, 21);
+    }
+}
+
+/// KEY-1.8: marking lethal damage and destroying do not remove an indestructible creature.
+#[test]
+fn indestructible_keeps_damage() {
+    let cards = combat_catalog();
+    let a = seat(&[], vec![creature(&cards, 0, "Wall")]);
+    let mut state = table(Phase::DeclareAttackers, cards, a, seat(&[], vec![]));
+    let item = StackItem { controller: Side::A, card: 0, ability: None, source: 0, target: Some(Target::Creature(0)) };
+    state.affect(item, Deed::Damage(2), Target::Creature(0));
+    state.bury(0);
+    state.affect(item, Deed::Destroy(false, false, None), Target::Creature(0));
+    assert_eq!(state.seats[0].battlefield[0].damage, 2);
+}
+
+/// KEY-1.9: an identical creature on the other side is protected from the same effect.
+#[test]
+fn hexproof_depends_on_the_controller() {
+    let cards = combat_catalog();
+    let a = seat(&[], vec![creature(&cards, 0, "Guard")]);
+    let b = seat(&[], vec![creature(&cards, 1, "Guard")]);
+    let state = table(Phase::DeclareAttackers, cards, a, b);
+    for (controller, own) in [(Side::A, 0), (Side::B, 1)] {
+        assert!(state.still_legal(controller, Deed::Damage(1), Target::Creature(own)));
+        assert!(!state.still_legal(controller, Deed::Damage(1), Target::Creature(1 - own)));
+    }
+}
+
+/// KEY-1.1: a ground blocker skips the flyer. Reach and flying both allow the block.
+#[test]
+fn flyers_require_a_suitable_blocker() {
+    let catalog = combat_catalog();
+    for (name, target) in [("Soldier", 1), ("Wall", 0), ("Guard", 0)] {
+        let attackers = ["Guard", "Soldier"].into_iter().enumerate().map(|(number, name)| {
+            let mut attacker = creature(&catalog, number, name);
+            attacker.combat = Combat::Attacking { blocked: false };
+            attacker.tapped = number == 1;
+            attacker
+        }).collect();
+        let defending = seat(&[], vec![creature(&catalog, 2, name)]);
+        let mut state = table(Phase::DeclareBlockers, catalog.clone(), seat(&[], attackers), defending);
+        state.attacked = true;
+        assert!(matches!(chosen(&state), Action::Block(2, n) if n == target));
+    }
+}
+
+/// KEY-1.2 and KEY-1.3: the defender stays home and vigilance is not a second attack.
+#[test]
+fn only_the_vigilant_attacker_declares() {
+    let catalog = combat_catalog();
+    let first = seat(&[], vec![creature(&catalog, 0, "Wall"), creature(&catalog, 1, "Guard")]);
+    let start = table(Phase::DeclareAttackers, catalog, first, seat(&[], vec![]));
+    assert!(matches!(chosen(&start), Action::Attack(1)));
+    let next = after(start, Action::Attack(1));
+    assert!(!next.seats[0].battlefield[1].tapped);
+    assert!(matches!(chosen(&next), Action::Done));
 }
 
 /// TURN-7.1, rule 508.8: a declared attacker that has left the battlefield still
@@ -169,7 +521,7 @@ fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
     let catalog = catalog();
     let mut black = creature(&catalog, 0, "Test Kite");
     let cards = parse(
-        b"[[card]]\nname = \"Shade\"\ntype = \"Creature\"\nmana_cost = \"B\"\npower = 1\ntoughness = 1\n",
+        b"[[card]]\nname = \"Shade\"\ntype = \"Artifact Creature\"\nmana_cost = \"B\"\npower = 1\ntoughness = 1\n",
     );
     let shade = Rc::new(Catalog::new(read_catalog(&cards.unwrap()).unwrap()));
     black.card = 0;
@@ -178,21 +530,27 @@ fn a_black_creature_is_no_target_for_an_effect_on_nonblack_ones() {
     let a = seat(&[], vec![black]);
     let b = seat(&[], vec![other]);
     let table = table(Phase::DeclareAttackers, shade, a, b);
-    assert!(!table.still_legal(Deed::Destroy(false), Target::Player(Side::A)));
+    assert!(!table.targets(Deed::Destroy(false, true, None), black));
+    let small = Deed::Destroy(false, false, Some(1));
+    assert!(table.targets(small, black));
+    assert!(!table.targets(small, Permanent { bonus_toughness: 1, ..black }));
+    assert!(!table.targets(Deed::Destroy(false, false, Some(0)), black));
+    assert!(!table.still_legal(Side::A, Deed::Destroy(false, false, None), Target::Player(Side::A)));
     for number in 0..2 {
-        assert!(!table.still_legal(Deed::Destroy(true), Target::Creature(number)));
-        assert!(table.still_legal(Deed::Destroy(false), Target::Creature(number)));
+        assert!(!table.still_legal(Side::A, Deed::Destroy(true, false, None), Target::Creature(number)));
+        assert!(table.still_legal(Side::A, Deed::Destroy(false, false, None), Target::Creature(number)));
     }
 }
 
-/// PLAY-1: with nothing to declare or choose, the strategy passes.
+/// PLAY-1: with nothing to declare or choose, the strategy passes, or says it
+/// is done where damage is waiting to be assigned.
 #[test]
 fn nothing_is_declared_outside_the_steps_that_declare() {
     let (mut table, _) = declaring();
-    for phase in [Phase::Untap, Phase::CombatDamage] {
-        table.phase = phase;
-        assert!(matches!(chosen(&table), Action::Pass));
-    }
+    table.phase = Phase::Untap;
+    assert!(matches!(chosen(&table), Action::Pass));
+    table.phase = Phase::CombatDamage;
+    assert!(matches!(chosen(&table), Action::Done));
 }
 
 /// COMBAT-3: a blocker whose attacker has left deals no damage, and a creature
@@ -298,6 +656,46 @@ fn two_land_plays_can_fund_a_creature() {
     assert!(matches!(chosen(&next), Action::PlayLand(card) if card == forest.max(mountain)));
 }
 
+// Spec: KEY-1.10, MANA-1.3
+// Why: even with two land plays the second legend cannot fund the creature.
+#[test]
+fn two_legendary_lands_make_only_one_source() {
+    let text = vector("cards.toml").replace(
+        "name = \"Forest\"",
+        "name = \"Forest\"\nsupertypes = [\"Legendary\"]",
+    );
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let bear = named(&catalog, "Grizzly Bears");
+    let forest = named(&catalog, "Forest");
+    let other = creature(&catalog, 0, "Test Goblin Raider");
+    let mut first = seat(&[bear, forest, forest], vec![other]);
+    first.land_allowance = 2;
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::PlayLand(card) if card == forest));
+    let next = after(state, Action::PlayLand(forest));
+    assert!(matches!(chosen(&next), Action::Pass));
+}
+
+// Spec: step 9 plays a second legendary land where the one controlled is tapped.
+// Why: the new copy is untapped and is the one kept.
+#[test]
+fn a_tapped_legendary_land_is_replaced() {
+    let text = vector("cards.toml").replace(
+        "name = \"Forest\"",
+        "name = \"Forest\"\nsupertypes = [\"Legendary\"]",
+    );
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+    let bear = named(&catalog, "Grizzly Bears");
+    let forest = named(&catalog, "Forest");
+    let mut spent = creature(&catalog, 0, "Forest");
+    spent.tapped = true;
+    let first = seat(&[bear, forest], vec![spent]);
+    let mut state = table(Phase::SecondMain, catalog, first, seat(&[], Vec::new()));
+    state.priority = Some(Side::A);
+    assert!(matches!(chosen(&state), Action::PlayLand(card) if card == forest));
+}
+
 // Spec: a pump in first main calls for a land only when one is needed.
 // Why: an existing source suffices, so the player waits for combat.
 #[test]
@@ -372,5 +770,237 @@ fn the_vector_games_finish() {
         let winners =
             play_files(&document, &entries(fields[0]), &entries(fields[1]), seed, games);
         assert_eq!(winners.ok().map(|winners| winners.len()), Some(games as usize));
+    }
+}
+
+/// KEY-1.10: an opposing copy is independent, the controller chooses which of
+/// their own to keep, and indestructible saves neither.
+#[test]
+fn legend_entry() {
+    let text = r#"
+[[card]]
+name = "Hero"
+type = "Creature"
+mana_cost = "0"
+power = 1
+toughness = 1
+keywords = ["indestructible"]
+supertypes = ["Legendary"]
+"#;
+    let cards = read_catalog(&parse(text.as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let mut game = table(Phase::SecondMain, catalog, seat(&[0, 0], vec![]), seat(&[], vec![]));
+    game.priority = Some(Side::A);
+    let action = chosen(&game);
+    assert!(matches!(action, Action::Cast(0, _, None)));
+    game = after(after(after(game, action), Action::Pass), Action::Pass);
+    assert!(matches!(chosen(&game), Action::Pass));
+    game.arrive(1, 0);
+    let duplicate = Action::Cast(0, game.seats[0].pool, None);
+    game = after(after(after(game, duplicate), Action::Pass), Action::Pass);
+    // Both stay until their controller, who has priority, chooses one.
+    assert_eq!(game.seats[0].battlefield.len(), 2);
+    assert!(matches!(game.priority, Some(Side::A)));
+    let newer = game.seats[0].battlefield[1].number;
+    // An untapped copy is kept, and among those the one that entered last.
+    assert!(matches!(chosen(&game), Action::Keep(number) if number == newer));
+    game.seats[0].battlefield[1].tapped = true;
+    assert!(matches!(chosen(&game), Action::Keep(0)));
+    game = after(game, Action::Keep(newer));
+    assert_eq!(game.seats[0].battlefield.len(), 1);
+    assert_eq!(game.seats[0].battlefield[0].number, newer);
+    assert_eq!(game.seats[0].graveyard, vec![0]);
+    assert_eq!(game.seats[1].battlefield.len(), 1);
+
+    // The player whose turn it is not chooses too, and a permanent of another
+    // name is none of the choice.
+    let squire = "[[card]]\nname = \"Squire\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                  power = 1\ntoughness = 1\n";
+    let cards = read_catalog(&parse(format!("{text}{squire}").as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let (hero, squire) = (named(&catalog, "Hero"), named(&catalog, "Squire"));
+    let copy = |n, name| creature(&catalog, n, name);
+    let theirs = vec![copy(0, "Squire"), copy(1, "Hero"), copy(2, "Hero")];
+    let mut state = table(Phase::SecondMain, catalog.clone(), seat(&[squire, hero], vec![]), seat(&[], theirs));
+    state.priority = Some(Side::A);
+    let cast = chosen(&state);
+    let state = after(after(after(state, cast), Action::Pass), Action::Pass);
+    assert!(matches!(state.priority, Some(Side::B)));
+    assert!(matches!(chosen(&state), Action::Keep(2)));
+
+    // Zero toughness removes the first copy before the next cast.
+    let fragile = text.replace("toughness = 1", "toughness = 0");
+    let cards = read_catalog(&parse(fragile.as_bytes()).unwrap()).unwrap();
+    let catalog = Rc::new(Catalog::new(cards));
+    let mut state = table(Phase::SecondMain, catalog, seat(&[0, 0], vec![]), seat(&[], vec![]));
+    state.priority = Some(Side::A);
+    let cast = chosen(&state);
+    let next = after(after(after(state, cast), Action::Pass), Action::Pass);
+    assert!(matches!(chosen(&next), Action::Cast(0, _, None)));
+}
+
+/// Every effect of a list happens, in written order: a spell may damage its
+/// target and add mana, and an ability may add mana twice.
+#[test]
+fn a_list_does_all_its_effects() {
+    let text = b"[[card]]\nname = \"Jolt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ damage = 2, target = \"any\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Spring\"\ntype = \"Land\"\nmana_cost = \"0\"\n\
+                 [[card.ability]]\ncost = [{ tap = true }]\n\
+                 effect = [{ add_mana = \"R\" }, { add_mana = \"G\" }]\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let jolt = named(&catalog, "Jolt");
+    let spring = creature(&catalog, 0, "Spring");
+    let first = seat(&[jolt, jolt], vec![spring]);
+    let mut table = table(Phase::FirstMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let table = after(table, Action::Activate(0, 0, Five { w: 0, u: 0, b: 0, r: 0, g: 0 }, None));
+    assert_eq!((table.seats[0].pool.r, table.seats[0].pool.g), (1, 1));
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let cast = Action::Cast(jolt, none, Some(Target::Player(Side::B)));
+    let table = after(table, cast);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert_eq!(table.seats[1].life, 18);
+    assert_eq!(table.seats[0].pool.r, 2);
+}
+
+/// A list shares one target: with that gone, nothing in the list happens.
+#[test]
+fn a_list_with_no_target_left_adds_no_mana() {
+    let text = b"[[card]]\nname = \"Jolt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ damage = 2, target = \"any\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                 power = 1\ntoughness = 1\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let jolt = named(&catalog, "Jolt");
+    let imp = creature(&catalog, 0, "Imp");
+    let first = seat(&[jolt, jolt], vec![imp]);
+    let mut table = table(Phase::FirstMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let cast = || Action::Cast(jolt, none, Some(Target::Creature(0)));
+    let table = after(after(table, cast()), cast());
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert_eq!(table.seats[0].pool.r, 1);
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.stack.is_empty());
+    assert_eq!(table.seats[0].pool.r, 1);
+}
+
+/// With the target destroyed by one effect, the next one finds nothing.
+#[test]
+fn an_effect_after_its_target_is_gone_does_nothing() {
+    let text = b"[[card]]\nname = \"Wilt\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ destroy = true, target = \"creature\" }, \
+                 { destroy = true, target = \"creature\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"0\"\n\
+                 power = 1\ntoughness = 1\n";
+    let catalog = Rc::new(Catalog::new(read_catalog(&parse(text).unwrap()).unwrap()));
+    let wilt = named(&catalog, "Wilt");
+    let imp = creature(&catalog, 0, "Imp");
+    let first = seat(&[wilt], vec![imp]);
+    let mut table = table(Phase::FirstMain, catalog, first, seat(&[], Vec::new()));
+    table.priority = Some(Side::A);
+    let none = Five { w: 0, u: 0, b: 0, r: 0, g: 0 };
+    let table = after(table, Action::Cast(wilt, none, Some(Target::Creature(0))));
+    let table = after(after(table, Action::Pass), Action::Pass);
+    assert!(table.seats[0].battlefield.is_empty());
+    assert_eq!(table.seats[0].graveyard.len(), 2);
+}
+
+// Spec: a mana spell makes a creature payable in the second main.
+// Why: one that does more aims as the rest of it asks: a pump at its own
+// creature, damage at the opponent's.
+#[test]
+fn a_mana_spell_that_does_more_aims_as_the_rest_asks() {
+    for (effect, target) in [("pump = [1, 1], target = \"creature\"", 0), ("damage = 1, target = \"any\"", 1)] {
+        let text = format!(
+            "[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+             effect = [{{ {effect} }}, {{ add_mana = \"R\" }}]\n\
+             [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+             power = 1\ntoughness = 1\n"
+        );
+        let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+        let (surge, imp) = (named(&catalog, "Surge"), named(&catalog, "Imp"));
+        let own = vec![creature(&catalog, 0, "Imp")];
+        let theirs = vec![creature(&catalog, 1, "Imp")];
+        let mut state = table(Phase::SecondMain, catalog, seat(&[surge, imp], own), seat(&[], theirs));
+        state.priority = Some(Side::A);
+        assert!(matches!(chosen(&state), Action::Cast(c, _, Some(Target::Creature(n))) if c == surge && n == target));
+    }
+}
+
+/// A declared companion that the planned blocks leave out, being tapped, is
+/// still given its partner.
+#[test]
+fn a_lone_declared_companion_is_given_a_partner() {
+    let cards = combat_catalog();
+    let mut attacker = creature(&cards, 0, "Soldier");
+    attacker.combat = Combat::Attacking { blocked: true };
+    let mut declared = creature(&cards, 1, "Pack");
+    declared.tapped = true;
+    declared.combat = Combat::Blocking { attacker: 0, assigned: 0 };
+    let blockers = vec![declared, creature(&cards, 2, "Pack")];
+    let mut state = table(Phase::DeclareBlockers, cards, seat(&[], vec![attacker]), seat(&[], blockers));
+    state.attacked = true;
+    assert!(matches!(chosen(&state), Action::Block(2, 0)));
+}
+
+// Spec: a mana spell is cast only where the rest cannot help the opponent.
+// Why: damage may go on a creature that survives it, a keyword may not.
+#[test]
+fn a_mana_spell_aims_only_where_it_cannot_help_the_opponent() {
+    for (effect, cast) in [("damage = 1, target = \"any\"", true), ("grant = \"lifelink\", target = \"creature\"", false)] {
+        let text = format!(
+            "[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"1\"\n\
+             discount = {{ target = \"tapped\", generic = 1 }}\n\
+             effect = [{{ {effect} }}, {{ add_mana = \"R\" }}]\n\
+             [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+             power = 1\ntoughness = 1\n\
+             [[card]]\nname = \"Ox\"\ntype = \"Creature\"\nmana_cost = \"G\"\n\
+             power = 2\ntoughness = 2\n"
+        );
+        let catalog = Rc::new(Catalog::new(read_catalog(&parse(text.as_bytes()).unwrap()).unwrap()));
+        let (surge, imp) = (named(&catalog, "Surge"), named(&catalog, "Imp"));
+        let mut ox = creature(&catalog, 1, "Ox");
+        ox.tapped = true;
+        let mut state = table(Phase::SecondMain, catalog, seat(&[surge, imp], vec![]), seat(&[], vec![ox]));
+        state.priority = Some(Side::A);
+        let choice = chosen(&state);
+        assert_eq!(matches!(choice, Action::Cast(c, _, Some(Target::Creature(1))) if c == surge), cast);
+        assert_eq!(matches!(choice, Action::Pass), !cast);
+    }
+}
+
+// Spec: a mana spell is cast only where the rest cannot help the opponent.
+// Why: with no creature to hit, damage goes to the opponent, and a spell that
+// only destroys is held. The reader refuses a list that also grants a keyword;
+// one built by hand has nowhere to go either.
+#[test]
+fn a_mana_spell_with_no_creature_to_hit_burns_or_is_held() {
+    let text = b"[[card]]\nname = \"Surge\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ damage = 1, target = \"any\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Fell\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ destroy = true, target = \"creature\" }, { add_mana = \"R\" }]\n\
+                 [[card]]\nname = \"Link\"\ntype = \"Instant\"\nmana_cost = \"0\"\n\
+                 effect = [{ grant = \"lifelink\", target = \"creature\" }]\n\
+                 [[card]]\nname = \"Imp\"\ntype = \"Creature\"\nmana_cost = \"R\"\n\
+                 power = 1\ntoughness = 1\n";
+    for (spell, grants) in [("Surge", false), ("Fell", false), ("Fell", true)] {
+        let mut cards = read_catalog(&parse(text).unwrap()).unwrap();
+        if grants {
+            let index = |name: &str| cards.iter().position(|card| card.name.iter().copied().eq(name.chars())).unwrap();
+            let (to, link) = (index(spell), index("Link"));
+            let grant = cards[link].effects[0];
+            cards[to].effects.push(grant);
+        }
+        let catalog = Rc::new(Catalog::new(cards));
+        let (held, imp) = (named(&catalog, spell), named(&catalog, "Imp"));
+        let mut state = table(Phase::SecondMain, catalog, seat(&[held, imp], vec![]), seat(&[], vec![]));
+        state.priority = Some(Side::A);
+        let choice = chosen(&state);
+        let burns = spell == "Surge";
+        assert_eq!(matches!(choice, Action::Cast(c, _, Some(Target::Player(Side::B))) if c == held), burns);
+        assert_eq!(matches!(choice, Action::Pass), !burns);
     }
 }

@@ -32,9 +32,9 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | MANA-1 | 5 | Casting spends exactly the cost's total, and only mana that was in the pool. |
 | MANA-2 | 5 | Mana and lands a payment does not use stay as they were. |
 | MANA-3 | 5 | A mana pool does not carry over from one phase to the next. |
-| MANA-4 | 5 | Mana is made only by paying an ability's cost. |
+| MANA-4 | 5 | Mana is made only by paying an ability's cost or by an effect that resolves. |
 | TURN-1 | 5 | A turn advances the turn number by exactly one. |
-| TURN-2 | 5 | Nothing raises a life total. |
+| TURN-2 | 5 | Nothing raises a life total. Withdrawn at milestone 7, when cards gain life. |
 | TURN-3 | 5 | Playing cards never adds a card to the hand; only draws and returns do. |
 | TURN-4 | 5 | A player plays no more lands in a turn than their allowance. |
 | TURN-5 | 5 | Every action uses something up, so a phase ends. |
@@ -42,13 +42,17 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | TURN-7 | 5 | Each phase of a turn allows only what belongs to it. |
 | COMBAT-1 | 6 | A creature that has blocked is not available to block again in that combat. |
 | COMBAT-2 | 6 | Removing a creature never increases what is on the battlefield. |
-| COMBAT-3 | 6 | A creature with toughness 0 or damage at least its toughness leaves the battlefield before any player moves again. |
+| COMBAT-3 | 6 | Before any player moves again, a creature with zero toughness leaves the battlefield. A creature with damage at least equal to its toughness also leaves unless it has indestructible. |
 | SPELL-1 | 6 | Resolving spells never changes the turn or the phase. |
 | SPELL-2 | 6 | A chosen target is on the battlefield or is a player. |
 | SPELL-3 | 6 | The stack resolves last in, first out, and only after both players pass one after the other. |
 | SPELL-4 | 6 | A spell or ability whose target is no longer legal changes nothing but its own place. |
 | DECK-3 | 6 | Every card of a deck is in exactly one place: library, hand, stack, battlefield or graveyard. |
-| HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn can still cast it then: its other casts leave the spell's cost payable. |
+| HOLD-1 | 6 | A strategy that holds a spell for the opponent's turn keeps its cost payable: none of its other casts or abilities leaves it unpayable. |
+| KEY-1 | 7 | Each card ability changes what is legal, or what happens, exactly as its rule says. |
+| TRIG-1 | 7 | A triggered ability goes on the stack once for each time its event happens, before any player moves. |
+| LAND-1 | 7 | A permanent that entered tapped makes no mana before it untaps. |
+| SHUFFLE-5 | 7 | A shuffle during a game depends only on the cards left, the seed, the game, the player and how many such shuffles came before. |
 | LOOK-1 | 8 | Looking ahead never replaces the best line found with a worse one, and ties keep the earlier line. |
 | SAMPLE-2 | 9 | A game depends only on the cards actually drawn from a library, unless something reads the library itself. |
 | SAMPLE-3 | 9 | A paired comparison reuses a game's result only where the other game would be the same. |
@@ -60,3 +64,73 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | BOUNDS-2 | 9 | More confidence never narrows the error bars. |
 | EXACT-1 | — | The wins counted from a state are defined by the rules alone, over every order of both libraries. |
 | EXACT-2 | — | An exact solver reports those wins, or true bounds on them when it runs out of room. |
+
+## Limitations
+
+What is not promised or not built, as of milestone 7A.
+
+### Not built yet
+
+- Guarantees from milestones 8 and 9 are demonstrated nowhere, nor are TRIG-1,
+  LAND-1 and SHUFFLE-5.
+- `play` prints the winner of each game. It reports no win rate or error bar.
+- There is no sideboarding, best of three, parallel running, lookahead or
+  strategy file.
+- Of milestone 7, only part 7A is played. Artifacts that are not creatures,
+  triggered abilities and the other additions of 7B and 7C are not.
+- No version computes exact win rates.
+
+### What the claims mean
+
+- They are about these chapters, not the printed game. That the chapters match
+  the real rules is checked only by examples and rulings.
+- Games are played by the strategy the chapters describe, so who wins says
+  nothing about best play or a good human player.
+- Nothing compares results with real match results.
+- Sampling assumes the generator's draws are uniform and independent.
+
+### Proofs and tests
+
+- Lean and Rust with Verus prove. Haskell and C++ only test, on generated
+  inputs, so a rare case can be missed.
+- A proof is only as good as its statement, which a person has to review. It
+  also trusts the prover, the compiler, the libraries and the code the prover
+  does not check: reading arguments and files, and printing.
+- Lean proves MANA-1.3 only where no instant held adds mana, no creature held
+  has toughness 0, and nothing held or on the battlefield has damage enough to
+  finish the opponent. One example tests a mana spell that cannot be paid for.
+- [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
+  their guarantee is a person's judgement.
+
+### The default strategy
+
+- It may tap its only attacker for the mana to clear a blocker or to ready a
+  pump, and may then cast a second such spell with nothing left to attack with.
+  This waits for lookahead.
+- With one attacker and two creatures that could block it, the first in card
+  order needing a companion, the chapters do not fix whether one blocks or both.
+  This waits for lookahead too.
+- A creature cast can give a mana spell its first target, and casting that spell
+  next can strand another creature already chosen. This waits for lookahead.
+- A mana spell's pump or grant is aimed at the first creature even where only
+  another target would make it payable.
+
+### The game
+
+Only what the chapters describe is played. In particular there are no
+mulligans, enchantments, sorceries, planeswalkers, tokens, counters or spells
+that counter spells. A spell or ability has at most one target.
+
+### Sizes
+
+A card file or request outside these is refused.
+
+| Limit | Value | Versions |
+|---|---|---|
+| cards in one deck | at most 10000 | all |
+| games in one run | 1 to 100000 | all |
+| a seed or stream | 0 to 2^64 - 1 | all |
+| one mana cost, all symbols together | at most 10000 | all |
+| power, toughness, damage, a bonus or mana added, on a card | at most 20 | all |
+| effects in one list | 1 to 6 | all |
+| items in one ability's cost | at most 6 | all |

@@ -3,15 +3,21 @@
 
 #include <rapidcheck.h>
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
 #include <mtg/game.hpp>
+#include <mtg/reading.hpp>
+#include <mtg/strategy.hpp>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "generators.hpp"
@@ -317,18 +323,43 @@ TEST_CASE("MANA_1_3") {
         // mana.
         for (mtg::CardInfo& card : position.matchup.catalog) {
             std::erase_if(card.abilities, [](const mtg::Ability& ability) {
-                return !statements::adds_mana(ability.effect);
+                return !statements::adds_mana(ability.effects);
             });
         }
         for (Side& side : position.rest.sides) {
             std::erase_if(side.hand, [&](const mtg::HandCard& card) {
-                const auto& effect = position.matchup.catalog.at(std::get<Card>(card)).effect;
-                return effect && !statements::adds_mana(*effect);
+                const auto& effect = position.matchup.catalog.at(std::get<Card>(card)).effects;
+                return !statements::adds_mana(effect);
             });
         }
         const mtg::State state = state_of(position);
         RC_ASSERT(statements::MANA_1_3(position.matchup, state));
     }));
+}
+
+// Spec: KEY-1.16 "The default strategy casts no legendary card it already controls."
+// Why: MANA-1.3 chooses no second copy, so the cards chosen after it are still cast.
+TEST_CASE("MANA_1_3 chooses no second copy of a legend") {
+    const bool controlled = GENERATE(true, false);
+    const mtg::Catalog catalog = mtg::read_catalog(
+        "[[card]]\nname = 'Test Hero'\nsupertypes = ['Legendary']\ntype = 'Creature'\n"
+        "mana_cost = '0'\npower = 2\ntoughness = 2\n"
+        "[[card]]\nname = 'Test Ox'\ntype = 'Creature'\nmana_cost = '0'\npower = 3\n"
+        "toughness = 3\n");
+    const Card hero = 0;
+    const Card bull = 1;
+    const Cards deck{2, 1};
+    const mtg::Matchup matchup{.catalog = catalog, .decks = {deck, deck}};
+    mtg::State state = mtg::Rules::deal({}, mtg::Player::a);
+    state.turn = 3;
+    state.phase = mtg::Phase::second_main;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = mtg::Player::a;
+    if (controlled) {
+        state.sides.at(0).battlefield = {{.number = 0, .card = hero}};
+    }
+    state.sides.at(0).hand = {hero, hero, bull};
+    CHECK(statements::MANA_1_3(matchup, state));
 }
 
 // Spec: MANA-2.1 "The mana a cast does not spend stays in the pool, and a cast taps nothing."
@@ -376,15 +407,6 @@ TEST_CASE("TURN_1_1") {
     }));
 }
 
-// Spec: TURN-2.1 "No move raises a life total."
-// Why: TURN-2 says nothing raises a life total.
-TEST_CASE("TURN_2_1") {
-    CHECK(rc::check([] {
-        const Position position = *any_position();
-        RC_ASSERT(statements::TURN_2_1(rules_of(position), state_of(position), any_move(position)));
-    }));
-}
-
 // Spec: TURN-3.1 "Playing a card adds no card to a hand."
 // Why: TURN-3 says only draws and returns add to a hand.
 TEST_CASE("TURN_3_1") {
@@ -406,8 +428,9 @@ TEST_CASE("TURN_4_1") {
 }
 
 // Spec: TURN-5.1 "With cards from a card file, every move but a pass or done takes a card from a
-// hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block."
-// Why: TURN-5 says every action uses something up, so a phase cannot go on for ever.
+// hand, taps or sacrifices a permanent, gives a point of damage, or declares a previously
+// undeclared attacker or blocker." Why: TURN-5 says every action uses something up, so a phase
+// cannot go on for ever.
 TEST_CASE("TURN_5_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
@@ -464,6 +487,541 @@ TEST_CASE("TURN_7_3") {
     }));
 }
 
+namespace {
+mtg::State declaring_attack() {
+    mtg::State state;
+    state.phase = mtg::Phase::declare_attackers;
+    state.awaits = mtg::Awaits::attackers;
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
+    state.next_number = 1;
+    return state;
+}
+
+std::string guard(const std::string& keywords, const std::string& name = "Guard") {
+    return "[[card]]\nname = \"" + name +
+           "\"\ntype = 'Creature'\nmana_cost = '0'\n"
+           "power = 1\ntoughness = 1\nkeywords = " +
+           keywords + "\n";
+}
+
+Card card_named(const mtg::Catalog& catalog, std::string_view name) {
+    const auto found = std::ranges::find(catalog, name, &mtg::CardInfo::name);
+    return Card{static_cast<std::size_t>(found - catalog.begin())};
+}
+}  // namespace
+
+// Spec: KEY-1.1 "A block of a flying attacker is legal only for a blocker with flying or reach."
+// Why: both keywords permit a block that an ordinary creature cannot make.
+TEST_CASE("KEY_1_1") {
+    const auto catalog = mtg::read_catalog(guard("['flying']", "Falcon") +
+                                           guard("['reach']", "Spider") + guard("[]", "Wolf"));
+    REQUIRE(catalog.front().flying);
+    REQUIRE(catalog.at(1).reach);
+    auto state = declaring_attack();
+    state.phase = mtg::Phase::declare_blockers;
+    state.awaits = mtg::Awaits::blockers;
+    state.attacked = true;
+    state.sides.front().battlefield.front().attacking = true;
+    state.sides.front().battlefield.front().card = GENERATE(Card{0}, Card{1}, Card{2});
+    const bool tapped = GENERATE(false, true);
+    for (Card card = 0; card < catalog.size(); ++card) {
+        state.sides.back().battlefield.push_back(
+            {.number = state.next_number++, .card = card, .tapped = tapped});
+    }
+    CHECK(statements::KEY_1_1(Rules{catalog}, state));
+}
+
+// Spec: KEY-1.11 "A creature that requires a companion neither attacks nor blocks alone."
+// Why: two possible blocks by the same creature still leave it alone.
+TEST_CASE("KEY_1_11") {
+    const auto catalog = mtg::read_catalog(guard("['needs_companion']"));
+    const Rules rules{catalog};
+    auto state = declaring_attack();
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Attack{0}));
+    state.sides.front().battlefield.push_back({.number = 1, .card = 0, .since_turn_began = true});
+    state.next_number = 2;
+    REQUIRE(statements::is_legal(rules, state, mtg::Attack{0}));
+    state = statements::following(rules, state, mtg::Attack{0});
+    CHECK(statements::KEY_1_11(rules, state));
+    state = statements::following(rules, state, mtg::Attack{1});
+    CHECK(statements::is_legal(rules, state, mtg::Done{}));
+    state.phase = mtg::Phase::declare_blockers;
+    state.awaits = mtg::Awaits::blockers;
+    state.sides.back().battlefield.push_back({.number = 2, .card = 0});
+    state.next_number = 3;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Block{.blocker = 2, .attacker = 0}));
+    state.sides.back().battlefield.push_back({.number = 3, .card = 0});
+    state.next_number = 4;
+    state = statements::following(rules, state, mtg::Block{.blocker = 2, .attacker = 0});
+    CHECK(statements::KEY_1_11(rules, state));
+    CHECK(statements::is_legal(rules, state, mtg::Block{.blocker = 3, .attacker = 0}));
+}
+
+// Spec: KEY-1.2 "A creature with defender is never a legal attacker."
+// Why: an otherwise eligible defender must be excluded even with vigilance.
+TEST_CASE("KEY_1_2") {
+    const auto catalog = mtg::read_catalog(guard("['defender', 'vigilance']"));
+    REQUIRE(catalog.front().defender);
+    CHECK(statements::KEY_1_2(Rules{catalog}, declaring_attack()));
+}
+
+// Spec: KEY-1.3 "Attacking taps a creature exactly when it lacks vigilance."
+// Why: a vigilant creature must still spend its one attack declaration.
+TEST_CASE("KEY_1_3") {
+    const bool vigilant = GENERATE(false, true);
+    const auto catalog = mtg::read_catalog(guard(vigilant ? "['vigilance']" : "[]"));
+    REQUIRE(catalog.front().traits.vigilance == vigilant);
+    const Rules rules{catalog};
+    const auto state = declaring_attack();
+    REQUIRE(statements::TURN_7_3(rules, state));
+    CHECK(statements::TURN_5_1(rules, state, mtg::Attack{0}));
+    CHECK(statements::KEY_1_3(rules, state));
+    const auto after = statements::following(rules, state, mtg::Attack{0});
+    CHECK(statements::TURN_7_3(rules, after));
+    CHECK(Rules::count(after) < Rules::count(state));
+}
+
+namespace {
+void pass_twice(const Rules& rules, mtg::State& state) {
+    state = statements::following(rules, state, mtg::Pass{});
+    CHECK(statements::TURN_7_1(rules, state));
+    state = statements::following(rules, state, mtg::Pass{});
+}
+
+mtg::State one_blocked_attacker(std::size_t blocker) {
+    mtg::State state;
+    state.phase = mtg::Phase::declare_blockers;
+    state.attacked = true;
+    state.sides.front().battlefield = {
+        {.number = 0, .card = 0, .attacking = true, .blocked = true},
+        {.number = 1, .card = 0, .attacking = true},
+    };
+    state.sides.back().battlefield = {{.number = 2, .card = blocker, .blocking = 0}};
+    state.next_number = 3;
+    return state;
+}
+
+void check_early_damage(const Rules& rules, mtg::State& state, bool protects) {
+    pass_twice(rules, state);
+    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
+    CHECK(state.sides.back().battlefield.empty() == !protects);
+    CHECK(state.sides.front().battlefield.size() == 2);
+    CHECK(state.sides.back().life == 19);
+}
+
+}  // namespace
+
+// Spec: KEY-1.4 "Only creatures with first strike or double strike
+// as the first damage step begins deal damage in that step. In the second step,
+// creatures deal damage if they had neither ability at the start of the first step
+// or now have double strike."
+// Why: the earlier step grants priority and a killed blocker cannot strike back.
+TEST_CASE("KEY_1_4") {
+    const bool protects = GENERATE(false, true);
+    const bool twice = GENERATE(false, true);
+    const auto catalog =
+        mtg::read_catalog(guard(twice ? "['double_strike']" : "['first_strike']", "Asp") +
+                          guard(protects ? "['indestructible']" : "[]", "Bear"));
+    const Rules rules{catalog};
+    auto state = one_blocked_attacker(1);
+    check_early_damage(rules, state, protects);
+    const auto before = state;
+    pass_twice(rules, state);
+    CHECK(state.phase == mtg::Phase::combat_damage);
+    CHECK(statements::KEY_1_4(catalog, before.sides.front().battlefield.back(),
+                              before.sides.back().life - state.sides.back().life));
+    CHECK(state.sides.front().battlefield.size() == 2U - static_cast<unsigned>(protects));
+}
+
+// Spec: chapter 7, "A list names one target at most".
+// Why: a second choice would split what one "target creature" clause says.
+TEST_CASE("The effects of a list share its one target") {
+    const auto catalog = mtg::read_catalog(guard("[]", "Bear") +
+                                           "[[card]]\nname='Trick'\ntype='Instant'\nmana_cost='0'\n"
+                                           "effect=[{pump=[0,1],target='creature'},{add_mana='R'},"
+                                           "{grant='trample',target='creature'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{1}};
+    state.sides.front().battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 0}};
+    state.next_number = 2;
+    CHECK(std::ranges::count_if(rules.legal_moves(state), [](const mtg::Move& move) {
+              return std::holds_alternative<mtg::Cast>(move);
+          }) == 2);
+    const mtg::Cast trick{.card = 1, .target = std::size_t{0}};
+    const auto cast = statements::following(rules, state, trick);
+
+    auto hit = cast;
+    pass_twice(rules, hit);
+    CHECK(hit.sides.front().battlefield.front().toughness_bonus == 1);
+    CHECK(hit.sides.front().battlefield.front().granted.trample);
+    CHECK(hit.sides.front().battlefield.back().toughness_bonus == 0);
+    CHECK(hit.sides.front().pool.at(3) == 1);
+
+    // With its only target gone, none of the list happens.
+    auto missed = cast;
+    missed.sides.front().battlefield.erase(missed.sides.front().battlefield.begin());
+    pass_twice(rules, missed);
+    CHECK(missed.sides.front().pool.at(3) == 0);
+}
+
+// Spec: chapter 7, "until end of turn".
+// Why: gaining first strike after early damage must not skip regular damage.
+TEST_CASE("A late first strike grant expires at cleanup") {
+    const auto catalog = mtg::read_catalog(guard("[]", "Asp") + guard("['first_strike']", "Bear") +
+                                           "[[card]]\nname='Quick'\ntype='Instant'\nmana_cost='0'\n"
+                                           "effect=[{grant='first_strike',target='creature'}]\n");
+    const Rules rules{catalog};
+    auto state = one_blocked_attacker(1);
+    state.sides.front().hand = {Card{2}};
+    pass_twice(rules, state);
+    REQUIRE(state.phase == mtg::Phase::first_strike_damage);
+    state = statements::following(rules, state, mtg::Cast{.card = 2, .target = std::size_t{1}});
+    pass_twice(rules, state);
+    REQUIRE(state.sides.front().battlefield.front().granted.first_strike);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().life == 19);
+    state.phase = mtg::Phase::end;
+    pass_twice(rules, state);
+    CHECK_FALSE(state.sides.front().battlefield.front().granted.first_strike);
+}
+
+// Spec: KEY-1.5 "Any damage from it is lethal."
+// Why: the source can gain deathtouch while its ability is pending.
+TEST_CASE("Pending damage uses the source's granted keyword") {
+    auto catalog = mtg::read_catalog(
+        guard("[]", "Asp") + "ability=[{cost=[{tap=true}],effect=[{damage=1,target='any'}]}]\n" +
+        guard("[]", "Bear") +
+        "[[card]]\nname='Venom'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{grant='deathtouch',target='creature'}]\n");
+    catalog.at(1).toughness = 4;
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{2}};
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
+    state.sides.back().battlefield = {{.number = 1, .card = 1}};
+    state.next_number = 2;
+    state =
+        statements::following(rules, state, mtg::Activate{.number = 0, .target = std::size_t{1}});
+    state = statements::following(rules, state, mtg::Cast{.card = 2, .target = std::size_t{0}});
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.empty());
+}
+
+// Spec: KEY-1.6 "A trampling attacker deals the player damage only when every
+// blocker left has been given lethal damage."
+// Why: one point of deathtouch is lethal, and extra damage stays optional.
+TEST_CASE("KEY_1_6") {
+    auto catalog =
+        mtg::read_catalog(guard("['trample','deathtouch']", "Asp") + guard("[]", "Bear"));
+    catalog.front().power = 4;
+    catalog.back().toughness = 3;
+    const Rules rules{catalog};
+    auto state = one_blocked_attacker(1);
+    state.sides.front().battlefield.pop_back();
+    state.sides.back().battlefield.push_back({.number = 3, .card = 1, .blocking = 0});
+    state.next_number = 4;
+    pass_twice(rules, state);
+    // The strategy gives each blocker its lethal damage and no more.
+    const mtg::Cards deck(catalog.size(), 1);
+    const mtg::Program program{catalog, deck};
+    auto chosen = state;
+    for (std::size_t left = 4; left > 0; --left) {
+        const auto moves = rules.legal_moves(chosen);
+        chosen = statements::following(rules, chosen,
+                                       moves.at(program(rules.view(chosen), std::span{moves})));
+        if (chosen.awaits != mtg::Awaits::damage) {
+            break;
+        }
+    }
+    CHECK(chosen.sides.back().life == 18);
+    state = statements::following(rules, state, mtg::Assign{2});
+    CHECK(statements::KEY_1_6(rules, state, state.sides.front().battlefield.front()));
+    state = statements::following(rules, state, mtg::Assign{3});
+    REQUIRE(statements::is_legal(rules, state, mtg::Done{}));
+    CHECK(statements::is_legal(rules, state, mtg::Assign{3}));
+    state = statements::following(rules, state, mtg::Done{});
+    CHECK(state.sides.back().life == 18);
+}
+
+// Spec: KEY-1.10 "After state-based actions no player controls two legendary permanents of one
+// name." Why: its controller chooses before anyone has priority, and the opponent's copy is
+// independent.
+TEST_CASE("KEY_1_10") {
+    const std::size_t kept = GENERATE(0U, 2U);
+    const auto* const keywords = GENERATE("[]", "['indestructible']", "['vigilance']");
+    const auto hero = guard(keywords);
+    const auto catalog = mtg::read_catalog(hero + "supertypes = ['Legendary']\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::second_main;
+    state.sides.front().hand.emplace_back(Card{0});
+    CHECK(mtg::chosen_creatures(catalog, rules.view(state), {}).size() == 1);
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.back().battlefield = {{.number = 1, .card = 0}};
+    state.next_number = 2;
+    CHECK(mtg::chosen_creatures(catalog, rules.view(state), {}).empty());
+    state = statements::following(rules, state, mtg::Cast{.card = 0});
+    pass_twice(rules, state);
+    CHECK(statements::KEY_1_10(catalog, state));
+    CHECK(rules.legal_moves(state) == std::vector<mtg::Move>{mtg::Keep{0}, mtg::Keep{2}});
+    state = statements::following(rules, state, mtg::Keep{kept});
+    CHECK(statements::KEY_1_10(catalog, state));
+    REQUIRE(state.sides.front().battlefield.size() == 1);
+    CHECK(state.sides.front().battlefield.front().number == kept);
+    CHECK(state.sides.front().graveyard.size() == 1);
+    CHECK(state.sides.back().battlefield.size() == 1);
+}
+
+// Spec: KEY-1.7 "A player's life rises by the damage their lifelink creatures deal."
+// Why: a dying blocker can save its controller from otherwise lethal damage.
+TEST_CASE("KEY_1_7") {
+    const auto catalog = mtg::read_catalog(guard("['lifelink']"));
+    auto state = one_blocked_attacker(0);
+    state.sides.back().life = GENERATE(as<std::size_t>{}, 1U, 2U, 20U);
+    const auto before = state;
+    pass_twice(Rules{catalog}, state);
+    CHECK(statements::KEY_1_7(before.sides.front(), state.sides.front(), 2, 0));
+    CHECK(statements::KEY_1_7(before.sides.back(), state.sides.back(), 1, 1));
+}
+
+// Spec: KEY-1.5 "A creature dealt damage by a creature with deathtouch leaves the battlefield
+// unless it is indestructible."
+// Why: merely blocking with zero power does not deal damage.
+TEST_CASE("KEY_1_5") {
+    const auto power = GENERATE(0U, 1U);
+    const bool protected_card = GENERATE(false, true);
+    auto catalog = mtg::read_catalog(guard("['deathtouch']", "Asp") +
+                                     guard(protected_card ? "['indestructible']" : "[]", "Bear"));
+    catalog.front().power = power;
+    catalog.back().toughness = 4;
+    const Rules rules{catalog};
+    mtg::State state;
+    state.attacked = true;
+    state.phase = mtg::Phase::declare_blockers;
+    state.passed = true;
+    state.priority = mtg::Player::b;
+    state.sides.front().battlefield = {
+        {.number = 0, .card = 1, .attacking = true, .blocked = true},
+    };
+    state.sides.back().battlefield = {{.number = 1, .card = 0, .blocking = 0}};
+    state.next_number = 2;
+    const auto after = statements::following(rules, state, mtg::Pass{});
+    CHECK(statements::KEY_1_5(catalog, state.sides.front().battlefield.front(), after.sides.front(),
+                              power));
+    CHECK(after.sides.front().battlefield.empty() == (power > 0 && !protected_card));
+    CHECK(after.sides.back().battlefield.empty());
+}
+
+// Spec: KEY-1.8 "Damage never takes an indestructible creature from the battlefield."
+// Why: lethal damage is marked, and a destroy spell still legally targets the survivor.
+TEST_CASE("KEY_1_8") {
+    const auto catalog =
+        mtg::read_catalog(guard("['indestructible']") +
+                          "[[card]]\nname='Remove'\ntype='Instant'\nmana_cost='0'\n"
+                          "effect=[{destroy=true,target='creature'}]\n"
+                          "[[card]]\nname='Zap'\ntype='Instant'\nmana_cost='0'\n"
+                          "effect=[{damage=1,target='any'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{1}, Card{2}};
+    state.sides.back().battlefield = {{.number = 0, .card = 0}};
+    state.next_number = 1;
+    const auto target = state.sides.back().battlefield.front();
+    for (Card card : {Card{2}, Card{1}}) {
+        state =
+            statements::following(rules, state, mtg::Cast{.card = card, .target = std::size_t{0}});
+        state = statements::following(rules, state, mtg::Pass{});
+        state = statements::following(rules, state, mtg::Pass{});
+        REQUIRE(statements::KEY_1_8(state.sides.back(), target));
+        CHECK(state.sides.back().battlefield.front().damage == 1);
+        CHECK(statements::COMBAT_3_1(catalog, state));
+    }
+}
+
+// Spec: KEY-1.9 "No target of a player's spell or ability is a hexproof creature of the
+// opponent's." Why: the same card on either side must have different target legality.
+TEST_CASE("KEY_1_9") {
+    const bool hexproof = GENERATE(false, true);
+    const bool granted = GENERATE(false, true);
+    const auto catalog = mtg::read_catalog(guard(hexproof ? "['hexproof']" : "[]") +
+                                           "[[card]]\nname='Zap'\ntype='Instant'\nmana_cost='0'\n"
+                                           "effect=[{damage=1,target='any'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{1}};
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.back().battlefield = {{.number = 1, .card = 0}};
+    state.sides.back().battlefield.front().granted.hexproof = granted;
+    state.next_number = 2;
+    const mtg::Cast own{.card = 1, .target = std::size_t{0}};
+    const mtg::Cast other{.card = 1, .target = std::size_t{1}};
+    CHECK(statements::is_legal(rules, state, other) == !(hexproof || granted));
+    CHECK(statements::is_legal(rules, state, own));
+    CHECK(statements::KEY_1_9(rules, state));
+    state = statements::following(rules, state, own);
+    state = statements::following(rules, state, mtg::Pass{});
+    state = statements::following(rules, state, mtg::Pass{});
+    CHECK(state.sides.front().battlefield.empty());
+}
+
+namespace {
+// A casts the only card of its hand, aimed at the permanent or player, and it resolves.
+mtg::State resolved(const Rules& rules, mtg::State state, const std::optional<mtg::Target>& aim) {
+    const auto card = std::get<Card>(state.sides.front().hand.front());
+    state = statements::following(rules, state, mtg::Cast{.card = card, .target = aim});
+    state = statements::following(rules, state, mtg::Pass{});
+    return statements::following(rules, state, mtg::Pass{});
+}
+
+// A creature of each side, the card `spell` in A's hand.
+mtg::State spell_board(Card spell) {
+    mtg::State state;
+    state.phase = mtg::Phase::second_main;
+    state.sides.front().hand = {spell};
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.sides.back().battlefield = {{.number = 1, .card = 0}};
+    state.next_number = 2;
+    return state;
+}
+
+// A creature, and an instant with these effects.
+mtg::Catalog with_instant(const mtg::Effects& effects) {
+    auto catalog = mtg::read_catalog(guard("[]") +
+                                     "[[card]]\nname='Spell'\ntype='Instant'\nmana_cost='0'\n"
+                                     "effect=[{damage=1,target='any'}]\n");
+    catalog.front().toughness = 9;
+    catalog.back().effects = effects;
+    return catalog;
+}
+}  // namespace
+
+// Spec: KEY-1.5 "Any damage from it is lethal." Why: a spell's damage is not marked as combat
+// damage is.
+TEST_CASE("KEY_1_5 outside combat") {
+    const auto amount = GENERATE(as<std::size_t>{}, 0U, 1U, 3U);
+    auto catalog = with_instant({mtg::Damage{amount}});
+    catalog.back().traits.deathtouch = true;
+    const auto after = resolved(Rules{catalog}, spell_board(1), mtg::Target{std::size_t{1}});
+    CHECK(after.sides.back().battlefield.empty() == (amount > 0));
+}
+
+// Spec: KEY-1.7 "A player's life rises by the damage their lifelink creatures deal." Why: a
+// spell with lifelink is not in combat, and its caster may be its target.
+TEST_CASE("KEY_1_7 outside combat") {
+    const auto amount = GENERATE(as<std::size_t>{}, 0U, 1U, 7U);
+    const auto aim = GENERATE(mtg::Target{mtg::Player::a}, mtg::Target{mtg::Player::b},
+                              mtg::Target{std::size_t{1}});
+    auto catalog = with_instant({mtg::Damage{amount}});
+    catalog.back().traits.lifelink = true;
+    const auto state = spell_board(1);
+    const auto after = resolved(Rules{catalog}, state, aim);
+    const auto gained = aim == mtg::Target{mtg::Player::a} ? 0 : amount;
+    CHECK(after.sides.front().life == state.sides.front().life + gained);
+}
+
+// Spec: KEY-1.12 "A second combat damage step happens exactly when a creature in combat had
+// first strike or double strike as the first began." Why: either side's creature can bring it
+// about, and both players get priority between.
+TEST_CASE("KEY_1_12") {
+    const bool first = GENERATE(false, true);
+    const bool twice = GENERATE(false, true);
+    const bool blocker_strikes = GENERATE(false, true);
+    auto catalog = mtg::read_catalog(guard("[]", "Plain") + guard("[]", "Quick"));
+    for (auto& card : catalog) {
+        card.toughness = 9;
+    }
+    catalog.back().traits.first_strike = first;
+    catalog.back().double_strike = twice;
+    const Rules rules{catalog};
+    auto state = one_blocked_attacker(blocker_strikes ? 1 : 0);
+    state.sides.front().battlefield.pop_back();
+    state.sides.front().battlefield.front().card = blocker_strikes ? 0 : 1;
+    pass_twice(rules, state);
+    const auto reached = state;
+    std::optional<mtg::State> next;
+    if (first || twice) {
+        pass_twice(rules, state);
+        next = state;
+    }
+    CHECK(statements::KEY_1_12(first || twice, reached, next));
+}
+
+// Spec: KEY-1.13 "A granted keyword acts as a printed one until cleanup and is then gone."
+// Why: every keyword that can be granted has to count and then expire.
+TEST_CASE("KEY_1_13") {
+    const auto traits = GENERATE(mtg::Traits{.vigilance = true}, mtg::Traits{.hexproof = true},
+                                 mtg::Traits{.indestructible = true},
+                                 mtg::Traits{.deathtouch = true}, mtg::Traits{.first_strike = true},
+                                 mtg::Traits{.lifelink = true}, mtg::Traits{.trample = true});
+    const auto catalog = with_instant({mtg::Grant{.rank = 0, .traits = traits}});
+    const Rules rules{catalog};
+    auto state = resolved(rules, spell_board(1), mtg::Target{std::size_t{0}});
+    const auto granting = state;
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(statements::KEY_1_13(catalog, traits, granting, state));
+}
+
+// Spec: KEY-1.14 "A destroy effect takes only a target meeting its restrictions." Why: vary each
+// restriction and each property of the target.
+TEST_CASE("KEY_1_14") {
+    const bool nonblack = GENERATE(false, true);
+    const bool nonartifact = GENERATE(false, true);
+    const auto limit = GENERATE(std::optional<std::size_t>{}, std::optional<std::size_t>{2});
+    const bool black = GENERATE(false, true);
+    const bool artifact = GENERATE(false, true);
+    const auto toughness = GENERATE(as<std::size_t>{}, 1U, 3U);
+    const mtg::Destroy destroy{
+        .nonblack = nonblack,
+        .nonartifact = nonartifact,
+        .max_toughness = limit,
+    };
+    auto catalog = with_instant({destroy});
+    catalog.front().colours = black ? mtg::colour(2) : mtg::Colours{0};
+    catalog.front().artifact = artifact;
+    catalog.front().toughness = toughness;
+    CHECK(statements::KEY_1_14(Rules{catalog}, spell_board(1), destroy,
+                               mtg::Cast{.card = 1, .target = std::size_t{1}}));
+}
+
+// Spec: KEY-1.15 "A spell costs its printed cost, less its discount in generic mana while its
+// target is tapped." Why: a discount may exceed the generic cost.
+TEST_CASE("KEY_1_15") {
+    const auto due = GENERATE(as<std::size_t>{}, 0U, 1U, 3U);
+    const auto discount = GENERATE(as<std::size_t>{}, 0U, 1U, 4U);
+    const bool tapped = GENERATE(false, true);
+    const mtg::CardInfo spell{
+        .name = "Spell",
+        .cost = {.generic = due, .coloured = {1}},
+        .discount = discount,
+    };
+    CHECK(statements::KEY_1_15(spell, {.number = 0, .tapped = tapped}));
+}
+
+// Spec: KEY-1.16 "The default strategy casts no legendary card it already controls." Why:
+// without one on the battlefield it casts the card, so holding it back is the rule's doing.
+TEST_CASE("KEY_1_16") {
+    const auto* const keywords = GENERATE("[]", "['flying']", "['vigilance']");
+    const auto catalog =
+        mtg::read_catalog(guard(keywords, "Hero") + "supertypes = ['Legendary']\n");
+    const Rules rules{catalog};
+    const mtg::Cards deck(catalog.size(), 1);
+    const mtg::Program program{catalog, deck};
+    const auto chosen = [&](const mtg::State& state) {
+        const auto moves = rules.legal_moves(state);
+        return moves.at(program(rules.view(state), std::span{moves}));
+    };
+    mtg::State state;
+    state.phase = mtg::Phase::second_main;
+    state.sides.front().hand.emplace_back(Card{0});
+    CHECK(std::holds_alternative<mtg::Cast>(chosen(state)));
+    state.sides.front().battlefield = {{.number = 0, .card = 0}};
+    state.next_number = 1;
+    CHECK(statements::KEY_1_16(catalog, state, chosen(state)));
+}
+
 // Spec: COMBAT-1.1 "A block is legal only for an untapped creature of the defending player that
 // blocks nothing yet, against an attacker."
 // Why: COMBAT-1 says a creature that has blocked is not available to block again in that combat.
@@ -484,10 +1042,9 @@ TEST_CASE("COMBAT_2_1") {
     }));
 }
 
-// Spec: COMBAT-3.1 "In every state where a player has priority, every creature has toughness above
-// its marked damage."
-// Why: COMBAT-3 says a creature with no toughness left over its damage leaves before any player
-// moves again.
+// Spec: COMBAT-3.1 "In every state where a player has priority, every creature has positive
+// toughness, and every creature without indestructible has toughness above its marked damage."
+// Why: only indestructible creatures may survive lethal damage.
 TEST_CASE("COMBAT_3_1") {
     CHECK(rc::check([] {
         const Position position = *any_position();
@@ -611,3 +1168,174 @@ TEST_CASE("SAMPLE_1_2") {
     }));
 }
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+
+// Spec: KEY-1.5 and KEY-1.7 "Any damage from it is lethal."
+// Why: sacrificing the source must not lose deathtouch or lifelink.
+TEST_CASE("A sacrificed creature can kill a larger creature and gain life") {
+    auto catalog = mtg::read_catalog(
+        guard("['deathtouch','lifelink']", "Asp") +
+        "ability = [{cost = [{sacrifice = true}], effect = [{damage = 1, target = 'any'}]}]\n" +
+        guard("[]", "Bear"));
+    catalog.back().toughness = 4;
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::first_main;
+    state.sides.front().battlefield = {{.number = 0, .card = 0, .since_turn_began = true}};
+    state.sides.back().battlefield = {{.number = 1, .card = 1}};
+    state.next_number = 2;
+    const mtg::Cards deck{0};
+    const mtg::Program player{catalog, deck};
+    const auto moves = rules.legal_moves(state);
+    const auto& choice = moves.at(player(rules.view(state), moves));
+    REQUIRE(choice == mtg::Move{mtg::Activate{.number = 0, .target = std::size_t{1}}});
+    state = statements::following(rules, state, choice);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.empty());
+    CHECK(state.sides.front().life == 21);
+}
+
+// Spec: SPELL-4.1 "Resolving with an illegal target changes only the stack and, for a spell, its
+// owner's graveyard." Why: a pump can put a legal target above the removal spell's limit.
+TEST_CASE("Destroy filters check artifact type and current toughness") {
+    const auto catalog = mtg::read_catalog(
+        guard("[]", "Bear") +
+        "[[card]]\nname='Golem'\ntype='Artifact Creature'\nmana_cost='0'\npower=1\ntoughness=1\n"
+        "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{destroy=true,target='creature',nonartifact=true,max_toughness=1}]\n"
+        "[[card]]\nname='Pump'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{pump=[0,1],target='creature'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {Card{2}, Card{3}};
+    state.sides.back().battlefield = {{.number = 0, .card = 0}, {.number = 1, .card = 1}};
+    state.next_number = 2;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 2, .target = std::size_t{1}}));
+    const mtg::Cast kill{.card = 2, .target = std::size_t{0}};
+    REQUIRE(statements::is_legal(rules, state, kill));
+    state = statements::following(rules, state, kill);
+    state = statements::following(rules, state, mtg::Cast{.card = 3, .target = std::size_t{0}});
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.size() == 2);
+}
+
+namespace {
+// A tapped 1/1 and a tapped 2/2 opposite a discounted spell that destroys a creature of
+// toughness 1 and adds a mana, in either order. It is offered only at the 1/1, then cast.
+struct ListedDestroy {
+    mtg::Catalog catalog;
+    mtg::State state;
+};
+
+ListedDestroy cast_listed_destroy(bool mana_first) {
+    const std::string destroy = "{destroy=true,target='creature',max_toughness=1}";
+    const std::string mana = "{add_mana='R'}";
+    ListedDestroy game{
+        .catalog = mtg::read_catalog(
+            guard("[]") +
+            "[[card]]\nname='Big'\ntype='Creature'\nmana_cost='0'\npower=2\ntoughness=2\n"
+            "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='1R'\n"
+            "discount={target='tapped',generic=1}\neffect=[" +
+            (mana_first ? mana + "," + destroy : destroy + "," + mana) +
+            "]\n[[card]]\nname='Pump'\ntype='Instant'\nmana_cost='0'\n"
+            "effect=[{pump=[0,1],target='creature'}]\n"),
+        .state = {},
+    };
+    const Rules rules{game.catalog};
+    const Card kill = card_named(game.catalog, "Kill");
+    const auto red = game.catalog.at(kill).cost.coloured;
+    auto& state = game.state;
+    state.sides.front().hand = {kill, card_named(game.catalog, "Pump")};
+    state.sides.front().pool = red;
+    state.sides.back().battlefield = {
+        {.number = 0, .card = card_named(game.catalog, "Guard"), .tapped = true},
+        {.number = 1, .card = card_named(game.catalog, "Big"), .tapped = true},
+    };
+    state.next_number = 2;
+    CHECK_FALSE(statements::is_legal(
+        rules, state, mtg::Cast{.card = kill, .mana = red, .target = std::size_t{1}}));
+    const mtg::Cast aimed{.card = kill, .mana = red, .target = std::size_t{0}};
+    REQUIRE(statements::is_legal(rules, state, aimed));
+    state = statements::following(rules, state, aimed);
+    return game;
+}
+}  // namespace
+
+// Spec: KEY-1.14 "A destroy effect takes only a target meeting its restrictions."
+// Why: the restrictions bind the offer, and every effect of the list is done.
+TEST_CASE("A destroy effect in a list destroys and the list adds its mana") {
+    auto [catalog, state] = cast_listed_destroy(GENERATE(false, true));
+    pass_twice(Rules{catalog}, state);
+    CHECK(state.sides.back().battlefield.size() == 1);
+    CHECK(state.sides.front().pool == catalog.at(card_named(catalog, "Kill")).cost.coloured);
+}
+
+// Spec: KEY-1.14 "A destroy effect takes only a target meeting its restrictions."
+// Why: a target that no longer meets them stops the whole list.
+TEST_CASE("A destroy effect in a list does nothing once its target outgrows it") {
+    auto [catalog, state] = cast_listed_destroy(GENERATE(false, true));
+    const Rules rules{catalog};
+    state = statements::following(
+        rules, state, mtg::Cast{.card = card_named(catalog, "Pump"), .target = std::size_t{0}});
+    pass_twice(rules, state);
+    pass_twice(rules, state);
+    CHECK(state.sides.back().battlefield.size() == 2);
+    CHECK(state.sides.front().pool == decltype(catalog.front().cost.coloured){});
+}
+
+// Spec: MANA-4.1 "for a mana ability, adds its mana", said here of a spell that resolves.
+// Why: a spell that also deals damage must keep the mana it adds.
+TEST_CASE("A resolving spell adds its mana beside the pool's") {
+    const auto catalog = mtg::read_catalog(
+        guard("[]") +
+        "[[card]]\nname='Bolt'\ntype='Instant'\nmana_cost='0'\n"
+        "effect=[{add_mana='R'},{damage=1,target='any'}]\n"
+        "[[card]]\nname='Red'\ntype='Instant'\nmana_cost='R'\neffect=[{add_mana='R'}]\n"
+        "[[card]]\nname='Green'\ntype='Instant'\nmana_cost='G'\neffect=[{add_mana='G'}]\n");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.sides.front().hand = {card_named(catalog, "Bolt")};
+    state.sides.front().pool = catalog.at(card_named(catalog, "Green")).cost.coloured;
+    auto expected = state.sides.front().pool;
+    for (std::size_t colour = 0; colour < expected.size(); ++colour) {
+        expected.at(colour) += catalog.at(card_named(catalog, "Red")).cost.coloured.at(colour);
+    }
+    const auto life = state.sides.back().life;
+    state = statements::following(
+        rules, state, mtg::Cast{.card = card_named(catalog, "Bolt"), .target = mtg::Player::b});
+    pass_twice(rules, state);
+    CHECK(state.sides.back().life == life - 1);
+    CHECK(state.sides.front().pool == expected);
+}
+
+// Spec: chapter 7, "lowers a spell's generic cost by N when its target is tapped".
+// Why: a discount larger than the generic cost still requires all colored mana.
+TEST_CASE("Discounts apply to tapped targets only") {
+    const auto catalog = mtg::read_catalog(
+        guard("[]") +
+        "[[card]]\nname='Kill'\ntype='Instant'\nmana_cost='2B'\n"
+        "discount={target='tapped',generic=3}\neffect=[{destroy=true,target='creature'}]\n");
+    REQUIRE(catalog.front().name == "Kill");
+    const Rules rules{catalog};
+    mtg::State state;
+    state.phase = mtg::Phase::declare_attackers;
+    state.active = mtg::Player::b;
+    state.attacked = true;
+    auto& own = state.sides.front();
+    own.hand = {Card{0}};
+    state.sides.back().battlefield = {
+        {.number = 0, .card = 1, .tapped = true, .attacking = true},
+        {.number = 1, .card = 1},
+    };
+    state.next_number = 2;
+    CHECK_FALSE(statements::is_legal(rules, state, mtg::Cast{.card = 0, .target = std::size_t{0}}));
+    own.pool = catalog.front().cost.coloured;
+    CHECK_FALSE(statements::is_legal(
+        rules, state, mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{1}}));
+    const mtg::Cards deck{0};
+    const mtg::Program player{catalog, deck};
+    const auto moves = rules.legal_moves(state);
+    const auto& choice = moves.at(player(rules.view(state), moves));
+    REQUIRE(choice == mtg::Move{mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{0}}});
+    CHECK(statements::MANA_1_1(rules, state, choice));
+}

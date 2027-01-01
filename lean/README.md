@@ -75,7 +75,7 @@ The proofs cover the program's own code and packages, not the dependencies.
 - a failing test;
 - a constant of the program, packages or tests that depends on an axiom other than
   `propext`, `Classical.choice` and `Quot.sound` (`scripts/Audit.lean`);
-- a definition of the program or a package that the program's tests never execute
+- a definition of the program or a package that no test executes
   (`scripts/coverage.sh`).
 
 ## Coverage
@@ -83,8 +83,9 @@ The proofs cover the program's own code and packages, not the dependencies.
 Lean has no line coverage: its compiler keeps no source positions in the code it
 generates. What is measured instead is function coverage. `scripts/coverage.sh`
 compiles the C that Lean generates for the program and its packages with gcov,
-runs the program's tests against that build, and requires every definition to be
-executed, in at least one of the copies the compiler makes of it. **A branch
+runs the tests linked against that build and running that build of the program,
+and requires every definition to be executed, in at least one of the copies the
+compiler makes of it. **A branch
 that no test takes, inside a function that some test enters, goes unnoticed.**
 Line coverage of that C is no substitute, since it has error and memory-reuse
 branches that no input reaches.

@@ -17,9 +17,9 @@ open TurnGame
 
 /-- What one use of the ability adds, when its one cost is tapping. -/
 def Ability.tapped? (ability : Ability) : Option (List Color) :=
-  match ability.cost, ability.effect with
-  | [.tap], .addMana colors => some colors
-  | _, _ => none
+  if ability.cost = [.tap] ∧ ability.isMana = true then
+    some (ability.effects.flatMap Effect.adds)
+  else none
 
 /-- What each such ability of the card adds, in the order of the abilities. -/
 def Card.yields (card : Card) : List (List Color) := card.abilities.filterMap Ability.tapped?
@@ -52,10 +52,9 @@ def sources (battlefield : List Permanent) : List Permanent :=
 /-- What each of them can add. -/
 def offers (permanents : List Permanent) : List (List (List Color)) := permanents.map (·.card.yields)
 
-/-- The strongest: highest power, then card order, then lowest number. -/
-def strongest (permanents : List Permanent) : Option Permanent :=
-  ((inCardOrder permanents).mergeSort fun first second =>
-    decide (second.power ≤ first.power)).head?
+/-- Strongest first: highest power, then card order, then lowest number. -/
+def byStrength (permanents : List Permanent) : List Permanent :=
+  (inCardOrder permanents).mergeSort fun first second => decide (second.power ≤ first.power)
 
 /-- Whether so much damage kills it. -/
 def killable (damage : Nat) (permanent : Permanent) : Bool :=
@@ -73,7 +72,16 @@ def abilitiesOf (permanents : List Permanent) : List (Permanent × Ability) :=
   (inCardOrder permanents).flatMap fun permanent =>
     permanent.card.abilities.map (permanent, ·)
 
-def creatureCards (view : View) : List Card := view.hand.filter Card.isCreature
+/-- Skip legends already controlled or already included in this plan. -/
+def available (seen : List Card) : List Card → List Card
+  | [] => []
+  | card :: rest =>
+    let later := available (card :: seen) rest
+    if card.legendary ∧ card ∈ seen then later else card :: later
+
+def View.candidates (view : View) := available (view.battlefield.map (·.card)) view.hand
+
+def creatureCards (view : View) : List Card := view.candidates.filter Card.isCreature
 
 /-- The creatures and instants held: every card but a land. -/
 def spellCards (view : View) : List Card := view.hand.filter (!·.isLand)
@@ -84,7 +92,7 @@ def spellCards (view : View) : List Card := view.hand.filter (!·.isLand)
 the stack empty, those with a mana ability whose one cost is tapping. -/
 def playable (view : View) : List Card :=
   if view.active = view.side ∧ view.phase.isMain ∧ view.stack.isEmpty then
-    (view.hand.filter fun card => card.isLand && !card.yields.isEmpty).mergeSort Card.le
+    (view.candidates.filter fun card => card.isLand && !card.yields.isEmpty).mergeSort Card.le
   else []
 
 /-- The choices of `n` of these, in order: those with the first before those without. -/
@@ -125,10 +133,10 @@ def landsFor (view : View) (from_ : List Permanent) (others : List Card) (cost :
 /-- A spell to cast or an ability to activate, and where to aim it. -/
 inductive Use where
   | spell (card : Card) (target : Option Target)
-  | ability (number : Nat) (ability : Ability) (target : Target)
+  | ability (number : Nat) (ability : Ability) (target : Option Target)
 
-def Use.cost : Use → ManaCost
-  | .spell card _ => card.cost
+def Use.cost (view : View) : Use → ManaCost
+  | .spell card target => card.price target view.battlefield view.theirBattlefield
   | .ability _ used _ => used.cost.mana
 
 /-- The sources that can make mana for it. The permanent whose own ability it is makes none if the
@@ -157,7 +165,7 @@ def Use.ready (view : View) : Use → Bool
 /-- The lands to play before it, leaving `hold` payable; `none` when it does not count. -/
 def Use.lands (hold : ManaCost) (view : View) (use : Use) : Option (List Card) :=
   if use.ready view then
-    landsFor view (use.sources hold view) (use.others view) (use.cost.add hold)
+    landsFor view (use.sources hold view) (use.others view) ((use.cost view).add hold)
   else none
 
 /-- What the strategy wants to do next: a particular move, or a use, spending this mana. -/
@@ -170,7 +178,7 @@ def Aim.is : Aim → Move → Bool
   | .perform (.spell card target) spent, .cast other paid at_ =>
     decide (other = card ∧ at_ = target ∧ Color.sorted paid = Color.sorted spent)
   | .perform (.ability number ability target) spent, .activate other used paid at_ =>
-    decide (other = number ∧ used = ability ∧ at_ = some target ∧
+    decide (other = number ∧ used = ability ∧ at_ = target ∧
       Color.sorted paid = Color.sorted spent)
   | .perform .., _ => false
 
@@ -214,7 +222,7 @@ termination_by letters generic => (letters.length, generic)
 /-- Play the first of the lands, or with none to play make mana for the use, or use it. -/
 def toward (others : ManaCost) (view : View) (use : Use) : List Card → Aim
   | land :: _ => .make (.land land)
-  | [] => setAside others (use.sources others view) use (Color.sorted use.cost.colored) use.cost.generic
+  | [] => setAside others (use.sources others view) use (Color.sorted (use.cost view).colored) (use.cost view).generic
       view.pool []
 
 /-- The first of these that counts, with the lands it needs. -/
@@ -224,37 +232,68 @@ def attempt (hold : ManaCost) (view : View) (uses : List Use) : Option Aim :=
 
 /-! ## The steps with priority -/
 
+/-- The damage all of the effects do. -/
+def damageTotal (effects : List Effect) : Nat :=
+  (effects.map fun
+    | .damage amount => amount
+    | _ => 0).sum
+
+/-- Whether an effect destroys or damages. -/
+def harmful (effects : List Effect) : Bool :=
+  effects.any (· matches .destroy ..) || decide (0 < damageTotal effects)
+
+/-- The creatures of the opponent that every aimed effect may affect, the strongest first. -/
+def exposed (view : View) (effects : List Effect) : List Permanent :=
+  byStrength ((creaturesAmong view.theirBattlefield).filter fun creature =>
+    decide (.hexproof ∉ creature.keywords) &&
+    effects.all fun effect => match effect with
+      | .destroy .. => effect.reaches creature
+      | _ => true)
+
+/-- Those that a destroy effect or the damage takes. -/
+def victims (view : View) (effects : List Effect) (deathtouch : Bool := false) :
+    List Permanent :=
+  if harmful effects then
+    (exposed view effects).filter fun creature =>
+      decide (.indestructible ∉ creature.keywords) &&
+      (effects.any (· matches .destroy ..) || deathtouch || killable (damageTotal effects) creature)
+  else []
+
+/-- The targets that get rid of a creature of theirs. -/
+def removals (view : View) (deathtouch : Bool) (effects : List Effect) : List Target :=
+  (victims view effects deathtouch).map (.permanent ·.number)
+
+/-- The targets the aimed effects may share, the preferred first: `harms` for a destroy effect,
+else for damage `harms` and then the opponent, else the first of `recipients`. The first that
+counts is taken. -/
+def aimed (view : View) (harms : List Target) (recipients : List Permanent)
+    (effects : List Effect) : List Target :=
+  if effects.any (· matches .destroy ..) then harms
+  else if 0 < damageTotal effects then harms ++ [.player view.side.other]
+  else (recipients.head?.map (.permanent ·.number)).toList
+
+def allies (view : View) : List Permanent := inCardOrder (creaturesAmong view.battlefield)
+
 /-- 1. Damage that takes the opponent's life to 0: instants first, then abilities. -/
 def finishes (view : View) : List Use :=
-  let opponent := Target.player view.side.other
-  let kills (effect : Option Effect) : Bool :=
-    match effect with
-    | some (.damage amount) => decide (view.theirLife ≤ amount)
-    | _ => false
-  ((instants view).filter (kills ·.effect)).map (.spell · (some opponent))
-    ++ ((abilitiesOf view.battlefield).filter fun entry => kills (some entry.2.effect)).map
-      fun (permanent, ability) => .ability permanent.number ability opponent
-
-/-- The strongest creature of the opponent that the effect destroys or can kill. -/
-def victim (view : View) (effect : Effect) : Option Permanent :=
-  strongest ((creaturesAmong view.theirBattlefield).filter fun creature =>
-    match effect with
-    | .destroy _ => effect.reaches creature
-    | .damage amount => killable amount creature
-    | _ => false)
+  let lethal (effects : List Effect) : List Target :=
+    if view.theirLife ≤ damageTotal effects then aimed view [] (allies view) effects
+    else []
+  (instants view).flatMap (fun card => (lethal card.effects).map (.spell card <| some ·))
+    ++ (abilitiesOf view.battlefield).flatMap fun (permanent, ability) =>
+      (lethal ability.effects).map (.ability permanent.number ability <| some ·)
 
 /-- 2. An instant held that destroys or can kill a creature of theirs, or else a creature with a
 sacrifice ability whose damage can kill one. -/
 def answers (view : View) : List Use :=
-  (instants view).filterMap (fun card =>
-      card.effect.bind fun effect =>
-        (victim view effect).map fun creature =>
-          .spell card (some (.permanent creature.number)))
-    ++ (abilitiesOf (creaturesAmong view.battlefield)).filterMap fun (permanent, ability) =>
-      if .sacrifice ∈ ability.cost ∧ ability.effect matches .damage _ then
-        (victim view ability.effect).map fun creature =>
-          .ability permanent.number ability (.permanent creature.number)
-      else none
+  (instants view).flatMap (fun card =>
+      (removals view (card.keywords.contains .deathtouch) card.effects).map
+        (.spell card <| some ·))
+    ++ (abilitiesOf (creaturesAmong view.battlefield)).flatMap fun (permanent, ability) =>
+      if .sacrifice ∈ ability.cost ∧ 0 < damageTotal ability.effects then
+        (removals view (permanent.keywords.contains .deathtouch) ability.effects).map
+          (.ability permanent.number ability <| some ·)
+      else []
 
 /-- Whether to answer: something is on the stack, or creatures of the opponent are attacking. -/
 def threatened (view : View) : Bool :=
@@ -265,9 +304,11 @@ def threatened (view : View) : Bool :=
 /-- A creature tapped to make the mana still in the pool can finish the
 blocker removal it started. This affects planning in first main only. -/
 def preparingAttack (view : View) : Bool :=
-  view.battlefield.any fun permanent =>
-    permanent.attacks || (!view.pool.isEmpty && permanent.card.isCreature &&
-      permanent.since && !permanent.card.yields.isEmpty)
+  let ready := view.battlefield.filter fun permanent =>
+    permanent.attacks || (!view.pool.isEmpty && { permanent with tapped := false }.attacks &&
+      !permanent.card.yields.isEmpty)
+  -- One that needs a companion attacks only beside another.
+  ready.any fun permanent => decide (.needsCompanion ∉ permanent.keywords ∨ 2 ≤ ready.length)
 
 /-- 3. Whether to clear a blocker: in the player's own first main, with something to attack with
 and an untapped creature in the way. -/
@@ -282,7 +323,10 @@ def urgent (view : View) : List Use :=
 
 /-- The pump spells held. -/
 def pumpCards (view : View) : List Card :=
-  (instants view).filter fun card => card.effect matches some (.pump ..)
+  (instants view).filter fun card =>
+    card.effects.any fun
+      | .pump .. | .grant _ => true
+      | _ => false
 
 /-- 4. The lands to play to ready a pump, in the player's own first main with something to attack
 with: those of the first pump spell that counts. -/
@@ -298,16 +342,12 @@ def pumps (view : View) : List Use :=
     let fighting := (creaturesAmong view.battlefield).filter fun creature =>
       if view.active = view.side then decide (creature.number ∈ view.attackers)
       else view.blocks.any (·.1 = creature.number)
-    match (inCardOrder fighting).head? with
-    | none => []
-    | some creature =>
-      (pumpCards view).map (.spell · (some (.permanent creature.number)))
+    (pumpCards view).flatMap fun card =>
+      (aimed view (removals view (card.keywords.contains .deathtouch) card.effects)
+        (inCardOrder fighting) card.effects).map (.spell card <| some ·)
   else []
 
 /-! ## Mana spells and creatures -/
-
-/-- The mana the card's effect adds. -/
-def Card.spellMana (card : Card) : List Color := card.effect.elim [] Effect.adds
 
 /-- The costs of these cards added together. -/
 def combined (cards : List Card) : ManaCost :=
@@ -321,19 +361,35 @@ def castsFirst (first second : Card) : Bool :=
       (decide (first.cost.total < second.cost.total) ||
         (decide (first.cost.total = second.cost.total) && first.le second)))
 
+/-- Where a mana spell aims: nowhere if it only adds mana, a pump or grant at the first creature
+of the player's own, and a destroy or damage at a creature of theirs it takes, else for damage the
+opponent, else any creature of theirs. Never where the rest would help the opponent. -/
+def manaTargets (view : View) (card : Card) : List (Option Target) :=
+  if manaOnly card.effects then [none]
+  else
+    let boosts := card.effects.any fun
+      | .pump .. | .grant _ => true
+      | _ => false
+    let others := if harmful card.effects && !boosts then
+        (exposed view card.effects).map (.permanent ·.number)
+      else []
+    (aimed view (removals view (card.keywords.contains .deathtouch) card.effects)
+      (allies view) card.effects ++ others).map some
+
 /-- 6. In a second main with the stack empty, the instants that add mana, count, and after which
 some creature held that does not count now would. Each comes with what must stay payable while it
 is paid for: `hold`, and what its mana leaves of the first such creature in casting order. -/
 def manaSpells (hold : ManaCost) (view : View) : List (Use × ManaCost) :=
   if view.active = view.side ∧ view.phase matches .secondMain ∧ view.stack.isEmpty then
     let from_ := sources view.battlefield
-    ((instants view).filter fun spell => !spell.spellMana.isEmpty).filterMap fun spell =>
-      ((creatureCards view).mergeSort castsFirst).findSome? fun creature =>
-        let keep := (still creature.cost spell.spellMana).add hold
-        if !counts view from_ (creature.cost.add hold) &&
-            counts view from_ (spell.cost.add keep) then
-          some (.spell spell none, keep)
-        else none
+    ((instants view).filter fun spell => !spell.spellMana.isEmpty).flatMap fun spell =>
+      (manaTargets view spell).filterMap fun target =>
+        ((creatureCards view).mergeSort castsFirst).findSome? fun creature =>
+          let keep := (still creature.cost spell.spellMana).add hold
+          if !counts view from_ (creature.cost.add hold) &&
+              counts view from_ (((Use.spell spell target).cost view).add keep) then
+            some (.spell spell target, keep)
+          else none
   else []
 
 /-- Each card in turn whose cost, combined with those already chosen, `can` be paid. -/
@@ -362,13 +418,11 @@ def creatureAim (hold : ManaCost) (view : View) (card : Card) (rest : List Card)
 the opponent. -/
 def burns (view : View) : List Use :=
   if view.phase matches .secondMain ∧ view.stack.isEmpty then
-    (instants view).filterMap fun card =>
-      match card.effect with
-      | some (.damage amount) =>
-        some (.spell card (some (match victim view (.damage amount) with
-          | some creature => .permanent creature.number
-          | none => .player view.side.other)))
-      | _ => none
+    (instants view).flatMap fun card =>
+      if 0 < damageTotal card.effects then
+        (aimed view (removals view (card.keywords.contains .deathtouch) card.effects)
+          (allies view) card.effects).map (.spell card <| some ·)
+      else []
   else []
 
 /-! ## The land drop -/
@@ -400,9 +454,11 @@ def betterLand (held : List Card) (untapped : List (List (List Color))) (first s
   | _, _ => true
 
 /-- Whether the move plays a land with a mana ability whose one cost is tapping; no other land is
-played. -/
-def Move.playsSource : Move → Bool
+played. A second copy of a legend is played only where the one controlled is tapped: the new one
+is kept. -/
+def Move.playsSource (view : View) : Move → Bool
   | .land card => !card.yields.isEmpty
+      && !(card.legendary && view.battlefield.any fun p => p.card == card && !p.tapped)
   | _ => false
 
 /-- 9. The land play to make, if one is to be made, in the player's own second main with the stack
@@ -410,7 +466,7 @@ empty. A legal land play says a land play is left. -/
 def landMove (own : List Card) (view : View) (moves : List Move) : Option Move :=
   if view.phase matches .secondMain ∧ view.active = view.side ∧ view.stack.isEmpty ∧
       wanted own view then
-    ((moves.filter Move.playsSource).mergeSort
+    ((moves.filter (Move.playsSource view)).mergeSort
       (betterLand (spellCards view) (offers (sources view.battlefield)))).head?
   else none
 
@@ -445,19 +501,52 @@ def priorityAim (own : List Card) (hold : ManaCost) (view : View) (moves : List 
 
 /-- Every creature that may attack does. -/
 def attackAim (view : View) : Aim :=
-  match view.battlefield.find? Permanent.attacks with
+  match view.battlefield.find? (Permanent.mayDeclare view.attackers) with
   | some creature => .make (.attack creature.number)
   | none => .make .done
 
-/-- Attackers in card order are paired with blockers in card order, one each. -/
+/-- The damage it would deal the player unblocked. -/
+def hurt (attacker : Permanent) : Nat :=
+  if .doubleStrike ∈ attacker.keywords then 2 * attacker.power else attacker.power
+
+/-- Each attacker in turn gets the first blocker left that can block it. -/
+def pairUp (blockers : List Permanent) : List Permanent → List (Permanent × Permanent)
+  | [] => []
+  | attacker :: rest =>
+    match blockers.find? (·.canReach attacker) with
+    | some blocker => (blocker, attacker) :: pairUp (blockers.erase blocker) rest
+    | none => pairUp blockers rest
+
+/-- The blocks to declare, from these attackers, the most hurtful first, and these blockers: one
+blocker each, those that cannot block a flyer before those that can. A lone creature that needs a
+companion cannot block, so the blocks are then planned without such creatures, or two of them
+block one attacker. -/
+def blockPlan (attackers blockers : List Permanent) : List (Permanent × Permanent) :=
+  let flies (b : Permanent) : Bool := decide (.flying ∈ b.keywords ∨ .reach ∈ b.keywords)
+  let ordered := blockers.filter (!flies ·) ++ blockers.filter flies
+  let alone (b : Permanent) : Bool := decide (.needsCompanion ∈ b.keywords)
+  match pairUp ordered attackers with
+  | [(blocker, attacker)] =>
+    if alone blocker then
+      match pairUp (ordered.filter (!alone ·)) attackers with
+      | [] =>
+        (attackers.findSome? fun attacker =>
+          match ordered.filter (·.canReach attacker) with
+          | first :: second :: _ => some [(first, attacker), (second, attacker)]
+          | _ => none).getD []
+      | plan => plan
+    else [(blocker, attacker)]
+  | plan => plan
+
+/-- The first block of the plan not yet declared. -/
 def blockAim (view : View) : Aim :=
-  let attackers := inCardOrder ((creaturesAmong view.theirBattlefield).filter fun creature =>
-    decide (creature.number ∈ view.attackers) && !view.blocks.any (·.2 = creature.number))
-  let blockers := inCardOrder ((creaturesAmong view.battlefield).filter fun creature =>
-    !creature.tapped && !view.blocks.any (·.1 = creature.number))
-  match blockers, attackers with
-  | blocker :: _, attacker :: _ => .make (.block blocker.number attacker.number)
-  | _, _ => .make .done
+  let attackers := (inCardOrder ((creaturesAmong view.theirBattlefield).filter fun creature =>
+    decide (creature.number ∈ view.attackers))).mergeSort fun first second =>
+      decide (hurt second ≤ hurt first)
+  let blockers := inCardOrder ((creaturesAmong view.battlefield).filter (!·.tapped))
+  let next := (blockPlan attackers blockers).find? fun (blocker, _) =>
+    !view.blocks.any (·.1 = blocker.number)
+  .make ((next.map fun (blocker, attacker) => .block blocker.number attacker.number).getD .done)
 
 /-- The last card in card order. -/
 def discardAim (view : View) : Aim :=
@@ -465,8 +554,19 @@ def discardAim (view : View) : Aim :=
   | some card => .make (.discard card)
   | none => .make .done
 
-/-- What to do next. Its own blocks are one to an attacker, so it has no damage to divide: asked
-to, it takes the first way. -/
+/-- Keep an untapped legend if there is one, and among those the one that entered last. -/
+def keepAim (view : View) : Aim :=
+  let shares := fun p : Permanent =>
+    p.card.legendary && decide (1 < (view.battlefield.map (·.card)).count p.card)
+  match view.battlefield.find? shares with
+  | none => .make .done
+  | some first =>
+    let same := view.battlefield.filter (·.card = first.card)
+    let untapped := same.filter (!·.tapped)
+    let pick := if untapped.isEmpty then same else untapped
+    .make (.keep (pick.foldl (fun best p => max best p.number) 0))
+
+/-- Finish assigning when possible, otherwise take the first required assignment. -/
 def aim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : Aim :=
   match view.stage with
   | .priority _ => priorityAim own hold view moves
@@ -474,6 +574,7 @@ def aim (own : List Card) (hold : ManaCost) (view : View) (moves : List Move) : 
   | .blocking => blockAim view
   | .discarding => discardAim view
   | .dividing => .make .done
+  | .keeping _ => keepAim view
 
 /-- Whether `hold`, if it can be paid before the move, can be paid after it. -/
 def keeps (hold : ManaCost) (view : View) (move : Move) : Bool :=

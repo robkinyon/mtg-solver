@@ -30,7 +30,7 @@ diff unverified.txt - <<<"$list" || fail "unverified.txt is out of date"
 echo "== every guarantee so far is named"
 spec=spec
 [ -d "$spec" ] || spec=../spec
-ids=$(awk -F'|' -v last="$MILESTONE" '$2 ~ /^ [A-Z]+-[0-9]+ $/ && $3 + 0 >= 1 && $3 + 0 <= last {
+ids=$(awk -F'|' -v last="$MILESTONE" '$2 ~ /^ [A-Z]+-[0-9]+ $/ && $3 + 0 >= 1 && ($3 + 0 <= last || $2 == " KEY-1 ") && $4 !~ /Withdrawn at milestone 7/ {
     gsub(/ /, "", $2); print $2 }' "$spec/guarantees.md")
 [ -n "$ids" ] || fail "no guarantees found in $spec/guarantees.md"
 for id in $ids; do
@@ -38,8 +38,8 @@ for id in $ids; do
 done
 
 echo "== every clause so far is stated and proved"
-clauses=$(awk -F'|' -v last="$MILESTONE" '$2 ~ /^ [A-Z]+-[0-9]+\.[0-9]+ $/ && $5 ~ /proved/ &&
-    $3 + 0 >= 1 && $3 + 0 <= last { gsub(/ /, "", $2); gsub(/[-.]/, "_", $2); print $2 }' \
+clauses=$(awk -F'|' -v last="$MILESTONE" '$2 ~ /^ [A-Z]+-[0-9]+\.[0-9]+ $/ && $3 + 0 >= 1 &&
+    (($3 + 0 <= last && $5 ~ /proved/) || $2 ~ /^ KEY-1\./) && $4 !~ /Withdrawn at milestone 7/ { gsub(/ /, "", $2); gsub(/[-.]/, "_", $2); print $2 }' \
     "$spec/goals.md")
 [ -n "$clauses" ] || fail "no clauses found in $spec/goals.md"
 for clause in $clauses; do

@@ -29,7 +29,6 @@ module Statements
   , mana_3_1
   , mana_4_1
   , turn_1_1
-  , turn_2_1
   , turn_3_1
   , turn_4_1
   , turn_5_1
@@ -38,6 +37,27 @@ module Statements
   , turn_7_1
   , turn_7_2
   , turn_7_3
+  , key_1_1
+  , key_1_2
+  , key_1_3
+  , key_1_4
+  , key_1_5
+  , key_1_6
+  , key_1_7
+  , key_1_8
+  , key_1_9
+  , key_1_10
+  , key_1_11
+  , key_1_1_offered
+  , key_1_5_spell
+  , key_1_6_strategy
+  , key_1_7_spell
+  , key_1_8_destroy
+  , key_1_12
+  , key_1_13
+  , key_1_14
+  , key_1_15
+  , key_1_16
   , combat_1_1
   , combat_2_1
   , combat_3_1
@@ -320,10 +340,11 @@ mana_1_1 :: State -> Bool
 mana_1_1 state =
   and
     [ null (poolOf next \\ poolOf state)
-        && genericLength (poolOf state) == totalCost (manaCost card) + genericLength (poolOf next)
-    | (Cast card _ _, next) <- afterMoves state
+        && genericLength (poolOf state) == totalCost (castingCost field card aim) + genericLength (poolOf next)
+    | (Cast card _ aim, next) <- afterMoves state
     ]
   where
+    field = battlefield (active state) <> battlefield (inactive state)
     poolOf = pool . playerOf (toMove creatureGame state)
 
 -- | MANA-1.2: Each colour letter of the cost is paid with its own mana of that
@@ -357,7 +378,9 @@ mana_1_3 own state = not (null (pool (active state))) || follows state
           Pass | null (stack from) -> ([], Nothing)
           move@(Cast card _ _)
             | isCreature card -> let (more, after) = continue move in (card : more, after)
-            | Instant (AddMana _) <- kind card -> ([], either (const Nothing) (Just . settle) (apply creatureGame move from))
+            | Instant effects <- kind card, not (any targeted effects) -> ([], either (const Nothing) (Just . settle) (apply creatureGame move from))
+          -- Step 9 has replaced a tapped legend: the choosing is over.
+          Keep _ -> ([], Nothing)
           move -> continue move
       where
         continue move = either (const ([], Nothing)) casts (apply creatureGame move from)
@@ -368,13 +391,19 @@ mana_1_3 own state = not (null (pool (active state))) || follows state
       where
         player = active from
         held = [card | phase from == SecondMain, card <- knownCards (hand player), isCreature card]
-        lands = [card | card <- knownCards (hand player), kind card == Land, not (null (tapMana card))]
+        lands = once [card | card <- knownCards (hand player), kind card == Land, not (null (tapMana card))]
+        -- KEY-1.16: no legend already controlled, and one copy of each.
+        legendary = Set.member Legendary . supertypes
+        controlled card = legendary card && card `elem` map permanentCard (battlefield player)
+        once found = foldr (\card rest -> card : if legendary card then filter (/= card) rest else rest) []
+          (filter (not . controlled) found)
         plays = fromIntegral (allowance player) - fromIntegral (landsPlayed player) :: Int
         counts price =
           any
             (payable price (pool player) . (standing player <>))
             [some | some <- subsequences lands, length some <= plays]
         choose picked card
+          | controlled card || (legendary card && card `elem` picked) = picked
           | counts (combined (map manaCost (card : picked))) = picked <> [card]
           | otherwise = picked
 
@@ -414,9 +443,9 @@ mana_4_1 state =
               sick = isCreature (permanentCard own) && not (ready own)
               paid = own {tapped = tapped own || times TapSelf > 0}
               gone = times SacrificeSelf > 0
-              (mana', put) = case effect of
-                AddMana made -> (sort (made <> left), [])
-                _ -> (left, [Object me (Activated (permanentCard own) effect) aim])
+              (mana', put) = case manaOnly effect of
+                Just made -> (sort (made <> left), [])
+                _ -> (left, [Object me (Activated (number own) (permanentCard own) effect (granted own)) aim])
               payer =
                 player
                   { battlefield = before <> [paid | not gone] <> after
@@ -453,15 +482,6 @@ turn_1_1 state =
     | (move, next) <- afterMoves state
     ]
 
--- | TURN-2.1: No move raises a life total.
-turn_2_1 :: State -> Bool
-turn_2_1 state =
-  and
-    [ life (playerOf side next) <= life (playerOf side state)
-    | (_, next) <- afterMoves state
-    , side <- [A, B]
-    ]
-
 -- | TURN-3.1: Playing a card adds no card to a hand.
 turn_3_1 :: State -> Bool
 turn_3_1 state =
@@ -493,12 +513,12 @@ turn_4_1 state =
 
 -- | TURN-5.1: With cards from a card file, every move but a pass or done takes a
 -- card from a hand, taps or sacrifices a permanent, gives a point of damage or
--- makes a creature block.
+-- makes a creature attack or block.
 turn_5_1 :: Catalog -> State -> Bool
 turn_5_1 catalog state =
   any ((`notElem` catalogCards catalog) . permanentCard) (battlefields state)
     || and
-      [ takesCard next || tapsOrSacrifices next || givesPoint move next || blocks next
+      [ takesCard next || usesPermanent next || givesPoint move next
       | (move, next) <- afterMoves state
       , move /= Pass
       , move /= Done
@@ -508,11 +528,14 @@ turn_5_1 catalog state =
     takesCard next =
       length (hand (mine next)) + 1 == length (hand (mine state))
         && null (hand (mine next) \\ hand (mine state))
-    tapsOrSacrifices next =
+    usesPermanent next =
       or
         [ case find' (number before) (mine next) of
             Nothing -> True
-            Just after -> not (tapped before) && tapped after
+            Just after ->
+              (not (tapped before) && tapped after)
+                || (not (isBlocking before) && isBlocking after)
+                || (not (isAttacking before) && isAttacking after && Set.member Vigilance (effective before))
         | before <- battlefield (mine state)
         ]
     -- The point is on the blocker, unless the damage it completed killed it.
@@ -523,7 +546,6 @@ turn_5_1 catalog state =
             (Just _, Nothing) -> True
             _ -> False
     givesPoint _ _ = False
-    blocks next = or [isBlocking after && not (isBlocking before) | before <- battlefield (mine state), Just after <- [find' (number before) (mine next)]]
 
 -- | TURN-6.1: A legal play is of a card the mover holds.
 turn_6_1 :: State -> Bool
@@ -575,11 +597,15 @@ turn_7_1 state =
       _ -> False
     order =
       [ Untap, Upkeep, Draw, FirstMain, BeginCombat, DeclareAttackers
-      , DeclareBlockers, CombatDamage, EndCombat, SecondMain, End, Cleanup
+      , DeclareBlockers, EarlyDamage, CombatDamage, EndCombat, SecondMain, End, Cleanup
       ]
     follows new = case drop 1 (dropWhile (/= phase state) order) of
       DeclareBlockers : _
         | not (attacked state) -> new == EndCombat
+      EarlyDamage : _ ->
+        let early own = combat own /= Out &&
+              any (`Set.member` effective own) [FirstStrike, DoubleStrike]
+         in new == (if any early (battlefields state) then EarlyDamage else CombatDamage)
       due : _ -> new == due
       [] -> False
 
@@ -607,7 +633,8 @@ turn_7_3 state =
       [ Attack (number own) `elem` moves state
       | phase state == DeclareAttackers, window state == Declaring
       , own <- battlefield (active state)
-      , isCreature (permanentCard own), ready own, not (tapped own)
+      , isCreature (permanentCard own), ready own, not (tapped own), combat own == Out
+      , Set.notMember Defender (effective own)
       ]
     && and
       [ move == Attack (number after)
@@ -616,6 +643,168 @@ turn_7_3 state =
       , isAttacking after
       , not (any (\before -> number before == number after && isAttacking before) (battlefields state))
       ]
+
+-- | One flying attacker and one otherwise eligible blocker.
+key_1_1 :: Permanent -> State -> Bool
+key_1_1 blocker state =
+  (Block 1 0 `elem` moves state) == any (`Set.member` effective blocker) [Flying, Reach]
+
+key_1_2 :: State -> Bool
+key_1_2 state =
+  and [Set.notMember Defender (effective p) | Attack n <- moves state, p <- battlefield (active state), number p == n]
+
+key_1_3 :: State -> Bool
+key_1_3 state =
+  and [tapped p == Set.notMember Vigilance (effective p) | p <- battlefield (active state), isAttacking p]
+
+-- | A single unblocked attacker, with a second step if it strikes early.
+key_1_4 :: Card -> State -> State -> Bool
+key_1_4 card early late =
+  phase early == EarlyDamage && phase late == CombatDamage
+    && life (inactive early) + power card == 20
+    && life (inactive late) + extra == life (inactive early)
+  where
+    extra = if DoubleStrike `Set.member` keywords card then power card else 0
+
+-- | A lone blocker hit by a deathtouch attacker.
+key_1_5 :: Natural -> State -> Bool
+key_1_5 amount state = null (battlefield (inactive state)) == (amount > 0)
+
+-- | A single trampler still has excess power to assign.
+key_1_6 :: State -> Bool
+key_1_6 state =
+  Done `notElem` moves state
+    || and [damage p + given >= endurance p | p <- battlefield (inactive state), Blocking _ given <- [combat p]]
+
+key_1_7 :: Natural -> State -> Bool
+key_1_7 dealt state = life (active state) == 20 + dealt
+
+key_1_8 :: Natural -> State -> Bool
+key_1_8 dealt state = map damage (battlefield (inactive state)) == [dealt]
+
+-- | The same hexproof card is present on both sides.
+key_1_9 :: Card -> State -> Bool
+key_1_9 spell state =
+  Cast spell [] (Just (AtPermanent 0)) `elem` moves state
+    && Cast spell [] (Just (AtPermanent 1)) `notElem` moves state
+
+key_1_10 :: State -> Bool
+key_1_10 state = case window state of
+  Priority _ _ -> all unique [active state, inactive state]
+  -- While choosing, every permanent of a shared name may be kept.
+  _ -> all (\kept -> Keep kept `elem` moves state) shared
+  where
+    shared =
+      [ number p
+      | p <- battlefield (playerOf (toMove creatureGame state) state)
+      , let card = permanentCard p
+      , Legendary `Set.member` supertypes card
+      , length (filter ((== cardName card) . cardName . permanentCard) (battlefield (playerOf (toMove creatureGame state) state))) > 1
+      ]
+    unique side =
+      let names = [cardName card | p <- battlefield side, let card = permanentCard p, Legendary `Set.member` supertypes card]
+       in nub names == names
+
+key_1_11 :: State -> Bool
+key_1_11 state =
+  case filter isAttacking (battlefield (active state)) of
+    [p] -> Set.notMember NeedsCompanion (effective p) || Done `notElem` moves state
+    _ -> True
+
+-- | KEY-1.1: A legal pair is offered, where no companion is asked for.
+key_1_1_offered :: State -> Bool
+key_1_1_offered state =
+  and
+    [ Block (number b) (number a) `elem` moves state
+    | b <- battlefield (inactive state)
+    , isCreature (permanentCard b)
+    , not (tapped b)
+    , combat b == Out
+    , Set.notMember NeedsCompanion (effective b)
+    , a <- battlefield (active state)
+    , isAttacking a
+    , canReach b a
+    ]
+
+-- | KEY-1.5: deathtouch damage that is not combat damage removes its creature
+-- before anyone has priority; the state is the one after it resolved.
+key_1_5_spell :: Natural -> State -> Bool
+key_1_5_spell amount state = null (battlefield (inactive state)) == (amount > 0)
+
+-- | KEY-1.6: the strategy gives a blocker only what is required.
+key_1_6_strategy :: State -> Move -> Bool
+key_1_6_strategy state (Assign n) =
+  and
+    [ Set.notMember Trample (effective attacker) || not lethal
+    | blocker <- battlefield (inactive state)
+    , number blocker == n
+    , Blocking at given <- [combat blocker]
+    , attacker <- battlefield (active state)
+    , number attacker == at
+    , let lethal =
+            damage blocker + given >= endurance blocker
+              || (given > 0 && Set.member Deathtouch (effective attacker))
+    ]
+key_1_6_strategy _ _ = True
+
+-- | KEY-1.7: a spell with lifelink gains what it deals.
+key_1_7_spell :: Natural -> Target -> State -> Bool
+key_1_7_spell dealt aim state =
+  life (active state) == if aim == AtPlayer A then 20 else 20 + dealt
+
+-- | KEY-1.8: a destroy effect leaves an indestructible creature.
+key_1_8_destroy :: State -> Bool
+key_1_8_destroy state = map number (battlefield (inactive state)) == [1]
+
+-- | KEY-1.12: a second damage step follows exactly when a creature in combat has
+-- first or double strike, with priority between; the states are those after the
+-- blocks and after the next two passes.
+key_1_12 :: Set.Set Keyword -> State -> Maybe State -> Bool
+key_1_12 traits first second
+  | Set.null (Set.intersection traits (Set.fromList [FirstStrike, DoubleStrike])) =
+      phase first == CombatDamage && priority first
+  | otherwise =
+      phase first == EarlyDamage && priority first
+        && maybe False (\next -> phase next == CombatDamage && priority next) second
+  where
+    priority state = case window state of
+      Priority _ _ -> True
+      _ -> False
+
+-- | KEY-1.13: a granted keyword acts until cleanup and is then gone; a printed
+-- one stays.
+key_1_13 :: Keyword -> Set.Set Keyword -> State -> State -> Bool
+key_1_13 trait printed granting later =
+  [effective p | p <- battlefield (active granting)] == [Set.insert trait printed]
+    && turnNumber later == turnNumber granting + 1
+    -- The turn has passed to the other player, so the creature is theirs no longer.
+    && [(granted p, effective p) | p <- battlefield (inactive later)] == [(Set.empty, printed)]
+
+-- | KEY-1.14: a destroy effect may be aimed only at a creature meeting its
+-- restrictions.
+key_1_14 :: Bool -> Bool -> Maybe Natural -> Card -> Card -> State -> Bool
+key_1_14 nonblack nonartifact limit spell target state =
+  (Cast spell [] (Just (AtPermanent 0)) `elem` moves state)
+    == ( (not nonblack || Set.notMember Black (colours target))
+          && (not nonartifact || kind target /= ArtifactCreature)
+          && maybe True (toughness target <=) limit
+       )
+
+-- | KEY-1.15: a spell costs its printed cost, less its discount in generic mana
+-- while its target is tapped.
+key_1_15 :: Card -> Permanent -> Bool
+key_1_15 spell target =
+  pips paid == pips (manaCost spell)
+    && generic paid == if tapped target then base - min base (discount spell) else base
+  where
+    base = generic (manaCost spell)
+    paid = castingCost [target] spell (Just (AtPermanent (number target)))
+
+-- | KEY-1.16: the strategy casts no legendary creature it already controls.
+key_1_16 :: State -> Move -> Bool
+key_1_16 state (Cast card _ _) =
+  not (isCreature card && duplicateLegend (battlefield (active state)) card)
+key_1_16 _ _ = True
 
 -- | COMBAT-1.1: A block is legal only for an untapped creature of the defending
 -- player that blocks nothing yet, against an attacker.
@@ -642,11 +831,15 @@ combat_2_1 state =
     numbers = map number . battlefields
 
 -- | COMBAT-3.1: In every state where a player has priority, every creature has
--- toughness above its marked damage.
+-- positive toughness and survives its damage.
 combat_3_1 :: State -> Bool
 combat_3_1 state =
   window state == Declaring
-    || and [endurance own > damage own | own <- battlefields state, isCreature (permanentCard own)]
+    || and
+      [ endurance own > 0 && (endurance own > damage own || Set.member Indestructible (effective own))
+      | own <- battlefields state
+      , isCreature (permanentCard own)
+      ]
 
 -- | SPELL-1.1: Resolving an object on the stack leaves the turn number and the
 -- phase as they were.
@@ -661,14 +854,14 @@ spell_1_1 state =
 -- | SPELL-2.1: A legal cast or activation with a target names a player or a
 -- permanent on the battlefield.
 spell_2_1 :: State -> Bool
-spell_2_1 state = all (there . aimOf) (moves state)
+spell_2_1 state = all (all there . aimOf) (moves state)
   where
     aimOf = \case
       Cast _ _ aim -> aim
       Activate _ _ _ aim -> aim
       _ -> Nothing
     there = \case
-      Just (AtPermanent wanted) -> wanted `elem` map number (battlefields state)
+      AtPermanent wanted -> wanted `elem` map number (battlefields state)
       _ -> True
 
 -- | SPELL-3.1: The object that resolves is the last one put on the stack. (A move
@@ -679,10 +872,14 @@ spell_3_1 state =
   and
     [ stack next == stack state
         || drop 1 (stack next) == stack state
-        || (stack next == drop 1 (stack state) && arrivals next `isSubsequenceOf` topCard)
+        || (map identityOf (stack next) == map identityOf (drop 1 (stack state)) && arrivals next `isSubsequenceOf` topCard)
     | (_, next) <- afterMoves state
     ]
   where
+    -- Last-known abilities can change while the same activation waits.
+    identityOf object = case thing object of
+      Activated n card effect _ -> object {thing = Activated n card effect Set.empty}
+      _ -> object
     topCard = [card | Object _ (Spell card) _ <- take 1 (stack state)]
     arrivals next =
       [ permanentCard own
@@ -709,8 +906,8 @@ spell_3_2 steps = and (zipWith resolves (Nothing : map Just steps) steps)
 spell_4_1 :: State -> Bool
 spell_4_1 state = case (window state, stack state) of
   (Priority _ True, top : rest)
-    | Just aim <- target top
-    , not (legalAim (effectOf (thing top)) aim) ->
+    | Just at <- target top
+    , not (all (\effect -> legalAim (caster top) effect at) (filter targeted (effectOf (thing top)))) ->
         let expected = state {stack = rest, window = Priority (activeSide state) False}
             spent player = player {graveyard = [card | Spell card <- [thing top]] <> graveyard player}
          in apply creatureGame Pass state
@@ -722,21 +919,26 @@ spell_4_1 state = case (window state, stack state) of
   _ -> True
   where
     effectOf = \case
-      Activated _ effect -> Just effect
-      Spell card | Instant effect <- kind card -> Just effect
-      Spell _ -> Nothing
+      Activated _ _ effect _ -> effect
+      Spell card | Instant effect <- kind card -> effect
+      Spell _ -> []
     -- A player for damage; a creature still there, and not black if it must not
     -- be. A creature spell has no target to be illegal.
-    legalAim Nothing _ = True
-    legalAim (Just effect) (AtPlayer _) = case effect of
+    legalAim _ effect (AtPlayer _) = case effect of
       Damage _ -> True
       _ -> False
-    legalAim (Just effect) (AtPermanent wanted) =
+    legalAim controller effect (AtPermanent wanted) =
       any
         ( \own ->
             number own == wanted
               && isCreature (permanentCard own)
-              && (effect /= Destroy True || Set.notMember Black (colours (permanentCard own)))
+              && (Set.notMember Hexproof (effective own) || own `elem` battlefield (playerOf controller state))
+              && case effect of
+                Destroy spare metal limit ->
+                  (not spare || Set.notMember Black (colours (permanentCard own)))
+                    && (not metal || kind (permanentCard own) /= ArtifactCreature)
+                    && maybe True (endurance own <=) limit
+                _ -> True
         )
         (battlefields state)
 
@@ -801,14 +1003,14 @@ isBlocking own = case combat own of
 passed :: State -> Bool
 passed state = case window state of
   Priority _ yes -> yes
-  Declaring -> False
+  _ -> False
 
 -- | A main phase of their own turn, with priority and an empty stack.
 sorceryTime :: State -> Bool
 sorceryTime state = case window state of
   Priority side _ ->
     side == activeSide state && phase state `elem` [FirstMain, SecondMain] && null (stack state)
-  Declaring -> False
+  _ -> False
 
 -- | Whether the move is the one that ends the turn: the last pass of the end
 -- phase with no more than 7 cards to hold, or the last discard of a cleanup.
@@ -823,8 +1025,8 @@ endsTurn state move = case (phase state, move) of
 onwards :: State -> Move
 onwards state = case (window state, moves state) of
   (Priority _ _, _) -> Pass
-  (Declaring, offered) | Done `elem` offered -> Done
-  (Declaring, offered) -> fromMaybe Done (listToMaybe offered)
+  (_, offered) | Done `elem` offered -> Done
+  (_, offered) -> fromMaybe Done (listToMaybe offered)
 
 -- | The next turn as far as its draw: this one is ended, with nothing to
 -- discard, and the upkeep is passed.

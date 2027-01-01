@@ -4,10 +4,12 @@ module Checks (checks) where
 
 import Data.Containers.ListUtils (nubOrd)
 import Data.Either (isRight)
+import Data.Foldable (for_)
 import Data.List (delete, sort, sortOn)
 import Data.List.NonEmpty (toList)
 import Data.Set qualified as Set
 import Document
+import GameSpec qualified as Example
 import Generators
 import Mtg.Card
 import Mtg.Game
@@ -213,6 +215,14 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
                 cover 5 (any (isCreature . permanentCard) (battlefield (active state))) "a creature makes mana" $
                   mana_1_3 own state
 
+  -- Spec: "The default strategy casts no legendary card it already controls."
+  -- Why: MANA-1.3 chooses no second copy, so the cards chosen after it are still cast.
+  it "MANA-1.3: no second copy of a legend is chosen" $ do
+    let hero = (Example.creature "hero" 2 2) {supertypes = Set.singleton Legendary}
+        ox = Example.creature "ox" 3 3
+    for_ [[Example.onField 0 hero], []] $ \field ->
+      mana_1_3 [hero, ox] (Example.board [hero, hero, ox] field []) `shouldBe` True
+
   -- Spec: "The mana a cast does not spend stays in the pool, and a cast taps nothing."
   -- Why: MANA-2; what a payment does not use stays as it was.
   prop "MANA-2.1: a cast leaves the rest of the pool and taps nothing" $
@@ -243,12 +253,6 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll (oneof [states, states >>= atEnd]) $ \state ->
       cover 10 (turnCanEnd state) "the turn can end and the game go on" (turn_1_1 state)
 
-  -- Spec: "No move raises a life total."
-  -- Why: TURN-2.
-  prop "TURN-2.1: no move raises a life total" $
-    checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
-      cover 5 (harmed state) "a player is damaged" (turn_2_1 state)
-
   -- Spec: "Playing a card adds no card to a hand."
   -- Why: TURN-3; only draws and returns add to a hand.
   prop "TURN-3.1: a play adds no card to a hand" $
@@ -264,7 +268,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           cover 2 (canPlayLand state && landsPlayed (active state) > 0) "a second land can be played" $
             turn_4_1 state
 
-  -- Spec: "With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage or makes a creature block."
+  -- Spec: "With cards from a card file, every move but a pass or done takes a card from a hand, taps or sacrifices a permanent, gives a point of damage, or declares a previously undeclared attacker or blocker."
   -- Why: TURN-5; every action uses something up, so a step ends.
   prop "TURN-5.1: a move uses something up" $
     checkCoverage . forAll (oneof [fileGames statesFrom, fileGames dividingFrom, fileGames blockersFrom]) $ \(catalog, state) ->
@@ -315,6 +319,157 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
             cover 2 (any isAttack (moves from) && any idle (battlefield (active from))) "with a tapped creature there" $
               turn_7_3 from
 
+  -- Spec: "A block of a flying attacker is legal only for a blocker with flying or reach."
+  -- Why: vary both abilities independently on the blocker.
+  prop "KEY-1.1: only flying or reach can block a flyer" $
+    forAll (sublistOf [Flying, Reach]) $ \traits -> ioProperty $ do
+      let blocker = combatant 1 traits 1 2
+      state <- Example.after toBlocks (Example.attacking [combatant 0 [Flying] 1 1] [blocker])
+      pure (key_1_1 blocker state)
+
+  -- Spec: "A creature with defender is never a legal attacker."
+  -- Why: vigilance cannot override defender.
+  prop "KEY-1.2: a defender cannot attack" $
+    forAll (sublistOf [Defender, Vigilance]) $ \traits ->
+      key_1_2 (Example.attacking [combatant 0 traits 1 1] [])
+
+  -- Spec: "Attacking taps a creature exactly when it lacks vigilance."
+  -- Why: check the permanent immediately after the declaration.
+  prop "KEY-1.3: vigilance alone prevents tapping" $
+    forAll (sublistOf [Vigilance, Flying]) $ \traits -> ioProperty $
+      key_1_3 <$> Example.after [Attack 0] (Example.attacking [combatant 0 traits 1 1] [])
+
+  -- Spec: "Only creatures with first strike or double strike as the first damage step begins deal damage in that step. In the second step, creatures deal damage if they had neither ability at the start of the first step or now have double strike."
+  -- Why: vary the power and the number of hits.
+  prop "KEY-1.4: first strike and double strike schedule damage" $
+    forAll (elements [FirstStrike, DoubleStrike]) $ \trait ->
+      forAll hitSize $ \amount -> ioProperty $ do
+        let p = combatant 0 [trait] amount 1
+        early <- Example.after unblocked (Example.attacking [p] [])
+        late <- Example.after [Pass, Pass] early
+        pure (key_1_4 (permanentCard p) early late)
+
+  -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
+  -- Why: use a blocker larger than any generated hit.
+  prop "KEY-1.5: deathtouch requires positive damage" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_5 amount <$> Example.after blocked (Example.attacking [combatant 0 [Deathtouch] amount 2] [combatant 1 [] 1 10])
+
+  -- Spec: "A trampling attacker deals the player damage only when every blocker left has been given lethal damage."
+  -- Why: sample assignments both below and at lethal damage.
+  prop "KEY-1.6: trample requires lethal damage before stopping" $
+    forAll (chooseInt (0, 4)) $ \points -> ioProperty $
+      key_1_6 <$> Example.after (blocked <> replicate points (Assign 1))
+        (Example.attacking [combatant 0 [Trample] 5 2] [combatant 1 [] 1 4])
+
+  -- Spec: "A player's life rises by the damage their lifelink creatures deal."
+  -- Why: a creature deals its full power even to a small blocker.
+  prop "KEY-1.7: lifelink counts the full hit" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_7 amount <$> Example.after blocked (Example.attacking [combatant 0 [Lifelink] amount 2] [combatant 1 [] 1 1])
+
+  -- Spec: "Damage never takes an indestructible creature from the battlefield."
+  -- Why: vary damage across the toughness boundary.
+  prop "KEY-1.8: indestructible retains lethal damage" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_8 amount <$> Example.after blocked (Example.attacking [combatant 0 [] amount 2] [combatant 1 [Indestructible] 1 2])
+
+  -- Spec: "No target of a player's spell or ability is a hexproof creature of the opponent's."
+  -- Why: change the spell while keeping the two targets identical.
+  prop "KEY-1.9: hexproof protects only the opposing copy" $
+    forAll (elements [Damage 1, Destroy False False Nothing]) $ \effect ->
+      let spell = Example.instantCard "spell" [] effect
+       in key_1_9 spell (Example.board [spell] [combatant 0 [Hexproof] 1 2] [combatant 1 [Hexproof] 1 2])
+
+  -- Spec: "After state-based actions no player controls two legendary permanents of one name."
+  -- Why: a resolving copy competes only with its controller’s legend.
+  prop "KEY-1.10: the legend rule is per player" $
+    forAll (sublistOf [Indestructible, Hexproof]) $ \traits -> ioProperty $ do
+      let hero = (permanentCard (combatant 0 traits 1 1)) {supertypes = Set.singleton Legendary}
+          start = Example.board [hero] [Example.onField 0 hero] [Example.onField 1 hero]
+      key_1_10 <$> Example.after [Cast hero [] Nothing, Pass, Pass] start
+
+  -- Spec: "A creature that requires a companion neither attacks nor blocks alone."
+  -- Why: a second eligible attacker allows the first declaration.
+  prop "KEY-1.11: a companion cannot finish alone" $
+    forAll (sublistOf [NeedsCompanion, Vigilance]) $ \traits -> ioProperty $
+      key_1_11 <$> Example.after [Attack 0] (Example.attacking [combatant 0 traits 1 1, combatant 1 [] 1 1] [])
+
+  -- Spec: "A block of a flying attacker is legal only for a blocker with flying or reach."
+  -- Why: KEY-1; a rule that offered no block at all would pass the clause above.
+  prop "KEY-1.1: a legal pair is offered" $
+    checkCoverage . forAll blockers $ \state ->
+      cover 15 (any isBlock (moves state)) "a creature can block" (key_1_1_offered state)
+
+  -- Spec: "A creature dealt damage by a creature with deathtouch leaves the battlefield unless it is indestructible."
+  -- Why: KEY-1; a spell's damage is not marked as combat damage is.
+  prop "KEY-1.5: deathtouch removes outside combat" $
+    forAll hitSize $ \amount -> ioProperty $
+      key_1_5_spell amount <$> resolved (spellWith [Deathtouch] (Damage amount)) (AtPermanent 1) [] []
+
+  -- Spec: "A trampling attacker deals the player damage only when every blocker left has been given lethal damage."
+  -- Why: KEY-1; the strategy sends the rest on to the player.
+  prop "KEY-1.6: the strategy assigns only what is required" $
+    checkCoverage . forAll dividing $ \state ->
+      let move = Example.choose' state
+       in cover 20 (isAssign move) "it assigns" (key_1_6_strategy state move)
+
+  -- Spec: "A player's life rises by the damage their lifelink creatures deal."
+  -- Why: KEY-1; a spell with lifelink is not in combat, and its caster may be its target.
+  prop "KEY-1.7: a lifelink spell gains what it deals" $
+    forAll hitSize $ \amount -> forAll (elements [AtPlayer A, AtPlayer B, AtPermanent 1]) $ \aim -> ioProperty $
+      key_1_7_spell amount aim <$> resolved (spellWith [Lifelink] (Damage amount)) aim [] []
+
+  -- Spec: "Damage never takes an indestructible creature from the battlefield."
+  -- Why: KEY-1; nor does a destroy effect.
+  prop "KEY-1.8: indestructible survives a destroy effect" $
+    forAll (elements [Nothing, Just 10]) $ \limit -> ioProperty $
+      key_1_8_destroy <$> resolved (spellWith [] (Destroy False False limit)) (AtPermanent 1) [] [Indestructible]
+
+  -- Spec: "A second combat damage step happens exactly when a creature in combat had first strike or double strike."
+  -- Why: KEY-1; either side's creature can bring it about.
+  prop "KEY-1.12: a second damage step follows early strikes" $
+    forAll (sublistOf [FirstStrike, DoubleStrike]) $ \mine -> forAll (sublistOf [FirstStrike, DoubleStrike]) $ \theirs -> ioProperty $ do
+      first <- Example.after blocked (Example.attacking [combatant 0 mine 1 9] [combatant 1 theirs 1 9])
+      second <- if phase first == EarlyDamage then Just <$> Example.after [Pass, Pass] first else pure Nothing
+      pure (key_1_12 (Set.fromList (mine <> theirs)) first second)
+
+  -- Spec: "A granted keyword acts as a printed one until cleanup and is then gone; a printed one stays."
+  -- Why: KEY-1; grant each to a creature that may already have it.
+  prop "KEY-1.13: a grant lasts until cleanup" $
+    forAll (elements [FirstStrike, Trample, Indestructible, Hexproof, Deathtouch, Lifelink, Vigilance]) $ \trait ->
+      forAll (sublistOf [Vigilance, Flying]) $ \printed -> ioProperty $ do
+        let spell = spellWith [] (Grant trait)
+        granting <- resolved spell (AtPermanent 0) printed []
+        ended <- Example.after (replicate 4 Pass) granting
+        pure (key_1_13 trait (Set.fromList printed) granting ended)
+
+  -- Spec: "A destroy effect takes only a target meeting its restrictions."
+  -- Why: KEY-1; vary each restriction and each property of the target.
+  prop "KEY-1.14: destroy restrictions limit the target" $
+    forAll ((,,) <$> arbitrary <*> arbitrary <*> elements [Nothing, Just 2]) $ \(nonblack, nonartifact, limit) ->
+      forAll ((,,) <$> sublistOf [Black] <*> elements [Creature, ArtifactCreature] <*> chooseInt (1, 4)) $ \(tint, sort', tough) ->
+        let spell = spellWith [] (Destroy nonblack nonartifact limit)
+            target = (Example.creature "target" 1 (fromIntegral tough)) {kind = sort', colours = Set.fromList tint}
+         in key_1_14 nonblack nonartifact limit spell target (Example.board [spell] [] [Example.onField 0 target])
+
+  -- Spec: "A spell costs its printed cost, less its discount in generic mana while its target is tapped."
+  -- Why: KEY-1; a discount may exceed the generic cost.
+  prop "KEY-1.15: the discount applies to a tapped target" $
+    forAll ((,,) <$> chooseInt (0, 3) <*> chooseInt (0, 4) <*> arbitrary) $ \(due, less', isTapped) ->
+      let spell = (spellWith [] (Damage 1)) {manaCost = ManaCost (fromIntegral due) [Red], discount = fromIntegral less'}
+       in key_1_15 spell ((combatant 0 [] 1 1) {tapped = isTapped})
+
+  -- Spec: "The default strategy casts no legendary card it already controls."
+  -- Why: KEY-1; without one on the battlefield it casts the card, so holding it back is the rule's doing.
+  prop "KEY-1.16: the strategy casts no legend it has" $
+    forAll (sublistOf [Flying, Vigilance]) $ \traits ->
+      let hero = (permanentCard (combatant 0 traits 1 1)) {manaCost = ManaCost 0 [], supertypes = Set.singleton Legendary}
+          without = Example.board [hero] [] []
+          with = Example.board [hero] [Example.onField 0 hero] []
+       in Example.choose' without == Cast hero [] Nothing
+            && key_1_16 with (Example.choose' with)
+
   -- Spec: "A block is legal only for an untapped creature of the defending player that blocks nothing yet, against an attacker."
   -- Why: COMBAT-1; a creature that has blocked is not available to block again.
   prop "COMBAT-1.1: only a free untapped creature blocks an attacker" $
@@ -329,9 +484,9 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
       cover 15 (removes state) "a creature can be removed" (combat_2_1 state)
 
-  -- Spec: "In every state where a player has priority, every creature has toughness above its marked damage."
-  -- Why: COMBAT-3; a creature with lethal damage leaves before any player moves again.
-  prop "COMBAT-3.1: no creature with lethal damage is there at priority" $
+  -- Spec: "In every state where a player has priority, every creature has positive toughness, and every creature without indestructible has toughness above its marked damage."
+  -- Why: COMBAT-3; only indestructible creatures can survive lethal damage.
+  prop "COMBAT-3.1: only indestructible creatures can retain lethal damage at priority" $
     checkCoverage . forAll (oneof [states, resolving, dividing]) $ \state ->
       cover 15 (removes state) "a creature can die" $
         conjoin [property (combat_3_1 next) | move <- moves state, Right next <- [apply creatureGame move state]]
@@ -346,8 +501,8 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
   -- Why: SPELL-2; a chosen target is on the battlefield or is a player.
   prop "SPELL-2.1: a target is a player or on the battlefield" $
     checkCoverage . forAll states $ \state ->
-      cover 15 (any (permanentAimed . aimOf) (moves state)) "a permanent can be targeted" $
-        cover 5 (any (playerAimed . aimOf) (moves state)) "a player can be targeted" (spell_2_1 state)
+      cover 15 (any (any permanentAimed . aimOf) (moves state)) "a permanent can be targeted" $
+        cover 5 (any (any playerAimed . aimOf) (moves state)) "a player can be targeted" (spell_2_1 state)
 
   -- Spec: "The object that resolves is the last one put on the stack."
   -- Why: SPELL-3; the stack resolves last in, first out.
@@ -381,6 +536,18 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
             cover 3 (chooses (holding held own) state /= chooses (greedy own) state) "holding changes the move" $
               hold_1_1 held own state
   where
+    spellWith traits effect = (Example.instantCard "spell" [] effect) {keywords = Set.fromList traits}
+    -- A casts the spell and it resolves, beside creatures with these keywords.
+    resolved spell aim mine theirs =
+      Example.after
+        [Cast spell [] (Just aim), Pass, Pass]
+        (Example.board [spell] [combatant 0 mine 1 9 | aim == AtPermanent 0] [combatant 1 theirs 1 9 | aim /= AtPermanent 0])
+    combatant n traits strong tough =
+      Example.onField n ((Example.creature (show n) strong tough) {keywords = Set.fromList traits})
+    hitSize = fromIntegral <$> chooseInt (0, 9)
+    toBlocks = [Attack 0, Done, Pass, Pass]
+    unblocked = toBlocks <> [Done, Pass, Pass]
+    blocked = toBlocks <> [Block 1 0, Done, Pass, Pass]
     -- A card file and a state of its cards.
     fileGames made = do
       catalog <- catalogs `suchThat` (\c -> any ((== Land) . kind) (catalogCards c) && any fighter (catalogCards c))
@@ -397,7 +564,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
     sorceryTime' state = window state == Priority (activeSide state) (passedIn state) && mainPhase (phase state) && null (stack state)
     passedIn state = case window state of
       Priority _ yes -> yes
-      Declaring -> False
+      _ -> False
     inAnyPhase state = (\now -> state {phase = now}) <$> elements [Upkeep, Draw, FirstMain, EndCombat, SecondMain, End]
     inMain state =
       pure $
@@ -426,13 +593,6 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       _ -> False
     turnCanEnd state = any (\move -> either (const False) ((/= turnNumber state) . turnNumber) (apply creatureGame move state)) (moves state)
     canResolve state = any (\move -> either (const False) ((< length (stack state)) . length . stack) (apply creatureGame move state)) (moves state)
-    harmed state =
-      or
-        [ life (playerOf side next) < life (playerOf side state)
-        | move <- moves state
-        , Right next <- [apply creatureGame move state]
-        , side <- [A, B]
-        ]
     removes state =
       or
         [ length (battlefield (active next)) + length (battlefield (inactive next)) < length (battlefield (active state)) + length (battlefield (inactive state))
@@ -458,7 +618,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       Activate {} -> True
       _ -> False
     isManaMove = \case
-      Activate _ (Ability _ (AddMana _)) _ _ -> True
+      Activate _ (Ability _ effects) _ _ -> not (any targeted effects)
       _ -> False
     costs part = \case
       Activate _ (Ability price _) _ _ -> part `elem` price
@@ -480,17 +640,17 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       _ -> False
     isSpell object = case thing object of
       Spell _ -> True
-      Activated _ _ -> False
+      Activated {} -> False
     isSpellTop = any isSpell . take 1 . stack
     aimOf = \case
       Cast _ _ aim -> aim
       Activate _ _ _ aim -> aim
       _ -> Nothing
     permanentAimed = \case
-      Just (AtPermanent _) -> True
+      AtPermanent _ -> True
       _ -> False
     playerAimed = \case
-      Just (AtPlayer _) -> True
+      AtPlayer _ -> True
       _ -> False
     -- Whether the top object has a target that is not legal: nothing but the
     -- stack and a graveyard changes.
@@ -540,7 +700,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           where
             continue move = either (const []) follow (apply creatureGame move from)
     isRitual card = case kind card of
-      Instant (AddMana _) -> True
+      Instant effects -> not (any targeted effects)
       _ -> False
     -- Whether tapping for each the first source that makes each mana fails.
     strands own state =

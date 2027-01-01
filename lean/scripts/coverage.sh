@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs the tests against a gcov build of the program and fails unless every function
-# compiled from its Lean sources is executed. Arguments: the C files Lean generated for
-# the program and its packages.
+# Runs the tests as gcov builds of themselves and of the program, and fails unless every
+# function compiled from the program's Lean sources is executed by one or the other.
+# Arguments: the C files Lean generated for the program and its packages.
 set -euo pipefail
 
 build=.lake/build/coverage
@@ -9,17 +9,31 @@ rm -rf "$build"
 mkdir -p "$build"
 prefix=$(lean --print-prefix)
 
+compile() {
+  gcc --coverage -O0 -I "$prefix/include" -c "$1" -o "$2"
+}
 objects=()
+library=() # Without the program's entry point, so that the tests can link them.
 for source in "$@"; do
   object="$build/$(basename "$source" .c)_${#objects[@]}.o"
-  gcc --coverage -O0 -I "$prefix/include" -c "$source" -o "$object"
+  compile "$source" "$object"
   objects+=("$object")
+  [[ $source == */ir/Main.c ]] || library+=("$object")
 done
-mapfile -t dependencies < <(find .lake/packages/Cli/.lake/build/ir -name '*.c.o.export')
-# gcc, not Lean's bundled clang, which lacks the gcov runtime.
-LEAN_CC=gcc leanc --coverage -o "$build/mtg" "${objects[@]}" "${dependencies[@]}" -L"$prefix/lib"
+compile .lake/build/ir/Tests.c "$build/Tests.o"
 
-MTG="$build/mtg" lake test >"$build/tests.log" || { cat "$build/tests.log"; exit 1; }
+# gcc, not Lean's bundled clang, which lacks the gcov runtime.
+link() {
+  local output=$1
+  shift
+  LEAN_CC=gcc leanc --coverage -o "$output" "$@" -L"$prefix/lib"
+}
+mapfile -t cli < <(find .lake/packages/Cli/.lake/build/ir -name '*.c.o.export')
+mapfile -t lspec < <(find .lake/packages/LSpec/.lake/build/ir -name '*.c.o.export')
+link "$build/mtg" "${objects[@]}" "${cli[@]}"
+link "$build/tests" "$build/Tests.o" "${library[@]}" "${cli[@]}" "${lspec[@]}"
+
+MTG="$build/mtg" "$build/tests" >"$build/tests.log" || { cat "$build/tests.log"; exit 1; }
 
 # The compiler emits several functions for one definition: `___boxed` and `___redArg` entry
 # points, and `___at___` copies specialised to a caller, under the caller's package. A definition
@@ -34,7 +48,7 @@ gcov --no-output --function-summaries --object-directory "$build" "${objects[@]}
     sub(/___at___.*/, "", name)
     while (sub(/___(boxed|redArg|impl)$/, "", name)) { }
     if (name ~ /(Mtg|SeededShuffle|TurnGame)_/ && name !~ /_splitter$|_elim$|_ctorElim$|_ctorIdx$/ &&
-        name !~ /^(Mtg|TurnGame)_(instDecidableEq[A-Za-z]+|(Color|Kind|Phase|Side)_ofNat)$/) {
+        name !~ /^(Mtg|TurnGame)_(instDecidableEq[A-Za-z]+|(Color|Keyword|Kind|Phase|Side)_ofNat)$/) {
       seen[name] = 1
       if ($0 !~ /^Lines executed:0\.00%/) executed[name] = 1
     }

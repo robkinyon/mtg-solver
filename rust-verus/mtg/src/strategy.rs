@@ -120,12 +120,12 @@ pub open spec fn strongest_first(cards: Seq<Face>) -> spec_fn(Permanent<nat>) ->
 
 /// A mana ability the program uses: its one cost is tapping.
 pub open spec fn taps_mana(a: Ability) -> bool {
-    a.cost == seq![Part::Tap] && a.effect is AddMana
+    a.cost == seq![Part::Tap] && mana_only(a.effects)
 }
 
 /// What each of those abilities of a card adds, in the card's order.
 pub open spec fn yields(c: Face) -> Seq<Five<nat>> {
-    c.abilities.filter(|a: Ability| taps_mana(a)).map_values(|a: Ability| a.effect->AddMana_0)
+    c.abilities.filter(|a: Ability| taps_mana(a)).map_values(|a: Ability| added(a.effects))
 }
 
 /// What the permanent at each place could add now; one that cannot tap, and the
@@ -154,24 +154,32 @@ pub open spec fn is_spell(c: Face) -> bool {
     !(c.kind is Land)
 }
 
-/// Every land held that could be played for mana now, each copy, in card order.
+/// How many copies can stay on the battlefield together.
+pub open spec fn available(v: Sight, c: nat) -> nat {
+    let held = copies_in(mine(v).hand, c);
+    if duplicate_legend(v.game.cards, mine(v).battlefield, c) {
+        0
+    } else if v.game.cards[c as int].supertypes.legendary && held > 0 &&
+        (!(v.game.cards[c as int].kind is Creature) || v.game.cards[c as int].toughness > 0) {
+        1
+    } else {
+        held
+    }
+}
+
+pub open spec fn land_copies(v: Sight, c: nat) -> nat {
+    let card = v.game.cards[c as int];
+    if card.kind is Land && yields(card).len() > 0 { available(v, c) } else { 0 }
+}
+
+pub open spec fn land_runs(v: Sight) -> Seq<(nat, nat)> {
+    Seq::new(v.game.cards.len(), |i: int| (i as nat, land_copies(v, i as nat)))
+}
+
+/// Every usable land held in card order, at most one of a legendary name.
 pub open spec fn playable_lands(v: Sight) -> Seq<nat> {
-    let cards = v.game.cards;
     if own_main(v.game, v.me) && v.game.priority is Some {
-        listing(
-            Seq::new(
-                cards.len(),
-                |c: int|
-                    (
-                        c as nat,
-                        if cards[c].kind is Land && yields(cards[c]).len() > 0 {
-                            copies_in(mine(v).hand, c as nat)
-                        } else {
-                            0
-                        },
-                    ),
-            ),
-        )
+        listing(land_runs(v))
     } else {
         Seq::empty()
     }
@@ -332,21 +340,16 @@ pub open spec fn by_rank(cards: Seq<Face>) -> spec_fn(nat, nat) -> bool {
     |a: nat, b: nat| lex_le(rank(cards, a), rank(cards, b))
 }
 
-/// The creature cards held, in the order they are considered.
-pub open spec fn candidates(cards: Seq<Face>, hand: Seq<HandCard<nat>>) -> Seq<nat> {
-    listing(
-        Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards)).map_values(
-            |c: nat|
-                (
-                    c,
-                    if cards[c as int].kind is Creature {
-                        copies_in(hand, c)
-                    } else {
-                        0
-                    },
-                ),
-        ),
-    )
+/// A zero-toughness creature leaves immediately, freeing the name again.
+pub open spec fn creature_runs(v: Sight, order: Seq<nat>) -> Seq<(nat, nat)> {
+    order.map_values(|c: nat| (c,
+        if v.game.cards[c as int].kind is Creature { available(v, c) } else { 0 }))
+}
+
+/// The creatures the strategy considers, in casting order.
+pub open spec fn candidates(v: Sight) -> Seq<nat> {
+    let cards = v.game.cards;
+    listing(creature_runs(v, Seq::new(cards.len(), |c: int| c as nat).sort_by(by_rank(cards))))
 }
 
 /// Goes through `queue`, choosing each one whose cost, combined with those
@@ -365,7 +368,7 @@ pub open spec fn walk(held: ManaCost, v: Sight, queue: Seq<nat>, chosen: Seq<nat
 
 /// The creatures still to cast, in order.
 pub open spec fn plan(held: ManaCost, v: Sight) -> Seq<nat> {
-    walk(held, v, candidates(v.game.cards, mine(v).hand), Seq::empty())
+    walk(held, v, candidates(v), Seq::empty())
 }
 
 // ---- Making mana, and using it. ----
@@ -475,7 +478,7 @@ pub open spec fn mana_ability(
                 later,
                 colour,
                 i,
-                abilities[a].effect->AddMana_0,
+                added(abilities[a].effects),
             ),
     )
 }
@@ -546,16 +549,85 @@ pub open spec fn toward(
 
 // ---- Which instant, which ability. ----
 
-/// An instant held, with an effect that `suits` and a cost that counts: the
-/// first in card order.
-pub open spec fn instant(held: ManaCost, v: Sight, suits: spec_fn(Effect) -> bool) -> Option<int> {
+/// The purpose determines both the desired effect and its intended target.
+#[derive(Clone, Copy)]
+pub enum Wish {
+    Kills,
+    Removes,
+    Prepare,
+    Pumps,
+    Damages,
+}
+
+pub open spec fn fighter(v: Sight) -> Option<int> {
+    pick(mine(v).battlefield, |p: Permanent<nat>|
+        is_creature(v.game.cards, p) && if v.game.active == v.me {
+            p.combat is Attacking
+        } else {
+            p.combat is Blocking
+        }, by_card())
+}
+
+/// Whether the list pumps a creature or grants it something.
+pub open spec fn boosts(effects: Seq<Effect>) -> bool {
+    exists|j: int|
+        0 <= j < effects.len() && (#[trigger] effects[j] is Pump || effects[j] is Grant)
+}
+
+/// What a pump list is aimed at: my fighter.
+pub open spec fn pumped(v: Sight) -> Option<Target<nat>> {
+    match fighter(v) {
+        Some(i) => Some(creature_at(mine(v).battlefield, i)),
+        None => None,
+    }
+}
+
+/// The strongest creature of the opponent that the card's effects get rid of,
+/// among those against which the card counts.
+pub open spec fn prey(held: ManaCost, v: Sight, c: int) -> Option<int> {
     let cards = v.game.cards;
-    first(
-        cards.len(),
-        |c: int|
-            cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-            cards[c].effect matches Some(e) && suits(e)) && counts(held, v, cards[c].cost, None),
+    pick(
+        theirs(v).battlefield,
+        |p: Permanent<nat>| hits(cards, cards[c].effects, p, false)
+            && counts(held, v, cast_price(v.game, c, Some(Target::Creature(p.number))), None),
+        strongest_first(cards),
     )
+}
+
+pub open spec fn wished(held: ManaCost, v: Sight, wish: Wish, c: int) -> bool {
+    let effects = v.game.cards[c].effects;
+    match wish {
+        Wish::Kills => damage_total(effects) > 0 && damage_total(effects) >= theirs(v).life,
+        Wish::Removes => prey(held, v, c) is Some,
+        Wish::Prepare => boosts(effects),
+        Wish::Pumps => boosts(effects) && pumped(v) is Some,
+        Wish::Damages => damage_total(effects) > 0,
+    }
+}
+
+/// Only a creature target can alter the price. No target is chosen while preparing.
+pub open spec fn price_target(held: ManaCost, v: Sight, wish: Wish, c: int) -> Option<Target<nat>> {
+    match wish {
+        Wish::Pumps => pumped(v),
+        Wish::Removes | Wish::Damages => match prey(held, v, c) {
+            Some(i) => Some(creature_at(theirs(v).battlefield, i)),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+pub open spec fn wanted_instant(held: ManaCost, v: Sight, wish: Wish, c: int) -> bool {
+    let card = v.game.cards[c];
+    &&& card.kind is Instant
+    &&& copies_in(mine(v).hand, c as nat) > 0
+    &&& wished(held, v, wish, c)
+    &&& counts(held, v, cast_price(v.game, c, price_target(held, v, wish, c)), None)
+}
+
+/// First suitable, affordable instant in card order.
+pub open spec fn instant(held: ManaCost, v: Sight, wish: Wish) -> Option<int> {
+    first(v.game.cards.len(), |c: int| wanted_instant(held, v, wish, c))
 }
 
 /// The permanent that makes no mana for its own ability: one that has to tap, or
@@ -573,7 +645,7 @@ pub open spec fn usable(
     held: ManaCost,
     v: Sight,
     i: int,
-    suits: spec_fn(Ability) -> bool,
+    suits: spec_fn(int, Ability) -> bool,
 ) -> Option<int> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
@@ -581,7 +653,7 @@ pub open spec fn usable(
     first(
         abilities.len(),
         |a: int|
-            suits(abilities[a]) && gives(cards, field, i, abilities[a].cost) && counts(
+            suits(i, abilities[a]) && gives(cards, field, i, abilities[a].cost) && counts(
                 held,
                 v,
                 mana_in(abilities[a].cost),
@@ -592,7 +664,7 @@ pub open spec fn usable(
 
 /// The first of my permanents, in card order, with an ability that `suits` and
 /// can be used now.
-pub open spec fn source(held: ManaCost, v: Sight, suits: spec_fn(Ability) -> bool) -> Option<int> {
+pub open spec fn source(held: ManaCost, v: Sight, suits: spec_fn(int, Ability) -> bool) -> Option<int> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
     least(
@@ -635,7 +707,7 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
     toward(
         held,
         v,
-        v.game.cards[c].cost,
+        cast_price(v.game, c, target),
         ManaCost::zero(),
         seq![c as nat],
         None,
@@ -645,21 +717,29 @@ pub open spec fn casting(held: ManaCost, v: Sight, c: int, target: Option<Target
 
 // ---- The steps with priority. ----
 
-/// Whether an effect destroys or can kill the creature.
-pub open spec fn hits(cards: Seq<Face>, effect: Effect, p: Permanent<nat>) -> bool {
-    can_target(cards, effect, p) && match effect {
-        Effect::Damage(n) => p.damage + n >= toughness(cards, p),
-        Effect::Destroy(_) => true,
-        _ => false,
-    }
+/// Whether every effect of the list with a target may affect the creature of
+/// the opponent.
+pub open spec fn exposed(cards: Seq<Face>, effects: Seq<Effect>, p: Permanent<nat>) -> bool {
+    &&& !(cards[p.card as int].keywords.hexproof || p.granted.hexproof)
+    &&& is_creature(cards, p)
+    &&& forall|j: int|
+        0 <= j < effects.len() && #[trigger] effects[j] is Destroy ==> can_target(cards, effects[j], p)
 }
 
-/// The place of the strongest creature of the opponent that the effect hits.
-pub open spec fn victim(v: Sight, effect: Effect) -> Option<int> {
+/// Whether the list destroys or can kill the creature.
+pub open spec fn hits(cards: Seq<Face>, effects: Seq<Effect>, p: Permanent<nat>, touch: bool) -> bool {
+    &&& exposed(cards, effects, p)
+    &&& !(cards[p.card as int].keywords.indestructible || p.granted.indestructible)
+    &&& destroys(effects) || damage_total(effects) > 0
+    &&& destroys(effects) || touch || p.damage + damage_total(effects) >= toughness(cards, p)
+}
+
+/// The place of the strongest creature of the opponent that the list hits.
+pub open spec fn victim(v: Sight, effects: Seq<Effect>, touch: bool) -> Option<int> {
     let cards = v.game.cards;
     pick(
         theirs(v).battlefield,
-        |p: Permanent<nat>| hits(cards, effect, p),
+        |p: Permanent<nat>| hits(cards, effects, p, touch),
         strongest_first(cards),
     )
 }
@@ -671,12 +751,12 @@ pub open spec fn creature_at(field: Seq<Permanent<nat>>, i: int) -> Target<nat> 
 /// Damage the opponent to death, with an instant or else an ability.
 pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
     let life = theirs(v).life;
-    let kills = |e: Effect| e matches Effect::Damage(n) && n >= life;
+    let kills = |es: Seq<Effect>| damage_total(es) > 0 && damage_total(es) >= life;
     let face = Target::<nat>::Player(v.me.spec_other());
-    match instant(held, v, kills) {
+    match instant(held, v, Wish::Kills) {
         Some(c) => Some(casting(held, v, c, Some(face))),
         None => {
-            let suits = |a: Ability| kills(a.effect);
+            let suits = |_: int, a: Ability| kills(a.effects);
             match source(held, v, suits) {
                 Some(i) => Some(using(held, v, i, usable(held, v, i, suits)->0, face)),
                 None => None,
@@ -685,23 +765,31 @@ pub open spec fn finish(held: ManaCost, v: Sight) -> Option<Move> {
     }
 }
 
+pub open spec fn deadly(v: Sight, i: int) -> bool {
+    (v.game.cards[mine(v).battlefield[i].card as int].keywords.deathtouch || mine(v).battlefield[i].granted.deathtouch)
+}
+
+/// Sacrifice only if this particular source can kill a legal target.
+pub open spec fn throws(v: Sight) -> spec_fn(int, Ability) -> bool {
+    |i: int, a: Ability| a.cost.contains(Part::Sacrifice) && damage_total(a.effects) > 0
+        && victim(v, a.effects, deadly(v, i)) is Some
+}
+
 /// Destroy or kill the strongest creature that can be: with an instant, or else
 /// by sacrificing a creature.
 pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
-    match instant(held, v, |e: Effect| victim(v, e) is Some) {
+    match instant(held, v, Wish::Removes) {
         Some(c) => Some(
             casting(
                 held,
                 v,
                 c,
-                Some(creature_at(theirs(v).battlefield, victim(v, cards[c].effect->0)->0)),
+                Some(creature_at(theirs(v).battlefield, prey(held, v, c)->0)),
             ),
         ),
         None => {
-            let suits = |a: Ability|
-                a.cost.contains(Part::Sacrifice) && a.effect is Damage && victim(v, a.effect)
-                    is Some;
+            let suits = throws(v);
             let field = mine(v).battlefield;
             let creature = least(
                 Seq::new(
@@ -717,14 +805,14 @@ pub open spec fn remove(held: ManaCost, v: Sight) -> Option<Move> {
             match creature {
                 Some(i) => {
                     let a = usable(held, v, i, suits)->0;
-                    let effect = cards[field[i].card as int].abilities[a].effect;
+                    let effects = cards[field[i].card as int].abilities[a].effects;
                     Some(
                         using(
                             held,
                             v,
                             i,
                             a,
-                            creature_at(theirs(v).battlefield, victim(v, effect)->0),
+                            creature_at(theirs(v).battlefield, victim(v, effects, deadly(v, i))->0),
                         ),
                     )
                 },
@@ -747,7 +835,19 @@ pub open spec fn answer(held: ManaCost, v: Sight) -> Option<Move> {
 /// has been tapped to produce mana still in the pool.
 pub open spec fn preparing(cards: Seq<Face>, pool: Five<nat>, p: Permanent<nat>) -> bool {
     may_attack(cards, p) || (mana_total(pool) > 0 && is_creature(cards, p)
-        && p.since_turn_began && yields(cards[p.card as int]).len() > 0)
+        && !cards[p.card as int].keywords.defender && p.since_turn_began
+        && yields(cards[p.card as int]).len() > 0)
+}
+
+/// Whether an attack is in prospect: a creature that needs a companion
+/// attacks only beside another.
+pub open spec fn prepares(v: Sight) -> bool {
+    let cards = v.game.cards;
+    let field = mine(v).battlefield;
+    exists|i: int|
+        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i]) && (
+        !cards[field[i].card as int].keywords.needs_companion || exists|j: int|
+            0 <= j < field.len() && j != i && preparing(cards, mine(v).pool, #[trigger] field[j]))
 }
 
 /// Clear a blocker before attacking.
@@ -755,10 +855,8 @@ pub open spec fn clear(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
     let field = mine(v).battlefield;
     let other = theirs(v).battlefield;
-    if v.game.active == v.me && v.game.phase is FirstMain && v.game.stack.len() == 0 && (exists|
-        i: int,
-    |
-        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) && (exists|i: int|
+    if v.game.active == v.me && v.game.phase is FirstMain && v.game.stack.len() == 0 && prepares(v)
+        && (exists|i: int|
         0 <= i < other.len() && is_creature(cards, #[trigger] other[i]) && !other[i].tapped) {
         remove(held, v)
     } else {
@@ -830,6 +928,21 @@ pub open spec fn worth(v: Sight, land: nat) -> nat {
     a * (d + 1) + m
 }
 
+/// Whether an untapped copy of this legend is controlled.
+pub open spec fn untapped_legend(v: Sight, c: nat) -> bool {
+    v.game.cards[c as int].supertypes.legendary && exists|i: int|
+        0 <= i < mine(v).battlefield.len() && (#[trigger] mine(v).battlefield[i]).card == c
+            && !mine(v).battlefield[i].tapped
+}
+
+/// Whether step 9 may play this card: a second copy of a legend only where the
+/// one controlled is tapped, since the new one is kept.
+pub open spec fn end_land(v: Sight, c: nat) -> bool {
+    let card = v.game.cards[c as int];
+    card.kind is Land && yields(card).len() > 0 && copies_in(mine(v).hand, c) > 0
+        && !untapped_legend(v, c)
+}
+
 /// The best land with a mana ability held among the first `upto` cards; ties go
 /// to the earlier.
 pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
@@ -840,10 +953,7 @@ pub open spec fn best_land(v: Sight, upto: nat) -> Option<nat>
     } else {
         let c = (upto - 1) as nat;
         let best = best_land(v, c);
-        if is_land(v.game.cards, c) && yields(v.game.cards[c as int]).len() > 0 && copies_in(
-            mine(v).hand,
-            c,
-        ) > 0 && (best is None || worth(v, c) > worth(v, best->0)) {
+        if end_land(v, c) && (best is None || worth(v, c) > worth(v, best->0)) {
             Some(c)
         } else {
             best
@@ -867,10 +977,8 @@ pub open spec fn land(v: Sight) -> Option<Move> {
 /// Before attacking, play the lands the first pump spell that counts needs.
 pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
-    let field = mine(v).battlefield;
-    if own_main(v.game, v.me) && v.game.phase is FirstMain && (exists|i: int|
-        0 <= i < field.len() && preparing(cards, mine(v).pool, #[trigger] field[i])) {
-        match instant(held, v, |e: Effect| e is Pump) {
+    if own_main(v.game, v.me) && v.game.phase is FirstMain && prepares(v) {
+        match instant(held, v, Wish::Prepare) {
             Some(c) => land_first(held, v, sources(v, None), cards[c].cost, seq![c as nat]),
             None => None,
         }
@@ -882,16 +990,87 @@ pub open spec fn ready_pump(held: ManaCost, v: Sight) -> Option<Move> {
 /// Whether the creature at `i`, among those held in the order they are cast,
 /// does not count now but would after adding `mana` for `cost`.
 pub open spec fn unlocks(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>, i: int) -> bool {
-    let card = v.game.cards[candidates(v.game.cards, mine(v).hand)[i] as int];
+    let card = v.game.cards[candidates(v)[i] as int];
     !counts(held, v, card.cost, None) && counts(held, v, cost.add(rest(card.cost, mana)), None)
 }
 
 /// The first such creature.
 pub open spec fn unlocked(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<nat>) -> Option<int> {
     first(
-        candidates(v.game.cards, mine(v).hand).len(),
+        candidates(v).len(),
         |i: int| unlocks(held, v, cost, mana, i),
     )
+}
+
+/// Whether casting the mana spell at the target brings a creature within reach.
+pub open spec fn works(held: ManaCost, v: Sight, c: int, target: Option<Target<nat>>) -> bool {
+    let price = cast_price(v.game, c, target);
+    &&& unlocked(held, v, price, added(v.game.cards[c].effects)) is Some
+    &&& counts(held, v, price, None)
+}
+
+/// What the mana spell is cast at, if it serves: a list that does more than add
+/// mana never aims where the rest would help the opponent.
+pub open spec fn ritual_target(held: ManaCost, v: Sight, c: int) -> Option<Option<Target<nat>>> {
+    let cards = v.game.cards;
+    let effects = cards[c].effects;
+    if mana_only(effects) {
+        if works(held, v, c, None) {
+            Some(None)
+        } else {
+            None
+        }
+    } else if destroys(effects) || damage_total(effects) > 0 {
+        match pick(
+            theirs(v).battlefield,
+            |p: Permanent<nat>| hits(cards, effects, p, false)
+                && works(held, v, c, Some(Target::Creature(p.number))),
+            strongest_first(cards),
+        ) {
+            Some(i) => Some(Some(creature_at(theirs(v).battlefield, i))),
+            None => {
+                let face = Some(Target::<nat>::Player(v.me.spec_other()));
+                if !destroys(effects) && works(held, v, c, face) {
+                    Some(face)
+                } else if !boosts(effects) {
+                    match pick(
+                        theirs(v).battlefield,
+                        |p: Permanent<nat>| exposed(cards, effects, p)
+                            && works(held, v, c, Some(Target::Creature(p.number))),
+                        strongest_first(cards),
+                    ) {
+                        Some(i) => Some(Some(creature_at(theirs(v).battlefield, i))),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            },
+        }
+    } else {
+        match pick(mine(v).battlefield, |p: Permanent<nat>| is_creature(cards, p), by_card()) {
+            Some(i) => {
+                let target = Some(creature_at(mine(v).battlefield, i));
+                if works(held, v, c, target) {
+                    Some(target)
+                } else {
+                    None
+                }
+            },
+            None => None,
+        }
+    }
+}
+
+pub open spec fn adds_mana(effects: Seq<Effect>) -> bool {
+    exists|j: int| 0 <= j < effects.len() && #[trigger] effects[j] is AddMana
+}
+
+pub open spec fn brings(held: ManaCost, v: Sight, c: int) -> bool {
+    &&& v.game.cards[c].kind is Instant
+    &&& copies_in(mine(v).hand, c as nat) > 0
+    &&& adds_mana(v.game.cards[c].effects)
+    &&& ritual_target(held, v, c) is Some
 }
 
 /// In a second main, cast a mana spell that brings a creature within reach,
@@ -899,34 +1078,21 @@ pub open spec fn unlocked(held: ManaCost, v: Sight, cost: ManaCost, mana: Five<n
 pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
     let cards = v.game.cards;
     if v.game.phase is SecondMain && own_main(v.game, v.me) {
-        match first(
-            cards.len(),
-            |c: int|
-                cards[c].kind is Instant && copies_in(mine(v).hand, c as nat) > 0 && (
-                cards[c].effect matches Some(Effect::AddMana(mana)) && unlocked(
-                    held,
-                    v,
-                    cards[c].cost,
-                    mana,
-                ) is Some) && counts(held, v, cards[c].cost, None),
-        ) {
+        match first(cards.len(), |c: int| brings(held, v, c)) {
             Some(c) => {
-                let mana = cards[c].effect->0->AddMana_0;
-                let creature = candidates(cards, mine(v).hand)[unlocked(
-                    held,
-                    v,
-                    cards[c].cost,
-                    mana,
-                )->0];
+                let mana = added(cards[c].effects);
+                let target = ritual_target(held, v, c)->0;
+                let price = cast_price(v.game, c, target);
+                let creature = candidates(v)[unlocked(held, v, price, mana)->0];
                 Some(
                     toward(
                         held,
                         v,
-                        cards[c].cost,
+                        price,
                         rest(cards[creature as int].cost, mana),
                         seq![c as nat],
                         None,
-                        Use::Cast(c as nat, None),
+                        Use::Cast(c as nat, target),
                     ),
                 )
             },
@@ -939,22 +1105,10 @@ pub open spec fn ritual(held: ManaCost, v: Sight) -> Option<Move> {
 
 /// Pump my first attacker, or on the opponent's turn my first blocker.
 pub open spec fn pump(held: ManaCost, v: Sight) -> Option<Move> {
-    let cards = v.game.cards;
-    let field = mine(v).battlefield;
-    let fighting = pick(
-        field,
-        |p: Permanent<nat>|
-            is_creature(cards, p) && if v.game.active == v.me {
-                p.combat is Attacking
-            } else {
-                p.combat is Blocking
-            },
-        by_card(),
-    );
     if v.game.phase is DeclareBlockers && v.game.stack.len() == 0 {
-        match (fighting, instant(held, v, |e: Effect| e is Pump)) {
-            (Some(i), Some(c)) => Some(casting(held, v, c, Some(creature_at(field, i)))),
-            _ => None,
+        match instant(held, v, Wish::Pumps) {
+            Some(c) => Some(casting(held, v, c, pumped(v))),
+            None => None,
         }
     } else {
         None
@@ -984,10 +1138,10 @@ pub open spec fn creatures(held: ManaCost, v: Sight) -> Option<Move> {
 /// In either player's second main, cast a damage spell.
 pub open spec fn burn(held: ManaCost, v: Sight) -> Option<Move> {
     if v.game.phase is SecondMain && v.game.stack.len() == 0 {
-        match instant(held, v, |e: Effect| e is Damage) {
+        match instant(held, v, Wish::Damages) {
             Some(c) => {
-                let target = match victim(v, v.game.cards[c].effect->0) {
-                    Some(i) => creature_at(theirs(v).battlefield, i),
+                let target = match price_target(held, v, Wish::Damages, c) {
+                    Some(target) => target,
                     None => Target::Player(v.me.spec_other()),
                 };
                 Some(casting(held, v, c, Some(target)))
@@ -1049,36 +1203,176 @@ pub open spec fn attack(v: Sight) -> Move {
     }
 }
 
-/// Attackers in card order are blocked by blockers in card order, one each.
-pub open spec fn block(v: Sight) -> Move {
-    let cards = v.game.cards;
-    let attackers = v.game.player(v.game.active).battlefield;
-    let field = mine(v).battlefield;
-    match (
-        pick(
-            attackers,
-            |p: Permanent<nat>|
-                is_creature(cards, p) && p.combat == (Combat::<nat>::Attacking { blocked: false }),
-            by_card(),
-        ),
-        pick(field, |p: Permanent<nat>| may_block(cards, p), by_card()),
-    ) {
-        (Some(a), Some(b)) => Move::Block(field[b].number, attackers[a].number),
-        _ => Move::Done,
+/// Attackers, the most hurtful first: power, twice with double strike, then
+/// card order.
+pub open spec fn by_hurt(cards: Seq<Face>) -> spec_fn(Permanent<nat>) -> Seq<int> {
+    |p: Permanent<nat>| {
+        let strikes: int = if cards[p.card as int].keywords.double_strike { 2 } else { 1 };
+        seq![-(strikes * power(cards, p)), p.card as int, p.number as int]
     }
 }
 
-/// Its own blocks leave nothing to divide, but a division must be finished.
+/// Blockers that cannot block a flyer before those that can, then card order.
+pub open spec fn by_reach(cards: Seq<Face>) -> spec_fn(Permanent<nat>) -> Seq<int> {
+    |p: Permanent<nat>| seq![
+        if intercepts(cards, p) { 1int } else { 0int },
+        p.card as int,
+        p.number as int,
+    ]
+}
+
+pub open spec fn needs_company(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    p.card < cards.len() && cards[p.card as int].keywords.needs_companion
+}
+
+/// Whether the untapped creature can block the attacker and is not yet planned.
+pub open spec fn open_blocker(
+    cards: Seq<Face>,
+    attacker: Permanent<nat>,
+    used: Seq<(Permanent<nat>, Permanent<nat>)>,
+    alone_ok: bool,
+) -> spec_fn(Permanent<nat>) -> bool {
+    |p: Permanent<nat>| is_creature(cards, p) && !p.tapped
+        && (alone_ok || !needs_company(cards, p))
+        && (!cards[attacker.card as int].keywords.flying || intercepts(cards, p))
+        && !exists|k: int| 0 <= k < used.len() && (#[trigger] used[k]).0.number == p.number
+}
+
+pub open spec fn awaiting(cards: Seq<Face>, seen: Seq<nat>) -> spec_fn(Permanent<nat>) -> bool {
+    |p: Permanent<nat>| is_creature(cards, p) && p.combat is Attacking && !seen.contains(p.number)
+}
+
+/// Each of the `n` most hurtful attackers in turn gets the first open blocker:
+/// the attackers gone through, and the blockers with what they block.
+pub open spec fn pairing(
+    cards: Seq<Face>,
+    attackers: Seq<Permanent<nat>>,
+    field: Seq<Permanent<nat>>,
+    alone_ok: bool,
+    n: nat,
+) -> (Seq<nat>, Seq<(Permanent<nat>, Permanent<nat>)>)
+    decreases n,
+{
+    if n == 0 {
+        (Seq::empty(), Seq::empty())
+    } else {
+        let (seen, pairs) = pairing(cards, attackers, field, alone_ok, (n - 1) as nat);
+        match pick(attackers, awaiting(cards, seen), by_hurt(cards)) {
+            Some(a) => {
+                let attacker = attackers[a];
+                match pick(field, open_blocker(cards, attacker, pairs, alone_ok), by_reach(cards)) {
+                    Some(b) => (seen.push(attacker.number), pairs.push((field[b], attacker))),
+                    None => (seen.push(attacker.number), pairs),
+                }
+            },
+            None => (seen, pairs),
+        }
+    }
+}
+
+/// The first two open blockers of the attacker.
+pub open spec fn two_on(
+    cards: Seq<Face>,
+    attacker: Permanent<nat>,
+    field: Seq<Permanent<nat>>,
+) -> Seq<(Permanent<nat>, Permanent<nat>)> {
+    match pick(field, open_blocker(cards, attacker, Seq::empty(), true), by_reach(cards)) {
+        Some(b) => {
+            let one = seq![(field[b], attacker)];
+            match pick(field, open_blocker(cards, attacker, one, true), by_reach(cards)) {
+                Some(c) => one.push((field[c], attacker)),
+                None => Seq::empty(),
+            }
+        },
+        None => Seq::empty(),
+    }
+}
+
+/// The most hurtful attacker that two creatures can block.
+pub open spec fn doubled(
+    cards: Seq<Face>,
+    attackers: Seq<Permanent<nat>>,
+    field: Seq<Permanent<nat>>,
+) -> Seq<(Permanent<nat>, Permanent<nat>)> {
+    match pick(
+        attackers,
+        |p: Permanent<nat>| is_creature(cards, p) && p.combat is Attacking
+            && two_on(cards, p, field).len() > 0,
+        by_hurt(cards),
+    ) {
+        Some(a) => two_on(cards, attackers[a], field),
+        None => Seq::empty(),
+    }
+}
+
+/// The blocks to declare: one blocker each. A lone creature that needs a
+/// companion cannot block, so they are then planned without such creatures, or
+/// two of them block one attacker.
+pub open spec fn block_plan(v: Sight) -> Seq<(Permanent<nat>, Permanent<nat>)> {
+    let cards = v.game.cards;
+    let attackers = theirs(v).battlefield;
+    let field = mine(v).battlefield;
+    let all = pairing(cards, attackers, field, true, attackers.len()).1;
+    if all.len() == 1 && needs_company(cards, all[0].0) {
+        let without = pairing(cards, attackers, field, false, attackers.len()).1;
+        if without.len() > 0 {
+            without
+        } else {
+            doubled(cards, attackers, field)
+        }
+    } else {
+        all
+    }
+}
+
+/// The first planned block not yet declared.
+pub open spec fn block(v: Sight) -> Move {
+    let plan = block_plan(v);
+    match first(plan.len(), |i: int| plan[i].0.combat is Idle) {
+        Some(i) => Move::Block(plan[i].0.number, plan[i].1.number),
+        None => Move::Done,
+    }
+}
+
+/// Complete a declaration with a second participant if a lone creature needs one.
+pub open spec fn paired(v: Sight, proposed: Move) -> Move {
+    let field = mine(v).battlefield;
+    let attackers = v.game.player(v.game.active).battlefield;
+    let n = match proposed {
+        Move::Attack(n) | Move::Block(n, _) => Some(n),
+        _ => None,
+    };
+    if let Some(number) = n {
+        let i = find(field, number);
+        if i < field.len() && supported(v.game, field, i) { proposed } else { Move::Done }
+    } else if let Some(i) = first(field.len(), |i: int| !(field[i].combat is Idle)) {
+        if solo(v.game.cards, field, i) {
+            match first(field.len(), |j: int| j != i && can_join(v.game, field[j])) {
+                Some(j) => if v.game.phase is DeclareAttackers {
+                    Move::Attack(field[j].number)
+                } else {
+                    let holds = |k: int| can_intercept(v.game.cards, field[j], attackers[k]);
+                    match first(attackers.len(), holds) {
+                        Some(k) => Move::Block(field[j].number, attackers[k].number),
+                        None => Move::Done,
+                    }
+                },
+                None => Move::Done,
+            }
+        } else {
+            Move::Done
+        }
+    } else {
+        Move::Done
+    }
+}
+
+/// Prefer lethal assignments, then send any excess to the player.
 pub open spec fn assign(v: Sight) -> Move {
     let field = theirs(v).battlefield;
-    match first(
-        field.len(),
-        |i: int|
-            field[i].combat matches Combat::Blocking { attacker, .. } && to_give(v.game, attacker)
-                > 0,
-    ) {
+    match first(field.len(), |i: int| needs_point(v.game, field[i])) {
         Some(i) => Move::Assign(field[i].number),
-        None => Move::Pass,
+        None => Move::Done,
     }
 }
 
@@ -1100,14 +1394,38 @@ pub open spec fn discard(v: Sight) -> Move {
     }
 }
 
+/// An untapped copy of the shared legend, and among those the one that entered
+/// last.
+pub open spec fn kept_legend(v: Sight) -> Move {
+    let field = mine(v).battlefield;
+    match least(
+        Seq::new(
+            field.len(),
+            |i: int|
+                if shares(v.game.cards, field, i) {
+                    Some(seq![if field[i].tapped { 1int } else { 0 }, -(field[i].number as int)])
+                } else {
+                    None
+                },
+        ),
+    ) {
+        Some(i) => Move::Keep(field[i].number),
+        None => Move::Pass,
+    }
+}
+
 /// The program's strategy, holding back the cost `held`.
 pub open spec fn choice(held: ManaCost, v: Sight) -> Move {
     match v.game.priority {
-        Some(_) => with_priority(held, v),
+        Some(_) => if choosing(v.game) {
+            kept_legend(v)
+        } else {
+            with_priority(held, v)
+        },
         None => match v.game.phase {
-            Phase::DeclareAttackers => attack(v),
-            Phase::DeclareBlockers => block(v),
-            Phase::CombatDamage => assign(v),
+            Phase::DeclareAttackers => paired(v, attack(v)),
+            Phase::DeclareBlockers => paired(v, block(v)),
+            Phase::EarlyDamage | Phase::CombatDamage => assign(v),
             Phase::Cleanup => discard(v),
             _ => Move::Pass,
         },

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <concepts>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <system_error>
 #include <toml++/toml.hpp>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace mtg {
@@ -23,6 +25,8 @@ constexpr std::size_t most_cards = 10000;
 constexpr std::int64_t largest = 20;  // of power, toughness, damage, a bonus or mana added
 // The specification sets no limit; this keeps any sum of costs within 64 bits.
 constexpr std::size_t most_cost = 10000;
+constexpr std::size_t most_effects = 6;  // in one list
+constexpr std::size_t most_parts = 6;    // in one ability's cost
 
 // Calls act with each comma-separated entry of the text, one at least.
 void for_each_entry(std::string_view text, std::invocable<std::string_view> auto act) {
@@ -124,14 +128,18 @@ const toml::table& table_of(const toml::node& node) {
     return *table;
 }
 
-// The tables of an array of them.
-std::vector<const toml::table*> tables_of(const toml::node& node) {
+const toml::array& array_of(const toml::node& node) {
     const toml::array* array = node.as_array();
     if (array == nullptr) {
         throw std::invalid_argument{"a value that should be an array is not"};
     }
+    return *array;
+}
+
+// The tables of an array of them.
+std::vector<const toml::table*> tables_of(const toml::node& node) {
     std::vector<const toml::table*> tables;
-    for (const toml::node& item : *array) {
+    for (const toml::node& item : array_of(node)) {
         tables.push_back(&table_of(item));
     }
     return tables;
@@ -165,6 +173,31 @@ void require_target(const toml::table& table, std::string_view target) {
     }
 }
 
+bool& grantable(Traits& card, std::string_view name) {
+    if (name == "vigilance") {
+        return card.vigilance;
+    }
+    if (name == "hexproof") {
+        return card.hexproof;
+    }
+    if (name == "indestructible") {
+        return card.indestructible;
+    }
+    if (name == "deathtouch") {
+        return card.deathtouch;
+    }
+    if (name == "first_strike") {
+        return card.first_strike;
+    }
+    if (name == "lifelink") {
+        return card.lifelink;
+    }
+    if (name == "trample") {
+        return card.trample;
+    }
+    throw std::invalid_argument{"unknown keyword"};
+}
+
 Effect read_effect(const toml::table& table) {
     if (const toml::node* mana = table.get("add_mana")) {
         allow(table, {"add_mana"});
@@ -184,6 +217,20 @@ Effect read_effect(const toml::table& table) {
         require_target(table, "any");
         return Damage{number_of(*damage, 1)};
     }
+    if (const toml::node* grant = table.get("grant")) {
+        allow(table, {"grant", "target"});
+        require_target(table, "creature");
+        static constexpr std::array<std::string_view, 7> names{
+            "first_strike", "trample",  "indestructible", "hexproof",
+            "deathtouch",   "lifelink", "vigilance",
+        };
+        const std::string_view name = text_of(*grant);
+        Grant given{
+            .rank = static_cast<std::size_t>(std::ranges::find(names, name) - names.begin()),
+        };
+        grantable(given.traits, name) = true;
+        return given;
+    }
     if (const toml::node* pump = table.get("pump")) {
         allow(table, {"pump", "target"});
         require_target(table, "creature");
@@ -196,7 +243,7 @@ Effect read_effect(const toml::table& table) {
             .toughness = number_of(*bonus->get(1), 0),
         };
     }
-    allow(table, {"destroy", "target", "nonblack"});
+    allow(table, {"destroy", "target", "nonblack", "nonartifact", "max_toughness"});
     require_true(required(table, "destroy"));
     require_target(table, "creature");
     Destroy destroy;
@@ -207,23 +254,54 @@ Effect read_effect(const toml::table& table) {
         }
         destroy.nonblack = *value;
     }
+    if (const toml::node* nonartifact = table.get("nonartifact")) {
+        require_true(*nonartifact);
+        destroy.nonartifact = true;
+    }
+    if (const toml::node* maximum = table.get("max_toughness")) {
+        destroy.max_toughness = number_of(*maximum, 0);
+    }
     return destroy;
 }
 
-// The one effect of an array of them.
-Effect read_only_effect(const toml::node& node) {
-    const auto effects = tables_of(node);
-    if (effects.size() != 1) {
-        throw std::invalid_argument{"there is exactly one effect"};
+Effects read_effects(const toml::node& node) {
+    Effects result;
+    for (const auto* table : tables_of(node)) {
+        result.push_back(read_effect(*table));
     }
-    return read_effect(*effects.front());
+    if (result.empty() || result.size() > most_effects) {
+        throw std::invalid_argument{"an effect list holds one to six"};
+    }
+    // Damage is to any target and every other targeted effect to a creature:
+    // two clauses, which would need two targets.
+    const auto hits = [](const Effect& effect) { return std::holds_alternative<Damage>(effect); };
+    const auto marks = [](const Effect& effect) {
+        return !std::holds_alternative<AddMana>(effect) && !std::holds_alternative<Damage>(effect);
+    };
+    if (std::ranges::any_of(result, hits) && std::ranges::any_of(result, marks)) {
+        throw std::invalid_argument{"an effect list names one target"};
+    }
+    // Nothing is both made larger or given a keyword and destroyed.
+    const auto destroys = [](const Effect& effect) {
+        return std::holds_alternative<Destroy>(effect);
+    };
+    const auto boosts = [](const Effect& effect) {
+        return std::holds_alternative<Pump>(effect) || std::holds_alternative<Grant>(effect);
+    };
+    if (std::ranges::any_of(result, destroys) && std::ranges::any_of(result, boosts)) {
+        throw std::invalid_argument{"an effect list cannot both pump or grant and destroy"};
+    }
+    return result;
 }
 
 Ability read_ability(const toml::table& table) {
     allow(table, {"cost", "effect"});
-    Ability ability{.cost = {}, .effect = read_only_effect(required(table, "effect"))};
+    Ability ability{.cost = {}, .effects = read_effects(required(table, "effect"))};
     for (const toml::table* part : tables_of(required(table, "cost"))) {
         ability.cost.push_back(read_cost_part(*part));
+    }
+    if (ability.cost.size() > most_parts) {
+        throw std::invalid_argument{"a cost holds at most six items"};
     }
     std::ranges::sort(ability.cost);
     // So that a turn ends; no cost is empty either.
@@ -238,20 +316,61 @@ CardType read_type(std::string_view text) {
     if (text == "Land") {
         return CardType::land;
     }
-    if (text == "Creature") {
+    if (text == "Creature" || text == "Artifact Creature") {
         return CardType::creature;
     }
     if (text == "Instant") {
         return CardType::instant;
     }
-    throw std::invalid_argument{"a type is Land, Creature or Instant"};
+    throw std::invalid_argument{"unknown card type"};
+}
+
+bool& keyword(CardInfo& card, std::string_view name) {
+    if (name == "flying") {
+        return card.flying;
+    }
+    if (name == "reach") {
+        return card.reach;
+    }
+    if (name == "defender") {
+        return card.defender;
+    }
+    if (name == "double_strike") {
+        return card.double_strike;
+    }
+    if (name == "needs_companion") {
+        return card.needs_companion;
+    }
+    return grantable(card.traits, name);
+}
+
+bool& supertype(CardInfo& card, std::string_view name) {
+    if (name == "Basic") {
+        return card.basic;
+    }
+    if (name == "Legendary") {
+        return card.legendary;
+    }
+    throw std::invalid_argument{"unknown supertype"};
+}
+
+void read_flags(CardInfo& card, const toml::node* names, const auto& flag) {
+    if (names != nullptr) {
+        for (const auto& item : array_of(*names)) {
+            if (std::exchange(flag(card, text_of(item)), true)) {
+                throw std::invalid_argument{"repeated keyword or supertype"};
+            }
+        }
+    }
 }
 
 CardInfo read_card(const toml::table& table) {
+    const auto type = text_of(required(table, "type"));
     CardInfo card{
         .name = std::string{text_of(required(table, "name"))},
-        .type = read_type(text_of(required(table, "type"))),
+        .type = read_type(type),
         .cost = read_mana(text_of(required(table, "mana_cost"))),
+        .artifact = type == "Artifact Creature",
     };
     if (card.name.empty() || card.name.find_first_of(",=") != std::string::npos) {
         throw std::invalid_argument{"a name is not empty and holds no ',' or '='"};
@@ -265,18 +384,40 @@ CardInfo read_card(const toml::table& table) {
             }
         }
     }
+    read_flags(card, table.get("supertypes"), supertype);
     if (is_land(card)) {
-        allow(table, {"name", "type", "mana_cost", "colors", "ability"});
+        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "ability"});
         if (card.cost != Mana{}) {
             throw std::invalid_argument{"a land's cost is 0"};
         }
     } else if (is_creature(card)) {
-        allow(table, {"name", "type", "mana_cost", "colors", "ability", "power", "toughness"});
+        allow(table, {
+                         "name",
+                         "type",
+                         "mana_cost",
+                         "colors",
+                         "supertypes",
+                         "ability",
+                         "power",
+                         "toughness",
+                         "keywords",
+                     });
+        read_flags(card, table.get("keywords"), keyword);
         card.power = number_of(required(table, "power"), 0);
         card.toughness = number_of(required(table, "toughness"), 0);
     } else {
-        allow(table, {"name", "type", "mana_cost", "colors", "effect"});
-        card.effect = read_only_effect(required(table, "effect"));
+        allow(table, {"name", "type", "mana_cost", "colors", "supertypes", "effect", "discount"});
+        // Casting one asks for a legendary creature, which is not supported.
+        if (card.legendary) {
+            throw std::invalid_argument{"a legendary instant"};
+        }
+        if (const auto* entry = table.get("discount")) {
+            const auto& discount = table_of(*entry);
+            allow(discount, {"target", "generic"});
+            require_target(discount, "tapped");
+            card.discount = number_of(required(discount, "generic"), 0);
+        }
+        card.effects = read_effects(required(table, "effect"));
     }
     if (const toml::node* abilities = table.get("ability")) {
         for (const toml::table* ability : tables_of(*abilities)) {

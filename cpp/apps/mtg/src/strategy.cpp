@@ -20,11 +20,17 @@
 namespace mtg {
 namespace {
 
-// The cards held, each as often as it is held, in card order.
+// The cards held that could be played, each as often: a legend already
+// controlled not at all, any other legend once.
 std::vector<std::size_t> held_counts(const Catalog& catalog, const View& view) {
     std::vector<std::size_t> counts(catalog.size());
     for (const HandCard& card : view.own.hand) {
-        ++counts.at(std::get<Card>(card));
+        const Card index = std::get<Card>(card);
+        if (!catalog.at(index).legendary) {
+            ++counts.at(index);
+        } else if (!duplicate_legend(catalog, view, index)) {
+            counts.at(index) = 1;
+        }
     }
     return counts;
 }
@@ -59,9 +65,10 @@ Mana unpaid(Mana cost, const AddMana& added) {
 
 // The spells held, each as often as it is held: every card but the lands.
 std::vector<std::size_t> held_spells(const Catalog& catalog, const View& view) {
-    std::vector<std::size_t> counts = held_counts(catalog, view);
-    for (Card card = 0; card < catalog.size(); ++card) {
-        counts.at(card) = is_land(catalog.at(card)) ? 0 : counts.at(card);
+    std::vector<std::size_t> counts(catalog.size());
+    for (const HandCard& card : view.own.hand) {
+        const Card index = std::get<Card>(card);
+        counts.at(index) += is_land(catalog.at(index)) ? 0U : 1U;
     }
     return counts;
 }
@@ -112,6 +119,14 @@ std::size_t land_score(const Catalog& catalog, const View& view, Card land) {
     return (affordable * (letters(held) + 1)) + matched;
 }
 
+// Whether an untapped copy of this legend is controlled.
+bool untapped_legend(const Catalog& catalog, const View& view, Card card) {
+    return catalog.at(card).legendary &&
+           std::ranges::any_of(view.own.battlefield, [card](const Permanent& permanent) {
+               return permanent.card == card && !permanent.tapped;
+           });
+}
+
 // The index of the move that plays the best land held, if the moves play one.
 std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
                                      std::span<const Move> moves) {
@@ -119,8 +134,10 @@ std::optional<std::size_t> best_land(const Catalog& catalog, const View& view,
     std::pair<std::size_t, std::size_t> best_rank;  // the score, then card order
     for (const auto& [index, move] : moves | std::views::enumerate) {
         const auto* play = std::get_if<PlayLand>(&move);
-        // A land with no ability that taps for mana is not played.
-        if (play == nullptr || taps_of(catalog.at(play->card)).empty()) {
+        // A land with no ability that taps for mana is not played. A second copy of a legend
+        // is played only where the one controlled is tapped: the new one is kept.
+        if (play == nullptr || untapped_legend(catalog, view, play->card) ||
+            taps_of(catalog.at(play->card)).empty()) {
             continue;
         }
         const std::pair rank{land_score(catalog, view, play->card), SIZE_MAX - play->card};
@@ -154,57 +171,48 @@ class Choice {
 
     // 1. Damage that takes the opponent's last life.
     [[nodiscard]] std::optional<Move> finish() const {
-        const Target them = opponent(view_.player);
-        const auto last = [&](const Effect& effect) -> std::optional<Target> {
-            const auto* damage = std::get_if<Damage>(&effect);
-            return damage != nullptr && damage->amount >= view_.theirs.life ? std::optional{them}
-                                                                            : std::nullopt;
-        };
-        if (auto move = first_spell(last)) {
+        if (auto move = first_spell(Goal::finish)) {
             return move;
         }
-        return first_ability(all_permanents(),
-                             [&](const Ability& ability) { return last(ability.effect); });
+        return first_ability(all_permanents(), Goal::finish);
     }
 
     // 2. An instant that destroys or kills their strongest creature it can, or
     // else a creature sacrificed for damage that kills one.
     [[nodiscard]] std::optional<Move> answer() const {
-        const auto removes = [this](const Effect& effect) {
-            return std::holds_alternative<Pump>(effect) ? std::nullopt : strongest_prey(effect);
-        };
-        if (auto move = first_spell(removes)) {
+        if (auto move = first_spell(Goal::remove)) {
             return move;
         }
         std::vector<Permanent> creatures = all_permanents();
         std::erase_if(creatures, [this](const Permanent& permanent) {
             return !is_creature(catalog_.at(permanent.card));
         });
-        return first_ability(creatures, [&](const Ability& ability) {
-            return std::holds_alternative<Damage>(ability.effect) &&
-                           std::ranges::contains(ability.cost, CostPart{SacrificeThis{}})
-                       ? strongest_prey(ability.effect)
-                       : std::nullopt;
-        });
+        return first_ability(creatures, Goal::remove);
     }
 
-    // Whether the player has a creature that can attack. One tapped for the mana
-    // that is in the pool still counts, so that the choice to pay is not undone
-    // by paying.
+    // Whether the player has a creature that can attack, one that needs a
+    // companion only beside another. One tapped for the mana that is in the
+    // pool still counts, so that the choice to pay is not undone by paying.
     [[nodiscard]] bool can_attack() const {
-        return std::ranges::any_of(view_.own.battlefield, [&](const Permanent& one) {
+        std::size_t ready = 0;
+        bool alone = false;
+        for (const Permanent& one : view_.own.battlefield) {
             const CardInfo& info = catalog_.at(one.card);
             const bool paying = view_.own.pool != ManaPool{} && !taps_of(info).empty();
-            return is_creature(info) && one.since_turn_began && (!one.tapped || paying);
-        });
+            if (is_creature(info) && !info.defender && one.since_turn_began &&
+                (!one.tapped || paying)) {
+                ++ready;
+                alone = alone || !info.needs_companion;
+            }
+        }
+        return alone || ready > 1;
     }
 
     // 4. The lands the first pump spell held that counts needs.
     [[nodiscard]] std::optional<Move> ready_pump() const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            if (hand_.at(card) == 0 || !info.effect ||
-                !std::holds_alternative<Pump>(*info.effect)) {
+            if (hand_.at(card) == 0 || !std::ranges::any_of(info.effects, boosts)) {
                 continue;
             }
             Mana cost = info.cost;
@@ -231,36 +239,27 @@ class Choice {
         if (!first) {
             return std::nullopt;
         }
-        return first_spell([&](const Effect& effect) {
-            return std::holds_alternative<Pump>(effect) ? std::optional<Target>{first->second}
-                                                        : std::nullopt;
-        });
+        return first_spell(Goal::pump, first->second);
     }
 
     // 6. The first instant held that adds mana and after which some creature
     // held that does not count now would. It is paid for so that what its mana
-    // leaves of the first such creature stays payable.
+    // leaves of the first such creature stays payable. One that does more aims
+    // never aims where the rest would help the opponent.
     [[nodiscard]] std::optional<Move> mana_spell() const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            const auto* added = info.effect ? std::get_if<AddMana>(&*info.effect) : nullptr;
-            if (hand_.at(card) == 0 || added == nullptr) {
+            if (hand_.at(card) == 0 || !std::ranges::any_of(info.effects, adds_mana)) {
                 continue;
             }
-            for (const Card creature : casting_order(catalog_, hand_)) {
-                Mana now = catalog_.at(creature).cost;
-                add(now, held_);
-                Mana also = held_;
-                add(also, unpaid(catalog_.at(creature).cost, *added));
-                Mana both = info.cost;
-                add(both, also);
-                if (!counts(means_, now) && counts(means_, both)) {
-                    return towards({
-                        .use = Cast{.card = card},
-                        .cost = info.cost,
-                        .also = also,
-                        .others = but(card),
-                    });
+            std::vector<std::optional<Target>> targets{std::nullopt};
+            if (!std::ranges::all_of(info.effects, adds_mana)) {
+                const auto aimed = aim(info.effects, Goal::mana, std::nullopt, false);
+                targets.assign(aimed.begin(), aimed.end());
+            }
+            for (const auto& target : targets) {
+                if (auto move = mana_spell_at(card, target)) {
+                    return move;
                 }
             }
         }
@@ -289,17 +288,91 @@ class Choice {
 
     // 8. The first damage spell held, at the strongest creature it can kill, or
     // else at the opponent.
-    [[nodiscard]] std::optional<Move> burn() const {
-        return first_spell([this](const Effect& effect) -> std::optional<Target> {
-            if (!std::holds_alternative<Damage>(effect)) {
-                return std::nullopt;
-            }
-            const std::optional<Target> prey = strongest_prey(effect);
-            return prey ? prey : std::optional<Target>{opponent(view_.player)};
-        });
-    }
+    [[nodiscard]] std::optional<Move> burn() const { return first_spell(Goal::burn); }
 
    private:
+    enum class Goal : std::uint8_t { finish, remove, pump, mana, burn };
+
+    // Towards casting the mana spell at the target, if a creature would then
+    // count that does not now.
+    [[nodiscard]] std::optional<Move> mana_spell_at(Card card,
+                                                    const std::optional<Target>& target) const {
+        const CardInfo& info = catalog_.at(card);
+        const Mana cost =
+            casting_cost(info, target, view_.own.battlefield, view_.theirs.battlefield);
+        for (const Card creature : casting_order(catalog_, held_counts(catalog_, view_))) {
+            Mana now = catalog_.at(creature).cost;
+            add(now, held_);
+            Mana also = held_;
+            add(also, unpaid(catalog_.at(creature).cost, mana_added(info.effects)));
+            Mana both = cost;
+            add(both, also);
+            if (!counts(means_, now) && counts(means_, both)) {
+                return towards({
+                    .use = Cast{.card = card, .target = target},
+                    .cost = cost,
+                    .also = also,
+                    .others = but(card),
+                });
+            }
+        }
+        return std::nullopt;
+    }
+
+    static bool boosts(const Effect& effect) {
+        return std::holds_alternative<Pump>(effect) || std::holds_alternative<Grant>(effect);
+    }
+
+    // The targets for a plan, which every effect of the list that takes one
+    // shares, the preferred first: nothing if no target serves the goal.
+    [[nodiscard]] std::vector<Target> aim(const Effects& effects, Goal goal,
+                                          std::optional<std::size_t> ally, bool deadly) const {
+        std::size_t damage = 0;
+        bool destroys = false;
+        for (const auto& effect : effects) {
+            if (const auto* hit = std::get_if<Damage>(&effect)) {
+                damage += hit->amount;
+            }
+            destroys = destroys || std::holds_alternative<Destroy>(effect);
+        }
+        const bool pumps = std::ranges::any_of(effects, boosts);
+        std::vector<Target> targets;
+        if (destroys || damage > 0) {
+            if (goal != Goal::finish) {
+                targets = prey(effects, damage, deadly);
+            }
+            if (!destroys && goal != Goal::remove) {
+                targets.emplace_back(opponent(view_.player));
+            }
+            if (goal == Goal::mana && !pumps) {
+                for (const Permanent& permanent : exposed(effects)) {
+                    targets.emplace_back(permanent.number);
+                }
+            }
+        } else if (pumps) {
+            if (const auto boosted = ally ? ally : first_creature()) {
+                targets.emplace_back(*boosted);
+            }
+        }
+        return fits(goal, damage, destroys, pumps) ? targets : std::vector<Target>{};
+    }
+
+    // Whether effects that deal so much damage, destroy or pump serve the goal.
+    [[nodiscard]] bool fits(Goal goal, std::size_t damage, bool destroys, bool pumps) const {
+        return (goal != Goal::finish || damage >= view_.theirs.life) &&
+               (goal != Goal::burn || damage > 0) &&
+               (goal != Goal::remove || destroys || damage > 0) && (goal != Goal::pump || pumps);
+    }
+
+    [[nodiscard]] std::optional<std::size_t> first_creature() const {
+        for (const auto& permanent : all_permanents()) {
+            if (is_creature(catalog_.at(permanent.card))) {
+                return permanent.number;
+            }
+        }
+        return std::nullopt;
+    }
+
     // The spells held but one of the card.
     [[nodiscard]] std::vector<std::size_t> but(Card card) const {
         std::vector<std::size_t> others = hand_;
@@ -307,24 +380,35 @@ class Choice {
         return others;
     }
 
-    // The strongest of the opponent's creatures that the effect destroys or can
-    // kill: highest power, then card order, then lowest number.
-    [[nodiscard]] std::optional<Target> strongest_prey(const Effect& effect) const {
-        const auto rank = [this](const Permanent& permanent) {
+    // The opponent's creatures that every effect with a target may affect, the
+    // strongest first: highest power, then card order, then lowest number.
+    [[nodiscard]] std::vector<Permanent> exposed(const Effects& effects) const {
+        std::vector<Permanent> found = view_.theirs.battlefield;
+        std::erase_if(found, [&](const Permanent& permanent) {
+            return !std::ranges::all_of(effects, [&](const Effect& effect) {
+                return adds_mana(effect) || may_target(catalog_, permanent, effect, true);
+            });
+        });
+        std::ranges::sort(found, {}, [this](const Permanent& permanent) {
             return std::tuple{SIZE_MAX - power_of(catalog_, permanent), permanent.card,
                               permanent.number};
-        };
-        const Permanent* best = nullptr;
-        for (const Permanent& permanent : view_.theirs.battlefield) {
-            const auto* damage = std::get_if<Damage>(&effect);
-            const bool dies = damage == nullptr || damage->amount + permanent.damage >=
-                                                       toughness_of(catalog_, permanent);
-            if (may_target(catalog_.at(permanent.card), effect) && dies &&
-                (best == nullptr || rank(permanent) < rank(*best))) {
-                best = &permanent;
+        });
+        return found;
+    }
+
+    // Those of them that the effects destroy or can kill.
+    [[nodiscard]] std::vector<Target> prey(const Effects& effects, std::size_t damage,
+                                           bool deathtouch) const {
+        std::vector<Target> targets;
+        for (const Permanent& permanent : exposed(effects)) {
+            // Without damage it is a destroy effect that takes the creature.
+            const bool dies = deathtouch || damage == 0 ||
+                              damage + permanent.damage >= toughness_of(catalog_, permanent);
+            if (!traits_of(catalog_, permanent).indestructible && dies) {
+                targets.emplace_back(permanent.number);
             }
         }
-        return best == nullptr ? std::nullopt : std::optional<Target>{best->number};
+        return targets;
     }
 
     // The player's permanents in card order, those of one card by number.
@@ -338,20 +422,22 @@ class Choice {
 
     // Towards casting the first instant held, in card order, that aim gives a
     // target and that counts.
-    [[nodiscard]] std::optional<Move> first_spell(const auto& aim) const {
+    [[nodiscard]] std::optional<Move> first_spell(
+        Goal goal, std::optional<std::size_t> ally = std::nullopt) const {
         for (Card card = 0; card < catalog_.size(); ++card) {
             const CardInfo& info = catalog_.at(card);
-            if (hand_.at(card) == 0 || !info.effect) {
+            if (hand_.at(card) == 0 || info.effects.empty()) {
                 continue;
             }
-            if (const std::optional<Target> target = aim(*info.effect)) {
+            for (const Target& target : aim(info.effects, goal, ally, false)) {
+                const Move use = Cast{
+                    .card = card,
+                    .target = target,
+                };
                 if (auto move = towards({
-                        .use =
-                            Cast{
-                                .card = card,
-                                .target = target,
-                            },
-                        .cost = info.cost,
+                        .use = use,
+                        .cost = casting_cost(info, target, view_.own.battlefield,
+                                             view_.theirs.battlefield),
                         .also = held_,
                         .others = but(card),
                     })) {
@@ -365,7 +451,7 @@ class Choice {
     // Towards activating the first ability of the permanents that aim gives a
     // target and that counts.
     [[nodiscard]] std::optional<Move> first_ability(const std::vector<Permanent>& permanents,
-                                                    const auto& aim) const {
+                                                    Goal goal) const {
         for (const Permanent& permanent : permanents) {
             const CardInfo& info = catalog_.at(permanent.card);
             for (std::size_t index = 0; index < info.abilities.size(); ++index) {
@@ -373,14 +459,22 @@ class Choice {
                 if (is_mana_ability(ability) || !can_use(info, permanent, ability.cost)) {
                     continue;
                 }
-                if (const std::optional<Target> target = aim(ability)) {
+                if (goal == Goal::remove &&
+                    (!std::ranges::contains(ability.cost, CostPart{SacrificeThis{}}) ||
+                     !std::ranges::any_of(ability.effects, [](const auto& effect) {
+                         return std::holds_alternative<Damage>(effect);
+                     }))) {
+                    continue;
+                }
+                for (const Target& target : aim(ability.effects, goal, std::nullopt,
+                                                traits_of(catalog_, permanent).deathtouch)) {
+                    const Move use = Activate{
+                        .number = permanent.number,
+                        .ability = index,
+                        .target = target,
+                    };
                     if (auto move = towards({
-                            .use =
-                                Activate{
-                                    .number = permanent.number,
-                                    .ability = index,
-                                    .target = target,
-                                },
+                            .use = use,
                             .cost = mana_of(ability.cost),
                             .also = held_,
                             .others = hand_,
@@ -450,28 +544,79 @@ std::optional<Move> in_second_main(const Choice& choice, bool own_turn) {
     return move ? move : choice.burn();
 }
 
-// The attackers and blockers not yet paired, each the first in card order.
-std::optional<Block> next_block(const Catalog& catalog, const View& view) {
-    std::optional<std::pair<Card, std::size_t>> attacker;
-    std::optional<std::pair<Card, std::size_t>> blocker;
-    const auto earlier = [](auto& best, const Permanent& permanent) {
-        const std::pair here{permanent.card, permanent.number};
-        best = best ? std::min(*best, here) : here;
+using Blocks = std::vector<std::pair<Permanent, Permanent>>;  // blocker, attacker
+
+bool can_reach(const Catalog& catalog, const Permanent& blocker, const Permanent& attacker) {
+    return !catalog.at(attacker.card).flying || blocks_flying(catalog.at(blocker.card));
+}
+
+// Each attacker in turn gets the first blocker left that can block it.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+Blocks pair_up(const Catalog& catalog, std::vector<Permanent> blockers,
+               const std::vector<Permanent>& attackers) {
+    Blocks blocks;
+    for (const Permanent& attacker : attackers) {
+        const auto found = std::ranges::find_if(blockers, [&](const Permanent& blocker) {
+            return can_reach(catalog, blocker, attacker);
+        });
+        if (found != blockers.end()) {
+            blocks.emplace_back(*found, attacker);
+            blockers.erase(found);
+        }
+    }
+    return blocks;
+}
+
+// The blocks to declare, from the attackers, the most hurtful first, and the
+// blockers: one blocker each, those that cannot block a flyer before those that
+// can. A lone creature that needs a companion cannot block, so the blocks are
+// then planned without such creatures, or two of them block one attacker.
+Blocks block_plan(const Catalog& catalog, const std::vector<Permanent>& attackers,
+                  const std::vector<Permanent>& blockers) {
+    const auto alone = [&](const Permanent& blocker) {
+        return catalog.at(blocker.card).needs_companion;
     };
-    for (const Permanent& permanent : view.theirs.battlefield) {
-        if (permanent.attacking && !permanent.blocked) {
-            earlier(attacker, permanent);
+    Blocks plan = pair_up(catalog, blockers, attackers);
+    if (plan.size() != 1 || !alone(plan.front().first)) {
+        return plan;
+    }
+    std::vector<Permanent> others = blockers;
+    std::erase_if(others, alone);
+    if (Blocks without = pair_up(catalog, others, attackers); !without.empty()) {
+        return without;
+    }
+    for (const Permanent& attacker : attackers) {
+        std::vector<Permanent> pair = blockers;
+        std::erase_if(
+            pair, [&](const Permanent& blocker) { return !can_reach(catalog, blocker, attacker); });
+        if (pair.size() > 1) {
+            return {{pair.at(0), attacker}, {pair.at(1), attacker}};
         }
     }
-    for (const Permanent& permanent : view.own.battlefield) {
-        if (is_creature(catalog.at(permanent.card)) && !permanent.tapped && !permanent.blocking) {
-            earlier(blocker, permanent);
+    return {};
+}
+
+// The first planned block not yet declared.
+std::optional<Block> next_block(const Catalog& catalog, const View& view) {
+    std::vector<Permanent> attackers = view.theirs.battlefield;
+    std::erase_if(attackers, [](const Permanent& one) { return !one.attacking; });
+    std::ranges::sort(attackers, {}, [&](const Permanent& one) {
+        const std::size_t strikes = catalog.at(one.card).double_strike ? 2 : 1;
+        return std::tuple{SIZE_MAX - (strikes * power_of(catalog, one)), one.card, one.number};
+    });
+    std::vector<Permanent> blockers = view.own.battlefield;
+    std::erase_if(blockers, [&](const Permanent& one) {
+        return !is_creature(catalog.at(one.card)) || one.tapped;
+    });
+    std::ranges::sort(blockers, {}, [&](const Permanent& one) {
+        return std::tuple{blocks_flying(catalog.at(one.card)), one.card, one.number};
+    });
+    for (const auto& [blocker, attacker] : block_plan(catalog, attackers, blockers)) {
+        if (!blocker.blocking) {
+            return Block{.blocker = blocker.number, .attacker = attacker.number};
         }
     }
-    if (!attacker || !blocker) {
-        return std::nullopt;
-    }
-    return Block{.blocker = blocker->second, .attacker = attacker->second};
+    return std::nullopt;
 }
 
 // The index of the move with priority.
@@ -517,6 +662,21 @@ std::size_t with_priority(const Catalog& catalog, const Cards& deck, const Mana&
     return move ? index_of(*move) : pass;
 }
 
+// Keeps an untapped copy of a shared legend, and among those the one that
+// entered last.
+Move kept(const Catalog& catalog, const View& view) {
+    const Battlefield& own = view.own.battlefield;
+    const auto shared = keepable(catalog, own);
+    const auto first = std::ranges::find(own, shared.front(), &Permanent::number);
+    const auto better = [&](const Permanent& left, const Permanent& right) {
+        return std::pair{!left.tapped, left.number} < std::pair{!right.tapped, right.number};
+    };
+    auto same = own | std::views::filter([&](const Permanent& permanent) {
+                    return permanent.card == first->card;
+                });
+    return Keep{std::ranges::max(same, better).number};
+}
+
 }  // namespace
 
 std::vector<Card> chosen_creatures(const Catalog& catalog, const View& view, const Mana& held) {
@@ -553,11 +713,16 @@ std::size_t Program::operator()(const View& view, std::span<const Move> moves) c
             return 0;
         case Awaits::blockers: {
             const auto block = next_block(catalog, view);
-            return index_of(block ? Move{*block} : Move{Done{}});
+            const auto index = index_of(block ? Move{*block} : Move{Done{}});
+            // Blocks declared otherwise may leave neither the plan nor done legal.
+            return index < moves.size() ? index : 0;
         }
         case Awaits::damage:
-            // Its own blocks leave no damage to divide; any other division will do.
+            // Necessary assignments come first, then Done before any excess.
             return 0;
+        case Awaits::legend_a:
+        case Awaits::legend_b:
+            return index_of(kept(catalog, view));
         case Awaits::discard:
             break;
     }

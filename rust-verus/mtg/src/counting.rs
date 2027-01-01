@@ -125,6 +125,29 @@ pub open spec fn stack_weights() -> spec_fn(StackItem<nat>) -> nat {
 }
 
 // Spec: PLAY-2, every game ends.
+// Why: a sum over what stays is less by at least what one that goes weighed.
+proof fn lemma_filtered_loses<A>(v: Seq<A>, j: int, holds: spec_fn(A) -> bool, f: spec_fn(A) -> nat)
+    requires
+        0 <= j < v.len(),
+        !holds(v[j]),
+    ensures
+        total(v.filter(holds).map_values(f)) + f(v[j]) <= total(v.map_values(f)),
+{
+    let g = |x: A|
+        if holds(x) {
+            f(x)
+        } else {
+            0nat
+        };
+    lemma_sum_filtered(v, holds, f);
+    lemma_sum_filtered(v.remove(j), holds, f);
+    lemma_sum_remove(v, j, f);
+    lemma_sum_remove(v, j, g);
+    assert(total(v.filter(holds).map_values(f)) == total(v.map_values(g)));
+    assert(total(v.remove(j).filter(holds).map_values(f)) == total(v.remove(j).map_values(g)));
+}
+
+// Spec: PLAY-2, every game ends.
 // Why: state-based actions add nothing to what there is to use up.
 proof fn lemma_settle_counts(t: State)
     requires
@@ -232,21 +255,24 @@ proof fn lemma_filter_len<A>(v: Seq<A>, w: Seq<A>, holds: spec_fn(A) -> bool)
 
 // Spec: PLAY-2, every game ends.
 // Why: what an effect does adds nothing to what there is to use up.
-proof fn lemma_affect_counts(s: State, effect: Effect, target: Target<nat>)
+proof fn lemma_affect_counts(s: State, item: StackItem<nat>, effect: Effect, target: Target<nat>)
     requires
-        legal_target(s, effect, target),
+        still_there(s, target),
         s.priority is Some,
     ensures
-        resources(affect(s, effect, target)) <= resources(s),
-        affect(s, effect, target).phase == s.phase,
-        affect(s, effect, target).turn == s.turn,
-        affect(s, effect, target).priority == s.priority,
-        affect(s, effect, target).passed == s.passed,
-        affect(s, effect, target).stack == s.stack,
-        affect(s, effect, target).a.library == s.a.library,
-        affect(s, effect, target).b.library == s.b.library,
+        resources(affect(s, item, effect, target)) <= resources(s),
+        affect(s, item, effect, target).phase == s.phase,
+        affect(s, item, effect, target).turn == s.turn,
+        affect(s, item, effect, target).priority == s.priority,
+        affect(s, item, effect, target).passed == s.passed,
+        affect(s, item, effect, target).stack == s.stack,
+        affect(s, item, effect, target).a.library == s.a.library,
+        affect(s, item, effect, target).b.library == s.b.library,
 {
-    let t = affect(s, effect, target);
+    let t = affect(s, item, effect, target);
+    if t == s {
+        return;
+    }
     match target {
         Target::Player(_) => {},
         Target::Creature(c) => {
@@ -259,7 +285,7 @@ proof fn lemma_affect_counts(s: State, effect: Effect, target: Target<nat>)
             };
             let i = find(field, c);
             match effect {
-                Effect::Destroy(_) => {
+                Effect::Destroy(..) => {
                     lemma_sum_remove(field, i, weights());
                 },
                 Effect::AddMana(_) => {},
@@ -268,6 +294,31 @@ proof fn lemma_affect_counts(s: State, effect: Effect, target: Target<nat>)
                 },
             }
         },
+    }
+}
+
+// Spec: PLAY-2, every game ends.
+// Why: nor does a list of effects.
+proof fn lemma_run_counts(s: State, item: StackItem<nat>, effects: Seq<Effect>)
+    requires
+        s.priority is Some,
+    ensures
+        resources(run_effects(s, item, effects)) <= resources(s),
+        run_effects(s, item, effects).phase == s.phase,
+        run_effects(s, item, effects).turn == s.turn,
+        run_effects(s, item, effects).priority == s.priority,
+        run_effects(s, item, effects).passed == s.passed,
+        run_effects(s, item, effects).stack == s.stack,
+        run_effects(s, item, effects).a.library == s.a.library,
+        run_effects(s, item, effects).b.library == s.b.library,
+    decreases effects.len(),
+{
+    if effects.len() > 0 {
+        lemma_run_counts(s, item, effects.drop_last());
+        let x = run_effects(s, item, effects.drop_last());
+        if !(effects.last() is AddMana) && item.target is Some && still_there(x, item.target->0) {
+            lemma_affect_counts(x, item, effects.last(), item.target->0);
+        }
     }
 }
 
@@ -297,16 +348,15 @@ proof fn lemma_resolve_counts(s: State)
     if creature_spell(s.cards, item) {
         let p = u.player(item.controller);
         lemma_sum_push(p.battlefield, arriving(u.next, item.card), weights());
-        assert(resources(t) == resources(u) + 5);
+        assert(resources(t) <= resources(u) + 5);
     } else {
-        let after = if has_legal_target(u, item) {
-            affect(u, effect_of_item(u.cards, item), item.target->0)
+        let effects = effects_of_item(u.cards, item);
+        let after = if mana_only(effects) || has_legal_target(u, item) {
+            run_effects(u, item, effects)
         } else {
             u
         };
-        if has_legal_target(u, item) {
-            lemma_affect_counts(u, effect_of_item(u.cards, item), item.target->0);
-        }
+        lemma_run_counts(u, item, effects);
         assert(resources(t) == resources(after));
     }
 }
@@ -348,11 +398,11 @@ pub proof fn lemma_move_counts(s: State, m: Move)
         Move::PlayLand(card) => {
             lemma_without(me.hand, card);
             lemma_sum_push(me.battlefield, arriving(s.next, card), weights());
-            assert(resources(t) + 2 == resources(s));
+            assert(resources(t) + 2 <= resources(s));
         },
         Move::Cast(card, spend, target) => {
             lemma_without(me.hand, card);
-            let item = StackItem { controller: side, card, ability: None, target };
+            let item = StackItem { controller: side, card, ability: None, source: 0, target };
             lemma_sum_push(s.stack, item, stack_weights());
             assert(t.stack.map_values(|x: StackItem<nat>| stack_weight(x)) =~= t.stack.map_values(
                 stack_weights(),
@@ -384,8 +434,8 @@ pub proof fn lemma_move_counts(s: State, m: Move)
             ));
             assert(p.battlefield.map_values(|p: Permanent<nat>| weight(p))
                 =~= p.battlefield.map_values(weights()));
-            if !(used.effect is AddMana) {
-                let item = StackItem { controller: side, card, ability: Some(ability), target };
+            if !mana_only(used.effects) {
+                let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
                 lemma_sum_push(s.stack, item, stack_weights());
                 assert(t.stack.map_values(|x: StackItem<nat>| stack_weight(x))
                     =~= t.stack.map_values(stack_weights()));
@@ -397,11 +447,7 @@ pub proof fn lemma_move_counts(s: State, m: Move)
         Move::Attack(number) => {
             let i = find(me.battlefield, number);
             lemma_find(me.battlefield, number);
-            let p = Permanent {
-                tapped: true,
-                combat: Combat::Attacking { blocked: false },
-                ..me.battlefield[i]
-            };
+            let p = declared_attacker(s.cards, me.battlefield[i]);
             lemma_sum_update(me.battlefield, i, p, weights());
             assert(t.player(side).battlefield.map_values(|p: Permanent<nat>| weight(p))
                 =~= t.player(side).battlefield.map_values(weights()));
@@ -444,6 +490,28 @@ pub proof fn lemma_move_counts(s: State, m: Move)
             if left_to_give(u) > 0 {
                 lemma_same_to_give(u, t);
             }
+        },
+        Move::Keep(number) => {
+            lemma_find(me.battlefield, number);
+            let i = find(me.battlefield, number);
+            let card = me.battlefield[i].card;
+            // Another of the name leaves.
+            let j = choose|j: int|
+                0 <= j < me.battlefield.len() && j != i && (#[trigger] me.battlefield[j]).card
+                    == card;
+            lemma_parts(s);
+            assert(numbers(me.battlefield)[i] == number);
+            assert(numbers(me.battlefield)[j] == me.battlefield[j].number);
+            let stays = stays_with(card, number);
+            assert(!stays(me.battlefield[j]));
+            lemma_filtered_loses(me.battlefield, j, stays, weights());
+            assert(t.player(side).battlefield == me.battlefield.filter(stays));
+            assert(me.battlefield.filter(stays).map_values(|p: Permanent<nat>| weight(p))
+                =~= me.battlefield.filter(stays).map_values(weights()));
+            assert(me.battlefield.map_values(|p: Permanent<nat>| weight(p))
+                =~= me.battlefield.map_values(weights()));
+            assert(t.player(side.spec_other()) == s.player(side.spec_other()));
+            assert(resources(t) < resources(s));
         },
         Move::Discard(card) => {
             lemma_without(me.hand, card);

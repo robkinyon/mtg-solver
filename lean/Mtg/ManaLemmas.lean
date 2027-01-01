@@ -8,6 +8,67 @@ namespace Mtg
 
 open TurnGame
 
+/-- Spec: MANA-1.3.
+Why: Only cards in hand can be chosen. -/
+theorem available_mem {card : Card} {seen hand : List Card}
+    (h : card ∈ available seen hand) : card ∈ hand ∧ ¬(card.legendary ∧ card ∈ seen) := by
+  induction hand generalizing seen with
+  | nil => simp [available] at h
+  | cons x xs ih =>
+    simp only [available] at h
+    split at h
+    · obtain ⟨held, fresh⟩ := ih h
+      exact ⟨List.mem_cons_of_mem _ held, fun p => fresh ⟨p.1, List.mem_cons_of_mem _ p.2⟩⟩
+    · rename_i fresh
+      rcases List.mem_cons.mp h with rfl | later
+      · exact ⟨List.mem_cons_self, fresh⟩
+      obtain ⟨held, free⟩ := ih later
+      exact ⟨List.mem_cons_of_mem _ held, fun p => free ⟨p.1, List.mem_cons_of_mem _ p.2⟩⟩
+
+/-- Spec: MANA-1.3.
+Why: The order of the battlefield does not affect availability. -/
+theorem available_perm {a b : List Card} (perm : a.Perm b) (hand : List Card) :
+    available a hand = available b hand := by
+  induction hand generalizing a b with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [available, perm.mem_iff, ih (perm.cons x)]
+
+/-- Spec: MANA-1.3.
+Why: Moving a chosen card to the battlefield consumes one planned copy. -/
+theorem available_erase {card : Card} {hand seen : List Card}
+    (held : card ∈ available seen hand) :
+    available (card :: seen) (hand.erase card) = (available seen hand).erase card := by
+  induction hand generalizing seen with
+  | nil => simp [available] at held
+  | cons x xs ih =>
+    by_cases same : x = card
+    · subst x
+      have fresh := (available_mem held).2
+      simp [available, fresh]
+    have later : card ∈ available (x :: seen) xs := by
+      simp only [available] at held
+      split at held
+      · exact held
+      · exact (List.mem_cons.mp held).resolve_left (Ne.symm same)
+    rw [List.erase_cons_tail (by simp [same] : ¬(x == card) = true)]
+    simp only [available, List.mem_cons, same, false_or,
+      available_perm (List.Perm.swap card x seen) (xs.erase card), ih later]
+    split
+    · rfl
+    · simp [same]
+
+/-- Spec: MANA-1.3.
+Why: An entering permanent goes at the end of the battlefield. -/
+theorem candidates_enter {v w : View} {card : Card} {n : Nat} (held : card ∈ v.candidates)
+    (hand : w.hand = v.hand.erase card)
+    (field : w.battlefield = v.battlefield ++ [.entering n card]) :
+    w.candidates = v.candidates.erase card := by
+  unfold View.candidates
+  rw [hand, field, List.map_append, List.map_cons, List.map_nil,
+    available_perm (List.perm_append_singleton ..)]
+  exact available_erase held
+
 /-! ## The order creatures are chosen in -/
 
 /-- Spec: chapter 5, "highest power first; among equals, lowest total cost first; among those, in
@@ -305,6 +366,37 @@ theorem counts_listed {view : View} {from_ : List Permanent} {first second : Lis
 
 /-! ## The strategy in a second main -/
 
+/-- Spec: KEY-1.10.
+Why: only the cards on a battlefield decide whether a legend is shared. -/
+theorem Player.conflicted_same {first second : Player}
+    (same : first.battlefield.map (·.card) = second.battlefield.map (·.card)) :
+    first.conflicted = second.conflicted := by
+  simp only [Player.conflicted, same]
+
+/-- Spec: KEY-1.10.
+Why: the strategy brings in no legend already there. -/
+theorem Player.conflicted_enter {player : Player} {card : Card} {number : Nat}
+    (clean : player.conflicted = false)
+    (fresh : ¬(card.legendary ∧ card ∈ player.battlefield.map (·.card))) :
+    ({ player with
+      battlefield := player.battlefield ++ [.entering number card] } : Player).conflicted
+      = false := by
+  simp only [Player.conflicted, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+    not_and, List.map_append, List.map_cons, List.map_nil, Permanent.entering] at clean ⊢
+  intro other member legendary
+  rw [List.count_append, List.count_singleton]
+  by_cases same : card = other
+  · subst same
+    have absent := List.count_eq_zero.mpr fun inside => fresh ⟨legendary, inside⟩
+    simp [absent]
+  · have inside : other ∈ player.battlefield.map (·.card) := by
+      rcases List.mem_append.mp member with inside | last
+      · exact inside
+      · exact absurd (List.mem_singleton.mp last).symm same
+    have := clean other inside legendary
+    simp only [beq_iff_eq, same, ↓reduceIte]
+    omega
+
 /-- What `Spec.CreaturesNext` says, the pool aside: it stays so while mana is being made. -/
 structure Ready (state : State) : Prop where
   phase : state.phase = .secondMain
@@ -313,6 +405,7 @@ structure Ready (state : State) : Prop where
   stack : state.stack = []
   alive : state.a.life ≠ 0 ∧ state.b.life ≠ 0
   settled : Spec.Settled state
+  single : ∀ side, (state.player side).conflicted = false
   names : ∀ first ∈ (state.player state.acting).hand,
     ∀ second ∈ (state.player state.acting).hand, first.name = second.name → first = second
   distinct : ((state.player state.acting).battlefield.map (·.number)).Nodup
@@ -320,12 +413,11 @@ structure Ready (state : State) : Prop where
     permanent.number < state.number
   sturdy : ∀ card ∈ (state.player state.acting).hand, card.isCreature = true →
     card.toughness ≠ 0
-  inert : ∀ card ∈ (state.player state.acting).hand, card.effect.elim [] Effect.adds = []
+  inert : ∀ card ∈ (state.player state.acting).hand, card.spellMana = []
   harmless : ∀ card ∈ (state.player state.acting).hand
       ++ (state.player state.acting).battlefield.map (·.card),
-    ∀ amount, (card.effect = some (.damage amount) ∨
-      ∃ ability ∈ card.abilities, ability.effect = .damage amount) →
-        amount < (state.player state.acting.other).life
+    ∀ effects, (effects = card.effects ∨ ∃ ability ∈ card.abilities, effects = ability.effects) →
+      0 < damageTotal effects → damageTotal effects < (state.player state.acting.other).life
 
 /-- Spec: chapter 6, "the strategy".
 Why: holding nothing, every move keeps what is held payable. -/
@@ -365,40 +457,37 @@ theorem choice_wanted {own : List Card} {state : State}
 Why: in such a second main nothing comes before the land. -/
 theorem Ready.urgent {state : State} (ready : Ready state) : urgent state.view = [] := by
   have opponent : state.view.theirLife = (state.player state.acting.other).life := rfl
-  have harmless : ∀ card : Card, card ∈ state.view.hand
-        ++ state.view.battlefield.map (·.card) → ∀ amount,
-      (card.effect = some (.damage amount) ∨
-        ∃ ability ∈ card.abilities, ability.effect = .damage amount) →
-      ¬state.view.theirLife ≤ amount := by
-    intro card member amount has
-    have := ready.harmless card member amount has
+  have alive : state.view.theirLife ≠ 0 := by
     rw [opponent]
+    cases state.acting
+    · exact ready.alive.2
+    · exact ready.alive.1
+  have harmless : ∀ card : Card, card ∈ state.view.hand
+        ++ state.view.battlefield.map (·.card) → ∀ effects,
+      (effects = card.effects ∨ ∃ ability ∈ card.abilities, effects = ability.effects) →
+      ¬state.view.theirLife ≤ damageTotal effects := by
+    intro card member effects has lethal
+    have := ready.harmless card member effects has (by omega)
+    rw [← opponent] at this
     omega
   have finish : finishes state.view = [] := by
     unfold finishes
     simp only
-    rw [List.append_eq_nil_iff, List.map_eq_nil_iff, List.map_eq_nil_iff,
-      List.filter_eq_nil_iff, List.filter_eq_nil_iff]
+    rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff, List.flatMap_eq_nil_iff]
     constructor
-    · intro card member kills
+    · intro card member
       have held : card ∈ state.view.hand := by
         simp only [instants, List.mem_mergeSort, List.mem_filter] at member
         exact member.1
-      split at kills
-      · rename_i amount effect
-        exact harmless card (List.mem_append_left _ held) amount (.inl effect)
-          (of_decide_eq_true kills)
-      · cases kills
-    · rintro ⟨permanent, ability⟩ member kills
+      rw [ite_eq_right (harmless card (List.mem_append_left _ held) _ (.inl rfl))]
+      rfl
+    · rintro ⟨permanent, ability⟩ member
       simp only [abilitiesOf, List.mem_flatMap, List.mem_map, inCardOrder,
         List.mem_mergeSort, Prod.mk.injEq] at member
       obtain ⟨owner, on, used, has, rfl, rfl⟩ := member
-      split at kills
-      · rename_i amount effect
-        exact harmless owner.card
-          (List.mem_append_right _ (List.mem_map_of_mem on)) amount
-          (.inr ⟨used, has, Option.some.inj effect⟩) (of_decide_eq_true kills)
-      · cases kills
+      rw [ite_eq_right (harmless owner.card
+        (List.mem_append_right _ (List.mem_map_of_mem on)) _ (.inr ⟨used, has, rfl⟩))]
+      rfl
   have calm : threatened state.view = false := by
     have stack : state.view.stack = [] := ready.stack
     have own : state.view.active = state.view.side := ready.own.symm
@@ -424,12 +513,14 @@ theorem Ready.aim {own : List Card} {state : State} {card : Card} {rest : List C
   have early : pumps state.view = [] := by simp [pumps, phase]
   have unready : readying .nothing state.view = none := by simp [readying, phase]
   have quiet : manaSpells .nothing state.view = [] := by
-    have none : (instants state.view).filter (fun spell => !spell.spellMana.isEmpty) = [] := by
-      refine List.filter_eq_nil_iff.mpr fun spell member => ?_
-      simp only [instants, List.mem_mergeSort, List.mem_filter] at member
-      have : spell.spellMana = [] := ready.inert spell member.1
-      simp [this]
-    simp [manaSpells, none]
+    have own : state.view.active = state.view.side := ready.own.symm
+    have stack : state.view.stack = [] := ready.stack
+    unfold manaSpells
+    rw [ite_eq_left (by simp [phase, own, stack])]
+    rw [List.flatMap_eq_nil_iff]
+    intro spell member
+    simp only [instants, List.mem_filter, List.mem_mergeSort] at member
+    simp [ready.inert spell member.1.1] at member
   simp [Mtg.aim, stage, priorityAim, idle, ready.urgent, attempt, unready, early, quiet, first]
 
 /-- Spec: chapter 6, "7. Creatures".
@@ -452,7 +543,8 @@ theorem Ready.chosen_eq {state : State} (ready : Ready state) :
 /-- Spec: chapter 6, "state-based actions".
 Why: with nobody dead or dying, giving priority changes only who has it. -/
 theorem State.grant_quiet {state : State} (alive : state.a.life ≠ 0 ∧ state.b.life ≠ 0)
-    (settled : Spec.Settled state) (side : Side) (passed : Bool) :
+    (settled : Spec.Settled state) (single : ∀ side, (state.player side).conflicted = false)
+    (side : Side) (passed : Bool) :
     state.grant side passed = .next { state with acting := side, stage := .priority passed } := by
   have swept : ∀ player : Player, (∀ p ∈ player.battlefield, p.dies = false) →
       player.sweep = player := by
@@ -464,9 +556,12 @@ theorem State.grant_quiet {state : State} (alive : state.a.life ≠ 0 ∧ state.
     simp [Player.sweep, kept, none]
   have a := swept state.a fun p member => settled p (List.mem_append_left _ member)
   have b := swept state.b fun p member => settled p (List.mem_append_right _ member)
+  have both : state.both Player.sweep = state := by simp [State.both, a, b]
+  have none : state.chooser = none :=
+    List.find?_eq_none.mpr fun side _ => by simp [single side]
   unfold State.grant
   rw [ite_eq_right alive.1, ite_eq_right alive.2]
-  simp [State.both, a, b]
+  simp [both, none]
 
 /-! ## Making one mana -/
 
@@ -487,6 +582,14 @@ theorem lookup_of_mem {battlefield : List Permanent}
       have := ih distinct.2 later
       simp only [lookup, List.find?_cons, differs, decide_false] at this ⊢
       exact this
+
+/-- Spec: chapter 6, "a mana ability has no target".
+Why: so there is one way to aim it. -/
+theorem aims_mana (state : State) {effects : List Effect} (mana : manaOnly effects = true) :
+    state.aims effects = [none] := by
+  have silent : effects.filter Effect.targeted = [] := by
+    simpa [manaOnly, List.filter_eq_nil_iff] using mana
+  simp only [State.aims, silent]
 
 /-! ## Making mana -/
 
@@ -617,11 +720,13 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   have picked : pick (counts state.view (sources state.view.battlefield)) []
       ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
     ready.chosen_eq.symm.trans first
-  have held : card ∈ (state.player state.acting).hand ∧ card.isCreature = true := by
+  have eligible : card ∈ state.view.candidates ∧ card.isCreature = true := by
     obtain ⟨before, after, sorted, _⟩ := pick_cons picked
     have member : card ∈ (creatureCards state.view).mergeSort castsFirst := by
       simp [sorted]
     exact List.mem_filter.mp (List.mem_mergeSort.mp member)
+  have held : card ∈ (state.player state.acting).hand ∧ card.isCreature = true :=
+    ⟨(available_mem eligible.1).1, eligible.2⟩
   have notLand : card.isLand = false := by
     have creature := held.2
     unfold Card.isCreature at creature
@@ -638,11 +743,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     refine State.mem_priorityMoves.mpr (.inr (.inl ⟨card, held.1, notLand, ?_⟩))
     unfold State.casts
     simp only [held.2, sorcery, ↓reduceIte]
-    refine List.mem_map.mpr ⟨⟨none, listed.foldl List.erase (state.player state.acting).pool,
-      listed⟩, ?_, rfl⟩
-    simp only [pay, Card.castCost, payFrom, Component.pay, List.mem_flatMap, List.mem_map,
-      List.mem_singleton]
-    exact ⟨_, ⟨listed, among, rfl⟩, by simp⟩
+    exact List.mem_map.mpr ⟨listed, among, rfl⟩
   have next : ∀ move, (aim own .nothing state.view state.moves).is move = true →
       ∃ spent, move = .cast card spent none ∧ Color.sorted spent = Color.sorted paid := by
     intro move suits
@@ -685,12 +786,13 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
       · exact List.mem_append_left _ inside
       · exact List.mem_append_right _ inside)
   have quiet : ∀ changed : Player, (∀ p ∈ changed.battlefield, p.dies = false) →
-      changed.life = (state.player state.acting).life →
+      changed.life = (state.player state.acting).life → changed.conflicted = false →
       let after := state.update state.acting fun _ => changed
-      Spec.Settled after ∧ after.a.life ≠ 0 ∧ after.b.life ≠ 0 := by
-    intro changed fine life after
+      Spec.Settled after ∧ (after.a.life ≠ 0 ∧ after.b.life ≠ 0) ∧
+        ∀ side, (after.player side).conflicted = false := by
+    intro changed fine life clean after
     have alive := ready.alive
-    refine ⟨fun permanent inside => ?_, ?_⟩
+    refine ⟨fun permanent inside => ?_, ?_, fun side => ?_⟩
     · simp only [after, Spec.permanents, List.mem_append] at inside
       cases side : state.acting <;> rw [side] at inside <;>
         simp only [State.update] at inside <;> rcases inside with inside | inside
@@ -702,7 +804,10 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         simp only [after, side, State.update, State.player] at life ⊢
       · exact ⟨life ▸ alive.1, alive.2⟩
       · exact ⟨alive.1, life ▸ alive.2⟩
-  have stillCast := quiet me old rfl
+    · have mine := ready.single
+      cases acting : state.acting <;> cases side <;> simp only [after, acting, State.update,
+        State.player] <;> first | exact clean | exact mine .a | exact mine .b
+  have stillCast := quiet me old rfl (ready.single state.acting)
   have fresh : (Permanent.entering state.number card).dies = false := by
     have sturdy := ready.sturdy card held.1 held.2
     simp [Permanent.dies, Permanent.entering, Permanent.toughness, sturdy]
@@ -712,7 +817,10 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     · exact old p early
     · rw [List.mem_singleton] at late
       exact late ▸ fresh
+  have unique : ¬(card.legendary ∧ card ∈ (state.player state.acting).battlefield.map (·.card)) :=
+    (available_mem eligible.1).2
   have stillArrived := quiet arrived new rfl
+    (Player.conflicted_enter (ready.single state.acting) unique)
   have shape : cast.turn = state.turn ∧ cast.phase = state.phase ∧
       cast.active = state.active ∧ cast.acting = state.acting ∧ cast.stack = state.stack ∧
       cast.number = state.number ∧ cast.player state.acting = me ∧
@@ -729,7 +837,7 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     simp only [State.apply]
     rw [replaced, ready.stack]
     rw [State.grant_quiet (state := { cast with stack := [.spell state.acting card none] })
-      stillCast.2 stillCast.1]
+      stillCast.2.1 stillCast.1 stillCast.2.2]
     exact congrArg (fun side => Outcome.next { cast with
       stack := [.spell state.acting card none], acting := side, stage := .priority false })
       castActing.symm
@@ -754,21 +862,23 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
     exact of_decide_eq_true chosen.2
   have first_pass : put.apply .pass = .next passed := by
     show put.grant put.acting.other true = _
-    rw [State.grant_quiet (state := put) stillCast.2 stillCast.1, putActing]
+    rw [State.grant_quiet (state := put) stillCast.2.1 stillCast.1 stillCast.2.2, putActing]
   have resolved : ({ passed with stack := [] } : State).resolve (.spell state.acting card none)
       = { entered with
           number := state.number + 1, stack := [], acting := state.acting.other,
           stage := .priority true } := by
     unfold State.resolve
     simp only [held.2, ↓reduceIte, entered, arrived, passed, put, cast, ← ready.stack]
-    cases side : state.acting <;> simp [State.update, ready.stack, side, me, State.player]
+    have unique := unique
+    cases side : state.acting <;> simp only [State.player, side] at unique <;>
+      simp [State.update, ready.stack, side, me, State.player, Player.enter, -List.mem_map]
   have second_pass : passed.apply .pass = .next done := by
     show (({ passed with stack := [] } : State).resolve (.spell state.acting card none)).grant
       passed.active false = _
     rw [resolved, show passed.active = state.active from castActive,
       State.grant_quiet (state := { entered with
         number := state.number + 1, stack := [], acting := state.acting.other,
-        stage := .priority true }) stillArrived.2 stillArrived.1]
+        stage := .priority true }) stillArrived.2.1 stillArrived.1 stillArrived.2.2]
     have stack : entered.stack = [] := by
       simp only [entered]
       cases side : state.acting <;> exact ready.stack
@@ -783,7 +893,8 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
   obtain ⟨donePhase, doneActive, doneStack, doneNumber, doneActing, mine, theirs⟩ := shape'
   have ready' : Ready done := by
     refine ⟨donePhase.trans ready.phase, doneActing.trans doneActive.symm, ⟨false, rfl⟩,
-      doneStack.trans ready.stack, stillArrived.2, stillArrived.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      doneStack.trans ready.stack, stillArrived.2.1, stillArrived.1, stillArrived.2.2,
+      ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [mine]
       exact fun a inA b inB =>
         ready.names a (List.mem_of_mem_erase inA) b (List.mem_of_mem_erase inB)
@@ -820,6 +931,8 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
       done.view.hand = (state.player state.acting).hand.erase card :=
     ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
       (congrArg Player.hand mine :)⟩
+  have options : done.view.candidates = state.view.candidates.erase card :=
+    candidates_enter (n := state.number) eligible.1 views.2.2 views.1
   -- The sources are as they were: the creature that has joined them is not yet one.
   have same_sources : sources arrived.battlefield
       = sources (state.player state.acting).battlefield := by
@@ -841,11 +954,10 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         have shown : done.view.side = state.view.side ∧ done.view.active = state.view.active ∧
             done.view.phase = state.view.phase ∧ done.view.stack = state.view.stack :=
           ⟨doneActing.trans ready.own.symm, doneActive, donePhase, doneStack⟩
-        have kept : (done.view.hand.filter fun card => card.isLand && !card.yields.isEmpty)
-            = state.view.hand.filter fun card => card.isLand && !card.yields.isEmpty := by
-          rw [views.2.2, ← List.erase_filter, List.erase_of_not_mem]
-          · rfl
-          · simp [notLand]
+        have kept : (done.view.candidates.filter fun card => card.isLand && !card.yields.isEmpty)
+            = state.view.candidates.filter fun card => card.isLand && !card.yields.isEmpty := by
+          rw [options, ← List.erase_filter, List.erase_of_not_mem]
+          simp [notLand]
         unfold playable
         rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, kept]
       have played : done.view.allowance - done.view.landsPlayed
@@ -900,13 +1012,10 @@ theorem casts_creature {own : List Card} {state : State} {card : Card} {rest : L
         rw [List.cons_append, pick, List.nil_append,
           ite_eq_right (by simp [no other (by simp)])]
         exact ih fun x member => no x (List.mem_cons_of_mem _ member)
-    have cards : creatureCards done.view
-        = ((state.player state.acting).hand.erase card).filter Card.isCreature := by
-      unfold creatureCards
-      rw [views.2.2]
-    rw [ready'.chosen_eq, cards, sorted_erase held.1 held.2 ready.names,
-      show (state.player state.acting).hand.filter Card.isCreature
-        = creatureCards state.view from rfl, order,
+    have names : ∀ a ∈ state.view.candidates, ∀ b ∈ state.view.candidates, a.name = b.name → a = b :=
+      fun a ha b hb => ready.names a (available_mem ha).1 b (available_mem hb).1
+    rw [ready'.chosen_eq, creatureCards, options, sorted_erase eligible.1 eligible.2 names,
+      show state.view.candidates.filter Card.isCreature = creatureCards state.view from rfl, order,
       List.erase_append_right _ absent, List.erase_cons_head, skipped before still_not, kept]
     refine pick_same [card] weaker prefixes after [] ?_
     rw [List.nil_append, List.append_nil, ← kept]
@@ -1077,16 +1186,13 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
         < (sources (state.player state.acting).battlefield).length ∧
       payable (combined (card :: rest)) (next.player next.acting).pool
         (offers (sources (next.player next.acting).battlefield)) = true := by
-  have shaped : ability.cost = [.tap] ∧ ability.effect = .addMana added := by
-    revert taps
-    unfold Ability.tapped?
-    split
-    · rename_i cost effect
-      intro same
-      cases same
-      exact ⟨cost, effect⟩
-    · intro same
-      cases same
+  have shaped : ability.cost = [.tap] ∧ ability.isMana = true ∧
+      ability.effects.flatMap Effect.adds = added := by
+    unfold Ability.tapped? at taps
+    split at taps
+    · rename_i both
+      exact ⟨both.1, both.2, Option.some.inj taps⟩
+    · cases taps
   have suits := List.mem_filter.mp (List.mem_mergeSort.mp among)
   have facts := suits.2
   simp only [Bool.and_eq_true] at facts
@@ -1106,7 +1212,8 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     simp only [found]
     refine List.mem_flatMap.mpr ⟨_, has, List.mem_flatMap.mpr ⟨_, paid ▸ List.mem_singleton_self _,
       ?_⟩⟩
-    simp [Ability.isMana, shaped.2]
+    rw [aims_mana state shaped.2.1]
+    exact List.mem_map.mpr ⟨none, List.mem_singleton_self _, rfl⟩
   have choice : Spec.played own state = .activate source.number ability [] none := by
     have chosen := choice_wanted (own := own) (state := state)
       ⟨_, legal, by rw [wanted]; exact decide_eq_true rfl⟩
@@ -1152,6 +1259,16 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     have := ready.alive
     cases side : state.acting <;> simp only [used, side, State.update, me, State.player] <;>
       exact this
+  have single : ∀ side, (used.player side).conflicted = false := by
+    intro side
+    have mine : me.conflicted = false := by
+      refine (Player.conflicted_same ?_).trans (ready.single state.acting)
+      show (before ++ tapped :: behind).map (·.card) = _
+      rw [split]
+      simp [tapped]
+    have others := ready.single
+    cases acting : state.acting <;> cases side <;> simp only [used, acting, State.update,
+      State.player] <;> first | exact mine | exact others .a | exact others .b
   have applied : state.apply (.activate source.number ability [] none) = .next next := by
     have use : useAbility (state.player state.acting).battlefield
           (state.player state.acting).pool source.number ability []
@@ -1162,18 +1279,18 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
           = before ++ tapped :: behind := by
         rw [at_, split, List.set_append_right _ _ (Nat.le_refl _)]
         simp
-      simp only [useAbility, found, paid, shaped.2, Option.bind_eq_bind, Option.bind_some,
+      simp only [useAbility, found, paid, shaped.2.1, shaped.2.2, Option.bind_eq_bind, Option.bind_some,
         List.find?_cons, decide_true]
-      show some (Used.mk _ _ _) = _
-      rw [← set]
+      rw [ite_eq_left trivial, ← set]
+      rfl
     have replaced : (state.update state.acting fun player => { player with
           battlefield := before ++ tapped :: behind
           graveyard := player.graveyard ++ []
           pool := Color.sorted (added ++ (state.player state.acting).pool) }) = used := by
       simp only [used, me]
       cases side : state.acting <;> rfl
-    simp only [State.apply, found, use]
-    rw [replaced, State.grant_quiet alive settled]
+    simp only [State.apply, found, use, shaped.2.1, ↓reduceIte]
+    rw [replaced, State.grant_quiet alive settled single]
     have : used.acting = state.acting := by
       simp only [used]
       cases side : state.acting <;> simp [State.update, side]
@@ -1189,7 +1306,7 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     simp [tapped]
   have ready' : Ready next := by
     refine ⟨phased.trans ready.phase, by rw [acting, activated]; exact ready.own,
-      ⟨false, rfl⟩, stacked.trans ready.stack, alive, settled, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      ⟨false, rfl⟩, stacked.trans ready.stack, alive, settled, single, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [mine]
       exact ready.names
     · rw [mine]
@@ -1236,15 +1353,18 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
     have picked : pick (counts state.view (sources state.view.battlefield)) []
         ((creatureCards state.view).mergeSort castsFirst) = card :: rest :=
       ready.chosen_eq.symm.trans first
-    have cards : creatureCards next.view = creatureCards state.view := by
-      unfold creatureCards
-      rw [views.2.2]
+    have options : next.view.candidates = state.view.candidates := by
+      unfold View.candidates
+      rw [views.1, views.2.2]
+      exact congrArg (fun xs => available xs state.view.hand) cards
+    have creatures : creatureCards next.view = creatureCards state.view := by
+      rw [creatureCards, options]; rfl
     have lands_same : playable next.view = playable state.view := by
       have shown : next.view.side = state.view.side ∧ next.view.active = state.view.active ∧
           next.view.phase = state.view.phase ∧ next.view.stack = state.view.stack :=
         ⟨acting, activated, phased, stacked⟩
       unfold playable
-      rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, views.2.2]
+      rw [shown.1, shown.2.1, shown.2.2.1, shown.2.2.2, options]
     have played : next.view.allowance - next.view.landsPlayed
         = state.view.allowance - state.view.landsPlayed := by
       show (next.player next.acting).allowance - (next.player next.acting).landsPlayed = _
@@ -1267,7 +1387,7 @@ theorem makes_mana {own : List Card} {state : State} {card : Card} {rest : List 
       refine ⟨other, moved, ?_⟩
       exact (pooled.append_right _).trans
         ((List.append_assoc ..).symm ▸ again.symm.append_left _)
-    rw [ready'.chosen_eq, cards]
+    rw [ready'.chosen_eq, creatures]
     refine (pick_same [] weaker (fun _ _ => counts_prefix) _ [] ?_).trans picked
     rw [show pick (counts state.view (sources state.view.battlefield)) ([] ++ [])
       ((creatureCards state.view).mergeSort castsFirst) = card :: rest from picked]
@@ -1382,13 +1502,14 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         rfl
       · rw [show state.view.stack = [] from ready.stack]
         rfl
-    have inHand : land ∈ (state.player state.acting).hand ∧ land.isLand = true ∧
+    have inHand : land ∈ state.view.candidates ∧ land.isLand = true ∧
         land.yields.isEmpty = false := by
       unfold playable at among
       rw [ite_eq_left shown, List.mem_mergeSort, List.mem_filter, Bool.and_eq_true,
         Bool.not_eq_true'] at among
       exact ⟨among.1, among.2⟩
-    obtain ⟨held, isLand, gives⟩ := inHand
+    obtain ⟨eligible, isLand, gives⟩ := inHand
+    have held : land ∈ (state.player state.acting).hand := (available_mem eligible).1
     have notCreature : land.isCreature = false := by
       unfold Card.isLand at isLand
       unfold Card.isCreature
@@ -1413,6 +1534,8 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         ⟨_, legal, by rw [wanted]; exact decide_eq_true rfl⟩
       rw [wanted] at chosen
       exact of_decide_eq_true chosen.2
+    have unique : ¬(land.legendary ∧ land ∈ (state.player state.acting).battlefield.map (·.card)) :=
+      (available_mem eligible).2
     let me : Player := { state.player state.acting with
       hand := (state.player state.acting).hand.erase land
       battlefield := (state.player state.acting).battlefield ++ [.entering state.number land]
@@ -1446,27 +1569,37 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
       · have alive := ready.alive
         cases side : state.acting <;>
           simp only [next, me, side, State.update, State.player] <;> exact alive
+    have single : ∀ side, (next.player side).conflicted = false := by
+      intro side
+      have entered : me.conflicted = false :=
+        Player.conflicted_enter (ready.single state.acting) unique
+      have others := ready.single
+      cases acting : state.acting <;> cases side <;> simp only [next, acting, State.update,
+        State.player] <;> first | exact entered | exact others .a | exact others .b
     have applied : state.apply (.land land) = .next next := by
       have alive : (state.update state.acting fun _ => me).a.life ≠ 0 ∧
           (state.update state.acting fun _ => me).b.life ≠ 0 := quiet.2
       have settled : Spec.Settled (state.update state.acting fun _ => me) := quiet.1
-      have replaced : (state.update state.acting fun player => { player with
+      have replaced : (state.update state.acting fun player => { player.enter state.number land with
             hand := player.hand.erase land
-            battlefield := player.battlefield ++ [.entering state.number land]
             landsPlayed := player.landsPlayed + 1 })
           = state.update state.acting fun _ => me := by
-        simp only [me]
-        cases side : state.acting <;> rfl
+        have unique := unique
+        cases side : state.acting <;> simp only [State.player, side] at unique <;>
+          simp [State.update, State.player, Player.enter, me, side, -List.mem_map]
       have same : (state.update state.acting fun _ => me).acting = state.acting := acting
       simp only [State.apply]
       rw [replaced,
         State.grant_quiet (state := { state.update state.acting fun _ => me with
-          number := state.number + 1 }) alive settled]
+          number := state.number + 1 }) alive settled
+          (fun side => by
+            have := single side
+            cases side <;> exact this)]
       exact congrArg (fun side => Outcome.next { state.update state.acting (fun _ => me) with
         number := state.number + 1, acting := side, stage := .priority false }) same.symm
     have ready' : Ready next := by
       refine ⟨phase.trans ready.phase, acting.trans (ready.own.trans active.symm), ⟨false, rfl⟩,
-        stack.trans ready.stack, quiet.2, quiet.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        stack.trans ready.stack, quiet.2, quiet.1, single, ?_, ?_, ?_, ?_, ?_, ?_⟩
       · rw [mine]
         exact fun a inA b inB =>
           ready.names a (List.mem_of_mem_erase inA) b (List.mem_of_mem_erase inB)
@@ -1503,6 +1636,8 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         next.view.pool = (state.player state.acting).pool ∧ next.view.hand = me.hand :=
       ⟨(congrArg Player.battlefield mine :), (congrArg Player.pool mine :),
         (congrArg Player.hand mine :)⟩
+    have options : next.view.candidates = state.view.candidates.erase land :=
+      candidates_enter (n := state.number) eligible views.2.2 views.1
     have listed : (playable state.view).Perm (land :: playable next.view) := by
       have shownNext : next.view.active = next.view.side ∧ next.view.phase.isMain = true ∧
           next.view.stack.isEmpty = true := by
@@ -1512,9 +1647,9 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         rw [same.1, same.2.1, same.2.2.1, same.2.2.2]
         exact shown
       unfold playable
-      rw [ite_eq_left shown, ite_eq_left shownNext, views.2.2]
+      rw [ite_eq_left shown, ite_eq_left shownNext, options]
       refine (List.mergeSort_perm ..).trans (.trans ?_ ((List.mergeSort_perm ..).symm.cons land))
-      have split := (List.perm_cons_erase held).filter
+      have split := (List.perm_cons_erase eligible).filter
         fun card => card.isLand && !card.yields.isEmpty
       rwa [List.filter_cons_of_pos (by simp [isLand, gives])] at split
     have played : next.view.allowance - next.view.landsPlayed + 1
@@ -1564,10 +1699,7 @@ theorem lands_first {own : List Card} {card : Card} {rest : List Card} {state : 
         ready.chosen_eq.symm.trans first
       have creatures : creatureCards next.view = creatureCards state.view := by
         unfold creatureCards
-        rw [views.2.2]
-        show ((state.player state.acting).hand.erase land).filter Card.isCreature
-          = (state.player state.acting).hand.filter Card.isCreature
-        rw [← List.erase_filter, List.erase_of_not_mem]
+        rw [options, ← List.erase_filter, List.erase_of_not_mem]
         simp [notCreature]
       rw [ready'.chosen_eq, creatures]
       refine (pick_same [] weaker (fun _ _ => counts_prefix) _ [] ?_).trans picked
