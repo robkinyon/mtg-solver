@@ -22,7 +22,7 @@ milestone has a chapter here, merged before the work starts.
 | 5 | Cards, mana and turns | [05-cards-mana-turns.md](05-cards-mana-turns.md) |
 | 6 | Combat and spells, including responses on the opponent's turn | [06-combat-spells.md](06-combat-spells.md) |
 | 7 | Card mechanics, in three parts | [07-mechanics.md](07-mechanics.md) |
-| 8 | Strategy files and lookahead | |
+| 8 | Strategy files and lookahead | [08-strategies-lookahead.md](08-strategies-lookahead.md) |
 | 9 | Parallel runs, error bars and the full command line | |
 | 10 | Performance | |
 
