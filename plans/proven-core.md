@@ -1,7 +1,7 @@
 # Plan: proven libraries, thin hosts
 
 Built on [#61](https://github.com/robkinyon/mtg-solver/pull/61) and merged after
-it; done before milestone 7B. This file is for review. Each part moves into
+it; done before milestone 7B. Approved 2027-01-01, with its drafts. Each part moves into
 `spec/` with the code that carries it out, and the file is then removed.
 
 **The aim.** All business logic is proven. All external interaction is
