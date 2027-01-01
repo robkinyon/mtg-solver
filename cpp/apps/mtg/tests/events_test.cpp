@@ -262,6 +262,26 @@ TEST_CASE("events: a grant to a source whose ability is waiting, and deathtouch 
             });
 }
 
+TEST_CASE("events: an ability that costs mana") {
+    CardInfo pinger = creature(1, 1);
+    pinger.abilities = {
+        {.cost = {mtg::Mana{.generic = 1}, mtg::TapThis{}}, .effects = {mtg::Damage{1}}},
+    };
+    const Catalog catalog{pinger};
+    State state = board({{.number = 0, .card = 0, .since_turn_began = true}}, {});
+    const mtg::ManaPool mana{1};
+    state.sides.at(0).pool = mana;
+    state.priority = Player::a;
+    reports(
+        catalog, state, mtg::Activate{.number = 0, .mana = mana, .target = Player::b},
+        {
+            mtg::ManaSpent{.player = Player::a, .mana = mana},
+            mtg::BecameTapped{0},
+            mtg::Activation{.player = Player::a, .permanent = 0, .card = 0, .target = Player::b},
+            mtg::GivenPriority{.player = Player::a},
+        });
+}
+
 TEST_CASE("events: a block, a division completed and the end of combat") {
     const Catalog catalog{creature(2, 5), creature(1, 5)};
     State state = board({{.number = 0, .card = 0, .tapped = true, .attacking = true}},

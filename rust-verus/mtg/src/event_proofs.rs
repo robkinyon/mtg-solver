@@ -151,7 +151,7 @@ pub proof fn lemma_first_leaves(
 // Spec: LOG-1, `die`, `sacrifice` and `destroy`, battlefield to graveyard.
 // Why: removing one after another, in order, removes them all.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
+#[verifier::rlimit(200)]
 pub proof fn lemma_leaving(
     s: State,
     side: Side,

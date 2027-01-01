@@ -744,6 +744,8 @@ proof fn lemma_resolve_bounded(s: State)
 // Spec: SAFE-1, no number overflows.
 // Why: what is spent raises the budget by what leaving the stack lowered it,
 // which makes room for a whole list.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub proof fn lemma_ready_to_run(s: State)
     requires
         bounded(s),

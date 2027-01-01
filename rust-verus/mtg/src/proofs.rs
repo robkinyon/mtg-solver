@@ -971,7 +971,7 @@ pub proof fn mana_1_3()
 // Spec: MANA-3.1
 // Why: entering a step empties the pools, and only that changes the step.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
+#[verifier::rlimit(200)]
 pub proof fn mana_3_1()
     ensures MANA_3_1(),
 {

@@ -3559,6 +3559,12 @@ impl Magic {
         discard_from(&mut table.seats[k].hand, card);
         table.seats[k].graveyard.push(card);
         assert(cards_of(yard.push(card)) =~= cards_of(yard).push(card as nat));
+        proof {
+            let t = state_of(table);
+            if t.player(t.active).hand.len() <= HAND_LIMIT {
+                lemma_turn_over(t);
+            }
+        }
         table.cleanup(log);
         assert(effect_of_move(s, act) == Step::Next(state_of(table)));
         assert(log@ + owed(state_of(table)) =~= old(log)@ + move_rest(s, act));

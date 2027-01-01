@@ -6113,6 +6113,8 @@ fn legend_of(seen: &Seen) -> (m: Action)
 
 // Spec: SAFE-1, no number overflows.
 // Why: what is seen of a state within bounds is within them.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_seen(seen: Seen)
     requires
         Magic::sound(seen),

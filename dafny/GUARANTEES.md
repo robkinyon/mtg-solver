@@ -27,6 +27,7 @@ stated and proved in three pairs of files: `src/SharedStatements.dfy` and
 | PLAY-1 | not covered | |
 | PLAY-2 | not covered | |
 | PLAY-3 | not covered | |
+| LOG-1 | not covered | |
 | CARDS-1 | proved | `CardCatalog.LoadCatalog` `CardCatalog.DistinctNames` |
 | CARDS-2 | proved | `CardCatalog.CatalogOrderIrrelevant` `CatalogOrder.SortIgnoresOrder` |
 | CARDS-3 | proved | `CardCatalog.Normalized` |

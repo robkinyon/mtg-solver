@@ -117,6 +117,7 @@ eventsSpec = describe "events" $ do
                   {phase = FirstMain, window = Priority B True, stack = [Object A (Spell spell) (Just aim)]}
               )
         (cull, culled) = cast [Destroy False False Nothing, Pump 1 1] (AtPermanent 1)
+        (burn, burned) = cast [Destroy False False Nothing, Damage 1, Grant Lifelink] (AtPermanent 1)
         (fizzle, fizzled) = cast [Damage 0] (AtPlayer B)
         drain = card "drain" (Instant [Damage 2]) 0 0 [Lifelink]
         drained = fizzled {stack = [Object A (Spell drain) (Just (AtPlayer B))]}
@@ -124,6 +125,7 @@ eventsSpec = describe "events" $ do
       culled
       Pass
       [Resolving, Destroyed B 1 ogre, PutInGraveyard A cull, GivenPriority A False]
+    reports burned Pass [Resolving, Destroyed B 1 ogre, PutInGraveyard A burn, GivenPriority A False]
     reports fizzled Pass [Resolving, PutInGraveyard A fizzle, GivenPriority A False]
     reports
       drained
