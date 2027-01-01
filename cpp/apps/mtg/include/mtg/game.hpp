@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <turn_game/game.hpp>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -151,6 +152,11 @@ struct State {
     bool attacked = false;           // a creature was declared as an attacker this combat
     std::vector<StackObject> stack;  // the last put there is at the back
     std::size_t next_number = 0;     // for the next permanent
+    // The keywords granted this turn, each to a permanent's number, which it may
+    // have left behind.
+    // g++ asks for this initializer where clang-tidy calls it redundant.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    std::vector<std::pair<std::size_t, Traits>> grants = {};
 };
 
 struct Pass {

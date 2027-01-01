@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
 #include <mtg/strategy.hpp>
@@ -223,8 +224,8 @@ inline auto whole(const State& state) {
         return std::tuple{life,      library.data(), library.size(), hand,        battlefield,
                           graveyard, pool,           allowance,      lands_played};
     };
-    const auto& [sides, active, turn, phase, awaits, priority, passed, attacked, stack,
-                 next_number] = state;
+    const auto& [sides, active, turn, phase, awaits, priority, passed, attacked, stack, next_number,
+                 grants] = state;
     return std::tuple{parts(sides.at(0)),
                       parts(sides.at(1)),
                       active,
@@ -235,7 +236,8 @@ inline auto whole(const State& state) {
                       passed,
                       attacked,
                       stack,
-                      next_number};
+                      next_number,
+                      grants};
 }
 
 // Makes the chosen moves from the state, at most one more than its count, showing
@@ -1648,6 +1650,529 @@ inline bool SAMPLE_1_2(const Catalog& catalog, const std::vector<std::string>& e
             catalog, written | std::views::join_with(',') | std::ranges::to<std::string>());
     };
     return !std::ranges::is_permutation(entries, reordered) || deck(entries) == deck(reordered);
+}
+
+// Whether two outcomes are the same, comparing every field of a state.
+inline bool same(const std::optional<Outcome>& replayed, const Outcome& expected) {
+    if (!replayed || replayed->index() != expected.index()) {
+        return false;
+    }
+    if (const auto* state = std::get_if<State>(&expected)) {
+        return whole(std::get<State>(*replayed)) == whole(*state);
+    }
+    return std::get<Player>(*replayed) == std::get<Player>(expected);
+}
+
+// Applying a move's events gives the same state as making the move.
+inline bool LOG_1_1(const Rules& rules, const State& state, const Move& move) {
+    const auto events = mtg::reported(rules.catalog(), state, move);
+    return same(mtg::replay(rules.catalog(), state, events), rules.apply(state, move));
+}
+
+// The events of a game's moves, applied in order to its start, give each state
+// the game passes through, and its winner.
+inline bool LOG_1_2(const Rules& rules, const std::array<Library, 2>& libraries, Player opener,
+                    const Strategies& strategies) {
+    const State start = Rules::deal(libraries, opener);
+    State mirror = start;
+    bool holds = true;
+    const auto winner =
+        by_moves(rules, start, strategies,
+                 [&](const State& /*state*/, const Move& move, const Outcome& outcome) {
+                     if (!holds) {
+                         return;
+                     }
+                     const auto events = mtg::reported(rules.catalog(), mirror, move);
+                     const auto replayed = mtg::replay(rules.catalog(), mirror, events);
+                     holds = same(replayed, outcome);
+                     if (holds && std::holds_alternative<State>(*replayed)) {
+                         mirror = std::get<State>(*replayed);
+                     }
+                 });
+    return holds && winner.has_value();
+}
+
+// Readers made for one move's events and gone with them.
+// NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
+
+// The events of a move not yet accounted for, front first.
+struct Unread {
+    std::span<const mtg::Event> rest;
+
+    [[nodiscard]] bool done() const { return rest.empty(); }
+
+    // The next event, if it is of the kind.
+    template <class Kind>
+    std::optional<Kind> next() {
+        if (rest.empty() || !std::holds_alternative<Kind>(rest.front())) {
+            return std::nullopt;
+        }
+        const Kind found = std::get<Kind>(rest.front());
+        rest = rest.subspan(1);
+        return found;
+    }
+
+    // Whether the next event is exactly this one.
+    bool is(const mtg::Event& expected) {
+        if (rest.empty() || rest.front() != expected) {
+            return false;
+        }
+        rest = rest.subspan(1);
+        return true;
+    }
+};
+
+// A permanent's place on its battlefield, which is the order it entered in: one
+// that has only just entered comes last.
+inline std::size_t place(const State& state, Player owner, std::size_t number) {
+    const auto& field = side_of(state, owner).battlefield;
+    return static_cast<std::size_t>(std::ranges::find(field, number, &Permanent::number) -
+                                    field.begin());
+}
+
+inline bool increasing(const auto& keys) {
+    return std::ranges::adjacent_find(keys, std::greater_equal{}) == keys.end();
+}
+
+// Reads the events of one move against the order events.md gives.
+struct Order {
+    const Catalog& catalog;
+    const State& state;
+    Unread events;
+
+    // The creatures that die, A's first, then who moves, and nothing more.
+    bool received(Player player) {
+        if (const auto lost = events.next<mtg::Lost>()) {
+            return lost->rule == mtg::Loss::no_life && events.done();
+        }
+        std::vector<std::pair<Player, std::size_t>> dead;
+        while (const auto died = events.next<mtg::Died>()) {
+            if (died->rule == mtg::Death::legend_rule) {
+                return false;
+            }
+            dead.emplace_back(died->player, place(state, died->player, died->permanent));
+        }
+        const auto kept = events.next<mtg::Await>();
+        const bool moves = kept ? kept->what == mtg::Awaited::keep && kept->then == player
+                                : events.is(mtg::GivenPriority{.player = player, .passed = false});
+        return increasing(dead) && moves && events.done();
+    }
+
+    // Combat damage: the gains, the attackers' damage and then the blockers'.
+    bool struck() {
+        if (!events.next<mtg::CombatDealt>()) {
+            return false;
+        }
+        std::vector<Player> gainers;
+        while (const auto gain = events.next<mtg::LifeGained>()) {
+            if (gain->amount == 0) {
+                return false;
+            }
+            gainers.push_back(gain->player);
+        }
+        const Player defender = mtg::opponent(state.active);
+        std::vector<std::tuple<bool, std::size_t, bool, std::size_t>> hits;
+        while (const auto hit = events.next<mtg::Damaged>()) {
+            const auto* source = std::get_if<mtg::FromPermanent>(&hit->source);
+            if (source == nullptr || hit->amount == 0) {
+                return false;
+            }
+            const bool blocking =
+                on_battlefield(side_of(state, defender), source->permanent) != nullptr;
+            const Player owner = blocking ? defender : state.active;
+            const auto* number = std::get_if<std::size_t>(&hit->target);
+            hits.emplace_back(blocking, place(state, owner, source->permanent), number == nullptr,
+                              number == nullptr ? 0 : place(state, mtg::opponent(owner), *number));
+        }
+        return increasing(gainers) && increasing(hits) && received(state.active);
+    }
+
+    // The turn ends and the next begins, those pools emptying as it does.
+    bool ended(const std::vector<Player>& pools) {
+        const Player next = mtg::opponent(state.active);
+        return events.is(mtg::CleanedUp{}) &&
+               events.is(mtg::TurnBegun{.turn = state.turn + 1, .player = next}) &&
+               events.is(mtg::Untapped{next}) &&
+               std::ranges::all_of(
+                   pools, [this](Player player) { return events.is(mtg::PoolEmptied{player}); }) &&
+               events.is(mtg::StepBegun{Phase::upkeep}) && received(next);
+    }
+
+    [[nodiscard]] std::vector<Player> full_pools() const {
+        std::vector<Player> result;
+        for (const Player player : {Player::a, Player::b}) {
+            if (side_of(state, player).pool != mtg::ManaPool{}) {
+                result.push_back(player);
+            }
+        }
+        return result;
+    }
+
+    // What a step or phase begins with.
+    bool begun(Phase step) {
+        const Player active = state.active;
+        const auto awaits = [this](Player player, mtg::Awaited what) {
+            return events.is(mtg::Await{.player = player, .what = what}) && events.done();
+        };
+        if (step == Phase::declare_attackers) {
+            return awaits(active, mtg::Awaited::attacks);
+        }
+        if (step == Phase::declare_blockers) {
+            return awaits(mtg::opponent(active), mtg::Awaited::blocks);
+        }
+        if (step == Phase::first_strike_damage || step == Phase::combat_damage) {
+            return events.is(mtg::Await{.player = active, .what = mtg::Awaited::division})
+                       ? events.done()
+                       : struck();
+        }
+        if (step == Phase::second_main) {
+            return events.is(mtg::CombatEnded{}) && received(active);
+        }
+        if (step == Phase::cleanup) {
+            return events.is(mtg::Await{.player = active, .what = mtg::Awaited::discard})
+                       ? events.done()
+                       : ended({});
+        }
+        if (step == Phase::draw && state.turn > 1) {
+            if (events.is(mtg::Lost{.player = active, .rule = mtg::Loss::empty_library})) {
+                return events.done();
+            }
+            const Library library = side_of(state, active).library;
+            return !library.empty() &&
+                   events.is(mtg::Drawn{.player = active, .card = library.front()}) &&
+                   received(active);
+        }
+        return received(active);
+    }
+
+    // A step ends, and the next begins.
+    bool stepped() {
+        for (const Player player : full_pools()) {
+            if (!events.is(mtg::PoolEmptied{player})) {
+                return false;
+            }
+        }
+        const auto step = events.next<mtg::StepBegun>();
+        return step && step->step != state.phase && begun(step->step);
+    }
+
+    // Each effect in turn, knowing whether the target has left or has gained
+    // indestructible.
+    bool effected(const StackObject& object, const mtg::Effects& effects) {
+        const mtg::Traits traits = catalog.at(object.card).traits | object.granted;
+        const auto* number = object.target ? std::get_if<std::size_t>(&*object.target) : nullptr;
+        bool gone = false;
+        bool kept = false;
+        for (const auto& [player, permanent] : permanents(state)) {
+            kept = kept || (number != nullptr && permanent.number == *number &&
+                            mtg::traits_of(catalog, permanent).indestructible);
+        }
+        for (const auto& effect : effects) {
+            if (const auto* mana = std::get_if<mtg::AddMana>(&effect)) {
+                mtg::ManaPool added{};
+                for (const std::size_t one : mana->colours) {
+                    ++added.at(one);
+                }
+                if (!events.is(mtg::ManaAdded{.player = object.controller, .mana = added})) {
+                    return false;
+                }
+            } else if (!gone && object.target && !effect_on(object, effect, traits, gone, kept)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // One effect on a target still there.
+    // NOLINTBEGIN(bugprone-easily-swappable-parameters)
+    bool effect_on(const StackObject& object, const mtg::Effect& effect, const mtg::Traits& traits,
+                   bool& gone, bool& kept) {
+        // NOLINTEND(bugprone-easily-swappable-parameters)
+        const Target target = object.target.value_or(Player::a);
+        const auto* number = std::get_if<std::size_t>(&target);
+        const std::size_t aimed = number == nullptr ? 0 : *number;
+        if (const auto* damage = std::get_if<mtg::Damage>(&effect)) {
+            if (damage->amount == 0) {
+                return true;
+            }
+            if (traits.lifelink && !events.is(mtg::LifeGained{
+                                       .player = object.controller,
+                                       .amount = damage->amount,
+                                   })) {
+                return false;
+            }
+            const auto hit = events.next<mtg::Damaged>();
+            return hit && hit->target == target && hit->amount == damage->amount;
+        }
+        if (const auto* pump = std::get_if<mtg::Pump>(&effect)) {
+            return events.is(mtg::Pumped{
+                .permanent = aimed,
+                .power = pump->power,
+                .toughness = pump->toughness,
+            });
+        }
+        if (const auto* grant = std::get_if<mtg::Grant>(&effect)) {
+            kept = kept || grant->traits.indestructible;
+            return events.is(mtg::Granting{.permanent = aimed, .traits = grant->traits});
+        }
+        if (kept) {
+            return true;
+        }
+        gone = true;
+        const auto destroyed = events.next<mtg::Destroyed>();
+        return destroyed && destroyed->permanent == aimed;
+    }
+
+    // The effects of a spell or ability, or that its target is no longer legal.
+    bool outcome(const StackObject& object, const mtg::Effects& effects) {
+        State below = state;
+        below.stack.pop_back();
+        below.priority = object.controller;
+        if (object.target && !std::ranges::contains(aims(catalog, below, effects), object.target)) {
+            return events.is(mtg::IllegalTarget{});
+        }
+        return effected(object, effects);
+    }
+
+    // The object that resolves.
+    bool object() {
+        const StackObject top = state.stack.back();
+        const mtg::CardInfo& card = catalog.at(top.card);
+        if (!events.is(mtg::Resolving{})) {
+            return false;
+        }
+        if (top.ability) {
+            return outcome(top, card.abilities.at(*top.ability).effects) && received(state.active);
+        }
+        if (mtg::is_creature(card)) {
+            return events.is(mtg::Entering{
+                       .player = top.controller,
+                       .card = top.card,
+                       .permanent = state.next_number,
+                   }) &&
+                   received(state.active);
+        }
+        return outcome(top, card.effects) &&
+               events.is(mtg::PutInGraveyard{.player = top.controller, .card = top.card}) &&
+               received(state.active);
+    }
+
+    bool operator()(const Pass& /*move*/) {
+        if (!state.passed) {
+            return events.is(mtg::GivenPriority{
+                       .player = mtg::opponent(state.priority),
+                       .passed = true,
+                   }) &&
+                   events.done();
+        }
+        return state.stack.empty() ? stepped() : object();
+    }
+
+    bool operator()(const PlayLand& move) {
+        return events.is(mtg::LandPlayed{
+                   .player = state.priority,
+                   .card = move.card,
+                   .permanent = state.next_number,
+               }) &&
+               received(state.priority);
+    }
+
+    bool operator()(const Cast& move) {
+        return events.is(mtg::SpellCast{
+                   .player = state.priority,
+                   .card = move.card,
+                   .target = move.target,
+               }) &&
+               events.is(mtg::ManaSpent{.player = state.priority, .mana = move.mana}) &&
+               received(state.priority);
+    }
+
+    bool operator()(const Activate& move) {
+        const Player player = state.priority;
+        const Permanent* source = on_battlefield(side_of(state, player), move.number);
+        if (source == nullptr) {
+            return false;
+        }
+        const mtg::Ability& ability = catalog.at(source->card).abilities.at(move.ability);
+        std::vector<mtg::Event> expected;
+        for (const auto& part : ability.cost) {
+            if (std::holds_alternative<mtg::Mana>(part)) {
+                expected.emplace_back(mtg::ManaSpent{.player = player, .mana = move.mana});
+                break;
+            }
+        }
+        if (std::ranges::contains(ability.cost, mtg::CostPart{mtg::TapThis{}})) {
+            expected.emplace_back(mtg::BecameTapped{move.number});
+        }
+        if (std::ranges::contains(ability.cost, mtg::CostPart{mtg::SacrificeThis{}})) {
+            expected.emplace_back(
+                mtg::Sacrificed{.player = player, .permanent = move.number, .card = source->card});
+        }
+        if (mtg::is_mana_ability(ability)) {
+            for (const auto& effect : ability.effects) {
+                mtg::ManaPool added{};
+                for (const std::size_t one : std::get<mtg::AddMana>(effect).colours) {
+                    ++added.at(one);
+                }
+                expected.emplace_back(mtg::ManaAdded{.player = player, .mana = added});
+            }
+        } else {
+            expected.emplace_back(mtg::Activation{
+                .player = player,
+                .permanent = move.number,
+                .card = source->card,
+                .ability = move.ability,
+                .target = move.target,
+            });
+        }
+        return std::ranges::all_of(expected,
+                                   [this](const mtg::Event& one) { return events.is(one); }) &&
+               received(player);
+    }
+
+    bool operator()(const mtg::Attack& move) {
+        const Permanent* attacker = on_battlefield(side_of(state, state.active), move.number);
+        return attacker != nullptr &&
+               (mtg::traits_of(catalog, *attacker).vigilance ||
+                events.is(mtg::BecameTapped{move.number})) &&
+               events.is(mtg::Declared{move.number}) && events.done();
+    }
+
+    bool operator()(const Block& move) {
+        return events.is(mtg::Blocked{.blocker = move.blocker, .attacker = move.attacker}) &&
+               events.done();
+    }
+
+    bool operator()(const Assign& move) {
+        return events.is(mtg::Assigned{move.blocker}) && (events.done() || struck());
+    }
+
+    bool operator()(const mtg::Keep& move) {
+        const Player player = to_move(state);
+        const auto& field = side_of(state, player).battlefield;
+        const auto* kept = on_battlefield(side_of(state, player), move.number);
+        for (const Permanent& other : field) {
+            if (kept != nullptr && other.card == kept->card && other.number != move.number &&
+                !events.is(mtg::Died{
+                    .player = player,
+                    .permanent = other.number,
+                    .card = other.card,
+                    .rule = mtg::Death::legend_rule,
+                })) {
+                return false;
+            }
+        }
+        return received(state.priority);
+    }
+
+    bool operator()(const Discard& move) {
+        return events.is(mtg::Discarded{.player = state.active, .card = move.card}) &&
+               (events.done() || ended(full_pools()));
+    }
+
+    bool operator()(const Done& /*move*/) {
+        return state.awaits == Awaits::damage ? struck() : received(state.active);
+    }
+};
+
+// Each move reports the events that the order in events.md gives for it, in that
+// order, and no others, including those that change nothing.
+inline bool LOG_1_3(const Rules& rules, const State& state, const Move& move) {
+    const auto events = mtg::reported(rules.catalog(), state, move);
+    return std::visit(Order{.catalog = rules.catalog(), .state = state, .events = {events}}, move);
+}
+
+// Whether the event's rule or source is the one that applied, given the state it
+// was reported of and the events before it.
+struct Reason {
+    const Catalog& catalog;
+    const State& state;  // before the move
+    const State& now;    // before the event
+    std::span<const mtg::Event> earlier;
+    const Move& move;
+
+    bool operator()(const mtg::Died& event) const {
+        const Permanent* found = on_battlefield(side_of(now, event.player), event.permanent);
+        if (found == nullptr || found->card != event.card) {
+            return false;
+        }
+        const mtg::CardInfo& card = catalog.at(event.card);
+        const auto toughness = mtg::toughness_of(catalog, *found);
+        if (event.rule == mtg::Death::legend_rule) {
+            return card.legendary && std::ranges::count(side_of(now, event.player).battlefield,
+                                                        event.card, &Permanent::card) > 1;
+        }
+        if (event.rule == mtg::Death::no_toughness) {
+            return mtg::is_creature(card) && toughness == 0;
+        }
+        const bool poisoned = std::ranges::any_of(earlier, [&](const mtg::Event& one) {
+            const auto* hit = std::get_if<mtg::Damaged>(&one);
+            return hit != nullptr && hit->deathtouch && hit->target == Target{event.permanent};
+        });
+        return mtg::is_creature(card) && toughness > 0 &&
+               !mtg::traits_of(catalog, *found).indestructible &&
+               (found->damage >= toughness || poisoned);
+    }
+
+    bool operator()(const mtg::Destroyed& event) const {
+        const Permanent* found = on_battlefield(side_of(now, event.player), event.permanent);
+        return found != nullptr && found->card == event.card &&
+               !mtg::traits_of(catalog, *found).indestructible;
+    }
+
+    bool operator()(const mtg::Lost& event) const {
+        return event.rule == mtg::Loss::no_life ? side_of(now, event.player).life == 0
+                                                : side_of(now, event.player).library.empty();
+    }
+
+    bool operator()(const mtg::Damaged& event) const {
+        const auto* permanent = std::get_if<mtg::FromPermanent>(&event.source);
+        if (passes(move) && state.passed && !state.stack.empty()) {
+            const StackObject& top = state.stack.back();
+            const bool deadly = (catalog.at(top.card).traits | top.granted).deathtouch;
+            const mtg::Source source = top.ability
+                                           ? mtg::Source{mtg::FromPermanent{top.source.value_or(0)}}
+                                           : mtg::Source{mtg::FromSpell{top.card}};
+            return event.source == source && event.deathtouch == deadly;
+        }
+        if (permanent == nullptr) {
+            return false;
+        }
+        return std::ranges::any_of(permanents(now), [&](const auto& both) {
+            return both.second.number == permanent->permanent && creature(catalog, both.second) &&
+                   event.deathtouch == mtg::traits_of(catalog, both.second).deathtouch;
+        });
+    }
+
+    bool operator()(const auto& /*event*/) const { return true; }
+};
+
+// NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
+
+// The rule on die and lose is the one that applied, and the source of damage is
+// the creature or instant that dealt it.
+inline bool LOG_1_4(const Rules& rules, const State& state, const Move& move) {
+    const auto events = mtg::reported(rules.catalog(), state, move);
+    for (std::size_t index = 0; index < events.size(); ++index) {
+        const auto earlier = std::span{events}.first(index);
+        const auto replayed = mtg::replay(rules.catalog(), state, earlier);
+        if (!replayed || !std::holds_alternative<State>(*replayed)) {
+            return false;
+        }
+        const State now = std::get<State>(*replayed);
+        if (!std::visit(
+                Reason{
+                    .catalog = rules.catalog(),
+                    .state = state,
+                    .now = now,
+                    .earlier = earlier,
+                    .move = move,
+                },
+                events.at(index))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace statements

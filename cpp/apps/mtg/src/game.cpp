@@ -13,6 +13,8 @@
 #include <variant>
 #include <vector>
 
+#include "rules.hpp"
+
 namespace mtg {
 
 bool duplicate_legend(const Catalog& catalog, const View& view, Card card) {
@@ -84,36 +86,6 @@ Mana casting_cost(const CardInfo& card, const std::optional<Target>& chosen, con
 
 namespace {
 
-Side& side_of(State& state, Player player) { return state.sides.at(std::to_underlying(player)); }
-
-const Side& side_of(const State& state, Player player) {
-    return state.sides.at(std::to_underlying(player));
-}
-
-// The permanent with the number, on either battlefield, or nothing.
-auto* find(auto& state, std::size_t number) {
-    decltype(state.sides.front().battlefield.data()) found = nullptr;
-    for (auto& side : state.sides) {
-        for (auto& permanent : side.battlefield) {
-            if (permanent.number == number) {
-                found = &permanent;
-            }
-        }
-    }
-    return found;
-}
-
-// Puts the permanents that match into their owners' graveyards, all at once.
-void bury(Side& side, const auto& matches) {
-    std::erase_if(side.battlefield, [&](const Permanent& permanent) {
-        if (!matches(permanent)) {
-            return false;
-        }
-        side.graveyard.push_back(permanent.card);
-        return true;
-    });
-}
-
 // Every way of taking the cost from the pool: the mana of each letter, and for
 // the generic part any other.
 std::vector<ManaPool> payments(const ManaPool& pool, const Mana& cost) {
@@ -157,30 +129,6 @@ std::vector<Target> choices(const Catalog& catalog, const State& state, Player c
         }
     }
     return result;
-}
-
-// Each way to aim a list: its effects share one target, which every one that
-// takes a target must accept. A single empty way if none takes one.
-std::vector<std::optional<Target>> aims(const Catalog& catalog, const State& state,
-                                        Player controller, const Effects& effects) {
-    std::optional<std::vector<Target>> shared;
-    for (const auto& effect : effects) {
-        if (adds_mana(effect)) {
-            continue;
-        }
-        const auto options = choices(catalog, state, controller, effect);
-        if (!shared) {
-            shared = options;
-        } else {
-            std::erase_if(*shared, [&](const Target& target) {
-                return !std::ranges::contains(options, target);
-            });
-        }
-    }
-    if (!shared) {
-        return {std::nullopt};
-    }
-    return {shared->begin(), shared->end()};
 }
 
 // Whether each card is held.
@@ -308,13 +256,6 @@ auto blockers_of(auto& defender, std::size_t attacker) {
            });
 }
 
-// Double strike participates in both steps, first strike only in the earlier one.
-bool strikes(const Catalog& catalog, const Permanent& permanent, Phase phase) {
-    return catalog.at(permanent.card).double_strike ||
-           (phase == Phase::first_strike_damage ? traits_of(catalog, permanent).first_strike
-                                                : !permanent.struck_early);
-}
-
 // Trample allows a choice even with one blocker.
 void for_each_undivided(const Catalog& catalog, const State& state, const auto& act) {
     const Side& defender = side_of(state, opponent(state.active));
@@ -334,12 +275,6 @@ void for_each_undivided(const Catalog& catalog, const State& state, const auto& 
             act(card, blockers);
         }
     }
-}
-
-bool any_undivided(const Catalog& catalog, const State& state) {
-    bool found = false;
-    for_each_undivided(catalog, state, [&found](const Traits&, auto&) { found = true; });
-    return found;
 }
 
 // List necessary assignments first. Done sends excess to the player only
@@ -369,14 +304,7 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
         }
     }
     for (Side& side : state.sides) {
-        bury(side, [&](const Permanent& permanent) {
-            const CardInfo& card = catalog.at(permanent.card);
-            const auto toughness = toughness_of(catalog, permanent);
-            return is_creature(card) &&
-                   (toughness == 0 || (!traits_of(catalog, permanent).indestructible &&
-                                       (permanent.damage >= toughness ||
-                                        std::ranges::contains(touched, permanent.number))));
-        });
+        bury(side, [&](const Permanent& permanent) { return dies(catalog, permanent, touched); });
     }
     state.awaits = Awaits::priority;
     state.priority = player;
@@ -407,33 +335,16 @@ void deal(const Traits& source, Side& controller, std::size_t amount, Permanent*
 
 // All the combat damage, at once.
 turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
-    Side& attacking = side_of(state, state.active);
     Side& defending = side_of(state, opponent(state.active));
     std::vector<std::size_t> touched;
     std::size_t unblocked = 0;
-    for (Permanent& attacker : attacking.battlefield) {
-        if (!attacker.attacking) {
-            continue;
+    for (const Strike& strike : combat_strikes(catalog, state)) {
+        const auto* number = std::get_if<std::size_t>(&strike.target);
+        if (number == nullptr) {
+            unblocked += strike.amount;
         }
-        const std::size_t power =
-            strikes(catalog, attacker, state.phase) ? power_of(catalog, attacker) : 0;
-        auto blockers = blockers_of(defending, attacker.number);
-        const bool trample = traits_of(catalog, attacker).trample;
-        const bool alone = !trample && std::ranges::distance(blockers) == 1;
-        std::size_t remaining = power;
-        for (Permanent& blocker : blockers) {
-            const auto amount = alone ? power : blocker.assigned;
-            remaining -= amount;
-            deal(traits_of(catalog, attacker), attacking, amount, &blocker, touched);
-            if (strikes(catalog, blocker, state.phase)) {
-                const auto retaliation = power_of(catalog, blocker);
-                deal(traits_of(catalog, blocker), defending, retaliation, &attacker, touched);
-            }
-        }
-        if (!attacker.blocked || trample) {
-            unblocked += remaining;
-            deal(traits_of(catalog, attacker), attacking, remaining, nullptr, touched);
-        }
+        deal(strike.traits, side_of(state, strike.controller), strike.amount,
+             number != nullptr ? find(state, *number) : nullptr, touched);
     }
     // A later grant of first strike cannot take away the regular damage step.
     if (state.phase == Phase::first_strike_damage) {
@@ -469,6 +380,7 @@ turn_game::Outcome<State> next_turn(const Catalog& catalog, State state) {
             permanent.toughness_bonus = 0;
         }
     }
+    state.grants.clear();
     state.active = opponent(state.active);
     ++state.turn;
     enter(state, Phase::untap);
@@ -481,27 +393,6 @@ turn_game::Outcome<State> next_turn(const Catalog& catalog, State state) {
     enter(state, Phase::upkeep);
     const Player active = state.active;
     return give_priority(catalog, std::move(state), active);
-}
-
-// The step or phase after this one: declare blockers and combat damage are
-// skipped when no creature was declared as an attacker, though one declared may
-// have left since (508.8).
-Phase following(const Catalog& catalog, const State& state) {
-    if (state.phase == Phase::declare_attackers && !state.attacked) {
-        return Phase::end_of_combat;
-    }
-    if (state.phase == Phase::declare_blockers) {
-        for (const Side& side : state.sides) {
-            for (const Permanent& permanent : side.battlefield) {
-                if ((permanent.attacking || permanent.blocking) &&
-                    strikes(catalog, permanent, Phase::first_strike_damage)) {
-                    return Phase::first_strike_damage;
-                }
-            }
-        }
-        return Phase::combat_damage;
-    }
-    return static_cast<Phase>(std::to_underlying(state.phase) + 1);
 }
 
 // Goes on to the next step or phase and does what begins it.
@@ -557,9 +448,6 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
     return give_priority(catalog, std::move(state), active);
 }
 
-// Takes the card from the hand, which holds it.
-void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
-
 // Does what a spell or ability does to a target that is legal.
 void affect(const Catalog& catalog, State& state, const StackObject& object, const Target& target,
             const Effect& effect, std::vector<std::size_t>& touched) {
@@ -580,6 +468,7 @@ void affect(const Catalog& catalog, State& state, const StackObject& object, con
         recipient.toughness_bonus += pump->toughness;
     } else if (const auto* grant = std::get_if<Grant>(&effect)) {
         recipient.granted = recipient.granted | grant->traits;
+        state.grants.emplace_back(number, grant->traits);
         for (auto& pending : state.stack) {
             if (pending.source == number) {
                 pending.granted = recipient.granted;
@@ -589,12 +478,6 @@ void affect(const Catalog& catalog, State& state, const StackObject& object, con
         for (Side& side : state.sides) {
             bury(side, [number](const Permanent& permanent) { return permanent.number == number; });
         }
-    }
-}
-
-void add_to(ManaPool& pool, const AddMana& mana) {
-    for (const std::size_t added : mana.colours) {
-        ++pool.at(added);
     }
 }
 
@@ -768,6 +651,124 @@ struct Doing {
 // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members,misc-non-private-member-variables-in-classes)
 
 }  // namespace
+
+void take(Hand& hand, Card card) { hand.erase(std::ranges::find(hand, HandCard{card})); }
+
+void add_to(ManaPool& pool, const AddMana& mana) {
+    for (const std::size_t added : mana.colours) {
+        ++pool.at(added);
+    }
+}
+
+std::vector<std::optional<Target>> aims(const Catalog& catalog, const State& state,
+                                        Player controller, const Effects& effects) {
+    std::optional<std::vector<Target>> shared;
+    for (const auto& effect : effects) {
+        if (adds_mana(effect)) {
+            continue;
+        }
+        const auto options = choices(catalog, state, controller, effect);
+        if (!shared) {
+            shared = options;
+        } else {
+            std::erase_if(*shared, [&](const Target& target) {
+                return !std::ranges::contains(options, target);
+            });
+        }
+    }
+    if (!shared) {
+        return {std::nullopt};
+    }
+    return {shared->begin(), shared->end()};
+}
+
+bool dies(const Catalog& catalog, const Permanent& permanent,
+          const std::vector<std::size_t>& touched) {
+    const auto toughness = toughness_of(catalog, permanent);
+    return is_creature(catalog.at(permanent.card)) &&
+           (toughness == 0 ||
+            (!traits_of(catalog, permanent).indestructible &&
+             (permanent.damage >= toughness || std::ranges::contains(touched, permanent.number))));
+}
+
+bool strikes(const Catalog& catalog, const Permanent& permanent, Phase phase) {
+    return catalog.at(permanent.card).double_strike ||
+           (phase == Phase::first_strike_damage ? traits_of(catalog, permanent).first_strike
+                                                : !permanent.struck_early);
+}
+
+bool any_undivided(const Catalog& catalog, const State& state) {
+    bool found = false;
+    for_each_undivided(catalog, state, [&found](const Traits&, auto&) { found = true; });
+    return found;
+}
+
+// Declare blockers and combat damage are
+// skipped when no creature was declared as an attacker, though one declared may
+// have left since (508.8).
+Phase following(const Catalog& catalog, const State& state) {
+    if (state.phase == Phase::declare_attackers && !state.attacked) {
+        return Phase::end_of_combat;
+    }
+    if (state.phase == Phase::declare_blockers) {
+        for (const Side& side : state.sides) {
+            for (const Permanent& permanent : side.battlefield) {
+                if ((permanent.attacking || permanent.blocking) &&
+                    strikes(catalog, permanent, Phase::first_strike_damage)) {
+                    return Phase::first_strike_damage;
+                }
+            }
+        }
+        return Phase::combat_damage;
+    }
+    return static_cast<Phase>(std::to_underlying(state.phase) + 1);
+}
+
+std::vector<Strike> combat_strikes(const Catalog& catalog, const State& state) {
+    const Side& attacking = side_of(state, state.active);
+    const Side& defending = side_of(state, opponent(state.active));
+    std::vector<Strike> result;
+    const auto add = [&](const Permanent& source, Player controller, Target target,
+                         std::size_t amount) {
+        result.push_back({
+            .source = source.number,
+            .controller = controller,
+            .target = target,
+            .amount = amount,
+            .traits = traits_of(catalog, source),
+        });
+    };
+    for (const Permanent& attacker : attacking.battlefield) {
+        if (!attacker.attacking) {
+            continue;
+        }
+        const std::size_t power =
+            strikes(catalog, attacker, state.phase) ? power_of(catalog, attacker) : 0;
+        auto blockers = blockers_of(defending, attacker.number);
+        const bool trample = traits_of(catalog, attacker).trample;
+        const bool alone = !trample && std::ranges::distance(blockers) == 1;
+        std::size_t remaining = power;
+        for (const Permanent& blocker : blockers) {
+            const auto amount = alone ? power : blocker.assigned;
+            remaining -= amount;
+            add(attacker, state.active, blocker.number, amount);
+        }
+        if (!attacker.blocked || trample) {
+            add(attacker, state.active, opponent(state.active), remaining);
+        }
+    }
+    for (const Permanent& blocker : defending.battlefield) {
+        const bool engaged =
+            blocker.blocking &&
+            std::ranges::any_of(attacking.battlefield, [&](const Permanent& attacker) {
+                return attacker.attacking && attacker.number == *blocker.blocking;
+            });
+        if (engaged && strikes(catalog, blocker, state.phase)) {
+            add(blocker, opponent(state.active), *blocker.blocking, power_of(catalog, blocker));
+        }
+    }
+    return result;
+}
 
 Player Rules::to_move(const State& state) {
     if (state.awaits == Awaits::priority) {

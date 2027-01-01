@@ -1339,3 +1339,46 @@ TEST_CASE("Discounts apply to tapped targets only") {
     REQUIRE(choice == mtg::Move{mtg::Cast{.card = 0, .mana = own.pool, .target = std::size_t{0}}});
     CHECK(statements::MANA_1_1(rules, state, choice));
 }
+
+// Spec: LOG-1.1 "Every function of the rules that changes the state reports events that, applied
+// to the state it was given, give its result."
+// Why: LOG-1 says replaying the events gives the game: a change no event says would be lost.
+TEST_CASE("LOG_1_1") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::LOG_1_1(rules_of(position), state_of(position), any_move(position)));
+    }));
+}
+
+// Spec: LOG-1.2 "The events of a game's moves, applied in order to its start, give each state the
+// game passes through, and its winner."
+// Why: LOG-1 is about whole games: an error that builds up over moves must not go unseen.
+TEST_CASE("LOG_1_2") {
+    CHECK(rc::check([] {
+        const mtg::Catalog catalog = *any_catalog();
+        const std::vector<Card> library_a = *any_library(catalog.size());
+        const std::vector<Card> library_b = *any_library(catalog.size());
+        RC_ASSERT(statements::LOG_1_2(Rules{catalog}, {library_a, library_b}, *any_player(),
+                                      *any_strategies()));
+    }));
+}
+
+// Spec: LOG-1.3 "Each move reports the events that the order in events.md gives for it, in that
+// order, and no others, including those that change nothing."
+// Why: replay alone does not notice a missing or misplaced event that changes nothing.
+TEST_CASE("LOG_1_3") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::LOG_1_3(rules_of(position), state_of(position), any_move(position)));
+    }));
+}
+
+// Spec: LOG-1.4 "The rule on `die` and `lose` is the one that applied, and the `source` of
+// `damage` is the creature or instant that dealt it."
+// Why: a wrong reason replays just as well, and would mislead whoever reads the events.
+TEST_CASE("LOG_1_4") {
+    CHECK(rc::check([] {
+        const Position position = *any_position();
+        RC_ASSERT(statements::LOG_1_4(rules_of(position), state_of(position), any_move(position)));
+    }));
+}
