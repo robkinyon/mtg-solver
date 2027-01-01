@@ -6,8 +6,8 @@ Applying one is bookkeeping: it asks nothing of the rules.
 
 Every function of the rules that changes the state reports the events of its
 change, and applying them to the state it was given yields its result. Applying a move's events gives
-the same state as making the move. A version chooses how to report them:
-returned with the result, or passed to a function the caller supplies.
+the same state as making the move. The call that makes a move gives back its
+events with the result. Sampling may ask it not to collect them.
 
 A player is A or B, and a permanent is its number. Each event has a name and
 holds what is listed. There are no other events, and none that sets the state as
@@ -39,7 +39,7 @@ and applying an event whose `player` or `card` disagrees with the state fails.
 | `enter` | `player`, `card`, `permanent` | a creature enters | 608.3 |
 | `damage` | `source`, `to`, `amount`, `deathtouch` | a player loses life, to no less than 0, or damage is marked; with `deathtouch`, marked damage is lethal | 120.3, 702.2 |
 | `gain` | `player`, `amount` | they gain life | 702.15 |
-| `combat_damage` | | a damage step deals: each permanent notes whether it has first strike, and forgets earlier deathtouch damage | 510 |
+| `combat_damage` | | a damage step deals: each permanent forgets earlier deathtouch damage; in the first-strike step, each notes whether it has first strike or double strike, and the note lasts until cleanup | 510 |
 | `pump` | `permanent`, `power`, `toughness` | a bonus until end of turn | 611 |
 | `grant` | `permanent`, `keyword` | it has the keyword until end of turn; remembered for its number even once it has left | 611 |
 | `destroy` | `player`, `permanent`, `card` | battlefield to graveyard | 701.8 |
@@ -82,7 +82,7 @@ A move's events come in the order things happen.
 - **Effects**: `mana`, `pump`, `grant`, `destroy`, or `damage`, preceded by
   `gain` when its source has lifelink. An effect that does nothing, such as
   destroying an indestructible creature or acting on a target that has left,
-  reports nothing.
+  reports nothing. A grant of a keyword already held is reported.
 - **Second pass, stack empty**: the step ends: `empty` for A and then B, `step`
   for the next one, and what it begins with: `draw`, or `lose` when there is
   none; `await`; combat damage; `end_combat` on entering the second main; then
