@@ -10,6 +10,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word64)
 import Checks (checks)
 import Document (Toml (..), render)
+import EventsSpec (eventsSpec)
 import GameSpec (gameSpec)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
 import Generators (cardTable, matchups)
@@ -60,6 +61,7 @@ main = do
   games <- vectors "play.txt"
   hspec checks
   hspec gameSpec
+  hspec eventsSpec
   hspec . describe "mtg" $ do
     it "prints its version" $
       mtg ["--version"] `shouldReturn` (ExitSuccess, "mtg 0.1.0\n", "")

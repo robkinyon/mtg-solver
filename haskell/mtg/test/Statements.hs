@@ -67,9 +67,13 @@ module Statements
   , spell_3_2
   , spell_4_1
   , hold_1_1
+  , log_1_1
+  , log_1_2
+  , log_1_3
+  , log_1_4
   ) where
 
-import Data.List (genericDrop, genericLength, genericReplicate, isSubsequenceOf, nub, sort, sortOn, subsequences, (\\))
+import Data.List (genericDrop, genericLength, genericReplicate, inits, isSubsequenceOf, nub, sort, sortOn, subsequences, tails, (\\))
 import Data.List.NonEmpty (toList)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (..))
@@ -80,6 +84,7 @@ import Data.Word (Word64)
 import Document
 import Instances ()
 import Mtg.Card
+import Mtg.Events
 import Mtg.Game
 import Mtg.Sample
 import Mtg.Strategy
@@ -445,7 +450,7 @@ mana_4_1 state =
               gone = times SacrificeSelf > 0
               (mana', put) = case manaOnly effect of
                 Just made -> (sort (made <> left), [])
-                _ -> (left, [Object me (Activated (number own) (permanentCard own) effect (granted own)) aim])
+                _ -> (left, [Object me (Activated (number own) (permanentCard own) effect) aim])
               payer =
                 player
                   { battlefield = before <> [paid | not gone] <> after
@@ -872,14 +877,10 @@ spell_3_1 state =
   and
     [ stack next == stack state
         || drop 1 (stack next) == stack state
-        || (map identityOf (stack next) == map identityOf (drop 1 (stack state)) && arrivals next `isSubsequenceOf` topCard)
+        || (stack next == drop 1 (stack state) && arrivals next `isSubsequenceOf` topCard)
     | (_, next) <- afterMoves state
     ]
   where
-    -- Last-known abilities can change while the same activation waits.
-    identityOf object = case thing object of
-      Activated n card effect _ -> object {thing = Activated n card effect Set.empty}
-      _ -> object
     topCard = [card | Object _ (Spell card) _ <- take 1 (stack state)]
     arrivals next =
       [ permanentCard own
@@ -919,7 +920,7 @@ spell_4_1 state = case (window state, stack state) of
   _ -> True
   where
     effectOf = \case
-      Activated _ _ effect _ -> effect
+      Activated _ _ effect -> effect
       Spell card | Instant effect <- kind card -> effect
       Spell _ -> []
     -- A player for damage; a creature still there, and not black if it must not
@@ -1068,3 +1069,238 @@ winnerWithin :: Int -> (Side -> Strategy View Move) -> State -> Maybe Side
 winnerWithin 0 _ _ = Nothing
 winnerWithin steps strategies state =
   either Just (winnerWithin (steps - 1) strategies) (step creatureGame strategies state)
+
+-- | The result of a legal move.
+resultOf :: State -> Move -> Either Side State
+resultOf state move = apply creatureGame move state
+
+-- | LOG-1.1: Every function of the rules that changes the state reports events
+-- that, applied to the state it was given, give its result.
+log_1_1 :: State -> Bool
+log_1_1 state =
+  and [replay (reported move state) state == Just (resultOf state move) | move <- toList (legalMoves creatureGame state)]
+
+-- | LOG-1.2: The events of a game's moves, applied in order to its start, give
+-- each state the game passes through, and its winner.
+log_1_2 :: (Side -> Strategy View Move) -> State -> Bool
+log_1_2 players start = follow start start
+  where
+    follow state mirror = case players (toMove creatureGame state) of
+      Strategy pick ->
+        let move = pick id (view creatureGame state) (legalMoves creatureGame state)
+         in case (replay (reported move state) mirror, resultOf state move) of
+              (Just (Left one), Left winning) -> one == winning
+              (Just (Right copy), Right next) -> copy == next && follow next copy
+              _ -> False
+
+-- | LOG-1.3: Each move reports the events that the order in events.md gives
+-- for it, in that order, and no others, including those that change nothing.
+log_1_3 :: State -> Move -> Bool
+log_1_3 state move = case (move, events) of
+  (PlayLand card, LandPlayed who played' new : rest) ->
+    (who, played', new) == (mine, card, entered state) && received mine False rest
+  (Cast card spent aim, SpellCast who cast aimed : ManaSpent payer paid : rest) ->
+    (who, payer) == (mine, mine) && cast == card && aimed == aim && paid == spent && received mine False rest
+  (Activate source ability@(Ability price effects) spent aim, _) ->
+    let card = [permanentCard own | own <- battlefield (playerOf mine state), number own == source]
+        taken =
+          [ManaSpent mine spent | any (\case Mana _ -> True; _ -> False) price]
+            <> [BecameTapped source | TapSelf `elem` price]
+            <> [Sacrificed mine source found | SacrificeSelf `elem` price, found <- card]
+        result
+          | any targeted effects = [Activation mine source found ability aim | found <- card]
+          | otherwise = [ManaAdded mine added | AddMana added <- effects]
+        (first, rest) = splitAt (length taken + length result) events
+     in first == taken <> result && received mine False rest
+  (Pass, _) -> case (window state, stack state, events) of
+    (Priority _ True, [], _) -> stepped events
+    (Priority _ True, top : below, Resolving : rest) -> object top below rest
+    (Priority _ False, _, _) -> received (other mine) True events
+    _ -> False
+  (Attack attacker, _) ->
+    let vigilant = [() | own <- battlefield (active state), number own == attacker, Set.member Vigilance (effective own)]
+     in events == [BecameTapped attacker | null vigilant] <> [Declared attacker]
+  (Block blocker attacker, _) -> events == [Blocked blocker attacker]
+  (Assign blocker, Assigned chosen : rest) -> chosen == blocker && (null rest || struck rest)
+  (Done, _)
+    | phase state `elem` [EarlyDamage, CombatDamage] -> struck events
+    | otherwise -> received (activeSide state) False events
+  (Keep kept, _) -> case window state of
+    Keeping after ->
+      let field = battlefield (playerOf mine state)
+          names = [cardName (permanentCard own) | own <- field, number own == kept]
+          others =
+            [ Died mine (number own) (permanentCard own) LegendRule
+            | own <- field
+            , number own /= kept
+            , cardName (permanentCard own) `elem` names
+            ]
+          (first, rest) = splitAt (length others) events
+       in first == others && received after False rest
+    _ -> False
+  (Discard card, Discarded who dropped : rest) ->
+    who == mine && dropped == card && (null rest || ended emptied rest)
+  _ -> False
+  where
+    events = reported move state
+    mine = toMove creatureGame state
+    increasing keys = and (zipWith (<) keys (drop 1 keys))
+    -- Priority: the creatures that die, A's first, then who moves.
+    received side waited list = case span dying list of
+      ([], [Lost _ NoLife]) -> True
+      (deaths, [final]) ->
+        increasing [(owner == B, n) | Died owner n _ _ <- deaths]
+          && (final == GivenPriority side waited || kept final)
+        where
+          kept = \case
+            Await _ (KeepThen after) -> after == side
+            _ -> False
+      _ -> False
+    dying = \case
+      Died _ _ _ rule -> rule /= LegendRule
+      _ -> False
+    -- A step ends, and the next begins with what it begins with.
+    emptied = [PoolEmptied side | side <- [A, B], not (null (pool (playerOf side state)))]
+    stepped list =
+      let (first, rest) = splitAt (length emptied) list
+       in first == emptied && case rest of
+            StepBegun next : after -> next /= phase state && begun next after
+            _ -> False
+    begun next list = case next of
+      Draw -> case list of
+        Drawn side card : rest -> side == activeSide state && take 1 (library (active state)) == [card] && received side False rest
+        [Lost side EmptyLibrary] -> side == activeSide state
+        _ -> turnNumber state == 1 && received (activeSide state) False list
+      DeclareAttackers -> list == [Await (activeSide state) Attacks]
+      DeclareBlockers -> list == [Await (other (activeSide state)) Blocks]
+      EarlyDamage -> list == [Await (activeSide state) Division] || struck list
+      CombatDamage -> list == [Await (activeSide state) Division] || struck list
+      SecondMain -> case list of
+        CombatEnded : rest -> received (activeSide state) False rest
+        _ -> False
+      Cleanup -> list == [Await (activeSide state) Discarding] || ended [] list
+      _ -> received (activeSide state) False list
+    -- The turn ends; any pool not already emptied empties as the next begins.
+    ended pools = \case
+      CleanedUp : TurnBegun turn side : Untapped untapping : list
+        | (first, StepBegun Upkeep : rest) <- splitAt (length pools) list ->
+            turn == turnNumber state + 1 && side == other (activeSide state) && untapping == side
+              && first == pools && received side False rest
+      _ -> False
+    -- Combat damage: gains, then the attackers' damage and then the blockers'.
+    struck = \case
+      CombatDealt : list ->
+        let (gains, afterGains) = span (\case LifeGained _ _ -> True; _ -> False) list
+            (damages, rest) = span (\case Damaged {} -> True; _ -> False) afterGains
+            blocking source = source `elem` map number (battlefield (inactive state))
+            aimed = \case
+              AtPermanent n -> (False, n)
+              AtPlayer _ -> (True, 0)
+         in increasing [side == B | LifeGained side _ <- gains]
+              && and [amount > 0 | LifeGained _ amount <- gains]
+              && and [amount > 0 | Damaged _ _ amount _ <- damages]
+              && increasing [(blocking source, source, aimed at) | Damaged (FromPermanent source) at _ _ <- damages]
+              && received (activeSide state) False rest
+      _ -> False
+    -- The object that resolves, whose owner the player moving may not be.
+    object (Object controller what aim) below list = case what of
+      Spell card -> case kind card of
+        Instant effects -> case break (== PutInGraveyard controller card) list of
+          (done, _ : rest) -> outcome (keywords card) effects done && received (activeSide state) False rest
+          _ -> False
+        _ -> case list of
+          Entering who arriving new : rest ->
+            (who, new) == (controller, entered state) && arriving == card && received (activeSide state) False rest
+          _ -> False
+      Activated source card effects ->
+        let extra = Set.fromList [trait | (given, trait) <- grants state, given == source]
+            (rest, done) = (dropWhile effected list, takeWhile effected list)
+         in outcome (Set.union extra (keywords card)) effects done && received (activeSide state) False rest
+      where
+        effected = \case
+          Died {} -> False
+          Lost {} -> False
+          GivenPriority {} -> False
+          Await {} -> False
+          _ -> True
+        outcome traits effects done
+          | aim `elem` aims controller effects state {stack = below} = inOrder traits False False effects done
+          | otherwise = done == [IllegalTarget]
+        -- Each effect in turn, knowing whether the target has left or has
+        -- gained indestructible.
+        inOrder traits gone kept effects done = case effects of
+          [] -> null done
+          AddMana added : more -> case done of
+            ManaAdded who mana : rest -> who == controller && mana == added && inOrder traits gone kept more rest
+            _ -> False
+          Damage points : more
+            | gone || points == 0 -> inOrder traits gone kept more done
+            | otherwise ->
+                let linked = [LifeGained controller points | Set.member Lifelink traits]
+                    (gain', after) = splitAt (length linked) done
+                 in gain' == linked && case after of
+                      Damaged _ at amount _ : rest -> Just at == aim && amount == points && inOrder traits gone kept more rest
+                      _ -> False
+          Grant trait : more
+            | gone -> inOrder traits gone kept more done
+            | otherwise -> case done of
+                Granting n granted' : rest ->
+                  aim == Just (AtPermanent n) && granted' == trait && inOrder traits gone (kept || trait == Indestructible) more rest
+                _ -> False
+          Pump up tougher : more
+            | gone -> inOrder traits gone kept more done
+            | otherwise -> case done of
+                Pumped n x y : rest -> aim == Just (AtPermanent n) && (x, y) == (up, tougher) && inOrder traits gone kept more rest
+                _ -> False
+          Destroy {} : more
+            | gone || kept || indestructible -> inOrder traits gone kept more done
+            | otherwise -> case done of
+                Destroyed _ n _ : rest -> aim == Just (AtPermanent n) && inOrder traits True kept more rest
+                _ -> False
+        indestructible =
+          any
+            (\own -> aim == Just (AtPermanent (number own)) && not (destructible own))
+            (battlefield (active state) <> battlefield (inactive state))
+
+-- | LOG-1.4: The rule on @die@ and @lose@ is the one that applied, and the
+-- @source@ of @damage@ is the creature or instant that dealt it.
+log_1_4 :: State -> Move -> Bool
+log_1_4 state move = and [justified earlier event | (earlier, event : _) <- zip (inits events) (tails events)]
+  where
+    events = reported move state
+    -- The object resolving, if the move resolves one.
+    top = case (move, window state, stack state) of
+      (Pass, Priority _ True, object : _) -> Just (thing object)
+      _ -> Nothing
+    justified earlier event = case replay earlier state of
+      Just (Right now) ->
+        let found side n card =
+              [own | own <- battlefield (playerOf side now), number own == n, permanentCard own == card]
+            legends side card =
+              [() | own <- battlefield (playerOf side now), cardName (permanentCard own) == cardName card]
+         in case event of
+              Died side n card rule -> case found side n card of
+                [own] -> case rule of
+                  NoToughness -> isCreature card && endurance own == 0
+                  LethalDamage ->
+                    isCreature card && endurance own > 0 && destructible own
+                      && (damage own >= endurance own || or [victim == n | Damaged _ (AtPermanent victim) _ True <- earlier])
+                  LegendRule -> Set.member Legendary (supertypes card) && length (legends side card) > 1
+                _ -> False
+              Destroyed side n card -> any destructible (found side n card)
+              Lost side NoLife -> life (playerOf side now) == 0
+              Lost side EmptyLibrary -> null (library (playerOf side now))
+              Damaged source _ _ deadly -> case (top, source) of
+                (Just (Spell card), FromSpell named) -> named == card && deadly == Set.member Deathtouch (keywords card)
+                (Just (Activated from card _), FromPermanent n) ->
+                  n == from
+                    && deadly == (Set.member Deathtouch (keywords card) || (from, Deathtouch) `elem` grants now)
+                (Nothing, FromPermanent n) ->
+                  or
+                    [ isCreature (permanentCard own) && deadly == Set.member Deathtouch (effective own)
+                    | own <- battlefield (active now) <> battlefield (inactive now)
+                    , number own == n
+                    ]
+                _ -> False
+              _ -> True
+      _ -> False

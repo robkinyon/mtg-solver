@@ -535,6 +535,30 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           cover 15 (uses held own state && totalCost held > 0) "it casts or activates while holding" $
             cover 3 (chooses (holding held own) state /= chooses (greedy own) state) "holding changes the move" $
               hold_1_1 held own state
+  -- Spec: "Every function of the rules that changes the state reports events that, applied to the state it was given, give its result."
+  -- Why: LOG-1; whoever follows a game by its events must see what the rules did.
+  prop "LOG-1.1: a move's events give its result" $
+    checkCoverage . forAll logged $ \state ->
+      cover 10 (canResolve state) "something resolves" $ log_1_1 state
+
+  -- Spec: "The events of a game's moves, applied in order to its start, give each state the game passes through, and its winner."
+  -- Why: LOG-1; a whole game is rebuilt from its start and its events alone.
+  modifyMaxSuccess (const 300) $
+    prop "LOG-1.2: a game's events give each of its states and its winner" $
+      forAll games $ \(_, _, _, start) -> forAll arbitrary $ \picks ->
+        within 10000000 (log_1_2 (Generators.strategies picks) start)
+
+  -- Spec: "Each move reports the events that the order in events.md gives for it, in that order, and no others, including those that change nothing."
+  -- Why: LOG-1; replaying alone would not notice an event that changes nothing, or one out of place.
+  prop "LOG-1.3: a move's events come in the order given" $
+    forAll logged $ \state ->
+      conjoin [counterexample (show move) (log_1_3 state move) | move <- moves state]
+
+  -- Spec: "The rule on `die` and `lose` is the one that applied, and the `source` of `damage` is the creature or instant that dealt it."
+  -- Why: LOG-1; the log says why, and what it says must be so.
+  prop "LOG-1.4: the events say why truthfully" $
+    forAll logged $ \state ->
+      conjoin [counterexample (show move) (log_1_4 state move) | move <- moves state]
   where
     spellWith traits effect = (Example.instantCard "spell" [] effect) {keywords = Set.fromList traits}
     -- A casts the spell and it resolves, beside creatures with these keywords.
@@ -546,6 +570,8 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
       Example.onField n ((Example.creature (show n) strong tough) {keywords = Set.fromList traits})
     hitSize = fromIntegral <$> chooseInt (0, 9)
     toBlocks = [Attack 0, Done, Pass, Pass]
+    -- Any state, with those dealing damage and resolving more often.
+    logged = oneof [states, states >>= atEnd, dividing, resolving, fileStates, eventful, eventful]
     unblocked = toBlocks <> [Done, Pass, Pass]
     blocked = toBlocks <> [Block 1 0, Done, Pass, Pass]
     -- A card file and a state of its cards.

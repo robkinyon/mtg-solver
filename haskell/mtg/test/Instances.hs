@@ -5,6 +5,7 @@
 module Instances () where
 
 import Mtg.Card
+import Mtg.Events
 import Mtg.Game
 import TurnGame (Side (..))
 
@@ -53,3 +54,23 @@ deriving instance Show View
 
 instance Show Catalog where
   show = show . catalogCards
+
+deriving instance Eq Source
+
+deriving instance Show Source
+
+deriving instance Eq Awaited
+
+deriving instance Show Awaited
+
+deriving instance Eq Death
+
+deriving instance Show Death
+
+deriving instance Eq Loss
+
+deriving instance Show Loss
+
+deriving instance Eq Event
+
+deriving instance Show Event

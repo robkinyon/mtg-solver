@@ -16,6 +16,7 @@ library
   default-extensions: NoGeneralizedNewtypeDeriving
   exposed-modules:
     Mtg.Card
+    Mtg.Events
     Mtg.Game
     Mtg.Sample
     Mtg.Strategy
@@ -51,6 +52,7 @@ test-suite mtg-test
   other-modules:
     Checks
     Document
+    EventsSpec
     GameSpec
     Generators
     Instances
