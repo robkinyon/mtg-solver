@@ -20,11 +20,16 @@ def take (pile : Pile) (taken : Nat) : Outcome Pile :=
   if pile.tokens ≤ taken then .won pile.mover
   else .next ⟨pile.tokens - taken, pile.mover.other⟩
 
-def takeAway : Game Pile Nat Nat where
+def takeAway : Game Pile Nat Nat Nat where
   mover := Pile.mover
   moves := moves
   some_move pile := by unfold moves; split <;> simp
   apply := take
+  make pile taken := (take pile taken, [taken])
+  make_apply _ _ := rfl
+  replay events pile := match events with
+    | [taken] => some (take pile taken)
+    | _ => none
   view := Pile.tokens
   counted := ⟨Pile.tokens, by
     intro pile taken next legal moved
@@ -57,6 +62,12 @@ def expectedWinnerWins (tokens choices : Nat) (mover : Side) : Bool :=
 def main (args : List String) : IO UInt32 := do
   lspecMain (do
     describe "a game of taking from a pile" do
+      itBool "gives with a move the events that give its result"
+        (let pile : Pile := ⟨5, .a⟩
+        let (made, events) := takeAway.make pile 2
+        match made, takeAway.replay events pile, takeAway.replay [] pile with
+        | .next one, some (.next other), none => one.tokens == other.tokens
+        | _, _, _ => false)
       prop "is won by the side that should win it" (forAll (Gen.chooseNat 1 60) fun tokens =>
         forAll (Gen.chooseNat 0 1000000000) fun choices =>
           expectedWinnerWins tokens choices .a && expectedWinnerWins tokens choices .b)) args

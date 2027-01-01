@@ -293,7 +293,7 @@ def severalEffects : Bool :=
 def lateGrant : Bool :=
   let bear : Card := ⟨"Bear", .creature, .nothing, 2, 2, [], [], [], [], false, false, false, 0⟩
   let start := State.start .a [] []
-  let state := { start with a := { start.a with battlefield := [(Permanent.entering 0 bear).mark []] } }
+  let state := { start with a := { start.a with battlefield := [(Permanent.entering 0 bear).mark (.damage true) []] } }
   let after := state.attempt .a [] [.grant .firstStrike] (some (.permanent 0))
   (after.find 0).any (fun p => p.keywords.contains .firstStrike && p.combatPower (.damage false) == 2) &&
     after.a.heal.battlefield.all (·.granted.isEmpty)
@@ -471,9 +471,10 @@ def rebuilt (deckA deckB : Deck) (seed : UInt64) (number : Nat) : Bool := Id.run
   let mut mirror := state
   for _ in [0:100000] do
     let move := creatureGame.choice (strategies deckA deckB) state
-    let some replayed := mirror.replay (state.events move) | return false
-    unless agree replayed (state.apply move) do return false
-    match state.apply move, replayed with
+    let (made, events) := creatureGame.make state move
+    let some replayed := creatureGame.replay events mirror | return false
+    unless agree replayed made do return false
+    match made, replayed with
     | .next next, .next copy =>
       state := next
       mirror := copy
@@ -494,7 +495,7 @@ def rebuildsAKeep : Bool :=
   let state := { start with
     number := 1, phase := .firstMain, a := { start.a with battlefield := [.entering 0 shrine] } }
   let follows (state : State) (move : Move) : Option State :=
-    match state.replay (state.events move) with
+    match state.rebuild (state.events move) with
     | some (.next next) =>
       if move ∈ state.moves ∧ agree (.next next) (state.apply move) then some next else none
     | _ => none

@@ -247,8 +247,8 @@ theorem State.deal_next (state : State) :
       state.deal.blocks = state.blocks ∧ state.deal.assigned = state.assigned ∧
       state.deal.attackers = state.attackers ∧ ∀ s, Kept (state.player s) (state.deal.player s) := by
   have shape : ∀ side, state.active = side →
-      state.deal = (state.update side (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
-        side.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
+      state.deal = (state.update side (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+        side.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
           (state.playerHits.map Prod.snd).sum) := by
     rintro side rfl
     rfl
@@ -260,9 +260,9 @@ theorem State.deal_next (state : State) :
     cases side : state.active <;> exact ⟨rfl, rfl, side, rfl, rfl, rfl, rfl⟩
   refine ⟨rest.1, rest.2.1, rest.2.2.1, rest.2.2.2.1, rest.2.2.2.2.1, rest.2.2.2.2.2.1,
     rest.2.2.2.2.2.2, fun s => ?_⟩
-  have struck : ∀ player : Player, ∀ damage gain loss, Kept player (player.struck damage gain loss) := by
+  have struck : ∀ player : Player, ∀ damage gain loss, Kept player (player.struck state.phase damage gain loss) := by
     intro player damage gain loss
-    have one := Kept.permanents player (fun p => p.mark (damage p)) (fun _ => rfl) (fun _ => rfl)
+    have one := Kept.permanents player (fun p => p.mark state.phase (damage p)) (fun _ => rfl) (fun _ => rfl)
     exact ⟨one.pool, one.hand, one.library, one.allowance, one.landsPlayed,
       one.cards, one.numbers⟩
   rw [shape _ rfl, State.update_player, State.update_player, State.update_player]

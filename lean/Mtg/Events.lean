@@ -122,7 +122,10 @@ def State.record (state : State) : Event → Option (Outcome State)
   | .activate side number card ability target =>
     some (.next { state with
       stack := .ability side (number, card.keywords) ability.effects target :: state.stack })
-  | .resolve => some (.next { state with stack := state.stack.tail })
+  | .resolve =>
+    match state.stack with
+    | [] => none
+    | _ :: rest => some (.next { state with stack := rest })
   | .illegalTarget => some (.next state)
   | .enter side card permanent =>
     if permanent = state.number then
@@ -140,7 +143,7 @@ def State.record (state : State) : Event → Option (Outcome State)
   | .combatDamage =>
     some (.next (state.both fun player =>
       { player with battlefield := player.battlefield.map fun permanent =>
-          { permanent with struckEarly := permanent.strikes true, touched := false } }))
+          { permanent with struckEarly := permanent.note state.phase, touched := false } }))
   | .pump number power toughness =>
     some (.next (state.alter number fun permanent =>
       { permanent with
@@ -172,6 +175,66 @@ def State.replay (state : State) : List Event → Option (Outcome State)
     | some (.next after) => after.replay rest
     | some (.won side) => if rest.isEmpty then some (.won side) else none
     | none => none
+
+/-! ## What replay refuses -/
+
+/-- What replay remembers of a move to check its later events against: a permanent sacrificed to
+pay for an ability, and the object resolving. -/
+structure Memory where
+  sacrificed : Option (Side × Nat × Card) := none
+  resolving : Option Object := none
+
+def Object.controller : Object → Side
+  | .spell controller .. => controller
+  | .ability controller .. => controller
+
+/-- Whether the object resolving is this player's spell of this card. -/
+def Memory.spell (memory : Memory) (side : Side) (card : Card) : Bool :=
+  match memory.resolving with
+  | some (.spell controller cast _) => controller = side && cast = card
+  | _ => false
+
+/-- Whether the event's player and card agree with the state. -/
+def State.fits (state : State) (memory : Memory) : Event → Bool
+  | .untap side => side = state.active
+  | .draw side _ => side = state.active
+  | .discard side _ => side = state.acting
+  | .land side .. => side = state.acting
+  | .cast side .. => side = state.acting
+  | .spend side _ => side = state.acting
+  | .mana side _ => side = (memory.resolving.map Object.controller).getD state.acting
+  | .activate side number card ability _ =>
+    side = state.acting
+      && ((lookup (state.player side).battlefield number).any (·.card = card)
+        || memory.sacrificed = some (side, number, card))
+      && ability ∈ card.abilities
+  | .enter side card _ => memory.spell side card
+  | .graveyard side card => memory.spell side card
+  | .lose side .noLife => (state.player side).life = 0
+  | .lose side .emptyLibrary => side = state.active && (state.player side).library.cards.isEmpty
+  | _ => true
+
+/-- What is remembered after the event. Every move that goes on ends by saying who moves, and what
+it remembered ends with it. -/
+def Memory.note (memory : Memory) (state : State) : Event → Memory
+  | .sacrifice side number card => { memory with sacrificed := some (side, number, card) }
+  | .resolve => { memory with resolving := state.stack.head? }
+  | .priority .. => {}
+  | .await .. => {}
+  | _ => memory
+
+/-- Whether every event fits the state the ones before it lead to. -/
+def State.check (state : State) (memory : Memory) : List Event → Bool
+  | [] => true
+  | event :: rest =>
+    state.fits memory event &&
+      match state.record event with
+      | some (.next after) => after.check (memory.note state event) rest
+      | _ => true
+
+/-- What the events lead to, if each fits. -/
+def State.rebuild (state : State) (events : List Event) : Option (Outcome State) :=
+  if state.check {} events then state.replay events else none
 
 /-! ## What the rules report -/
 

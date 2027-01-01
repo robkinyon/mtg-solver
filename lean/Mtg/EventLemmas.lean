@@ -214,7 +214,13 @@ theorem Tidy.record {state next : State} (tidy : Tidy state) {event : Event}
     · exact (Option.some.inj gone).symm
     · cases gone
   cases event with
-  | priority | await | step | turn | attack | block | assign | endCombat | activate | resolve
+  | resolve =>
+    simp only [State.record] at done
+    split at done
+    · cases done
+    · cases done
+      exact ⟨tidy.distinct, tidy.numbered, tidy.sortedA, tidy.sortedB⟩
+  | priority | await | step | turn | attack | block | assign | endCombat | activate
   | illegalTarget =>
     simp only [State.record, Option.some.injEq, Outcome.next.injEq] at done
     subst done
@@ -983,7 +989,7 @@ theorem State.replay_deal {state : State} (tidy : Tidy state) :
     state.replay state.dealEvents = some (.next state.deal) := by
   let cleared : Player → Player := fun player =>
     { player with battlefield := player.battlefield.map fun (permanent : Permanent) =>
-        { permanent with struckEarly := permanent.strikes true, touched := false } }
+        { permanent with struckEarly := permanent.note state.phase, touched := false } }
   have first : state.replay [.combatDamage] = some (.next (state.both cleared)) :=
     State.replay_one rfl
   have second := State.replay_gain (state.both cleared) .a
@@ -1005,7 +1011,7 @@ theorem State.replay_deal {state : State} (tidy : Tidy state) :
       (∀ p ∈ player.battlefield,
         state.damageEvents.flatMap (Event.into (.permanent p.number)) = landed (hits p)) →
       ({ cleared player with life := player.life + gain } : Player).wound side state.damageEvents
-        = player.struck hits gain loss := by
+        = player.struck state.phase hits gain loss := by
     intro player side hits gain loss life each
     simp only [Player.wound, Player.struck, cleared, life, List.map_map, Player.mk.injEq,
       true_and, and_true]
@@ -1332,11 +1338,17 @@ theorem State.offered {state : State} {move : Move} (legal : move ∈ state.move
     | .land card | .cast card .. | .discard card => card ∈ (state.player state.acting).hand
     | .attack number =>
       ∃ p ∈ (state.player state.acting).battlefield, p.number = number
+    | .activate number ability .. =>
+      ∃ p, lookup (state.player state.acting).battlefield number = some p ∧
+        ability ∈ p.card.abilities
     | _ => True := by
   have listed : ∀ (other : Move), other ∈ state.priorityMoves →
       match other with
       | .land card | .cast card .. | .discard card => card ∈ (state.player state.acting).hand
       | .attack _ => False
+      | .activate number ability .. =>
+        ∃ p, lookup (state.player state.acting).battlefield number = some p ∧
+          ability ∈ p.card.abilities
       | _ => True := by
     intro other member
     unfold State.priorityMoves at member
@@ -1362,17 +1374,15 @@ theorem State.offered {state : State} {move : Move} (legal : move ∈ state.move
       obtain ⟨spent, target, rfl⟩ := shape
       exact inHand
     · obtain ⟨number, _, use⟩ := uses
-      have shape : ∃ ability spent target, other = .activate number ability spent target := by
-        unfold State.uses at use
-        dsimp only at use
-        split at use
-        · cases use
-        · obtain ⟨ability, _, paid⟩ := List.mem_flatMap.mp use
-          obtain ⟨paid, _, among⟩ := List.mem_flatMap.mp paid
-          obtain ⟨target, _, same⟩ := List.mem_map.mp among
-          exact ⟨ability, paid.spent, target, same.symm⟩
-      obtain ⟨ability, spent, target, rfl⟩ := shape
-      trivial
+      unfold State.uses at use
+      dsimp only at use
+      split at use
+      · cases use
+      · rename_i permanent found
+        obtain ⟨ability, held, paid⟩ := List.mem_flatMap.mp use
+        obtain ⟨paid, _, among⟩ := List.mem_flatMap.mp paid
+        obtain ⟨target, _, rfl⟩ := List.mem_map.mp among
+        exact ⟨permanent, found, held⟩
     · trivial
   have done : ∀ (moves : List Move) (other : Move), other ∈ orDone moves →
       other = .done ∨ other ∈ moves := by

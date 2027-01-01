@@ -433,10 +433,15 @@ def State.toAttacker (state : State) (attacker : Permanent) : Strikes :=
     (state.blockersOf attacker.number).map fun p => (p, p.combatPower state.phase)
   else []
 
+/-- The step that deals first-strike damage notes who has first strike or double strike, and
+the note lasts until cleanup. -/
+def Permanent.note (p : Permanent) (phase : Phase) : Bool :=
+  if phase = .damage true then p.strikes true else p.struckEarly
+
 /-- Zero damage never triggers deathtouch. -/
-def Permanent.mark (p : Permanent) (hits : Strikes) : Permanent :=
+def Permanent.mark (p : Permanent) (phase : Phase) (hits : Strikes) : Permanent :=
   { p with damage := p.damage + (hits.map Prod.snd).sum
-           struckEarly := p.strikes true
+           struckEarly := p.note phase
            touched := hits.any fun hit => decide (0 < hit.2 ∧ .deathtouch ∈ hit.1.keywords) }
 
 /-- A trampler may send the balance to the player once every blocker has lethal damage. -/
@@ -459,15 +464,16 @@ def State.attackerHits (state : State) : Strikes :=
 def State.blockerHits (state : State) : Strikes :=
   (state.player state.active).battlefield.flatMap state.toAttacker
 
-def Player.struck (player : Player) (damage : Permanent → Strikes) (gain loss : Nat) : Player :=
+def Player.struck (player : Player) (phase : Phase) (damage : Permanent → Strikes)
+    (gain loss : Nat) : Player :=
   { player with
     life := player.life + gain - loss
-    battlefield := player.battlefield.map (fun p => p.mark (damage p)) }
+    battlefield := player.battlefield.map (fun p => p.mark phase (damage p)) }
 
 /-- Grant life before saturating the net loss at zero. -/
 def State.deal (state : State) : State :=
-  (state.update state.active (·.struck state.toAttacker (lifelinkGain state.attackerHits) 0)).update
-    state.active.other (·.struck state.toBlocker (lifelinkGain state.blockerHits)
+  (state.update state.active (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+    state.active.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
       (state.playerHits.map Prod.snd).sum)
 
 /-! ## Steps -/
