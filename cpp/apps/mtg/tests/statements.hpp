@@ -1885,7 +1885,7 @@ struct Order {
             return false;
         }
         // The player whose turn it is chooses between legends first.
-        for (const Player chooser : {state.active, mtg::opponent(state.active)}) {
+        for (const Player chooser : {now->active, mtg::opponent(now->active)}) {
             const auto& field = side_of(*after, chooser).battlefield;
             if (std::ranges::any_of(field, [&](const Permanent& one) {
                     return catalog.at(one.card).legendary &&

@@ -543,6 +543,7 @@ TEST_CASE("events: an event that does not fit is refused") {
         {mtg::ManaSpent{.player = Player::b}},
         {mtg::ManaAdded{.player = Player::b}},
         {mtg::Resolving{}, mtg::ManaAdded{.player = Player::b}},
+        {mtg::Resolving{}, mtg::Resolving{}},
         {mtg::Entering{.player = Player::a, .card = 0, .permanent = 10}},
         {mtg::Resolving{}, mtg::Entering{.player = Player::b, .card = 1, .permanent = 10}},
         {mtg::Resolving{}, mtg::Entering{.player = Player::a, .card = 0, .permanent = 10}},
