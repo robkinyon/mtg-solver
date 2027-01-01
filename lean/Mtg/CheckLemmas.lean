@@ -15,7 +15,7 @@ theorem State.update_acting (state : State) (side : Side) (change : Player → P
 /-! ## Checking in pieces -/
 
 /-- What is remembered after all of the events. -/
-def State.recall (state : State) (memory : Memory) : List Event → Memory
+noncomputable def State.recall (state : State) (memory : Memory) : List Event → Memory
   | [] => memory
   | event :: rest =>
     match state.record event with
@@ -113,7 +113,7 @@ theorem State.checked_steady {state mid : State} {memory : Memory} {events : Lis
     · cases done
 
 /-- The events that name no player or card to disagree with, and are not remembered. -/
-def Event.free : Event → Bool
+noncomputable def Event.free : Event → Bool
   | .step _ | .turn .. | .empty _ | .tap _ | .gain .. | .damage .. | .combatDamage
   | .pump .. | .grant .. | .destroy .. | .illegalTarget | .attack _ | .block .. | .assign _
   | .endCombat | .die .. | .cleanup => true
@@ -393,7 +393,7 @@ theorem State.resolve_steady (state : State) (object : Object) :
     split at among
     · rcases State.effect_events among with free | ⟨colors, rfl⟩
       · exact Event.free_steady free _ _
-      · exact ⟨by simp [State.fits], rfl⟩
+      · exact ⟨by cases object <;> simp [State.fits, Object.controller], rfl⟩
     · cases List.mem_singleton.mp among
       exact ⟨rfl, rfl⟩
   cases object with

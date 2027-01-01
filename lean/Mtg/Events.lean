@@ -184,7 +184,7 @@ structure Memory where
   sacrificed : Option (Side × Nat × Card) := none
   resolving : Option Object := none
 
-def Object.controller : Object → Side
+noncomputable def Object.controller : Object → Side
   | .spell controller .. => controller
   | .ability controller .. => controller
 
@@ -202,7 +202,10 @@ def State.fits (state : State) (memory : Memory) : Event → Bool
   | .land side .. => side = state.acting
   | .cast side .. => side = state.acting
   | .spend side _ => side = state.acting
-  | .mana side _ => side = (memory.resolving.map Object.controller).getD state.acting
+  | .mana side _ =>
+    side = match memory.resolving with
+      | some (.spell controller ..) | some (.ability controller ..) => controller
+      | none => state.acting
   | .activate side number card ability _ =>
     side = state.acting
       && ((lookup (state.player side).battlefield number).any (·.card = card)
