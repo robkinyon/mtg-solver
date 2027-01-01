@@ -91,7 +91,9 @@ A move's events come in the order things happen.
   `cleanup`, `turn`, `untap`, `step` upkeep, then priority.
 - **Attack**: `tap`, unless it has vigilance, then `attack`. **Block**: `block`. **Assign**: `assign`, and after
   the last point, combat damage and priority.
-- **Done**: after attacks or blocks, priority to the player whose turn it is.
+- **Done**: after attacks or blocks, priority to the player whose turn it is;
+  while dividing damage, combat damage and priority.
 - **Combat damage**: `combat_damage`; a `gain` for A and then B, where
-  lifelink gives them any; then each attacker in the order it entered, to the player or to
-  its blockers in the order they entered; then each blocker. No `damage` of 0.
+  lifelink gives them any; then each attacker in the order it entered, to its
+  blockers in the order they entered and then to the player; then each blocker.
+  No `damage` of 0.
