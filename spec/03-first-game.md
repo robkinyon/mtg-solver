@@ -52,6 +52,11 @@ prints one line of 40 letters, the winner of games 0 to 39 in order, each `A` or
 - All numbers are decimal digits only. All four options are required.
 - Errors are handled as in `shuffle`.
 
+## Events
+
+The turn reports its [events](events.md): the draw, the attack, damage, the
+loser and the winner.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), whose winners come from the

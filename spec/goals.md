@@ -108,6 +108,79 @@ The clauses are kept so that a way around that can be held to them.
 
 Sampled games estimate this rate; no clause says so yet.
 
+### G7. The log of a run accurately and completely describes the games played
+
+- **G7.1 The events reproduce the game.** LOG-1; see [events.md](events.md).
+
+The rest is not satisfied: none has a guarantee yet.
+
+- **G7.2 The log holds every event.** Each is handed to the writer once, in
+  order, proved against any writer; a game has one spelling, the same in every
+  version; a log that cannot be written fails the run. That the file holds what
+  the writer was handed is tested end to end.
+- **G7.3 A log can be checked for the rules.** An audit accepts it exactly when
+  its games are ones the rules allow, from the shuffles their seed gives.
+- **G7.4 A log can be checked for the strategy.** A second audit accepts it
+  exactly when every move is the choice of the player's strategy, which the log
+  records.
+- **G7.5 What happened can be watched.** Counts such as lands played and
+  creatures cast, in a form that monitoring tools graph, each proved equal to
+  its count over the events.
+- **G7.6 Logging changes no result and costs little.** The winners are the same
+  with and without it; end-to-end tests hold it to limits on time and memory.
+- **G7.7 An auditor can rely on the rules.** Every rule of the Comprehensive
+  Rules in scope is set beside the clause that holds it, and those not modelled
+  are listed. No clause yet holds how much combat damage is dealt, what a
+  resolving spell does, what cleanup does, or that every legal move is offered.
+- **G7.8 Old logs stay readable.** A log names the version of this
+  specification and of the cards that made it, and can still be read after
+  either changes.
+- **G7.9 A log holds nothing it must not.** What may never be logged, such as
+  credentials, is listed and kept out, by the types where they can. Who may read
+  hidden hands is stated.
+
+### G8. Cards come from a SQLite database
+
+Not satisfied: no guarantee yet. It replaces the card file, and shows how to
+model a third-party library and a database.
+
+- **G8.1** Nothing read is trusted until checked: a catalog is accepted on the
+  same terms as from a card file, in any row order.
+- **G8.2** The catalog is read once, as one consistent view. A database that
+  cannot be read is refused before any game is played.
+- **G8.3** What is assumed of the library and the database is listed, and tested
+  against the real ones.
+- **G8.4** A log can still be replayed after the database has changed.
+
+Whether anything is also written to the database is not decided.
+
+### G9. Results are reported to a microservice
+
+Not satisfied: no guarantee yet. The service is not designed, so only these are
+fixed.
+
+- **G9.1** What is sent agrees with the games played.
+- **G9.2** Every way a call can fail, a lost reply included, has a stated
+  outcome, and no result is silently lost or counted twice.
+- **G9.3** What is assumed of the service is listed, and tested against it.
+
+### G10. An operator can tell what the program is doing
+
+Not satisfied: no guarantee yet. Events describe games, not the program.
+
+- **G10.1** A refused, failed or crashed run says why.
+- **G10.2** A long run shows its progress and counts before it ends.
+- **G10.3** What the program reports about itself carries the time and an
+  identifier of the run.
+
+### G11. The agent that writes a proof cannot weaken what it proves
+
+Not satisfied: no guarantee yet.
+
+- **G11.1** A change to a specification, a statement or a check is reviewed by a
+  person, and cannot merge as part of a proof unnoticed.
+- **G11.2** Planted faults, omitted events among them, make something fail.
+
 ## Terms
 
 | Term | Means | Lean | Dafny |
@@ -193,6 +266,15 @@ The game's rules, which sampling and exact solving both rest on.
 | LAND-1.1 | 7 | A permanent that entered tapped has no legal tap ability until it has untapped. | to do | to do |
 | SHUFFLE-5.1 | 7 | Two libraries holding the same cards, shuffled in the same game by the same player for the same time, come out alike. | to do | to do |
 
+[events.md](events.md):
+
+| ID | From | Claim | Lean | Dafny |
+|---|---|---|---|---|
+| LOG-1.1 | 3 | Every function of the rules that changes the state reports events that, applied to the state it was given, give its result. | to do | none |
+| LOG-1.2 | 3 | The events of a game's moves, applied in order to its start, give each state the game passes through, and its winner. | to do | none |
+| LOG-1.3 | 3 | Each move reports the events that the order in events.md gives for it, in that order, and no others, including those that change nothing. | to do | none |
+| LOG-1.4 | 3 | The rule on `die` and `lose` is the one that applied, and the `source` of `damage` is the creature or instant that dealt it. | to do | none |
+
 ### Sampling
 
 | ID | From | Claim | Lean | Dafny |
@@ -225,7 +307,7 @@ checked by machine.
 
 - `spec/`, apart from `metrics.md`.
 - Lean statements: `lean/Mtg/Spec.lean`.
-- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean`, `Game.lean` and
+- Lean definitions: `lean/Mtg/Deck.lean`, `Turn.lean`, `Game.lean`, the event types and the function that applies them, and
   `lean/packages/turn-game/TurnGame.lean`. They hold the few proofs the
   definitions cannot be written without.
 - Lean checks: `lean/check.sh` and `lean/scripts/`.

@@ -40,6 +40,12 @@ the turn. A player sees both life totals, both battlefields' total power, the
 sizes of both libraries and their own hand: not the order of a library, and not
 what the opponent holds.
 
+## Events
+
+A move reports its [events](events.md) as it is made, and the layer can apply
+them. It knows nothing of cards, and its tests do this with their other
+game.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt) and

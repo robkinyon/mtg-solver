@@ -25,6 +25,7 @@ A `—` in the From column marks a guarantee that no milestone asks for.
 | PLAY-1 | 4 | A game only ever makes a move that is legal where it is made. |
 | PLAY-2 | 4 | Every game of a turn game ends with one winner. |
 | PLAY-3 | 4 | A strategy's choice depends only on what its player can see. |
+| LOG-1 | 3 | The rules report exactly the listed events, and applying them reproduces every change. |
 | CARDS-1 | 5 | Card names in a catalog are non-empty and unique. |
 | CARDS-2 | 5 | The order of the catalog's rows changes nothing. |
 | CARDS-3 | 5 | The order a card's colors are written in changes nothing. |
