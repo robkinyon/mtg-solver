@@ -1,5 +1,6 @@
 // Moves whose events the generated games seldom or never reach, each with the
 // whole list it must report, and the events a state refuses.
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <mtg/cards.hpp>
@@ -59,6 +60,28 @@ State reports(const Catalog& catalog, const State& state, const Move& move,
     const auto outcome = rules.apply(state, move);
     CHECK(statements::same(mtg::replay(catalog, state, events), outcome));
     return std::get<State>(outcome);
+}
+
+// A library of one card, for a state to look at.
+constexpr std::array<Card, 1> one_card{};
+
+// The state with both players about to pass: A has passed and B holds priority.
+State passing(State state, Phase phase) {
+    state.phase = phase;
+    state.awaits = mtg::Awaits::priority;
+    state.priority = Player::b;
+    state.passed = true;
+    return state;
+}
+
+// The move reports exactly these events, the last of which ends the game.
+void wins(const Catalog& catalog, const State& state, const Move& move,
+          const std::vector<Event>& events, Player winner) {
+    CHECK(mtg::reported(catalog, state, move) == events);
+    const mtg::Rules rules{catalog};
+    const auto outcome = rules.apply(state, move);
+    CHECK(statements::same(mtg::replay(catalog, state, events), outcome));
+    CHECK(std::get<Player>(outcome) == winner);
 }
 
 }  // namespace
@@ -332,6 +355,152 @@ TEST_CASE("events: the last discard ends the turn") {
                 mtg::Untapped{Player::b},
                 mtg::StepBegun{Phase::upkeep},
                 mtg::GivenPriority{.player = Player::b},
+            });
+}
+
+TEST_CASE("events: a creature is cast, passed on and enters") {
+    const Catalog catalog{creature(1, 1)};
+    State state = board({}, {});
+    state.sides.at(0).hand = {{Card{0}}};
+    state.priority = Player::a;
+    State cast = reports(catalog, state, mtg::Cast{.card = 0},
+                         {
+                             mtg::SpellCast{.player = Player::a, .card = 0},
+                             mtg::ManaSpent{.player = Player::a},
+                             mtg::GivenPriority{.player = Player::a},
+                         });
+    cast = reports(catalog, cast, mtg::Pass{},
+                   {mtg::GivenPriority{.player = Player::b, .passed = true}});
+    reports(catalog, cast, mtg::Pass{},
+            {
+                mtg::Resolving{},
+                mtg::Entering{.player = Player::a, .card = 0, .permanent = 10},
+                mtg::GivenPriority{.player = Player::a},
+            });
+}
+
+TEST_CASE("events: mana from a spell and a sacrifice, emptied with the step") {
+    CardInfo petal = creature(0, 1);
+    petal.abilities = {{.cost = {mtg::SacrificeThis{}}, .effects = {mtg::AddMana{{0}}}}};
+    const Catalog catalog{petal, instant({mtg::AddMana{{0}}})};
+    State state = board({{.number = 0, .card = 0}}, {});
+    state.stack = {{.controller = Player::a, .card = 1}};
+    const mtg::ManaPool one{1};
+    State added = reports(catalog, passing(state, Phase::first_main), mtg::Pass{},
+                          {
+                              mtg::Resolving{},
+                              mtg::ManaAdded{.player = Player::a, .mana = one},
+                              mtg::PutInGraveyard{.player = Player::a, .card = 1},
+                              mtg::GivenPriority{.player = Player::a},
+                          });
+    added = reports(catalog, added, mtg::Activate{.number = 0},
+                    {
+                        mtg::Sacrificed{.player = Player::a, .permanent = 0, .card = 0},
+                        mtg::ManaAdded{.player = Player::a, .mana = one},
+                        mtg::GivenPriority{.player = Player::a},
+                    });
+    reports(catalog, passing(added, Phase::first_main), mtg::Pass{},
+            {
+                mtg::PoolEmptied{Player::a},
+                mtg::StepBegun{Phase::beginning_of_combat},
+                mtg::GivenPriority{.player = Player::a},
+            });
+}
+
+TEST_CASE("events: the draw, from a library with a card and from an empty one") {
+    const Catalog catalog{creature(1, 1)};
+    State state = passing(board({}, {}), Phase::upkeep);
+    wins(catalog, state, mtg::Pass{},
+         {
+             mtg::StepBegun{Phase::draw},
+             mtg::Lost{.player = Player::a, .rule = mtg::Loss::empty_library},
+         },
+         Player::b);
+    state.sides.at(0).library = one_card;
+    reports(catalog, state, mtg::Pass{},
+            {
+                mtg::StepBegun{Phase::draw},
+                mtg::Drawn{.player = Player::a, .card = 0},
+                mtg::GivenPriority{.player = Player::a},
+            });
+}
+
+TEST_CASE("events: damage that takes the last life") {
+    const Catalog catalog{instant({mtg::Damage{1}})};
+    State state = board({}, {});
+    state.sides.at(1).life = 1;
+    state.stack = {{.controller = Player::a, .card = 0, .target = Player::b}};
+    wins(catalog, passing(state, Phase::first_main), mtg::Pass{},
+         {
+             mtg::Resolving{},
+             mtg::Damaged{.source = mtg::FromSpell{0}, .target = Player::b, .amount = 1},
+             mtg::PutInGraveyard{.player = Player::a, .card = 0},
+             mtg::Lost{.player = Player::b, .rule = mtg::Loss::no_life},
+         },
+         Player::a);
+}
+
+TEST_CASE("events: the declarations, from asking for attackers to asking for damage") {
+    const Catalog catalog{creature(0, 5), creature(2, 5)};
+    State state = board({{.number = 0, .card = 0}, {.number = 1, .card = 1}},
+                        {{.number = 2, .card = 1}, {.number = 3, .card = 1}});
+    State asked = reports(catalog, passing(state, Phase::beginning_of_combat), mtg::Pass{},
+                          {
+                              mtg::StepBegun{Phase::declare_attackers},
+                              mtg::Await{.player = Player::a, .what = mtg::Awaited::attacks},
+                          });
+    reports(catalog, asked, mtg::Done{}, {mtg::GivenPriority{.player = Player::a}});
+
+    // A creature with no power attacks, unblocked, and deals nothing.
+    state.sides.at(0).battlefield.at(0).attacking = true;
+    state.sides.at(0).battlefield.at(0).tapped = true;
+    state.attacked = true;
+    reports(catalog, passing(state, Phase::declare_attackers), mtg::Pass{},
+            {
+                mtg::StepBegun{Phase::declare_blockers},
+                mtg::Await{.player = Player::b, .what = mtg::Awaited::blocks},
+            });
+    reports(catalog, passing(state, Phase::declare_blockers), mtg::Pass{},
+            {
+                mtg::StepBegun{Phase::combat_damage},
+                mtg::CombatDealt{},
+                mtg::GivenPriority{.player = Player::a},
+            });
+
+    // Two blockers ask for a division, and what an earlier step divided is gone.
+    state.sides.at(0).battlefield.at(1).attacking = true;
+    state.sides.at(0).battlefield.at(1).blocked = true;
+    for (Permanent& blocker : state.sides.at(1).battlefield) {
+        blocker.blocking = 1;
+        blocker.assigned = 1;
+    }
+    reports(catalog, passing(state, Phase::first_strike_damage), mtg::Pass{},
+            {
+                mtg::StepBegun{Phase::combat_damage},
+                mtg::Await{.player = Player::a, .what = mtg::Awaited::division},
+            });
+}
+
+TEST_CASE("events: cleanup, with a discard to make and without one") {
+    const Catalog catalog{creature(1, 1)};
+    State state = passing(board({{.number = 0, .card = 0, .damage = 0, .power_bonus = 1}},
+                                {{.number = 1, .card = 0, .tapped = true}}),
+                          Phase::end);
+    state.sides.at(1).library = one_card;
+    reports(catalog, state, mtg::Pass{},
+            {
+                mtg::StepBegun{Phase::cleanup},
+                mtg::CleanedUp{},
+                mtg::TurnBegun{.turn = 4, .player = Player::b},
+                mtg::Untapped{Player::b},
+                mtg::StepBegun{Phase::upkeep},
+                mtg::GivenPriority{.player = Player::b},
+            });
+    state.sides.at(0).hand.assign(mtg::most_held + 1, {Card{0}});
+    reports(catalog, state, mtg::Pass{},
+            {
+                mtg::StepBegun{Phase::cleanup},
+                mtg::Await{.player = Player::a, .what = mtg::Awaited::discard},
             });
 }
 
