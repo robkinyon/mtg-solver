@@ -11,13 +11,13 @@ unit-tested. The boundary between them is integration-tested.
 
 | Part | Does | Checked by |
 |---|---|---|
-| Rules library (Lean) | reads card and deck text; shuffles; holds the game; gives the view and legal moves; applies a move; records the game; counts for metrics; replays a record | proofs |
-| Strategy library (Lean), one per strategy | from a view and the legal moves, picks one | proofs |
+| Rules library (Lean) | reads card and deck text; shuffles; holds the game; makes the offer of view and legal moves; applies a move; records the game; counts for metrics; replays a record | proofs |
+| Strategy library (Lean), one per strategy | from an offer, picks one of its moves | proofs |
 | Host (C++, then Python) | arguments, files, output, the clock, error messages, and the game loop | unit tests with fake libraries |
-| Boundary | a C interface that carries only numbers, text and opaque handles | integration tests against the real libraries |
+| Boundary | a C interface that carries only numbers, text and handles | integration tests against the real libraries |
 
 A host holds no rule and no strategy. Its loop is: ask the rules for the view
-and moves, ask the strategy to pick, tell the rules, until there is a winner.
+and moves as an offer, ask the strategy to pick, tell the rules, until there is a winner.
 
 ## 2. The boundary
 
@@ -28,8 +28,7 @@ and moves, ask the strategy to pick, tell the rules, until there is a winner.
 | version | the rules and interface versions |
 | open a game: card file, both decks, seed, game number, each strategy's description | a game, or which input was refused |
 | winner | none yet, A or B |
-| view | what the player to move can see, as text |
-| moves | the legal moves, as text |
+| offer | a handle to what the player to move sees, with the legal moves, and which player that is |
 | apply a move by its index | the game moves on, and the move and its events join the record |
 | record | the finished game's log, as text |
 | replay a card file and a record | the winner, or the first line that does not fit |
@@ -40,21 +39,24 @@ and moves, ask the strategy to pick, tell the rules, until there is a winner.
 
 | Call | Gives |
 |---|---|
-| version | the view format it reads |
+| version | the fingerprint of the definitions it was built from |
 | open: card file, own deck, settings | a strategy, or a refusal |
 | describe | its name, chapter and settings, for the log |
-| choose: view, moves | the index of one move |
+| choose: offer | the index of one move |
 | close | frees the strategy |
 
 ### Rules of the boundary
 
 - Every call accepts any input and answers with a status code. A C++ or Python
   caller cannot be held to a proof's preconditions.
-- The strategy gets the view only, never the game.
-- A strategy that reads another view format than the rules write is refused
-  before a game is played.
-- A handle is a number the C adapter looks up, so a freed or made-up one is
-  refused. One handle in use on two threads is refused too. This is tested; a
+- An offer is the rules library's own object, read directly by the strategy
+  library. Nothing is converted, and the host cannot see or change what is in it.
+- An offer holds the view and the moves, never the game.
+- Each library carries a fingerprint of the definitions and Lean version it was
+  built from. A strategy whose fingerprint differs is refused before a game is
+  played: reading its offers would read memory wrongly.
+- A handle is a number the C adapter looks up, so the host never holds a
+  pointer, and a freed or made-up one is refused. Both libraries use one table. One handle in use on two threads is refused too. This is tested; a
   single wrapper in each host frees handles.
 
 ### Preconditions
@@ -105,8 +107,8 @@ New clauses for `goals.md`:
 |---|---|
 | Playing through the boundary's calls, choosing with the strategy library, gives the same winner as the proven `game`. | proved |
 | Any legal choices finish a game. | proved (it follows from PLAY-2) |
-| A view's text depends only on what its player can see. | proved |
-| Reading back a view, a move or an event gives what was written. | proved |
+| An offer depends only on what its player can see. | proved |
+| Reading back a move or an event of a record gives what was written. | proved |
 | A call that is refused changes nothing. | proved |
 | A finished game's record holds its header, every move and every event, in order, and replays to its winner. | proved |
 | Each count equals its count over the events of the records added. | proved |
@@ -127,12 +129,12 @@ alone.
 
 **Integration tests**, each host against the real libraries:
 
-- every call and every status code, including bad text, bad index and a call
+- every call and every status code, including a bad record, bad index and a call
   after the game has ended;
 - every kind of move and event crosses and replays;
 - the shared games give the same winners, and every record replays;
 - games on several threads;
-- a strategy with the wrong view format is refused;
+- a strategy with the wrong fingerprint is refused;
 - the header file names exactly what the libraries export;
 - memory and undefined-behaviour checkers on the C adapter and C++ host.
 
@@ -159,23 +161,25 @@ limit held in the end-to-end tests is set from that measurement.
 ## Trial results
 
 Two Lean libraries and a C++ host, outside the repository in
-`mtg-bakeoff/ffi-trial`, played all 780 shared games with no wrong line.
+`mtg-bakeoff/ffi-trial`, played all 780 shared games with no wrong line, passing
+views two ways.
 
+| Passing | All games | Against playing inside Lean (10 to 16 s) |
+|---|---|---|
+| a handle | 18 to 25 s | 1.4 to 2.1 times |
+| JSON text | 81 to 100 s | 5 to 9 times |
+
+- **The handle is used.** One library reads the other's object correctly, and
+  peak memory was 123 MB. No memory checker was run.
 - Both libraries load in one process, and each exports only its C names. Each
   starts Lean's runtime; that worked, but stage 1 should start it once.
-- The check on exported functions passed the seven real ones and rejected three
-  planted preconditions. Lean itself exported all three without complaint.
-- **It is 6 to 9 times slower** than the same games played inside Lean: about
-  100 seconds against 11 to 16, on one core of a busy laptop.
-- A decision takes about 250 µs: view 67, moves 20, choose 155, apply 10. An
-  average view is 1.7 kB and the largest view with its moves 10 kB. Playing
-  directly takes about 35 to 47 µs a decision, so converting to and from text is
-  most of the cost. The trial wrote JSON with card names.
+- The check on exported functions rejected three planted preconditions, which
+  Lean itself exported without complaint.
 
-Not tried: threads, sanitizers, handle numbers, events or logging, Python.
+Not tried: threads, sanitizers, the table of handle numbers, the fingerprint,
+events or logging, Python.
 
-Stage 1 keeps text and measures a more compact form. Bulk sampling can go on
-using the Lean program, which needs no boundary.
+Bulk sampling can go on using the Lean program, which needs no boundary.
 
 ## 8. Dafny
 
