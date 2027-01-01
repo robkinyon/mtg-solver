@@ -53,9 +53,22 @@ and moves, ask the strategy to pick, tell the rules, until there is a winner.
 - The strategy gets the view only, never the game.
 - A strategy that reads another view format than the rules write is refused
   before a game is played.
-- The host must free each handle once, and use one handle from one thread at a
-  time. Nothing can prove this. A single wrapper in each host does it, and is
-  tested.
+- A handle is a number the C adapter looks up, so a freed or made-up one is
+  refused. One handle in use on two threads is refused too. This is tested; a
+  single wrapper in each host frees handles.
+
+### Preconditions
+
+A C or C++ caller skips every precondition, so no exported function may have
+one.
+
+- **Lean:** the exported function tests its input and returns an error code, or
+  passes what the test showed to the proven function behind it. The compiler
+  rejects that call without it. A check in `check.sh` reads every exported
+  function and fails if an argument is a proof, or a type that carries one:
+  only numbers, text and handles.
+- **Rust/Verus:** only the boundary module is public, which the compiler
+  enforces, and `check.sh` fails if anything in it has a `requires`.
 
 ## 3. Logging
 
@@ -128,7 +141,7 @@ alone.
 Each is its own pull request, and CI does the heavy work.
 
 0. **Trial, thrown away.** Two Lean libraries loaded in one process, passing a
-   view as text, and the cost per decision. If it fails or is far too slow, I
+   view as text, the cost per decision, and the check on exported functions. If it fails or is far too slow, I
    bring you other ways to split them before going on.
 1. **C++ host.** The chapter in `spec/`, both libraries, the C interface, the new
    host with logging and metrics, and the tests. The old C++ version moves to
@@ -159,15 +172,12 @@ writing beyond what tests show. Running out of memory inside a library kills the
 host. "No business logic in the host" cannot be proved, so the adversary review
 checks it.
 
-## For you to decide
+## Decided
 
-1. **Old C++ version to `attic/`?** I recommend yes. It is one independent check
-   fewer, with Haskell and Rust remaining.
-2. **Library keeps the log (section 3)?** I recommend it. The other way, the host
-   collects events as they come, shows a crashed game's moves but leaves
-   completeness to tests.
-3. **Logging scope.** This takes G7.2, G7.5, G7.6 and G10, and the version part
-   of G7.8. Say if the audits should come in too.
+- The old C++ version moves to `attic/` once the new host matches it.
+- The library keeps the log. This may be revisited.
+- Logging covers G7.2, G7.5, G7.6, G10 and the version part of G7.8; the audits
+  are left for later.
 
 #61's latest adversary report asks for changes. This plan assumes they are fixed
 there; its first finding, that a move and its events are separate calls, is one
