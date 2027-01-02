@@ -1132,9 +1132,20 @@ impl Table {
             p.struck_early
         }
     }
+    /// The damage is dealt, so no division is left.
+    fn without_division(combat: Combat<usize>) -> (cleared: Combat<usize>)
+        ensures
+            combat_in(cleared) == unassigned(combat_in(combat)),
+    {
+        match combat {
+            Combat::Blocking { attacker, .. } => Combat::Blocking { attacker, assigned: 0 },
+            _ => combat,
+        }
+    }
+
     /// Every attacking and blocking creature deals its damage at once.
     #[verifier::spinoff_prover]
-    #[verifier::rlimit(60)]
+    #[verifier::rlimit(90)]
     fn combat_damage(&mut self)
         requires
             old(self).fit_to_add(),
@@ -1187,6 +1198,7 @@ impl Table {
             assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
             struck.struck_early = self.strike_noted(p);
             struck.touched = false;
+            struck.combat = Self::without_division(p.combat);
             if let Combat::Attacking { blocked } = p.combat {
                 let (taken, touched) = self.blocking_power(theirs, p.number);
                 struck.touched = touched;

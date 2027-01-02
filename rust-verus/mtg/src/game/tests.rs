@@ -1064,3 +1064,15 @@ fn a_mana_list_reports_each_effect() {
     state.report_mana(item, &mut log);
     assert!(matches!(log.0.as_slice(), [Event::IllegalTarget]));
 }
+
+// Spec: LOG-1.1
+// Why: `combat_damage` clears the division on whatever it names, and a game
+// never has the active player block.
+#[test]
+fn damage_leaves_no_division() {
+    let divided = Combat::Blocking { attacker: 1, assigned: 2 };
+    assert!(matches!(
+        Table::without_division(divided),
+        Combat::Blocking { attacker: 1, assigned: 0 }
+    ));
+}

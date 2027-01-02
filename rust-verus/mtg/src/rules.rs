@@ -1077,6 +1077,7 @@ pub open spec fn struck_attacker(
         struck_early: strike_note(phase, cards, p),
         damage: p.damage + blocking_power(phase, cards, field, p),
         touched: p.combat is Attacking && touched_by_blockers(phase, cards, field, p.number, field.len() as int),
+        combat: unassigned(p.combat),
         ..p
     }
 }

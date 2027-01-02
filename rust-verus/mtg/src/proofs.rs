@@ -3569,9 +3569,9 @@ pub proof fn log_1_1()
     }
     assert forall|s: State, side: Side, amount: nat| #[trigger] rebuild(
         s,
-        seq![Event::Resolving, Event::LifeGained(side, amount)],
+        Seq::empty().push(Event::Resolving).push(Event::LifeGained(side, amount)),
     ) is Some implies s.stack.len() > 0 && side == s.stack.last().controller by {
-        let said = seq![Event::Resolving, Event::LifeGained(side, amount)];
+        let said = Seq::empty().push(Event::Resolving).push(Event::LifeGained(side, amount));
         assert(said.drop_first() =~= seq![Event::LifeGained(side, amount)]);
         reveal_with_fuel(check, 3);
         reveal_with_fuel(replay, 2);

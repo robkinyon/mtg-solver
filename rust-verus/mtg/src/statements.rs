@@ -1975,7 +1975,7 @@ pub open spec fn LOG_1_1() -> bool {
             holder(s, blank())
         }
     &&& forall|s: State, side: Side, amount: nat|
-        #[trigger] rebuild(s, seq![Event::Resolving, Event::LifeGained(side, amount)]) is Some
+        #[trigger] rebuild(s, Seq::empty().push(Event::Resolving).push(Event::LifeGained(side, amount))) is Some
             ==> s.stack.len() > 0 && side == s.stack.last().controller
     // A gain in combat is of a player with a creature there with lifelink.
     &&& forall|s: State, side: Side, amount: nat|
