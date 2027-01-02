@@ -585,9 +585,11 @@ TEST_CASE("events: an event that does not fit is refused") {
     // A sacrificed source is still checked against what was sacrificed.
     const std::vector<Event> thrown{sacrificed, activation(Player::a, 0, 0, 0)};
     CHECK(mtg::replay(catalog, state, thrown).has_value());
+}
 
-    // In combat only a player with lifelink there gains, and a choice of legend
-    // leaves priority with whoever was due it.
+// In combat only a player with lifelink there gains, and a choice of legend
+// leaves priority with whoever was due it.
+TEST_CASE("events: combat life and a legend choice name the player due them") {
     CardInfo nun = creature(1, 1, {.lifelink = true});
     nun.legendary = true;
     const Catalog crowned{nun};
