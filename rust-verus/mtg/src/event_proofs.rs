@@ -16,8 +16,6 @@ use crate::invariants::*;
 use crate::rules::*;
 #[cfg(verus_only)]
 use crate::statements::*;
-
-use crate::sums::*;
 #[cfg(verus_only)]
 use turn_game::Side;
 #[cfg(verus_only)]
@@ -2550,7 +2548,7 @@ pub proof fn lemma_combat(s: State)
                 let powers = s.a.battlefield.map_values(
                     |p: Permanent<nat>| linked_power(s, Side::A, p),
                 );
-                let k = lemma_total_positive(powers);
+                let k = crate::sums::lemma_total_positive(powers);
                 assert(linked_there(v.cards, v.a.battlefield[k]));
                 lemma_check_one(v, m, Event::LifeGained(Side::A, ga));
             } else {
@@ -2563,7 +2561,7 @@ pub proof fn lemma_combat(s: State)
                 let powers = s.b.battlefield.map_values(
                     |p: Permanent<nat>| linked_power(s, Side::B, p),
                 );
-                let k = lemma_total_positive(powers);
+                let k = crate::sums::lemma_total_positive(powers);
                 assert(linked_there(w.cards, w.b.battlefield[k]));
                 lemma_check_one(w, m, Event::LifeGained(Side::B, gb));
             } else {
