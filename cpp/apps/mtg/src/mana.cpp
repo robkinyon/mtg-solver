@@ -63,7 +63,7 @@ bool can_each_give_one(std::span<const Colours> sources, const Mana& cost) {
 
 // Every multiset of that many of the lands, as cards in card order, the earliest
 // first.
-std::vector<std::vector<Card>> choices(const std::vector<Source>& lands, std::size_t size) {
+std::vector<std::vector<Card>> choices(const std::vector<ManaSource>& lands, std::size_t size) {
     std::vector<std::vector<std::size_t>> places{{}};
     for (std::size_t taken = 0; taken < size; ++taken) {
         std::vector<std::vector<std::size_t>> longer;
@@ -95,9 +95,9 @@ std::vector<std::vector<Card>> choices(const std::vector<Source>& lands, std::si
 // Moves the lands from those held to the sources.
 Means played(Means means, std::span<const Card> lands) {
     for (const Card card : lands) {
-        const auto held = std::ranges::find(means.lands, card, &Source::card);
+        const auto held = std::ranges::find(means.lands, card, &ManaSource::card);
         // It enters after every permanent of its card, so it goes after them.
-        const auto place = std::ranges::upper_bound(means.sources, card, {}, &Source::card);
+        const auto place = std::ranges::upper_bound(means.sources, card, {}, &ManaSource::card);
         means.sources.insert(place, *held);
         means.lands.erase(held);
         --means.plays;
@@ -108,10 +108,10 @@ Means played(Means means, std::span<const Card> lands) {
 // The first ability that adds a mana of a wanted colour and, with that mana gone
 // to the part of the cost it fits, leaves what is due payable. There is one, as
 // all of it was payable before.
-Activation first_activation(const std::vector<Source>& sources, const ManaPool& pool,
-                            Colours wanted, const Mana& due) {
+Tapping first_activation(const std::vector<ManaSource>& sources, const ManaPool& pool,
+                         Colours wanted, const Mana& due) {
     for (std::size_t place = 0;; ++place) {
-        std::vector<Source> rest = sources;
+        std::vector<ManaSource> rest = sources;
         rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(place));
         for (const Tap& tap : sources.at(place).taps) {
             for (std::size_t index = 0; index < tap.adds.size(); ++index) {
@@ -121,7 +121,7 @@ Activation first_activation(const std::vector<Source>& sources, const ManaPool& 
                 ManaPool with = plus(pool, tap.adds);
                 --with.at(index);
                 if (payable(rest, with, due)) {
-                    return Activation{.source = place, .tap = tap};
+                    return Tapping{.source = place, .tap = tap};
                 }
             }
         }
@@ -155,8 +155,9 @@ Means means_of(const Catalog& catalog, const View& view) {
                 {.number = permanent.number, .card = permanent.card, .taps = std::move(taps)});
         }
     }
-    std::ranges::sort(means.sources, {},
-                      [](const Source& source) { return std::pair{source.card, source.number}; });
+    std::ranges::sort(means.sources, {}, [](const ManaSource& source) {
+        return std::pair{source.card, source.number};
+    });
     // Lands are played in one's own main phase with the stack empty.
     if (view.active == view.player && view.stack.empty() && is_main(view.phase) &&
         view.lands_played < view.land_allowance) {
@@ -169,23 +170,23 @@ Means means_of(const Catalog& catalog, const View& view) {
                 means.lands.push_back({.card = card, .taps = std::move(taps)});
             }
         }
-        std::ranges::sort(means.lands, {}, &Source::card);
+        std::ranges::sort(means.lands, {}, &ManaSource::card);
     }
     return means;
 }
 
 Means without(Means means, std::optional<std::size_t> number) {
     std::erase_if(means.sources,
-                  [number](const Source& source) { return source.number == number; });
+                  [number](const ManaSource& source) { return source.number == number; });
     return means;
 }
 
-bool payable(std::span<const Source> sources, const ManaPool& pool, const Mana& cost) {
+bool payable(std::span<const ManaSource> sources, const ManaPool& pool, const Mana& cost) {
     // What may be left to pay after the sources that can add several mana, one
     // ability of each; the rest give one mana each.
     std::vector<Mana> left{less(cost, pool)};
     std::vector<Colours> ones;
-    for (const Source& source : sources) {
+    for (const ManaSource& source : sources) {
         if (std::ranges::all_of(source.taps,
                                 [](const Tap& tap) { return amount(tap.adds) == 1; })) {
             Colours made = 0;
@@ -256,8 +257,8 @@ bool counts(const Means& means, const Mana& cost) {
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the cost, then what stays payable
-std::variant<Activation, ManaPool> next_payment(const Means& means, const Mana& cost,
-                                                const Mana& also) {
+std::variant<Tapping, ManaPool> next_payment(const Means& means, const Mana& cost,
+                                             const Mana& also) {
     ManaPool pool = means.pool;  // what is not set aside
     ManaPool aside{};
     Mana left = cost;  // what has nothing set aside for it

@@ -596,7 +596,8 @@ pub open spec fn effect_of(v: Toml) -> Option<Effect> {
         } else if field(t, "pump"@) is Some {
             match field(t, "pump"@) {
                 Some(Toml::List(l)) => if t.len() == 2 && aimed(t, "creature"@) && l.len() == 2
-                    && number_of(Some(l[0]), 0, 20) is Some && number_of(Some(l[1]), 0, 20) is Some {
+                    && number_of(Some(l[0]), 0, 20) is Some && number_of(Some(l[1]), 0, 20) is Some
+                    && (number_of(Some(l[0]), 0, 20)->0 > 0 || number_of(Some(l[1]), 0, 20)->0 > 0) {
                     Some(
                         Effect::Pump(
                             number_of(Some(l[0]), 0, 20)->0,

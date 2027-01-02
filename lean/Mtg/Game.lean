@@ -1,4 +1,5 @@
 import Mtg.Deck
+import Mtg.Events
 import Mtg.Strategy
 import Mtg.TurnLemmas
 import SeededShuffle
@@ -10,11 +11,14 @@ namespace Mtg
 open TurnGame
 
 /-- The game of lands, creatures and instants, on the turn-game layer. -/
-def creatureGame : Game State Move View where
+def creatureGame : Game State Move View Event where
   mover := State.acting
   moves := State.moves
   some_move := State.some_move
   apply := State.apply
+  make state move := (state.apply move, state.events move)
+  make_apply _ _ := rfl
+  replay events state := state.rebuild events
   view := State.view
   counted := State.counted
 

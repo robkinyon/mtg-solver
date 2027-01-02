@@ -47,6 +47,7 @@ fn cards_read_from_a_document() {
         "{ add_mana = 1 }",
         "{ damage = 1 }",
         "{ damage = 0, target = \"any\" }",
+        "{ pump = [0, 0], target = \"creature\" }",
         "{ pump = [1, 21], target = \"creature\" }",
         "{ pump = [1, 1] }",
         "{ pump = 1, target = \"creature\" }",

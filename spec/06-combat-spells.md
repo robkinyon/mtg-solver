@@ -77,7 +77,7 @@ The total of each mana cost, including its colour letters, is at most 10000.
 |---|---|
 | `{ add_mana = "R" }` | add one mana per letter, 1 to 20 letters |
 | `{ damage = N, target = "any" }` | N damage, 1 to 20, to a player or creature |
-| `{ pump = [P, T], target = "creature" }` | +P/+T until end of turn, each 0 to 20 |
+| `{ pump = [P, T], target = "creature" }` | +P/+T until end of turn, each 0 to 20, not both 0 |
 | `{ destroy = true, target = "creature", nonblack = true }` | destroy it; `nonblack` is optional and spares black creatures |
 
 An ability has a non-empty `cost` and exactly one effect in this milestone. Its
@@ -321,9 +321,17 @@ pays for everything else only in ways that leave the held cost payable.
 
 `--cards` names a TOML card file. The rest is unchanged.
 
+## Events
+
+This chapter adds the [events](events.md) of priority, the stack, resolving,
+blocks, divided damage, deaths, discards and cleanup. The first permanent of a
+game is numbered 0 and each later one the next number, whoever controls it.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with
   [vectors/cards.toml](vectors/cards.toml), is reproduced. These are recomputed for
   this milestone's rules, and between them use instants and abilities.
+- Every game of play.txt, rebuilt from its events alone, reaches each state the
+  game passed through, and its winner.
 - `check.sh` holds milestone 6.

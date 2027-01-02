@@ -10,6 +10,9 @@ hinders an agent turning a specification into correct, fast code.
 
 ## Milestones
 
+[events.md](events.md) defines what the rules report as they go, which
+milestones 3 to 6 each add to.
+
 Every version finishes milestone N before any starts milestone N+1. Each
 milestone has a chapter here, merged before the work starts.
 

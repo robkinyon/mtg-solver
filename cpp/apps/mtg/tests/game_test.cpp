@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
 #include <mtg/strategy.hpp>

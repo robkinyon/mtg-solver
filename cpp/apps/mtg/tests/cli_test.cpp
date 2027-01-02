@@ -12,6 +12,7 @@
 #include <fstream>
 #include <ios>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
 #include <mtg/strategy.hpp>
@@ -22,13 +23,16 @@
 #include <reproc++/run.hpp>
 #include <seeded_shuffle/shuffle.hpp>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "generators.hpp"
+#include "statements.hpp"
 
 using Catch::Matchers::ContainsSubstring;
 
@@ -268,6 +272,58 @@ TEST_CASE("SAMPLE-1: the program plays the shared games") {
         CHECK(result.status == 0);
         CHECK(result.out == fields.at(4) + "\n");
         CHECK(result.err.empty());
+    }
+}
+
+namespace {
+
+// The winner of the game from the state, each move checked to be what its events
+// rebuild from the state before it; none if one is not.
+std::optional<mtg::Player> rebuilt(const mtg::Rules& rules, const auto& strategies,
+                                   mtg::State state) {
+    mtg::State mirror = state;
+    for (;;) {
+        const std::vector<mtg::Move> moves = rules.legal_moves(state);
+        const auto& choose = strategies.at(std::to_underlying(mtg::Rules::to_move(state)));
+        const auto made = rules.make(state, moves.at(choose(rules.view(state), std::span{moves})));
+        const auto replayed = rules.replay(mirror, made.events);
+        if (!replayed || !statements::same(replayed, made.outcome)) {
+            return std::nullopt;
+        }
+        if (const auto* winner = std::get_if<mtg::Player>(&made.outcome)) {
+            return *winner;
+        }
+        state = std::get<mtg::State>(made.outcome);
+        mirror = std::get<mtg::State>(*replayed);
+    }
+}
+
+}  // namespace
+
+// Spec: "Every game of play.txt, rebuilt from its events alone, reaches each state the
+// game passed through, and its winner."
+// Why: LOG-1 over the games every version shares.
+TEST_CASE("LOG-1.2: the shared games are rebuilt from their events") {
+    const mtg::Catalog catalog = shared_catalog();
+    const mtg::Rules rules{catalog};
+    for (const std::vector<std::string>& fields : shared_vectors("play.txt", 5)) {
+        CAPTURE(fields);
+        const mtg::Matchup matchup{
+            .catalog = catalog,
+            .decks = {mtg::read_deck(catalog, fields.at(0)), mtg::read_deck(catalog, fields.at(1))},
+        };
+        const auto strategies = mtg::programs(matchup);
+        std::string winners;
+        for (std::uint64_t game = 0; game < std::stoull(fields.at(3)); ++game) {
+            const auto shuffled = mtg::libraries(matchup.decks, std::stoull(fields.at(2)), game);
+            const auto winner =
+                rebuilt(rules, strategies,
+                        mtg::Rules::deal({shuffled.at(0), shuffled.at(1)},
+                                         game % 2 == 0 ? mtg::Player::a : mtg::Player::b));
+            REQUIRE(winner.has_value());
+            winners += winner == mtg::Player::a ? 'A' : 'B';
+        }
+        CHECK(winners == fields.at(4));
     }
 }
 

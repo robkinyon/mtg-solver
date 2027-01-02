@@ -34,7 +34,32 @@ module Mtg.Game
   , mayAffect
   , castingCost
   , payments
-  , creatureGame
+  , legal
+  , moved
+  , see
+  , measure
+    -- * For the events, which are reported beside the state
+  , onPlayer
+  , onBoth
+  , onNumber
+  , onPermanents
+  , heal
+  , afterUntap
+  , leaveHand
+  , arrive
+  , bury
+  , discarded
+  , gain
+  , wounded
+  , unassigned
+  , monus
+  , aims
+  , mover
+  , declarations
+  , dies
+  , chooser
+  , strikes
+  , combatStrikes
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
@@ -189,8 +214,8 @@ data Target = AtPlayer Side | AtPermanent Natural
 data Thing
   = -- | A card that has been cast and has not yet resolved.
     Spell Card
-  | -- | An ability of the card, with its effect.
-    Activated Natural Card [Effect] (Set.Set Keyword)
+  | -- | An ability of the permanent of that number and card, with its effect.
+    Activated Natural Card [Effect]
   deriving (Eq)
 
 data Object = Object
@@ -217,6 +242,9 @@ data State = State
   , attacked :: !Bool
   -- ^ Whether a creature has been declared as an attacker this turn, even if
   -- none attacks any more (508.8).
+  , grants :: ![(Natural, Keyword)]
+  -- ^ What was granted this turn to the permanent of each number, remembered
+  -- even once it has left.
   }
   deriving (Eq)
 
@@ -297,7 +325,7 @@ deal opener libraryA libraryB = case opener of
   B -> start (player libraryB) (player libraryA)
   where
     start first second =
-      State opener first second 1 Upkeep (Priority opener False) [] 0 False
+      State opener first second 1 Upkeep (Priority opener False) [] 0 False []
     player shuffled =
       let (held, rest) = splitAt 7 shuffled
        in Player 20 (map Known held) rest [] [] [] 1 0
@@ -341,11 +369,7 @@ advance state = case phase state of
     let early p = combat p /= Out && strikes EarlyDamage p
         fighting = battlefield (active state) <> battlefield (inactive state)
      in enter (if any early fighting then EarlyDamage else CombatDamage) state
-  EarlyDamage ->
-    let clear own = case combat own of
-          Blocking n _ -> own {combat = Blocking n 0}
-          _ -> own
-     in enter CombatDamage state {inactive = onPermanents clear (inactive state)}
+  EarlyDamage -> enter CombatDamage state
   CombatDamage -> enter EndCombat state
   EndCombat -> enter SecondMain state
   SecondMain -> enter End state
@@ -366,16 +390,22 @@ endTurn state =
       , attacked = False
       }
   where
-    worn = onBoth (onPermanents (\own -> own {damage = 0, bonus = (0, 0), granted = Set.empty, struckEarly = False, combat = Out})) state
+    worn = onBoth (onPermanents heal) state {grants = []}
+
+-- | As cleanup leaves a permanent.
+heal :: Permanent -> Permanent
+heal own = own {damage = 0, bonus = (0, 0), granted = Set.empty, struckEarly = False, combat = Out}
 
 untapStep :: State -> State
 untapStep state =
   state
-    { active =
-        (onPermanents (\own -> own {tapped = False, ready = True}) (active state))
-          { landsPlayed = 0
-          }
+    { active = afterUntap (active state)
     }
+
+-- | The player after their untap step.
+afterUntap :: Player -> Player
+afterUntap player =
+  (onPermanents (\own -> own {tapped = False, ready = True}) player) {landsPlayed = 0}
 
 -- | The draw that begins the draw step, on every turn but the first.
 drawStep :: State -> Either Side State
@@ -404,15 +434,19 @@ grant :: Set.Set Natural -> Window -> State -> Either Side State
 grant touched next state = case (life (active state) == 0, life (inactive state) == 0) of
   (True, _) -> Left (other (activeSide state))
   (_, True) -> Left (activeSide state)
-  _ -> Right (choosing (onBoth (bury remove) state {window = next}))
+  _ -> Right (choosing (onBoth (bury (dies touched)) state {window = next}))
   where
-    remove own =
-      isCreature (permanentCard own) && (endurance own == 0
-        || (destructible own && (damage own >= endurance own || Set.member (number own) touched)))
     -- Two legends of a name are chosen between before anyone has priority.
     choosing swept = case (next, chooser swept) of
       (Priority side _, Just _) -> swept {window = Keeping side}
       _ -> swept
+
+-- | Whether state-based actions put the creature in the graveyard, those numbered
+-- having been dealt damage by deathtouch (704.5f, 704.5g).
+dies :: Set.Set Natural -> Permanent -> Bool
+dies touched own =
+  isCreature (permanentCard own) && (endurance own == 0
+    || (destructible own && (damage own >= endurance own || Set.member (number own) touched)))
 
 -- | The permanents the legend rule lets the player keep (704.5j).
 keepable :: Player -> [Natural]
@@ -501,50 +535,68 @@ given own = case combat own of
   Blocking _ points -> points
   _ -> 0
 
+-- | Each creature's damage in a step, what it deals it to and how much: the
+-- attackers in the order they entered, each to its blockers and then to the
+-- player, and after them the blockers.
+combatStrikes :: State -> [(Permanent, Target, Natural)]
+combatStrikes state =
+  [ hit
+  | attacker <- attackers
+  , strikes (phase state) attacker
+  , let blockers = blockersOf (number attacker) defenders
+        share blocker = if not (tramples attacker) && length blockers == 1 then strength attacker else given blocker
+        over = strength attacker `monus` sum (map given blockers)
+  , hit <-
+      [(attacker, AtPermanent (number blocker), share blocker) | blocker <- blockers]
+        <> [ (attacker, AtPlayer (other (activeSide state)), over)
+           | combat attacker == Attacking False || (tramples attacker && not (any (needsDamage attacker) blockers))
+           ]
+  ]
+    <> [ (blocker, AtPermanent (number attacker), strength blocker)
+       | blocker <- defenders
+       , Blocking blocked _ <- [combat blocker]
+       , attacker <- attackers
+       , number attacker == blocked
+       , strikes (phase state) blocker
+       ]
+  where
+    attackers = filter isAttacking (battlefield (active state))
+    defenders = battlefield (inactive state)
+
 -- | All combat damage at once (510.2).
 combatDamage :: State -> Either Side State
 combatDamage state =
   grant touched (Priority (activeSide state) False)
     state
       { active = (onPermanents struck (active state)) {life = life (active state) + lifelinkGain True}
-      , inactive = (onPermanents struck (inactive state)) {life = less (life (inactive state) + lifelinkGain False) (sum (map snd openHits))}
+      , inactive = (onPermanents struck (inactive state)) {life = monus (life (inactive state) + lifelinkGain False) (sum [amount | (_, AtPlayer _, amount) <- hits])}
       }
   where
-    attackers = filter isAttacking (battlefield (active state))
-    openHits =
-      [ (own, strength own `less` sum (map given blockers))
-      | own <- attackers
-      , strikes (phase state) own
-      , let blockers = blockersOf (number own) (battlefield (inactive state))
-      , combat own == Attacking False || (tramples own && not (any (needsDamage own) blockers))
-      ]
-    -- Both sides deal damage before the state-based check for deathtouch.
-    hits =
-      [ hit
-      | attacker <- attackers
-      , let blockers = blockersOf (number attacker) (battlefield (inactive state))
-      , blocker <- blockers
-      , hit@(source, _, _) <- [(attacker, number blocker, if not (tramples attacker) && length blockers == 1 then strength attacker else given blocker)
-               , (blocker, number attacker, strength blocker)]
-      , strikes (phase state) source
-      ]
+    hits = combatStrikes state
     lifelinkGain attackingSide = sum
-      [ amount | (source, amount) <- openHits <> [(own, points) | (own, _, points) <- hits]
+      [ amount | (source, _, amount) <- hits
       , isAttacking source == attackingSide
       , Set.member Lifelink (effective source) ]
+    -- Both sides deal damage before the state-based check for deathtouch.
     touched = Set.fromList
-      [ victim | (source, victim, amount) <- hits, amount > 0
+      [ victim | (source, AtPermanent victim, amount) <- hits, amount > 0
       , Set.member Deathtouch (effective source) ]
     -- First strike gained after this step cannot take away the regular strike.
-    struck own = (hurt (sum [amount | (_, victim, amount) <- hits, victim == number own]) own)
-      {struckEarly = phase state == EarlyDamage && strikes EarlyDamage own}
+    struck own = unassigned (wounded (sum [amount | (_, victim, amount) <- hits, victim == AtPermanent (number own)]) own)
+      {struckEarly = if phase state == EarlyDamage then strikes EarlyDamage own else struckEarly own}
 
-hurt :: Natural -> Permanent -> Permanent
-hurt points own = own {damage = damage own + points}
+-- | The permanent with none of a division of damage left on it.
+unassigned :: Permanent -> Permanent
+unassigned own = case combat own of
+  Blocking at _ -> own {combat = Blocking at 0}
+  _ -> own
+
+wounded :: Natural -> Permanent -> Permanent
+wounded points own = own {damage = damage own + points}
 
 -- | Subtraction that stops at zero.
-less :: Natural -> Natural -> Natural
-less a b = if a > b then a - b else 0
+monus :: Natural -> Natural -> Natural
+monus a b = if a > b then a - b else 0
 
 -- * Spells and abilities
 
@@ -587,18 +639,23 @@ aims side effects state =
 resolve :: Object -> State -> Either Side State
 resolve (Object side what aim) state = case what of
   Spell card -> case kind card of
-    Instant effects -> run (keywords card) effects (onPlayer side (discarded card) state)
+    -- The instant reaches the graveyard after what it does (608.2n).
+    Instant effects -> run (onPlayer side (discarded card)) (keywords card) effects
     _ -> priority (activeSide state) (arrive side card state)
-  Activated _ card effects extra -> run (Set.union extra (keywords card)) effects state
+  Activated source card effects ->
+    let extra = Set.fromList [trait | (granted', trait) <- grants state, granted' == source]
+     in run id (Set.union extra (keywords card)) effects
   where
     -- The target is checked once. State-based actions wait until the whole object resolves.
-    run traits effects initial =
+    run after traits effects =
       if aim `elem` aims side effects state
-        then uncurry finish (foldl' (perform traits) (Set.empty, initial) effects)
-        else finish Set.empty initial
-    finish touched = grant touched (Priority (activeSide state) False)
-    perform _ (touched, current) (AddMana made) = (touched, onPlayer side (gain made) current)
-    perform traits (touched, current) effect = case aim of
+        then
+          let (touched, done) = foldl' (make traits) (Set.empty, state) effects
+           in finish after touched done
+        else finish after Set.empty state
+    finish after touched = grant touched (Priority (activeSide state) False) . after
+    make _ (touched, current) (AddMana made) = (touched, onPlayer side (gain made) current)
+    make traits (touched, current) effect = case aim of
       Just at
         | not (gone current at) ->
             let (next, hit) = affect traits effect at current
@@ -613,17 +670,13 @@ resolve (Object side what aim) state = case what of
               then onPlayer side (\player -> player {life = life player + points}) current
               else current
        in case at of
-            AtPlayer victim -> (onPlayer victim (\player -> player {life = less (life player) points}) linked, Set.empty)
+            AtPlayer victim -> (onPlayer victim (\player -> player {life = monus (life player) points}) linked, Set.empty)
             AtPermanent wanted ->
               let touched = if points > 0 && Set.member Deathtouch traits then Set.singleton wanted else Set.empty
-               in (onBoth (onNumber wanted (hurt points)) linked, touched)
+               in (onBoth (onNumber wanted (wounded points)) linked, touched)
     affect _ (Grant trait) (AtPermanent wanted) current =
       let give own = own {granted = Set.insert trait (granted own)}
-          update object = case thing object of
-            Activated n card ability extra
-              | wanted == n -> object {thing = Activated n card ability (Set.insert trait extra)}
-            _ -> object
-       in (onBoth (onNumber wanted give) current {stack = map update (stack current)}, Set.empty)
+       in (onBoth (onNumber wanted give) current {grants = (wanted, trait) : grants current}, Set.empty)
     affect _ (Pump more tougher) (AtPermanent wanted) current =
       let boost own = own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)}
        in (onBoth (onNumber wanted boost) current, Set.empty)
@@ -638,7 +691,7 @@ gain made player = player {pool = sort (made <> pool player)}
 discarded :: Card -> Player -> Player
 discarded card player = player {graveyard = card : graveyard player}
 
--- | Puts a card onto the battlefield as a new permanent, untapped.
+-- | Puts a card onto the battlefield as a new permanent, afterUntap.
 arrive :: Side -> Card -> State -> State
 arrive side card state =
   (onPlayer side with state) {entered = entered state + 1}
@@ -728,7 +781,7 @@ declarations state = case phase state of
 castingCost :: [Permanent] -> Card -> Maybe Target -> ManaCost
 castingCost field card aim =
   if discount card > 0 && any discounted field
-    then cost {generic = generic cost `less` discount card}
+    then cost {generic = generic cost `monus` discount card}
     else cost
   where
     cost = manaCost card
@@ -769,8 +822,8 @@ plays side state = lands <> activations <> casts
       ]
 
 -- | Makes a legal move.
-make :: Move -> State -> Either Side State
-make move state = case move of
+moved :: Move -> State -> Either Side State
+moved move state = case move of
   PlayLand card ->
     keep $
       onPlayer
@@ -788,7 +841,7 @@ make move state = case move of
           -- The source was on the battlefield when the ability was activated.
           _ ->
             foldr
-              (\own -> push (Activated source (permanentCard own) effect (granted own)) aim)
+              (\own -> push (Activated source (permanentCard own) effect) aim)
               paid
               (filter ((== source) . number) (battlefield (playerOf mine state)))
   Pass -> case (window state, stack state) of
@@ -861,45 +914,38 @@ measure state = ((drawsLeft * genericLength phases + stepsLeft) * above + unused
       if window state == Declaring && phase state `elem` [EarlyDamage, CombatDamage]
         then
           sum (map strength (battlefield (active state)))
-            `less` sum (map given (battlefield (inactive state)))
+            `monus` sum (map given (battlefield (inactive state)))
         else 0
     urgency = case window state of
       Declaring -> 2
       Priority _ passed -> if passed then 0 else 1
       Keeping _ -> 0
 
--- | The game of lands, creatures and instants.
-creatureGame :: Game State Move View
-creatureGame =
-  Game
-    { toMove = mover
-    , legalMoves = legal
-    , apply = make
-    , view = \state ->
-        let side = mover state
-            mine = playerOf side state
-            theirs = playerOf (other side) state
-         in View
-              { mySide = side
-              , myTurn = side == activeSide state
-              , myLife = life mine
-              , theirLife = life theirs
-              , myLibrary = genericLength (library mine)
-              , theirLibrary = genericLength (library theirs)
-              , seenTurn = turnNumber state
-              , seenPhase = phase state
-              , seenWindow = window state
-              , seenStack = stack state
-              , myHand = sort (hand mine)
-              , theirHand = map (const Unknown) (hand theirs)
-              , myBattlefield = battlefield mine
-              , theirBattlefield = battlefield theirs
-              , myGraveyard = graveyard mine
-              , theirGraveyard = graveyard theirs
-              , myPool = pool mine
-              , theirPool = pool theirs
-              , myAllowance = allowance mine
-              , myLandsPlayed = landsPlayed mine
-              }
-    , count = measure
-    }
+-- | What the player to move can see.
+see :: State -> View
+see state =
+  let side = mover state
+      mine = playerOf side state
+      theirs = playerOf (other side) state
+   in View
+        { mySide = side
+        , myTurn = side == activeSide state
+        , myLife = life mine
+        , theirLife = life theirs
+        , myLibrary = genericLength (library mine)
+        , theirLibrary = genericLength (library theirs)
+        , seenTurn = turnNumber state
+        , seenPhase = phase state
+        , seenWindow = window state
+        , seenStack = stack state
+        , myHand = sort (hand mine)
+        , theirHand = map (const Unknown) (hand theirs)
+        , myBattlefield = battlefield mine
+        , theirBattlefield = battlefield theirs
+        , myGraveyard = graveyard mine
+        , theirGraveyard = graveyard theirs
+        , myPool = pool mine
+        , theirPool = pool theirs
+        , myAllowance = allowance mine
+        , myLandsPlayed = landsPlayed mine
+        }

@@ -231,7 +231,7 @@ pub proof fn lemma_nothing_dies(cards: Seq<Face>, p: Player)
 // Spec: MANA-1.3
 // Why: a filter that keeps everything changes nothing, and its opposite keeps
 // nothing.
-proof fn lemma_filter_kept<A>(v: Seq<A>, yes: spec_fn(A) -> bool, no: spec_fn(A) -> bool)
+pub proof fn lemma_filter_kept<A>(v: Seq<A>, yes: spec_fn(A) -> bool, no: spec_fn(A) -> bool)
     requires
         forall|i: int| 0 <= i < v.len() ==> yes(#[trigger] v[i]) && !no(v[i]),
     ensures

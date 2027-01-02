@@ -10,6 +10,8 @@ mod cli;
 mod counting;
 mod deck;
 mod deck_list;
+mod event_proofs;
+mod events;
 mod game;
 mod greedy;
 mod holding;

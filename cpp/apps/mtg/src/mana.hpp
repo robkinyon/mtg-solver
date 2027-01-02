@@ -21,7 +21,7 @@ struct Tap {
 };
 
 // A permanent that may be tapped for mana now, or a land held that could be.
-struct Source {
+struct ManaSource {
     std::size_t number = 0;  // of the permanent
     Card card = 0;
     std::vector<Tap> taps;  // in the order of the abilities; at least one
@@ -30,9 +30,9 @@ struct Source {
 // What a player has to pay with.
 struct Means {
     ManaPool pool{};
-    std::vector<Source> sources;  // in card order, those of one card by number
-    std::vector<Source> lands;    // those playable, in card order
-    std::size_t plays = 0;        // how many of them may be played
+    std::vector<ManaSource> sources;  // in card order, those of one card by number
+    std::vector<ManaSource> lands;    // those playable, in card order
+    std::size_t plays = 0;            // how many of them may be played
 };
 
 // The mana abilities of the card that the strategy uses: those whose one cost is
@@ -46,7 +46,7 @@ Means means_of(const Catalog& catalog, const View& view);
 Means without(Means means, std::optional<std::size_t> number);
 
 // Whether the pool, with one ability of each of some sources, holds enough.
-bool payable(std::span<const Source> sources, const ManaPool& pool, const Mana& cost);
+bool payable(std::span<const ManaSource> sources, const ManaPool& pool, const Mana& cost);
 
 // The lands to play first, to pay the cost: none if it is payable without any,
 // else as few as will pay; among equal numbers, those with which the most of the
@@ -64,12 +64,12 @@ bool counts(const Means& means, const Mana& cost);
 // The next thing to do to pay a cost that is payable with the sources, keeping
 // what must stay payable besides: activate a source's ability, or, when the pool
 // has it all, take this much of it.
-struct Activation {
+struct Tapping {
     std::size_t source = 0;  // its place among the sources
     Tap tap;
 };
-std::variant<Activation, ManaPool> next_payment(const Means& means, const Mana& cost,
-                                                const Mana& also);
+std::variant<Tapping, ManaPool> next_payment(const Means& means, const Mana& cost,
+                                             const Mana& also);
 
 }  // namespace mtg
 

@@ -11,6 +11,7 @@ module Mtg.Sample
 import Data.List (genericTake)
 import Data.Word (Word64)
 import Mtg.Card
+import Mtg.Events (creatureGame)
 import Mtg.Game
 import Mtg.Strategy
 import SeededShuffle (shuffle)

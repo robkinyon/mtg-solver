@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mtg/cards.hpp>
+#include <mtg/events.hpp>
 #include <mtg/game.hpp>
 #include <mtg/reading.hpp>
 #include <random>
@@ -67,8 +68,9 @@ inline Node any_effect_node() {
         });
     }
     if (kind == 2) {
+        const int power = between(0, 3);
         return table({
-            array("pump", {number("", between(0, 3)), number("", between(0, 3))}),
+            array("pump", {number("", power), number("", between(power == 0 ? 1 : 0, 3))}),
             quoted("target", "creature"),
         });
     }

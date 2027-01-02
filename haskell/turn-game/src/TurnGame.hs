@@ -24,12 +24,17 @@ other A = B
 other B = A
 
 -- | The rules of a game.
-data Game state move view = Game
+data Game state move event view = Game
   { toMove :: state -> Side
   -- ^ Whose move it is.
   , legalMoves :: state -> NonEmpty move
   , apply :: move -> state -> Either Side state
-  -- ^ The winner, or the next state. Only asked of a legal move.
+  -- ^ The winner, or the next state. Only asked of a legal move. Collects no
+  -- events, as sampling does not.
+  , make :: move -> state -> (Either Side state, [event])
+  -- ^ The same move with the events that say what happened.
+  , replay :: [event] -> state -> Maybe (Either Side state)
+  -- ^ What applying the events in order leads to; none if one does not fit.
   , view :: state -> view
   -- ^ What the player to move can see.
   , count :: state -> Natural
@@ -44,10 +49,10 @@ newtype Strategy view move
   = Strategy (forall choice. (choice -> move) -> view -> NonEmpty choice -> choice)
 
 -- | Makes the move that the strategy of the player to move picks.
-step :: Game state move view -> (Side -> Strategy view move) -> state -> Either Side state
+step :: Game state move event view -> (Side -> Strategy view move) -> state -> Either Side state
 step game strategies state = case strategies (toMove game state) of
   Strategy pick -> apply game (pick id (view game state) (legalMoves game state)) state
 
 -- | Who wins from a state.
-playOut :: Game state move view -> (Side -> Strategy view move) -> state -> Side
+playOut :: Game state move event view -> (Side -> Strategy view move) -> state -> Side
 playOut game strategies = either id (playOut game strategies) . step game strategies

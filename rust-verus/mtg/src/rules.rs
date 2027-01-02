@@ -1049,14 +1049,35 @@ pub open spec fn touched_by_blockers(
         && combat_power(cards, field[j], phase) > 0 && (cards[field[j].card as int].keywords.deathtouch || field[j].granted.deathtouch)
 }
 
+/// What a permanent notes about first strike as a damage step deals: whether it
+/// has it or double strike, in the first such step; the note lasts until cleanup.
+pub open spec fn strike_note(phase: Phase, cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    if phase is EarlyDamage {
+        cards[p.card as int].keywords.first_strike || cards[p.card as int].keywords.double_strike
+            || p.granted.first_strike
+    } else {
+        p.struck_early
+    }
+}
+
+/// Once a step's damage is dealt no division is left. The block itself lasts
+/// through combat.
+pub open spec fn unassigned(combat: Combat<nat>) -> Combat<nat> {
+    match combat {
+        Combat::Blocking { attacker, .. } => Combat::Blocking { attacker, assigned: 0 },
+        _ => combat,
+    }
+}
+
 pub open spec fn struck_attacker(
     phase: Phase,
     cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>,
 ) -> Permanent<nat> {
     Permanent {
-        struck_early: cards[p.card as int].keywords.first_strike || p.granted.first_strike,
+        struck_early: strike_note(phase, cards, p),
         damage: p.damage + blocking_power(phase, cards, field, p),
         touched: p.combat is Attacking && touched_by_blockers(phase, cards, field, p.number, field.len() as int),
+        combat: unassigned(p.combat),
         ..p
     }
 }
@@ -1068,14 +1089,8 @@ pub open spec fn struck_blocker(
     let amount = dealt_to(phase, cards, attackers, field, q);
     let touched = q.combat matches Combat::Blocking { attacker, .. } && amount > 0
         && (cards[attackers[find(attackers, attacker)].card as int].keywords.deathtouch || attackers[find(attackers, attacker)].granted.deathtouch);
-    // Assignment is per step. The block itself persists through combat.
-    let combat = match q.combat {
-        Combat::Blocking { attacker, .. } if phase is EarlyDamage =>
-            Combat::Blocking { attacker, assigned: 0 },
-        _ => q.combat,
-    };
-    Permanent { damage: q.damage + amount, touched, combat,
-        struck_early: cards[q.card as int].keywords.first_strike || q.granted.first_strike, ..q }
+    Permanent { damage: q.damage + amount, touched, combat: unassigned(q.combat),
+        struck_early: strike_note(phase, cards, q), ..q }
 }
 
 /// A blocked attacker has no recipient if all its blockers have left.

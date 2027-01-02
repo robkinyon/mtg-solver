@@ -1,5 +1,6 @@
 import Mtg.Invariant
 import Mtg.ManaLemmas
+import Mtg.CheckLemmas
 
 /-! The proofs of the statements in `Mtg/Spec.lean`, each under its clause's name. Checked by
 Lean; nothing here needs review. -/
@@ -136,7 +137,7 @@ theorem game_2_1 : Spec.GAME_2_1 := by
 /-- Spec: PLAY-1.1, "each step of a game applies one of the legal moves of its state".
 Why: a strategy must not be able to win by a move the rules do not allow. -/
 theorem play_1_1 : Spec.PLAY_1_1 := by
-  intro State Move View game strategies state
+  intro State Move View Event game strategies state
   refine ⟨Subtype.property _, ?_⟩
   rw [Game.play]
   split <;> rename_i same <;> rw [same]
@@ -150,14 +151,14 @@ theorem play_2_1 : Spec.PLAY_2_1 := State.apply_lowers
 Why: `Reaches` says what a game is without mentioning `play`. This shows `play` plays that game,
 so the winner it reports is a real one. -/
 theorem play_2_2 : Spec.PLAY_2_2 := by
-  intro State Move View game strategies state
+  intro State Move View Event game strategies state
   fun_induction game.play strategies state with
   | case1 _ _ moved => exact .won moved
   | case2 _ _ moved ih => exact .next moved ih
 
 /-- Spec: GAME-3.1, "playing turn after turn reaches a winner, the one the program reports".
 Why: PLAY-2.2 for this game, whatever the strategies, the program's among them. -/
-theorem game_3_1 : Spec.GAME_3_1 := play_2_2 _ _ _ creatureGame
+theorem game_3_1 : Spec.GAME_3_1 := play_2_2 _ _ _ _ creatureGame
 
 /-- Spec: GAME-3.2, "no state and libraries lead to two different winners".
 Why: GAME-3.1 alone would allow `Reaches` to permit other winners too, leaving the definition of
@@ -1158,10 +1159,10 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
     simp only [State.apply] at moved
     refine .inr (.inr (.inr (.inl ⟨blocker, ?_⟩)))
     split at moved
-    · obtain ⟨_, _, _, _, _, _, assigned, _⟩ := State.grant_next moved
-      rw [assigned, (State.deal_next _).2.2.2.2.2.1]
+    · rename_i last
+      exact .inr ⟨List.isEmpty_iff.mp last, moved⟩
     · cases moved
-      rfl
+      exact .inl rfl
   | discard card =>
     obtain ⟨stage, has⟩ := State.discard_mem legal
     refine .inl ⟨card, ?_⟩
@@ -2287,15 +2288,15 @@ Why: a creature outside its damage step contributes no power. -/
 theorem key_1_4 : Spec.KEY_1_4 := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro state p member
-    have changed : p.mark (state.toAttacker p) ∈
-        ((state.player state.active).battlefield.map fun q => q.mark (state.toAttacker q)) :=
-      List.mem_map_of_mem (f := fun q => q.mark (state.toAttacker q)) member
+    have changed : p.mark state.phase (state.toAttacker p) ∈
+        ((state.player state.active).battlefield.map fun q => q.mark state.phase (state.toAttacker q)) :=
+      List.mem_map_of_mem (f := fun q => q.mark state.phase (state.toAttacker q)) member
     unfold State.deal
     cases side : state.active <;> rw [side] at changed <;> exact changed
   · intro state p member
-    have changed : p.mark (state.toBlocker p) ∈
-        ((state.player state.active.other).battlefield.map fun q => q.mark (state.toBlocker q)) :=
-      List.mem_map_of_mem (f := fun q => q.mark (state.toBlocker q)) member
+    have changed : p.mark state.phase (state.toBlocker p) ∈
+        ((state.player state.active.other).battlefield.map fun q => q.mark state.phase (state.toBlocker q)) :=
+      List.mem_map_of_mem (f := fun q => q.mark state.phase (state.toBlocker q)) member
     unfold State.deal
     cases side : state.active <;> rw [side] at changed <;> exact changed
   · intro state attacker blocker attacking blocks
@@ -2318,7 +2319,7 @@ theorem key_1_4 : Spec.KEY_1_4 := by
       by_cases twice : .doubleStrike ∈ p.card.keywords <;>
       simp [Permanent.combatPower, Permanent.strikes, first, twice]
   · intro hits later same marked
-    have struck : later.struckEarly = p.strikes true := marked
+    have struck : later.struckEarly = p.strikes true := by simpa [Permanent.mark, Permanent.note] using marked
     by_cases first : .firstStrike ∈ p.keywords <;>
       by_cases twice : .doubleStrike ∈ p.card.keywords <;>
       simp [Permanent.combatPower, Permanent.strikes, same, struck, first, twice]
@@ -2332,11 +2333,11 @@ Why: one positive strike is enough, even when several blockers deal damage toget
 permanent that dies is gone before anyone has priority. -/
 theorem key_1_5 : Spec.KEY_1_5 := by
   refine ⟨?_, ?_, ?_⟩
-  · intro p source amount hits creature vulnerable member positive deadly
-    have touched : (p.mark hits).touched = true :=
+  · intro p source phase amount hits creature vulnerable member positive deadly
+    have touched : (p.mark phase hits).touched = true :=
       List.any_eq_true.mpr ⟨(source, amount), member, by simp [positive, deadly]⟩
-    have same : (p.mark hits).card = p.card := rfl
-    have traits : (p.mark hits).keywords = p.keywords := rfl
+    have same : (p.mark phase hits).card = p.card := rfl
+    have traits : (p.mark phase hits).keywords = p.keywords := rfl
     simp [Permanent.dies, same, traits, creature, vulnerable, touched]
   · intro state traits amount number side p member named deadly positive
     have changed : { p with damage := p.damage + amount, touched := true } ∈
@@ -2910,5 +2911,204 @@ theorem hold_1_1 : Spec.HOLD_1_1 := by
           · cases shape
           split at shape <;> cases shape <;> exact was
         · exact others p (List.mem_append_right _ later)
+
+/-! ## Events -/
+
+/-- Spec: LOG-1.1.
+Why: what a move reports is all it does, so a game can be shown or resumed from its events. -/
+theorem log_1_1 : Spec.LOG_1_1 := by
+  have alone : ∀ (state : State) (event : Event), state.rebuild [event] ≠ none →
+      state.fits {} event = true := by
+    intro state event ok
+    unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      exact fits.1
+    · exact absurd rfl ok
+  refine ⟨fun _ _ _ _ reached move legal => ?_, fun state side number card ability target ok => ?_,
+    fun state side card ok => ?_, fun state side card number ok => ?_,
+    fun state side stage ok => ?_, fun state turn side ok => ?_, fun state side ok => ?_,
+    fun state side passed ok => ?_, fun state side amount ok => ?_,
+    fun state side amount ok => ?_⟩
+  · have tidy := Tidy.reachable reached
+    refine ⟨rfl, ?_⟩
+    show (if _ then _ else none) = _
+    rw [ite_eq_left (State.checked_events tidy (Inv.reached reached).single legal).1]
+    exact State.replay_events tidy legal
+  · unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      have named := fits.1
+      simp only [State.fits, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at named
+      obtain ⟨⟨acts, there | gone⟩, held⟩ := named
+      · refine ⟨acts, held, ?_⟩
+        cases found : lookup (state.player side).battlefield number with
+        | none => rw [found] at there; cases there
+        | some p =>
+          rw [found] at there
+          exact ⟨p, rfl, by simpa using there⟩
+      · cases gone
+    · exact absurd rfl ok
+  · unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      simpa [State.fits] using fits.1
+    · exact absurd rfl ok
+  · unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      have later := fits.2
+      cases stack : state.stack with
+      | nil => exact absurd (by simp [State.replay, State.record, stack]) ok
+      | cons top rest =>
+        simp only [State.record, stack, State.fits, Memory.note, List.head?_cons,
+          Bool.and_eq_true] at later
+        have spell := later.1
+        cases top with
+        | ability => simp [Memory.spell] at spell
+        | spell controller cast target =>
+          simp only [Memory.spell, Bool.and_eq_true, decide_eq_true_eq] at spell
+          exact ⟨target, rest, by rw [spell.1, spell.2]⟩
+    · exact absurd rfl ok
+  · have fits := alone _ _ ok
+    cases stage <;> simp_all [State.fits]
+  · simpa [State.fits] using alone _ _ ok
+  · simpa [State.fits] using alone _ _ ok
+  · simpa [State.fits] using alone _ _ ok
+  · unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      have later := fits.2
+      cases stack : state.stack with
+      | nil => exact absurd (by simp [State.replay, State.record, stack]) ok
+      | cons object rest =>
+        simp only [State.record, stack, State.fits, Memory.note, List.head?_cons,
+          Bool.and_eq_true] at later
+        have gains := later.1
+        refine ⟨object, rest, rfl, ?_⟩
+        cases object <;> simpa [Object.controller] using gains
+    · exact absurd rfl ok
+  · have fits := alone _ _ ok
+    simp only [State.fits, State.lifelinking, List.any_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq] at fits
+    obtain ⟨p, member, linked, there⟩ := fits
+    refine ⟨p, member, linked, ?_⟩
+    split
+    · rename_i mine
+      simpa [mine] using there
+    · rename_i theirs
+      simpa [theirs] using there
+
+/-- Spec: LOG-1.2.
+Why: a whole game, replayed from its start. -/
+theorem log_1_2 : Spec.LOG_1_2 := by
+  intro first mine theirs start
+  constructor
+  · intro state reached
+    induction reached with
+    | start => exact ⟨[], .start⟩
+    | move _ legal applied ih =>
+      obtain ⟨events, logged⟩ := ih
+      exact ⟨_, .move logged legal applied⟩
+  intro state events logged
+  have whole : Spec.Reachable start state ∧ start.replay events = some (.next state) ∧
+      ∃ memory, start.Checked {} events memory ∧ memory = {} := by
+    induction logged with
+    | start => exact ⟨.start, rfl, _, start.checked_nil _, rfl⟩
+    | move _ legal applied ih =>
+      obtain ⟨reached, replayed, _, checked, rfl⟩ := ih
+      have tidy := Tidy.reachable reached
+      have done := State.replay_events tidy legal
+      rw [applied] at done
+      exact ⟨.move reached legal applied, by rw [State.replay_append _ replayed, done], _,
+        State.checked_append replayed checked
+          (State.checked_events tidy (Inv.reached reached).single legal), rfl⟩
+  obtain ⟨reached, replayed, _, checked, rfl⟩ := whole
+  refine ⟨?_, fun move legal winner won => ?_⟩
+  · unfold State.rebuild
+    rw [ite_eq_left checked.1, replayed]
+  · have tidy := Tidy.reachable reached
+    have both := State.checked_append replayed checked
+      (State.checked_events tidy (Inv.reached reached).single legal)
+    unfold State.rebuild
+    rw [ite_eq_left both.1, State.replay_append _ replayed, State.replay_events tidy legal, won]
+
+/-- Spec: LOG-1.3.
+Why: replay alone would not notice an event that changes nothing, or one out of place. -/
+theorem log_1_3 : Spec.LOG_1_3 := by
+  refine ⟨fun state side passed => ⟨fun dead => ?_, fun alive dead => ?_, fun one two => ?_⟩,
+    fun _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ => ⟨rfl, rfl⟩,
+    fun state number ability spent target permanent used found can => ?_,
+    fun state stage => ?_, fun state top rest stage stack => ?_, fun state stage stack => ?_,
+    fun state going => ?_, fun _ _ => rfl, fun _ => ⟨rfl, rfl⟩,
+    fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl,
+    fun _ _ _ _ _ _ _ => ⟨rfl, rfl⟩, fun _ _ _ _ _ _ => rfl,
+    fun state controller source traits target effect other => ?_,
+    fun state _ _ _ _ _ _ _ number _ _ _ _ => ⟨rfl, rfl, rfl, ?_⟩,
+    fun side source to amount keywords => ?_,
+    fun _ _ _ _ _ => ⟨rfl, rfl, rfl, rfl⟩, fun state stage => ?_, fun state either => ?_,
+    fun state side number stage => ?_, fun state number kept found => ?_, fun _ => rfl,
+    fun _ _ => rfl, fun _ _ => rfl,
+    fun state source to amount deathtouch member => ?_⟩
+  · exact ite_eq_left dead
+  · rw [State.grantEvents, ite_eq_right alive, ite_eq_left dead]
+  · rw [State.grantEvents, ite_eq_right one, ite_eq_right two]
+    rfl
+  · refine ⟨?_, ?_⟩ <;> simp only [State.apply, State.events, State.activateEvents, found, can]
+  · simp [State.events, State.passEvents, stage]
+  · simp [State.events, State.passEvents, stage, stack]
+  · simp [State.events, State.passEvents, stage, stack]
+  · exact ite_eq_right going
+  · cases effect with
+    | addMana colors => exact absurd rfl (other colors)
+    | _ => rfl
+  · simp only [State.affectEvents, Spec.destroyed]
+    cases lookup (state.player .a).battlefield number <;>
+      cases lookup (state.player .b).battlefield number <;> simp
+  · by_cases none : amount = 0
+    · simp [gained, dealt, none]
+    · simp [gained, dealt, none, Nat.pos_of_ne_zero none]
+  · simp [State.events, State.strikeEvents, stage]
+  · rcases either with stage | stage <;> simp [State.events, stage]
+  · simp [State.events, stage]
+  · simp [State.keepEvents, found]
+  · unfold State.dealEvents at member
+    dsimp only at member
+    rw [List.append_assoc _ (state.attacking.flatMap _), ← State.damageEvents] at member
+    rcases List.mem_append.mp member with early | damage
+    · have gain : ∀ (side : Side) (count : Nat),
+          Event.damage source to amount deathtouch ∉ gained side count := by
+        intro side count among
+        unfold gained at among
+        split at among <;> simp at among
+      simp only [List.mem_append, List.mem_singleton, reduceCtorEq, false_or] at early
+      rcases early with one | two
+      · exact absurd one (gain _ _)
+      · exact absurd two (gain _ _)
+    · obtain ⟨_, _, _, _, same, positive⟩ := state.damage_only _ damage
+      cases same
+      exact positive
+
+/-- Spec: LOG-1.4.
+Why: the events say why, and what they say is so. -/
+theorem log_1_4 : Spec.LOG_1_4 := by
+  refine ⟨fun _ _ _ _ reached _ legal => Right.events (Tidy.reachable reached) legal,
+    fun state controller card target source to amount deathtouch member => ?_,
+    fun state controller own effects target source to amount deathtouch member => ?_,
+    fun state source to amount deathtouch member => ?_⟩
+  · unfold State.resolveEvents at member
+    dsimp only at member
+    split at member
+    · simp at member
+    · rcases List.mem_append.mp member with tried | last
+      · exact State.attempt_source tried
+      · simp at last
+  · exact State.attempt_source member
+  · exact State.deal_source member
 
 end Mtg

@@ -200,6 +200,11 @@ is held.
 `--cards` is required and names a card file; a file that cannot be read or is
 refused is an error like any other bad value. The output is unchanged.
 
+## Events
+
+This chapter adds the [events](events.md) of untapping, land plays, tapping,
+mana made and emptied, casting and permanents entering.
+
 ## Checks
 
 - Every line of [vectors/play.txt](vectors/play.txt), played with

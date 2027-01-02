@@ -25,6 +25,7 @@ module Generators
   , reorderLetters
   , cardTable
   , matchups
+  , eventful
   , deckEntries
   ) where
 
@@ -40,6 +41,7 @@ import Data.Word (Word64)
 import Document
 import Instances ()
 import Mtg.Card
+import Mtg.Events (creatureGame)
 import Mtg.Game
 import Mtg.Sample
 import Numeric.Natural (Natural)
@@ -73,7 +75,7 @@ harm :: Gen Effect
 harm =
   frequency
     [ (5, Damage <$> frequency [(4, upTo 1 3), (1, upTo 4 20)])
-    , (2, Pump <$> upTo 0 3 <*> upTo 0 3)
+    , (2, uncurry Pump <$> ((,) <$> upTo 0 3 <*> upTo 0 3) `suchThat` (/= (0, 0)))
     , (2, Destroy <$> arbitrary <*> arbitrary <*> oneof [pure Nothing, Just <$> upTo 0 4])
     ]
 
@@ -297,7 +299,7 @@ objects pool'@(Pool _ creatures instants) there =
           <> [ do
                  card <- anyOf pool'
                  effect <- harm
-                 Object caster' (Activated 0 card [effect] Set.empty) . Just <$> aim effect
+                 Object caster' (Activated 0 card [effect]) . Just <$> aim effect
              ]
     aim effect =
       frequency $
@@ -314,7 +316,7 @@ statesOf pool' steps = do
   turn <- frequency [(1, pure 1), (9, upTo 2 30)]
   now <- steps
   priority <- Priority <$> elements [A, B] <*> arbitrary
-  state <- fight now (State side first second turn now priority [] (final + 1) False)
+  state <- fight now (State side first second turn now priority [] (final + 1) False [])
   listed <- objects pool' (battlefield (active state) <> battlefield (inactive state))
   declaring <- frequency [(1, pure False), (1, pure True)]
   -- Attackers were declared if any attacks, and sometimes all have since gone.
@@ -338,6 +340,34 @@ statesOf pool' steps = do
 -- | Any state between moves, reachable or not. Most have a game that goes on.
 states :: Gen State
 states = odderPools >>= (`statesOf` anyPhase)
+
+-- | A state with legends and spells of several effects, grants among them, or
+-- one a few moves on, where choices such as which legend to keep arise.
+eventful :: Gen State
+eventful = do
+  Pool lands creatures instants <- odderPools
+  -- A legend has its own name, as no two cards of a file share one.
+  let legend card = do
+        named <- (Text.pack "legend " <>) . (cardName card <>) . Text.pack . show <$> (arbitrary :: Gen Word64)
+        elements [card, card, card {cardName = named, supertypes = Set.singleton Legendary}]
+      gift = do
+        trait <- elements [Indestructible, Deathtouch, Lifelink, FirstStrike, Vigilance, Hexproof]
+        more <- between 0 2 (oneof [harm, AddMana <$> made])
+        before <- between 0 1 harm
+        let effects = before <> [Grant trait] <> more
+        pure (Card (Text.pack "gift") (Instant effects) (ManaCost 0 []) [] 0 0 Set.empty Set.empty Set.empty 0)
+  let skilled card = do
+        traits <- between 0 2 (elements [Trample, Deathtouch, Lifelink, FirstStrike, DoubleStrike, Vigilance])
+        legend card {keywords = Set.fromList traits}
+  pool' <- Pool <$> mapM legend lands <*> mapM skilled creatures <*> ((instants <>) <$> between 1 2 gift)
+  start <- statesOf pool' anyPhase
+  upTo 0 12 >>= walk (start :: State) . (fromIntegral :: Natural -> Int)
+  where
+    walk state 0 = pure state
+    walk state left = case [next | move <- offered state, Right next <- [apply creatureGame move state]] of
+      [] -> pure state
+      following -> elements following >>= (`walk` (left - 1))
+    offered = NonEmpty.toList . legalMoves creatureGame
 
 -- | A state in the declare blockers step, with its creatures set to fight.
 blockers :: Gen State
@@ -435,7 +465,7 @@ casting = do
           1
           0
       (final, other') = numbered (fromIntegral (length standing)) theirs
-  pure (State side mine other' turn now (Priority side False) [] final False)
+  pure (State side mine other' turn now (Priority side False) [] final False [])
 
 -- | The same with mana in the pool to cast them with.
 pooled :: Gen State

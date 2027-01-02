@@ -141,10 +141,15 @@ TEST_CASE("the order abilities are written in changes nothing") {
 
 TEST_CASE("grants sort between pumps and destroys, in the order chapter 7 lists them") {
     const std::array ordered{
-        std::string_view{"pump=[1,1]"},       std::string_view{"grant='first_strike'"},
-        std::string_view{"grant='trample'"},  std::string_view{"grant='indestructible'"},
-        std::string_view{"grant='hexproof'"}, std::string_view{"grant='deathtouch'"},
-        std::string_view{"grant='lifelink'"}, std::string_view{"grant='vigilance'"},
+        std::string_view{"pump=[1,1]"},
+        std::string_view{"pump=[1,2]"},
+        std::string_view{"grant='first_strike'"},
+        std::string_view{"grant='trample'"},
+        std::string_view{"grant='indestructible'"},
+        std::string_view{"grant='hexproof'"},
+        std::string_view{"grant='deathtouch'"},
+        std::string_view{"grant='lifelink'"},
+        std::string_view{"grant='vigilance'"},
         std::string_view{"destroy=true"},
     };
     const auto read = [](const auto& effects) {
@@ -213,6 +218,7 @@ TEST_CASE("a card file that breaks a rule is refused") {
         instant("effect = [{ damage = 1, target = \"creature\" }]"),
         instant("effect = [{ damage = 1 }]"),
         instant("effect = [{ pump = [1], target = \"creature\" }]"),
+        instant("effect = [{ pump = [0, 0], target = \"creature\" }]"),
         instant("effect = [{ pump = [1, 21], target = \"creature\" }]"),
         instant("effect = [{ destroy = false, target = \"creature\" }]"),
         instant("effect = [{ destroy = true, target = \"creature\", nonblack = 1 }]"),
