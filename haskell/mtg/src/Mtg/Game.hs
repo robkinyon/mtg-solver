@@ -51,6 +51,7 @@ module Mtg.Game
   , discarded
   , gain
   , wounded
+  , unassigned
   , monus
   , aims
   , mover
@@ -368,11 +369,7 @@ advance state = case phase state of
     let early p = combat p /= Out && strikes EarlyDamage p
         fighting = battlefield (active state) <> battlefield (inactive state)
      in enter (if any early fighting then EarlyDamage else CombatDamage) state
-  EarlyDamage ->
-    let clear own = case combat own of
-          Blocking n _ -> own {combat = Blocking n 0}
-          _ -> own
-     in enter CombatDamage state {inactive = onPermanents clear (inactive state)}
+  EarlyDamage -> enter CombatDamage state
   CombatDamage -> enter EndCombat state
   EndCombat -> enter SecondMain state
   SecondMain -> enter End state
@@ -585,8 +582,14 @@ combatDamage state =
       [ victim | (source, AtPermanent victim, amount) <- hits, amount > 0
       , Set.member Deathtouch (effective source) ]
     -- First strike gained after this step cannot take away the regular strike.
-    struck own = (wounded (sum [amount | (_, victim, amount) <- hits, victim == AtPermanent (number own)]) own)
+    struck own = unassigned (wounded (sum [amount | (_, victim, amount) <- hits, victim == AtPermanent (number own)]) own)
       {struckEarly = if phase state == EarlyDamage then strikes EarlyDamage own else struckEarly own}
+
+-- | The permanent with none of a division of damage left on it.
+unassigned :: Permanent -> Permanent
+unassigned own = case combat own of
+  Blocking at _ -> own {combat = Blocking at 0}
+  _ -> own
 
 wounded :: Natural -> Permanent -> Permanent
 wounded points own = own {damage = damage own + points}

@@ -75,7 +75,7 @@ module Statements
 
 import Data.List (genericDrop, genericLength, genericReplicate, inits, isSubsequenceOf, nub, sort, sortOn, subsequences, tails, (\\))
 import Data.List.NonEmpty (toList)
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -544,11 +544,13 @@ turn_5_1 catalog state =
                 || (not (isAttacking before) && isAttacking after && Set.member Vigilance (effective before))
         | before <- battlefield (mine state)
         ]
-    -- The point is on the blocker, unless the damage it completed killed it.
+    -- The point is on the blocker, unless it was the last: the damage is then
+    -- dealt, which leaves no division, and may kill the blocker.
     givesPoint (Assign blocker) next =
       let points = fmap combat . find' blocker . playerOf (other (toMove creatureGame state))
        in case (points state, points next) of
-            (Just (Blocking a n), Just (Blocking b m)) -> a == b && m == n + 1
+            (Just (Blocking a n), Just (Blocking b m)) ->
+              a == b && (m == n + 1 || m == 0 && window next /= Declaring)
             (Just _, Nothing) -> True
             _ -> False
     givesPoint _ _ = False
@@ -1083,11 +1085,20 @@ replay = TurnGame.replay creatureGame
 resultOf :: State -> Move -> Either Side State
 resultOf state move = apply creatureGame move state
 
--- | LOG-1.1: Every function of the rules that changes the state reports events
--- that, applied to the state it was given, give its result.
+-- | LOG-1.1: Every call that starts a game or makes a move reports events that,
+-- applied to the state it was given, give its result. Of positions a game can
+-- reach: nobody has priority with a legend still to choose.
 log_1_1 :: State -> Bool
 log_1_1 state =
-  and [replay (reported move state) state == Just (resultOf state move) | move <- toList (legalMoves creatureGame state)]
+  unchosen || and
+    [ result == resultOf state move && replay events state == Just result
+    | move <- toList (legalMoves creatureGame state)
+    , let (result, events) = make creatureGame move state
+    ]
+  where
+    unchosen = case window state of
+      Priority _ _ -> isJust (chooser state)
+      _ -> False
 
 -- | LOG-1.2: The events of a game's moves, applied in order to its start, give
 -- each state the game passes through, and its winner.
@@ -1097,7 +1108,8 @@ log_1_2 players start = follow start start
     follow state mirror = case players (toMove creatureGame state) of
       Strategy pick ->
         let move = pick id (view creatureGame state) (legalMoves creatureGame state)
-         in case (replay (reported move state) mirror, resultOf state move) of
+            (result, events) = make creatureGame move state
+         in case (replay events mirror, result) of
               (Just (Left one), Left winning) -> one == winning
               (Just (Right copy), Right next) -> copy == next && follow next copy
               _ -> False
@@ -1282,10 +1294,12 @@ log_1_3 state move = case (move, events) of
         _ : next : _ -> next
         _ -> now
     begun next list = case next of
-      Draw -> case list of
-        Drawn side card : rest -> side == activeSide state && take 1 (library (active state)) == [card] && received side False rest
-        [Lost side EmptyLibrary] -> side == activeSide state
-        _ -> turnNumber state == 1 && received (activeSide state) False list
+      Draw
+        | turnNumber state == 1 -> received (activeSide state) False list
+        | otherwise -> case (library (active state), list) of
+            ([], _) -> list == [Lost (activeSide state) EmptyLibrary]
+            (top : _, Drawn side card : rest) -> side == activeSide state && card == top && received side False rest
+            _ -> False
       DeclareAttackers -> list == [Await (activeSide state) Attacks]
       DeclareBlockers -> list == [Await (other (activeSide state)) Blocks]
       EarlyDamage -> damaging list

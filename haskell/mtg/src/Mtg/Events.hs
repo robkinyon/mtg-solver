@@ -90,26 +90,56 @@ fromHand side card state =
   onPlayer side (leaveHand card) state <$ guard (Known card `elem` hand (playerOf side state))
 
 -- | What replay remembers of a move for its later events to be checked
--- against: a permanent sacrificed to pay for an ability, and the object
--- resolving.
-data Memory = Memory (Maybe (Side, Natural, Card)) (Maybe Object)
+-- against: a permanent sacrificed to pay for an ability, the object resolving,
+-- and whether a step or phase has begun.
+data Memory = Memory
+  { sacrificedFor :: Maybe (Side, Natural, Card)
+  , resolvingNow :: Maybe Object
+  , hasBegun :: Bool
+  }
 
 forgotten :: Memory
-forgotten = Memory Nothing Nothing
+forgotten = Memory Nothing Nothing False
+
+-- | Who receives priority, other than by a pass: the player whose turn it is
+-- after a step, a resolution or a move awaited without priority; after a choice
+-- of legend the one it was due to; and otherwise the player who moved.
+holder :: Memory -> State -> Side
+holder memory state = case window state of
+  Keeping side | not (hasBegun memory) -> side
+  Priority side _ | not (hasBegun memory), Nothing <- resolvingNow memory -> side
+  _ -> activeSide state
+
+-- | Whether a creature of that player with lifelink attacks or blocks.
+lifelinking :: Side -> State -> Bool
+lifelinking side state = any linked (battlefield (playerOf side state))
+  where
+    linked own = Set.member Lifelink (effective own) && fighting own
+    fighting own = case combat own of
+      Attacking _ -> side == activeSide state
+      Blocking _ _ -> side /= activeSide state
+      Out -> False
 
 -- | Whether the event's player and card agree with the state.
 fits :: Memory -> State -> Event -> Bool
-fits (Memory sacrificed resolved) state event = case event of
+fits memory state event = case event of
+  GivenPriority side passed -> side == if passed then other (mover state) else holder memory state
+  Await side (KeepThen after) -> chooser state == Just side && after == holder memory state
+  Await side Blocks -> side == other (activeSide state)
+  Await side _ -> side == activeSide state
+  LifeGained side _ -> case resolvingNow memory of
+    Just (Object controller _ _) -> controller == side
+    Nothing -> lifelinking side state
   Untapped side -> side == activeSide state
   Drawn side _ -> side == activeSide state
   Discarded side _ -> side == activeSide state
   LandPlayed side _ _ -> side == mover state
   SpellCast side _ _ -> side == mover state
   ManaSpent side _ -> side == mover state
-  ManaAdded side _ -> side == maybe (mover state) caster resolved
+  ManaAdded side _ -> side == maybe (mover state) caster (resolvingNow memory)
   Activation side source card ability _ ->
     side == mover state
-      && (isJust (owned side source card state) || sacrificed == Just (side, source, card))
+      && (isJust (owned side source card state) || sacrificedFor memory == Just (side, source, card))
       && ability `elem` abilities card
   Entering side card _ -> spell side card
   PutInGraveyard side card -> spell side card
@@ -117,14 +147,15 @@ fits (Memory sacrificed resolved) state event = case event of
   Lost side EmptyLibrary -> side == activeSide state && null (library (playerOf side state))
   _ -> True
   where
-    spell side card = case resolved of
+    spell side card = case resolvingNow memory of
       Just (Object controller (Spell cast) _) -> controller == side && cast == card
       _ -> False
 
 noted :: State -> Event -> Memory -> Memory
-noted state event memory@(Memory sacrificed resolved) = case event of
-  Sacrificed side wanted card -> Memory (Just (side, wanted, card)) resolved
-  Resolving -> Memory sacrificed (listToMaybe (stack state))
+noted state event memory = case event of
+  Sacrificed side wanted card -> memory {sacrificedFor = Just (side, wanted, card)}
+  StepBegun _ -> memory {hasBegun = True}
+  Resolving -> memory {resolvingNow = listToMaybe (stack state)}
   -- Every move ends by saying who moves, and what it remembered ends with it.
   GivenPriority _ _ -> forgotten
   Await _ _ -> forgotten
@@ -134,19 +165,8 @@ noted state event memory@(Memory sacrificed resolved) = case event of
 record :: Event -> State -> Maybe (Either Side State)
 record event state = case event of
   GivenPriority side passed -> to state {window = Priority side passed}
-  Await side (KeepThen after) -> do
-    guard (chooser state == Just side)
-    to state {window = Keeping after}
-  Await side _ -> do
-    let declaring = state {window = Declaring}
-    guard (mover declaring == side)
-    to declaring
-  StepBegun CombatDamage ->
-    -- Each step divides its damage afresh.
-    let clear own = case combat own of
-          Blocking at _ -> own {combat = Blocking at 0}
-          _ -> own
-     in to state {phase = CombatDamage, inactive = onPermanents clear (inactive state)}
+  Await _ (KeepThen after) -> to state {window = Keeping after}
+  Await _ _ -> to state {window = Declaring}
   StepBegun begun -> to state {phase = begun}
   TurnBegun turn side -> do
     guard (side == other (activeSide state))
@@ -188,8 +208,9 @@ record event state = case event of
   LifeGained side amount ->
     to (onPlayer side (\player -> player {life = life player + amount}) state)
   CombatDealt ->
-    let struck own = own {struckEarly = strikes EarlyDamage own}
-     in to (if phase state == EarlyDamage then onBoth (onPermanents struck) state else state)
+    let struck own =
+          if phase state == EarlyDamage then own {struckEarly = strikes EarlyDamage own} else own
+     in to (onBoth (onPermanents (unassigned . struck)) state)
   Pumped wanted more tougher ->
     change wanted (\own -> own {bonus = (fst (bonus own) + more, snd (bonus own) + tougher)})
   Granting wanted trait ->

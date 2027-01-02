@@ -261,8 +261,8 @@ eventsSpec = describe "events" $ do
       (passing DeclareBlockers attacking)
       Pass
       [StepBegun CombatDamage, CombatDealt, GivenPriority A False]
-    -- Two blockers ask for a division, and what an earlier step divided is gone.
-    let blocker n = (onField n bear) {combat = Blocking 1 1}
+    -- Two blockers ask for a division.
+    let blocker n = (onField n bear) {combat = Blocking 1 0}
         blocked = (board [(onField 1 bear) {combat = Attacking True}] [blocker 2, blocker 3]) {attacked = True}
     reports (passing EarlyDamage blocked) Pass [StepBegun CombatDamage, Await A Division]
 
@@ -293,6 +293,8 @@ eventsSpec = describe "events" $ do
       , GivenPriority A False
       ]
     struck <- following (Assign 2) half
+    -- The damage is dealt, and no division of it is left.
+    map combat (battlefield (playerOf B struck)) `shouldBe` [Blocking 0 0, Blocking 0 0]
     reports
       (passing EndCombat struck)
       Pass
@@ -407,11 +409,34 @@ eventsSpec = describe "events" $ do
       , Activation A 0 well (Ability [TapSelf] [Damage 2]) Nothing
       , Lost A NoLife
       , Lost B EmptyLibrary
+      , GivenPriority B False
+      , GivenPriority A True
+      , Await B Attacks
+      , Await A Blocks
+      , Await B Division
+      , Await B Discarding
+      , LifeGained A 1
       ]
     refused (resolving ogre) [Resolving, Entering B ogre 10]
     refused (resolving ogre) [Resolving, Entering A spring 10]
     refused (resolving boon) [Resolving, PutInGraveyard B boon]
     refused (resolving boon) [Resolving, ManaAdded B [White]]
+    -- The life a resolving object's lifelink gains is its caster's.
+    refused (resolving boon) [Resolving, LifeGained B 1]
+    -- In combat, only a player with lifelink there gains.
+    let linked = (card "nun" Creature 1 1 []) {keywords = Set.singleton Lifelink}
+        fought = (board [(onField 0 linked) {combat = Attacking False}] [onField 1 ogre]) {attacked = True}
+    replay [LifeGained A 1] fought `shouldNotBe` Nothing
+    refused fought [LifeGained B 1]
+    -- A choice of legend leaves priority with whoever was due it.
+    let crown = (card "crown" Land 0 0 []) {supertypes = Set.singleton Legendary}
+        two = (board [onField 0 crown, onField 1 crown] []) {window = Priority A False}
+    replay [Await A (KeepThen A)] two `shouldNotBe` Nothing
+    refused two [Await A (KeepThen B)]
+    -- Once a step has begun, priority is the player's whose turn it is.
+    let chosen = two {window = Keeping B}
+    replay [StepBegun Upkeep, GivenPriority A False] chosen `shouldNotBe` Nothing
+    refused chosen [StepBegun Upkeep, GivenPriority B False]
 
   -- Spec: "applying the events in order to the state before the move gives the state after it."
   -- Why: the source has left by the time its activation is named.

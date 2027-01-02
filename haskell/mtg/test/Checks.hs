@@ -536,7 +536,7 @@ checks = describe "the clauses" . modifyMaxSuccess (const 2000) $ do
           cover 15 (uses held own state && totalCost held > 0) "it casts or activates while holding" $
             cover 3 (chooses (holding held own) state /= chooses (greedy own) state) "holding changes the move" $
               hold_1_1 held own state
-  -- Spec: "Every function of the rules that changes the state reports events that, applied to the state it was given, give its result."
+  -- Spec: "Every call that starts a game or makes a move reports events that, applied to the state it was given, give its result."
   -- Why: LOG-1; whoever follows a game by its events must see what the rules did.
   prop "LOG-1.1: a move's events give its result" $
     checkCoverage . forAll logged $ \state ->
