@@ -331,6 +331,10 @@ TEST_CASE("events: a block, a division completed and the end of combat") {
             mtg::Damaged{.source = mtg::FromPermanent{2}, .target = std::size_t{0}, .amount = 1},
             mtg::GivenPriority{.player = Player::a},
         });
+    // The damage is dealt, and no division of it is left.
+    for (const Permanent& blocker : struck.sides.at(1).battlefield) {
+        CHECK(blocker.assigned == 0);
+    }
     struck.phase = Phase::end_of_combat;
     struck.priority = Player::b;
     struck.passed = true;
@@ -468,12 +472,11 @@ TEST_CASE("events: the declarations, from asking for attackers to asking for dam
                 mtg::GivenPriority{.player = Player::a},
             });
 
-    // Two blockers ask for a division, and what an earlier step divided is gone.
+    // Two blockers ask for a division.
     state.sides.at(0).battlefield.at(1).attacking = true;
     state.sides.at(0).battlefield.at(1).blocked = true;
     for (Permanent& blocker : state.sides.at(1).battlefield) {
         blocker.blocking = 1;
-        blocker.assigned = 1;
     }
     reports(catalog, passing(state, Phase::first_strike_damage), mtg::Pass{},
             {
@@ -530,6 +533,13 @@ TEST_CASE("events: an event that does not fit is refused") {
     };
     const std::vector<std::vector<Event>> refused{
         {mtg::Await{.player = Player::b, .what = mtg::Awaited::attacks}},
+        {mtg::Await{.player = Player::a, .what = mtg::Awaited::blocks}},
+        {mtg::Await{.player = Player::b, .what = mtg::Awaited::division}},
+        {mtg::Await{.player = Player::b, .what = mtg::Awaited::discard}},
+        {mtg::GivenPriority{.player = Player::b}},
+        {mtg::GivenPriority{.player = Player::a, .passed = true}},
+        {mtg::LifeGained{.player = Player::a, .amount = 1}},
+        {mtg::Resolving{}, mtg::LifeGained{.player = Player::b, .amount = 1}},
         {mtg::TurnBegun{.turn = 4, .player = Player::a}},
         {mtg::Untapped{Player::b}},
         {mtg::PoolEmptied{Player::a}},
@@ -575,6 +585,24 @@ TEST_CASE("events: an event that does not fit is refused") {
     // A sacrificed source is still checked against what was sacrificed.
     const std::vector<Event> thrown{sacrificed, activation(Player::a, 0, 0, 0)};
     CHECK(mtg::replay(catalog, state, thrown).has_value());
+
+    // In combat only a player with lifelink there gains, and a choice of legend
+    // leaves priority with whoever was due it.
+    CardInfo nun = creature(1, 1, {.lifelink = true});
+    nun.legendary = true;
+    const Catalog crowned{nun};
+    State fought = board({{.number = 0, .card = 0, .attacking = true}, {.number = 2, .card = 0}},
+                         {{.number = 1, .card = 0}});
+    fought.priority = Player::a;
+    const auto accepts = [&](const Event& event) {
+        return mtg::replay(crowned, fought, std::vector{event}).has_value();
+    };
+    CHECK(accepts(mtg::LifeGained{.player = Player::a, .amount = 1}));
+    CHECK_FALSE(accepts(mtg::LifeGained{.player = Player::b, .amount = 1}));
+    CHECK(accepts(mtg::Await{.player = Player::a, .what = mtg::Awaited::keep}));
+    CHECK_FALSE(accepts(
+        mtg::Await{.player = Player::a, .what = mtg::Awaited::keep, .then = Player::b}));
+    CHECK_FALSE(accepts(mtg::Await{.player = Player::b, .what = mtg::Awaited::keep}));
 }
 
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

@@ -2010,12 +2010,13 @@ struct Order {
                        : ended({});
         }
         if (step == Phase::draw && state.turn > 1) {
-            if (events.is(mtg::Lost{.player = active, .rule = mtg::Loss::empty_library})) {
-                return events.done();
-            }
             const Library library = side_of(state, active).library;
-            return !library.empty() &&
-                   events.is(mtg::Drawn{.player = active, .card = library.front()}) &&
+            if (library.empty()) {
+                return events.is(
+                           mtg::Lost{.player = active, .rule = mtg::Loss::empty_library}) &&
+                       events.done();
+            }
+            return events.is(mtg::Drawn{.player = active, .card = library.front()}) &&
                    received(active);
         }
         return received(active);
@@ -2272,7 +2273,7 @@ struct Order {
 // Each move reports the events that the order in events.md gives for it, in that
 // order, and no others, including those that change nothing.
 inline bool LOG_1_3(const Rules& rules, const State& state, const Move& move) {
-    const auto events = mtg::reported(rules.catalog(), state, move);
+    const auto events = rules.make(state, move).events;
     return std::visit(
         Order{.catalog = rules.catalog(), .state = state, .events = {events}, .all = events}, move);
 }
@@ -2348,7 +2349,7 @@ struct Reason {
 // the permanent that dealt it, by its ability or in combat, or the instant
 // that did.
 inline bool LOG_1_4(const Rules& rules, const State& state, const Move& move) {
-    const auto events = mtg::reported(rules.catalog(), state, move);
+    const auto events = rules.make(state, move).events;
     for (std::size_t index = 0; index < events.size(); ++index) {
         const auto earlier = std::span{events}.first(index);
         const auto replayed = mtg::replay(rules.catalog(), state, earlier);

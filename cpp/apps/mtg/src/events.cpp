@@ -37,10 +37,12 @@ bool spend(ManaPool& pool, const ManaPool& mana) {
 bool holds(const Side& side, Card card) { return std::ranges::contains(side.hand, HandCard{card}); }
 
 // What replay remembers of a move for its later events to be checked against: a
-// permanent sacrificed to pay for an ability, and the object resolving.
+// permanent sacrificed to pay for an ability, the object resolving, and whether
+// a step or phase has begun.
 struct Memory {
     std::optional<Sacrificed> sacrificed;
     std::optional<StackObject> resolving;
+    bool begun = false;
 };
 
 // Applies one event to the state it changes. Each is false if it does not fit.
@@ -55,6 +57,31 @@ struct Applying {
     [[nodiscard]] bool moved() const {
         memory = {};
         return true;
+    }
+
+    // Who receives priority, other than by a pass: the player whose turn it is
+    // after a step, a resolution or a move awaited without priority; after a
+    // choice of legend the one it was due to; and otherwise the player who moved.
+    [[nodiscard]] Player holder() const {
+        if (memory.begun) {
+            return state.active;
+        }
+        if (state.awaits == Awaits::priority) {
+            return memory.resolving ? state.active : state.priority;
+        }
+        const bool keeping =
+            state.awaits == Awaits::legend_a || state.awaits == Awaits::legend_b;
+        return keeping ? state.priority : state.active;
+    }
+
+    // Whether a creature of that player with lifelink attacks or blocks.
+    [[nodiscard]] bool lifelinking(Player player) const {
+        return std::ranges::any_of(
+            side_of(state, player).battlefield, [&](const Permanent& permanent) {
+                return traits_of(catalog, permanent).lifelink &&
+                       (player == state.active ? permanent.attacking
+                                               : permanent.blocking.has_value());
+            });
     }
 
     // Whether the resolving spell is this player's and this card.
@@ -101,6 +128,9 @@ struct Applying {
     }
 
     bool operator()(const GivenPriority& event) const {
+        if (event.player != (event.passed ? opponent(Rules::to_move(state)) : holder())) {
+            return false;
+        }
         state.awaits = Awaits::priority;
         state.priority = event.player;
         state.passed = event.passed;
@@ -109,6 +139,9 @@ struct Applying {
 
     bool operator()(const Await& event) const {
         if (event.what == Awaited::keep) {
+            if (legend_chooser(catalog, state) != event.player || event.then != holder()) {
+                return false;
+            }
             state.awaits = event.player == Player::a ? Awaits::legend_a : Awaits::legend_b;
             state.priority = event.then;
             state.passed = false;
@@ -126,12 +159,7 @@ struct Applying {
     }
 
     bool operator()(const StepBegun& event) const {
-        // Each damage step divides its damage afresh.
-        if (event.step == Phase::combat_damage) {
-            for (Permanent& permanent : side_of(state, opponent(state.active)).battlefield) {
-                permanent.assigned = 0;
-            }
-        }
+        memory.begun = true;
         state.phase = event.step;
         state.passed = false;
         return true;
@@ -271,15 +299,22 @@ struct Applying {
                       [&](Permanent& permanent) { permanent.damage += event.amount; });
     }
 
+    // A resolving object's life is its controller's, and combat's is gained by a
+    // player with lifelink there.
     bool operator()(const LifeGained& event) const {
+        if (memory.resolving ? event.player != memory.resolving->controller
+                             : !lifelinking(event.player)) {
+            return false;
+        }
         side_of(state, event.player).life += event.amount;
         return true;
     }
 
     bool operator()(const CombatDealt& /*event*/) const {
-        if (state.phase == Phase::first_strike_damage) {
-            for (Side& side : state.sides) {
-                for (Permanent& permanent : side.battlefield) {
+        for (Side& side : state.sides) {
+            for (Permanent& permanent : side.battlefield) {
+                permanent.assigned = 0;
+                if (state.phase == Phase::first_strike_damage) {
                     permanent.struck_early = strikes(catalog, permanent, state.phase);
                 }
             }
@@ -340,7 +375,6 @@ struct Applying {
                 permanent.attacking = false;
                 permanent.blocked = false;
                 permanent.blocking.reset();
-                permanent.assigned = 0;
             }
         }
         return true;

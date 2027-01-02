@@ -34,6 +34,15 @@ std::vector<std::size_t> keepable(const Catalog& catalog, const Battlefield& own
     return result;
 }
 
+std::optional<Player> legend_chooser(const Catalog& catalog, const State& state) {
+    for (const Player player : {state.active, opponent(state.active)}) {
+        if (!keepable(catalog, side_of(state, player).battlefield).empty()) {
+            return player;
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<Card> in_card_order(const Cards& cards) {
     std::vector<Card> result;
     for (Card card = 0; card < cards.size(); ++card) {
@@ -309,13 +318,9 @@ turn_game::Outcome<State> give_priority(const Catalog& catalog, State state, Pla
     }
     state.awaits = Awaits::priority;
     state.priority = player;
-    // Two legends of a name are chosen between before anyone has priority, the
-    // player whose turn it is first.
-    for (const Player chooser : {state.active, opponent(state.active)}) {
-        if (!keepable(catalog, side_of(state, chooser).battlefield).empty()) {
-            state.awaits = chooser == Player::a ? Awaits::legend_a : Awaits::legend_b;
-            break;
-        }
+    // Two legends of a name are chosen between before anyone has priority.
+    if (const auto chooser = legend_chooser(catalog, state)) {
+        state.awaits = *chooser == Player::a ? Awaits::legend_a : Awaits::legend_b;
     }
     return state;
 }
@@ -347,10 +352,12 @@ turn_game::Outcome<State> deal_damage(const Catalog& catalog, State state) {
         deal(strike.traits, side_of(state, strike.controller), strike.amount,
              number != nullptr ? find(state, *number) : nullptr, touched);
     }
-    // A later grant of first strike cannot take away the regular damage step.
-    if (state.phase == Phase::first_strike_damage) {
-        for (Side& side : state.sides) {
-            for (Permanent& permanent : side.battlefield) {
+    // No division is left once the damage is dealt. A later grant of first strike
+    // cannot take away the regular damage step.
+    for (Side& side : state.sides) {
+        for (Permanent& permanent : side.battlefield) {
+            permanent.assigned = 0;
+            if (state.phase == Phase::first_strike_damage) {
                 permanent.struck_early = strikes(catalog, permanent, state.phase);
             }
         }
@@ -405,13 +412,7 @@ turn_game::Outcome<State> end_step(const Catalog& catalog, State state) {
                 permanent.attacking = false;
                 permanent.blocked = false;
                 permanent.blocking.reset();
-                permanent.assigned = 0;
             }
-        }
-    }
-    if (state.phase == Phase::first_strike_damage) {
-        for (Permanent& permanent : side_of(state, opponent(state.active)).battlefield) {
-            permanent.assigned = 0;
         }
     }
     enter(state, following(catalog, state));

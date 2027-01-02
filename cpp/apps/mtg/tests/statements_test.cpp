@@ -1341,8 +1341,8 @@ TEST_CASE("Discounts apply to tapped targets only") {
     CHECK(statements::MANA_1_1(rules, state, choice));
 }
 
-// Spec: LOG-1.1 "Every function of the rules that changes the state reports events that, applied
-// to the state it was given, give its result."
+// Spec: LOG-1.1 "Every call that starts a game or makes a move reports events that, applied to
+// the state it was given, give its result."
 // Why: LOG-1 says replaying the events gives the game: a change no event says would be lost.
 TEST_CASE("LOG_1_1") {
     CHECK(rc::check([] {

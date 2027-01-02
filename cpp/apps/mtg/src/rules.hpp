@@ -61,6 +61,9 @@ bool dies(const Catalog& catalog, const Permanent& permanent,
 // Double strike participates in both steps, first strike only in the earlier one.
 bool strikes(const Catalog& catalog, const Permanent& permanent, Phase phase);
 
+// Who must choose a legend to keep: the player whose turn it is first.
+std::optional<Player> legend_chooser(const Catalog& catalog, const State& state);
+
 // Whether an attacker's damage is still to be divided.
 bool any_undivided(const Catalog& catalog, const State& state);
 
