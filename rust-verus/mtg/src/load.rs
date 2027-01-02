@@ -691,7 +691,7 @@ fn read_effect(node: &Node) -> (effect: Option<Deed>)
                     let ghost items = tree(*pump->0)->List_0;
                     assert(items[0] == tree(l@[0]) && items[1] == tree(l@[1]));
                     match (number(Some(&l[0]), 0, 20), number(Some(&l[1]), 0, 20)) {
-                        (Some(p), Some(q)) => Some(Deed::Pump(p, q)),
+                        (Some(p), Some(q)) => if p > 0 || q > 0 { Some(Deed::Pump(p, q)) } else { None },
                         _ => None,
                     }
                 } else {

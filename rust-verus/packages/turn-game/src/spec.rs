@@ -59,6 +59,9 @@ pub trait Game {
     /// A move, and what it stands for.
     type Move: View;
 
+    /// One thing a move reports, and what that stands for.
+    type Event: View;
+
     spec fn model(state: Self::State) -> Self::Model;
 
     spec fn sight(seen: Self::Seen) -> Self::Sight;
@@ -78,6 +81,9 @@ pub trait Game {
     spec fn after(s: Self::Model, m: <Self::Move as View>::V) -> Step<Self::Model>;
 
     spec fn view(s: Self::Model) -> Self::Sight;
+
+    /// What a legal move reports.
+    spec fn events(s: Self::Model, m: <Self::Move as View>::V) -> Seq<<Self::Event as View>::V>;
 
     /// Lowered, as [`lower`] has it, by every legal move that does not end the
     /// game.
@@ -123,6 +129,23 @@ pub trait Game {
             Self::sound(seen),
     ;
 
+    /// `apply`, giving the move's events back with its result.
+    fn make(state: Self::State, m: Self::Move) -> (made: (Step<Self::State>, Vec<Self::Event>))
+        requires
+            Self::wf(state),
+            Self::legal(Self::model(state), m@),
+        ensures
+            match made.0 {
+                Step::Next(next) => Self::wf(next) && Self::after(Self::model(state), m@)
+                    == Step::Next(Self::model(next)),
+                Step::Won(side) => Self::after(Self::model(state), m@) == Step::<Self::Model>::Won(
+                    side,
+                ),
+            },
+            made.1@.map_values(|e: Self::Event| e@) == Self::events(Self::model(state), m@),
+    ;
+
+    /// `make`, for a caller that does not ask for the events.
     fn apply(state: Self::State, m: Self::Move) -> (step: Step<Self::State>)
         requires
             Self::wf(state),

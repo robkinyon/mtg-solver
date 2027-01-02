@@ -18,6 +18,7 @@ impl Game for Nim {
     type Seen = u32;
     type Sight = ();
     type Move = u32;
+    type Event = u32;
 
     fn whose(heap: &Heap) -> Side {
         heap.mover
@@ -25,6 +26,10 @@ impl Game for Nim {
 
     fn see(heap: &Heap) -> u32 {
         heap.stones
+    }
+
+    fn make(heap: Heap, taken: u32) -> (Step<Heap>, Vec<u32>) {
+        (Self::apply(heap, taken), vec![taken])
     }
 
     fn apply(heap: Heap, taken: u32) -> Step<Heap> {
@@ -54,6 +59,17 @@ impl Strategy<Nim> for TakeOne {
     fn choose(&self, _: &u32) -> u32 {
         1
     }
+}
+
+#[test]
+fn a_move_comes_back_with_its_events() {
+    let heap = Heap {
+        stones: 3,
+        mover: Side::A,
+    };
+    let (step, events) = Nim::make(heap, 2);
+    assert!(matches!(step, Step::Next(Heap { stones: 1, .. })));
+    assert_eq!(events, [2]);
 }
 
 #[test]

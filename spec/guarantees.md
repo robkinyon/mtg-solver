@@ -106,6 +106,9 @@ What is not promised or not built, as of milestone 7A.
   chooser. Neither covers each function of the rules on any state: replaying
   relies on no two permanents sharing a number. Haskell and C++ test it on
   sampled states and moves.
+- In Rust with Verus replaying events, and refusing those that disagree with the
+  state, is proved about the rules as written out for the proofs. The program
+  has no replay of its own to run.
 - [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
   their guarantee is a person's judgement.
 

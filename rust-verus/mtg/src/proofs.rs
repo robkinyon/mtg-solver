@@ -3503,11 +3503,37 @@ pub proof fn key_1_16()
 pub proof fn log_1_1()
     ensures LOG_1_1(),
 {
-    assert forall|s: State, m: Move| playable(s) && calm(s) && #[trigger] legal(s, m) implies replay(
+    assert forall|s: State, m: Move| playable(s) && calm(s) && #[trigger] legal(s, m) implies rebuild(
         s,
         events(s, m),
     ) == Some(apply(s, m)) by {
         lemma_replays(s, m);
+    }
+    assert forall|s: State, side: Side, number: nat, card: nat, ability: nat, target: Option<
+        Target<nat>,
+    >| !on_field(s.player(side).battlefield, number) implies #[trigger] rebuild(
+        s,
+        seq![Event::Activation(side, number, card, ability, target)],
+    ) is None by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State, side: Side, card: nat| side != s.active implies #[trigger] rebuild(
+        s,
+        seq![Event::Drawn(side, card)],
+    ) is None by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State, side: Side, card: nat, number: nat| #[trigger] rebuild(
+        s,
+        seq![Event::Entering(side, card, number)],
+    ) is None by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State| s.stack.len() == 0 implies #[trigger] rebuild(
+        s,
+        seq![Event::Resolving],
+    ) is None by {
+        lemma_one(s, Event::Resolving);
     }
 }
 
@@ -3536,6 +3562,9 @@ pub proof fn lemma_logged(start: State, moves: Seq<Move>)
     ensures
         replay(start, logged(start, moves).1) == Some(logged(start, moves).0),
         logged(start, moves).0 matches Step::Next(s) ==> playable(s) && calm(s),
+        check(start, blank(), logged(start, moves).1),
+        logged(start, moves).0 is Next ==> recall(start, blank(), logged(start, moves).1)
+            == blank(),
     decreases moves.len(),
 {
     hide(legal);
@@ -3544,8 +3573,12 @@ pub proof fn lemma_logged(start: State, moves: Seq<Move>)
     hide(playable);
     hide(calm);
     hide(replay);
+    hide(check);
+    hide(recall);
     if moves.len() == 0 {
         reveal(replay);
+        reveal(check);
+        reveal(recall);
     } else {
         lemma_logged(start, moves.drop_last());
         let (reached, said) = logged(start, moves.drop_last());
@@ -3555,6 +3588,7 @@ pub proof fn lemma_logged(start: State, moves: Seq<Move>)
                 lemma_replays(s, m);
                 lemma_keeps_playable(s, m);
                 lemma_then(start, said, events(s, m), s);
+                lemma_check_then(start, blank(), said, events(s, m), s);
                 lemma_calm(s, m);
             }
         }
@@ -3566,7 +3600,7 @@ pub proof fn lemma_logged(start: State, moves: Seq<Move>)
 pub proof fn log_1_2()
     ensures LOG_1_2(),
 {
-    assert forall|start: State, moves: Seq<Move>| playable(start) && calm(start) implies replay(
+    assert forall|start: State, moves: Seq<Move>| playable(start) && calm(start) implies rebuild(
         start,
         (#[trigger] logged(start, moves)).1,
     ) == Some(logged(start, moves).0) by {
@@ -3590,6 +3624,36 @@ pub proof fn log_1_2()
 pub proof fn lemma_order_of_priority()
     ensures order_of_priority(),
 {
+    assert forall|cards: Seq<Face>, p: Player, side: Side| #[trigger] deaths(cards, p, side)
+        == p.battlefield.filter(|x: Permanent<nat>| dies(cards, x)).map_values(
+        |x: Permanent<nat>|
+            Event::Died(
+                side,
+                x.number,
+                x.card,
+                if toughness(cards, x) == 0 {
+                    Death::Toughness
+                } else {
+                    Death::Damage
+                },
+            ),
+    ) by {
+        assert(deaths(cards, p, side) =~= p.battlefield.filter(
+            |x: Permanent<nat>| dies(cards, x),
+        ).map_values(
+            |x: Permanent<nat>|
+                Event::Died(
+                    side,
+                    x.number,
+                    x.card,
+                    if toughness(cards, x) == 0 {
+                        Death::Toughness
+                    } else {
+                        Death::Damage
+                    },
+                ),
+        ));
+    }
 }
 
 // Spec: LOG-1.3

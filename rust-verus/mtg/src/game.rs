@@ -33,7 +33,7 @@ use crate::rules::*;
 #[cfg(verus_only)]
 use crate::sums::*;
 use crate::strategy::{Greedy, Sight};
-use crate::events::{Awaited, Event, Log, Loss};
+use crate::events::{Awaited, Event, Kept, Log, Loss, Unkept};
 #[cfg(verus_only)]
 use crate::events::*;
 #[cfg(verus_only)]
@@ -422,7 +422,7 @@ impl Table {
     }
 
     /// Both pools empty, and the step or phase `phase` begins.
-    fn enter(&mut self, phase: Phase, log: &mut Log)
+    fn enter(&mut self, phase: Phase, log: &mut dyn Log)
         requires
             shaped(*old(self)),
         ensures
@@ -566,7 +566,7 @@ impl Table {
 
     // ---- Turns. ----
 
-    fn end_turn(&mut self, log: &mut Log)
+    fn end_turn(&mut self, log: &mut dyn Log)
         requires
             shaped(*old(self)),
             old(self).turn <= 2 * MOST_CARDS + 1,
@@ -598,7 +598,7 @@ impl Table {
         }
     }
 
-    fn cleanup(&mut self, log: &mut Log)
+    fn cleanup(&mut self, log: &mut dyn Log)
         requires
             shaped(*old(self)),
             old(self).turn <= 2 * MOST_CARDS + 1,
@@ -1117,6 +1117,21 @@ impl Table {
         amount
     }
 
+    /// What the permanent notes about first strike as this damage step deals.
+    fn strike_noted(&self, p: Permanent<usize>) -> (note: bool)
+        requires
+            p.card < self.catalog.cards@.len(),
+        ensures
+            note == strike_note(self.phase, faces_of(self.catalog.cards@), permanent(p)),
+    {
+        assert(faces_of(self.catalog.cards@)[p.card as int] == self.catalog.cards@[p.card as int]@);
+        if let Phase::EarlyDamage = self.phase {
+            self.catalog.cards[p.card].keywords.first_strike
+                || self.catalog.cards[p.card].keywords.double_strike || p.granted.first_strike
+        } else {
+            p.struck_early
+        }
+    }
     /// Every attacking and blocking creature deals its damage at once.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(60)]
@@ -1170,7 +1185,7 @@ impl Table {
             let mut struck = p;
             assert(fine(cards, p));
             assert(cards[p.card as int] == self.catalog.cards@[p.card as int]@);
-            struck.struck_early = self.catalog.cards[p.card].keywords.first_strike || p.granted.first_strike;
+            struck.struck_early = self.strike_noted(p);
             struck.touched = false;
             if let Combat::Attacking { blocked } = p.combat {
                 let (taken, touched) = self.blocking_power(theirs, p.number);
@@ -1210,7 +1225,7 @@ impl Table {
             let mut struck = q;
             assert(fine(cards, q));
             assert(cards[q.card as int] == self.catalog.cards@[q.card as int]@);
-            struck.struck_early = self.catalog.cards[q.card].keywords.first_strike || q.granted.first_strike;
+            struck.struck_early = self.strike_noted(q);
             struck.touched = false;
             if let Combat::Blocking { attacker, assigned } = q.combat {
                 if matches!(self.phase, Phase::EarlyDamage) {
@@ -1258,7 +1273,7 @@ impl Table {
     }
 
     /// Combat damage is dealt once all of it is divided.
-    fn damage_step(&mut self, log: &mut Log)
+    fn damage_step(&mut self, log: &mut dyn Log)
         requires
             old(self).fit_to_add(),
         ensures
@@ -1286,7 +1301,7 @@ impl Table {
     /// turn.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    fn begin_draw(self, log: &mut Log) -> (step: Step<Table>)
+    fn begin_draw(self, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(self),
             self.priority is Some,
@@ -1352,7 +1367,7 @@ impl Table {
     /// Combat ends, and the second main phase begins.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    fn end_combat(&mut self, log: &mut Log)
+    fn end_combat(&mut self, log: &mut dyn Log)
         requires
             fits(*old(self)),
             old(self).priority is Some,
@@ -1387,7 +1402,7 @@ impl Table {
     /// The end step is over: cleanup, and the next turn if the hand is small enough.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    fn begin_cleanup(&mut self, log: &mut Log)
+    fn begin_cleanup(&mut self, log: &mut dyn Log)
         requires
             fits(*old(self)),
             old(self).priority is Some,
@@ -1426,7 +1441,7 @@ impl Table {
     /// Blocks or the first damage step end: the next damage step begins.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    fn begin_damage(&mut self, log: &mut Log)
+    fn begin_damage(&mut self, log: &mut dyn Log)
         requires
             fits(*old(self)),
             old(self).priority is Some,
@@ -1465,7 +1480,7 @@ impl Table {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(200)]
     /// Both players have passed with the stack empty.
-    fn advance(self, log: &mut Log) -> (step: Step<Table>)
+    fn advance(self, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(self),
             self.priority is Some,
@@ -2062,7 +2077,7 @@ impl Table {
     #[verifier::rlimit(40)]
     #[verifier::spinoff_prover]
     #[verifier::rlimit(300)]
-    fn resolve(&mut self, log: &mut Log)
+    fn resolve(&mut self, log: &mut dyn Log)
         requires
             fits(*old(self)),
             old(self).priority is Some,
@@ -2269,7 +2284,7 @@ impl Table {
     #[verifier::rlimit(60)]
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    fn run_list(&mut self, item: StackItem<usize>, log: &mut Log)
+    fn run_list(&mut self, item: StackItem<usize>, log: &mut dyn Log)
         requires
             shaped(*old(self)),
             item.card < old(self).catalog.cards@.len(),
@@ -2660,7 +2675,7 @@ impl Table {
 
     /// State-based actions: a player with no life loses; creatures that die
     /// leave.
-    fn settle(self, log: &mut Log) -> (step: Step<Table>)
+    fn settle(self, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             self.priority is Some,
             self.fit(),
@@ -2716,57 +2731,66 @@ impl Table {
 
     // ---- Moves. ----
 
-    /// Uses an ability of the permanent in place `i` of seat `k`.
+    /// The events of an activation, as its cost is paid, and what the rest of
+    /// it turns on.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(60)]
-    fn activate(
-        &mut self,
+    fn report_activation(
+        &self,
         k: usize,
         i: usize,
         ability: usize,
         spend: Five<usize>,
         target: Option<Target<usize>>,
-        log: &mut Log,
-    )
+        log: &mut dyn Log,
+    ) -> (what: (bool, StackItem<usize>, bool))
         requires
-            fits(*old(self)),
+            fits(*self),
             k < 2,
-            old(self).priority == Some(
+            self.priority == Some(
                 if k == 0 {
                     Side::A
                 } else {
                     Side::B
                 },
             ),
-            i < old(self).seats@[k as int].battlefield@.len(),
+            i < self.seats@[k as int].battlefield@.len(),
             legal(
-                state_of(*old(self)),
+                state_of(*self),
                 Move::Activate(
-                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    self.seats@[k as int].battlefield@[i as int].number as nat,
                     ability as nat,
                     widen(spend),
                     target_in(target),
                 ),
             ),
             find(
-                field_of(old(self).seats@[k as int].battlefield@),
-                old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                field_of(self.seats@[k as int].battlefield@),
+                self.seats@[k as int].battlefield@[i as int].number as nat,
             ) == i,
         ensures
-            shaped(*final(self)),
-            effect_of_move(
-                state_of(*old(self)),
-                Move::Activate(
-                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
-                    ability as nat,
-                    widen(spend),
-                    target_in(target),
-                ),
-            ) == Step::Next(state_of(*final(self))),
+            ({
+                let p = self.seats@[k as int].battlefield@[i as int];
+                let used = faces_of(self.catalog.cards@)[p.card as int].abilities[ability as int];
+                let (sacrifices, item, quiet) = what;
+                &&& sacrifices == (sacrifices_in(used.cost) > 0)
+                &&& item == (StackItem {
+                    controller: if k == 0 {
+                        Side::A
+                    } else {
+                        Side::B
+                    },
+                    card: p.card,
+                    ability: Some(ability),
+                    source: p.number,
+                    target,
+                })
+                &&& quiet == mana_only(used.effects)
+            }),
             final(log)@ == old(log)@ + activate_events(
-                state_of(*old(self)),
+                state_of(*self),
                 Move::Activate(
-                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    self.seats@[k as int].battlefield@[i as int].number as nat,
                     ability as nat,
                     widen(spend),
                     target_in(target),
@@ -2829,20 +2853,87 @@ impl Table {
         assert(effects_of_item(s.cards, item_in(item)) == used.effects);
         assert(small_list(used.effects));
         let quiet = self.adds_only(item);
-        if mana {
-            log.say(Event::ManaSpent(item.controller, spend));
-        }
-        if taps {
-            log.say(Event::BecameTapped(p.number));
-        }
-        if sacrifices {
-            log.say(Event::Sacrificed(item.controller, p.number, p.card));
-        }
+        report::report_cost(item, spend, mana, taps, sacrifices, log);
         if quiet {
             self.report_mana(item, log);
         } else {
             log.say(Event::Activation(item.controller, p.number, p.card, ability, target));
         }
+        assert(log@ =~= old(log)@ + activate_events(
+            s,
+            Move::Activate(p.number as nat, ability as nat, widen(spend), target_in(target)),
+        ));
+        (sacrifices, item, quiet)
+    }
+
+    /// Uses an ability of the permanent in place `i` of seat `k`.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
+    fn activate(
+        &mut self,
+        k: usize,
+        i: usize,
+        ability: usize,
+        spend: Five<usize>,
+        target: Option<Target<usize>>,
+        log: &mut dyn Log,
+    )
+        requires
+            fits(*old(self)),
+            k < 2,
+            old(self).priority == Some(
+                if k == 0 {
+                    Side::A
+                } else {
+                    Side::B
+                },
+            ),
+            i < old(self).seats@[k as int].battlefield@.len(),
+            legal(
+                state_of(*old(self)),
+                Move::Activate(
+                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    ability as nat,
+                    widen(spend),
+                    target_in(target),
+                ),
+            ),
+            find(
+                field_of(old(self).seats@[k as int].battlefield@),
+                old(self).seats@[k as int].battlefield@[i as int].number as nat,
+            ) == i,
+        ensures
+            shaped(*final(self)),
+            effect_of_move(
+                state_of(*old(self)),
+                Move::Activate(
+                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    ability as nat,
+                    widen(spend),
+                    target_in(target),
+                ),
+            ) == Step::Next(state_of(*final(self))),
+            final(log)@ == old(log)@ + activate_events(
+                state_of(*old(self)),
+                Move::Activate(
+                    old(self).seats@[k as int].battlefield@[i as int].number as nat,
+                    ability as nat,
+                    widen(spend),
+                    target_in(target),
+                ),
+            ),
+    {
+        let ghost s = state_of(*self);
+        let ghost side = s.actor();
+        let ghost me = s.player(side);
+        let p = self.seats[k].battlefield[i];
+        assert(me.battlefield[i as int] == permanent(p));
+        assert(cards_known(s.cards.len(), me));
+        let ghost used = s.cards[p.card as int].abilities[ability as int];
+        assert(s.cards[p.card as int] == self.catalog.cards@[p.card as int]@);
+        let (sacrifices, item, quiet) = self.report_activation(k, i, ability, spend, target, log);
+        assert(effects_of_item(s.cards, item_in(item)) == used.effects);
+        assert(small_list(used.effects));
         self.passed = false;
         let ghost held = state_of(*self);
         let pool = self.seats[k].pool;
@@ -2880,10 +2971,6 @@ impl Table {
             self.stack.push(item);
             assert(stack_of(stacked.push(item)) =~= stack_of(stacked).push(item_in(item)));
         }
-        assert(log@ =~= old(log)@ + activate_events(
-            s,
-            Move::Activate(p.number as nat, ability as nat, widen(spend), target_in(target)),
-        ));
     }
 }
 
@@ -2955,6 +3042,8 @@ impl Game for Magic {
 
     type Move = Action;
 
+    type Event = Event<usize>;
+
     open spec fn model(table: Table) -> State {
         state_of(table)
     }
@@ -2998,6 +3087,10 @@ impl Game for Magic {
 
     open spec fn view(s: State) -> Sight {
         view(s)
+    }
+
+    open spec fn events(s: State, m: Move) -> Seq<crate::events::Event> {
+        crate::events::events(s, m)
     }
 
     open spec fn count(s: State) -> (nat, nat) {
@@ -3059,8 +3152,19 @@ impl Game for Magic {
         Seen { me, game }
     }
 
+    fn make(table: Table, m: Action) -> (made: (Step<Table>, Vec<Event<usize>>)) {
+        let mut log = Kept(Vec::new());
+        let ghost s = state_of(table);
+        let ghost act = m@;
+        assert(log@ =~= Seq::empty());
+        let step = Self::play_move(table, m, &mut log);
+        assert(log@ =~= events(s, act));
+        assert(log.0@.map_values(|e: Event<usize>| e@) =~= log@);
+        (step, log.0)
+    }
+
     fn apply(table: Table, m: Action) -> (step: Step<Table>) {
-        Self::play_move(table, m, &mut Log::off())
+        Self::play_move(table, m, &mut Unkept(Ghost(Seq::empty())))
     }
 }
 
@@ -3068,7 +3172,7 @@ impl Magic {
     /// Makes a legal move, reporting its events.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
-    fn play_move(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn play_move(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3109,7 +3213,7 @@ impl Magic {
     }
 
     /// What the move itself does, before state-based actions.
-    fn perform(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn perform(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3139,7 +3243,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_play_land(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_play_land(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3198,7 +3302,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_cast(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_cast(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3266,7 +3370,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(300)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_activation(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_activation(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3314,7 +3418,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_attack(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_attack(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3371,7 +3475,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_block(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_block(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3439,7 +3543,7 @@ impl Magic {
     #[cfg_attr(not(verus_only), allow(unused_variables))]
     // Verus spells out the fields of a `let`-`else` pattern.
     #[allow(non_shorthand_field_patterns)]
-    fn make_assign(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_assign(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3520,7 +3624,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_discard(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_discard(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3574,7 +3678,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_keep_one(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_keep_one(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3624,7 +3728,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_pass(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_pass(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3673,7 +3777,7 @@ impl Magic {
     #[verifier::spinoff_prover]
     #[verifier::rlimit(100)]
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn make_done(table: Table, m: Action, log: &mut Log) -> (step: Step<Table>)
+    fn make_done(table: Table, m: Action, log: &mut dyn Log) -> (step: Step<Table>)
         requires
             fits(table),
             legal(state_of(table), m@),
@@ -3723,7 +3827,7 @@ impl Magic {
 
     /// State-based actions, if a player would receive priority.
     #[cfg_attr(not(verus_only), allow(unused_variables))]
-    fn after_move(table: Table, s: Ghost<State>, m: Ghost<Move>, log: &mut Log) -> (step: Step<
+    fn after_move(table: Table, s: Ghost<State>, m: Ghost<Move>, log: &mut dyn Log) -> (step: Step<
         Table,
     >)
         requires

@@ -1172,11 +1172,19 @@ pub open spec fn KEY_1_4() -> bool {
         }
     }
     &&& forall|phase: Phase, cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>|
-        #[trigger] struck_attacker(phase, cards, field, p).struck_early == (
-        cards[p.card as int].keywords.first_strike || p.granted.first_strike)
+        #[trigger] struck_attacker(phase, cards, field, p).struck_early == if phase is EarlyDamage {
+        cards[p.card as int].keywords.first_strike || cards[p.card as int].keywords.double_strike
+            || p.granted.first_strike
+    } else {
+        p.struck_early
+    }
     &&& forall|phase: Phase, cards: Seq<Face>, a: Seq<Permanent<nat>>, field: Seq<Permanent<nat>>, q: Permanent<nat>|
-        #[trigger] struck_blocker(phase, cards, a, field, q).struck_early == (
-        cards[q.card as int].keywords.first_strike || q.granted.first_strike)
+        #[trigger] struck_blocker(phase, cards, a, field, q).struck_early == if phase is EarlyDamage {
+        cards[q.card as int].keywords.first_strike || cards[q.card as int].keywords.double_strike
+            || q.granted.first_strike
+    } else {
+        q.struck_early
+    }
     &&& forall|s: State, p: Permanent<nat>|
         p.combat == (Combat::<nat>::Attacking { blocked: false }) ==> #[trigger] player_damage(s, p)
             == combat_power(s.cards, p, s.phase)
@@ -1927,10 +1935,26 @@ pub open spec fn SAMPLE_1_2() -> bool {
 /// made in gives the state and the winner making it gives. Of states in which
 /// no two permanents share a number, as `playable` has it.
 pub open spec fn LOG_1_1() -> bool {
-    forall|s: State, m: Move|
-        playable(s) && calm(s) && #[trigger] legal(s, m) ==> replay(s, events(s, m)) == Some(
+    &&& forall|s: State, m: Move|
+        playable(s) && calm(s) && #[trigger] legal(s, m) ==> rebuild(s, events(s, m)) == Some(
             apply(s, m),
         )
+    // What disagrees with the state is refused: a source that is not there and
+    // was not sacrificed, a draw by another player, a card entering that is not
+    // resolving.
+    &&& forall|s: State, side: Side, number: nat, card: nat, ability: nat, target: Option<
+        Target<nat>,
+    >|
+        !on_field(s.player(side).battlefield, number) ==> #[trigger] rebuild(
+            s,
+            seq![Event::Activation(side, number, card, ability, target)],
+        ) is None
+    &&& forall|s: State, side: Side, card: nat|
+        side != s.active ==> #[trigger] rebuild(s, seq![Event::Drawn(side, card)]) is None
+    &&& forall|s: State, side: Side, card: nat, number: nat|
+        #[trigger] rebuild(s, seq![Event::Entering(side, card, number)]) is None
+    &&& forall|s: State|
+        s.stack.len() == 0 ==> #[trigger] rebuild(s, seq![Event::Resolving]) is None
 }
 
 /// A game's moves from `start`: where it has come to and what they reported.
@@ -1957,7 +1981,7 @@ pub open spec fn logged(start: State, moves: Seq<Move>) -> (Step<State>, Seq<Eve
 /// such a start.
 pub open spec fn LOG_1_2() -> bool {
     &&& forall|start: State, moves: Seq<Move>|
-        playable(start) && calm(start) ==> replay(start, (#[trigger] logged(start, moves)).1)
+        playable(start) && calm(start) ==> rebuild(start, (#[trigger] logged(start, moves)).1)
             == Some(logged(start, moves).0)
     &&& forall|cards: Seq<Face>, a: Seq<nat>, b: Seq<nat>, seed: u64, g: nat|
         dealable(cards, a) && dealable(cards, b) && cards_sound(cards) ==> {
@@ -1994,6 +2018,26 @@ pub open spec fn LOG_1_3() -> bool {
 
 /// Priority, and keeping a legend.
 pub open spec fn order_of_priority() -> bool {
+    // Each of a side's creatures that dies, in the order they entered.
+    &&& forall|cards: Seq<Face>, p: Player, side: Side|
+        #[trigger] deaths(cards, p, side) == p.battlefield.filter(
+            |x: Permanent<nat>| dies(cards, x),
+        ).map_values(
+            |x: Permanent<nat>|
+                Event::Died(
+                    side,
+                    x.number,
+                    x.card,
+                    if toughness(cards, x) == 0 {
+                        Death::Toughness
+                    } else {
+                        Death::Damage
+                    },
+                ),
+        )
+    // The legends not kept are the others of the card kept.
+    &&& forall|card: nat, number: nat, x: Permanent<nat>|
+        #[trigger] goes_with(card, number)(x) <==> x.card == card && x.number != number
     &&& forall|s: State, side: Side, passed: bool|
         {
             let said = #[trigger] grant_events(s, side, passed);
@@ -2223,6 +2267,22 @@ pub open spec fn order_of_resolving() -> bool {
         #[trigger] affect_events(s, item, Effect::Pump(p, t), Target::Creature(c)) == seq![
             Event::Pumped(c, p, t),
         ]
+    // Destroying reports nothing of an indestructible creature.
+    &&& forall|s: State, item: StackItem<nat>, b: bool, a: bool, most: Option<nat>, c: nat|
+        #[trigger] affect_events(s, item, Effect::Destroy(b, a, most), Target::Creature(c)) == {
+            let side = if on_field(s.a.battlefield, c) {
+                Side::A
+            } else {
+                Side::B
+            };
+            let field = s.player(side).battlefield;
+            let p = field[find(field, c)];
+            if s.cards[p.card as int].keywords.indestructible || p.granted.indestructible {
+                Seq::<Event>::empty()
+            } else {
+                seq![Event::Destroyed(side, c, p.card)]
+            }
+        }
 }
 
 /// A step ending and the next beginning, and the end of a turn.
@@ -2331,8 +2391,63 @@ pub open spec fn order_of_combat() -> bool {
     &&& forall|s: State|
         s.phase is EarlyDamage || s.phase is CombatDamage ==> #[trigger] events(s, Move::Done)
             == strike_events(s)
-    &&& forall|source: Source, to: Target<nat>, deathtouch: bool|
-        #[trigger] dealt(source, to, 0, deathtouch) == Seq::<Event>::empty()
+    // One hit for each positive share, and one gain for each positive total.
+    &&& forall|source: Source, to: Target<nat>, amount: nat, deathtouch: bool|
+        #[trigger] dealt(source, to, amount, deathtouch) == if amount > 0 {
+            seq![Event::Damaged(source, to, amount, deathtouch)]
+        } else {
+            Seq::<Event>::empty()
+        }
+    &&& forall|side: Side, amount: nat|
+        #[trigger] gained(side, amount) == if amount > 0 {
+            seq![Event::LifeGained(side, amount)]
+        } else {
+            Seq::<Event>::empty()
+        }
+    // An attacker's hits: on its blockers in their order, then on the player.
+    &&& forall|s: State, p: Permanent<nat>|
+        #[trigger] attacker_events(s, p) == {
+            let attackers = s.player(s.active).battlefield;
+            let blocking = s.player(s.active.spec_other()).battlefield;
+            if p.combat is Attacking {
+                blockers(blocking, p.number).map_values(
+                    |q: Permanent<nat>|
+                        dealt(
+                            Source::Permanent(p.number),
+                            Target::Creature(q.number),
+                            dealt_to(s.phase, s.cards, attackers, blocking, q),
+                            has_deathtouch(s.cards, p),
+                        ),
+                ).flatten() + dealt(
+                    Source::Permanent(p.number),
+                    Target::Player(s.active.spec_other()),
+                    player_damage(s, p),
+                    has_deathtouch(s.cards, p),
+                )
+            } else {
+                Seq::<Event>::empty()
+            }
+        }
+    &&& forall|s: State, q: Permanent<nat>|
+        #[trigger] blocker_events(s, q) == {
+            let attackers = s.player(s.active).battlefield;
+            match q.combat {
+                Combat::Blocking { attacker, .. } => {
+                    let i = find(attackers, attacker);
+                    if i < attackers.len() && attackers[i].combat is Attacking {
+                        dealt(
+                            Source::Permanent(q.number),
+                            Target::Creature(attacker),
+                            combat_power(s.cards, q, s.phase),
+                            has_deathtouch(s.cards, q),
+                        )
+                    } else {
+                        Seq::<Event>::empty()
+                    }
+                },
+                _ => Seq::<Event>::empty(),
+            }
+        }
 }
 
 /// A `die` or `lose` says a rule that applies to the state it is applied to.
@@ -2372,9 +2487,9 @@ pub open spec fn dealt_by(cards: Seq<Face>, p: Permanent<nat>, e: Event) -> bool
 }
 
 /// LOG-1.4: the rule on a `die` or `lose` applies where it is reported, and the
-/// source of `damage` is what dealt it: the instant or the permanent whose
-/// ability is resolving, or in combat a permanent attacking or blocking, which
-/// only a creature is declared to do.
+/// source of `damage` is the permanent that dealt it, by its ability or in
+/// combat, or the instant that did. Only a creature is declared to attack or
+/// block.
 pub open spec fn LOG_1_4() -> bool {
     &&& forall|s: State, m: Move, k: int|
         playable(s) && calm(s) && legal(s, m) && 0 <= k < events(s, m).len() ==> (#[trigger] replay(

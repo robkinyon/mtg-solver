@@ -15,7 +15,7 @@ use crate::game::target_in;
 #[cfg(verus_only)]
 use crate::load::widen;
 use crate::cards::{Five, Grant};
-use crate::rules::{Phase, Target};
+use crate::rules::{Phase, StackItem, Target};
 use turn_game::Side;
 
 verus! {
@@ -166,47 +166,54 @@ pub open spec fn event_of(e: Event<usize>) -> Event {
     }
 }
 
-/// Where the program reports events. A log that is off keeps nothing, so play
-/// that does not ask for events pays only a test for each.
-pub struct Log {
-    kept: Option<Vec<Event<usize>>>,
-    unkept: Ghost<Seq<Event>>,
-}
+/// Where the program reports events.
+pub trait Log {
+    spec fn view(&self) -> Seq<Event>;
 
-impl View for Log {
-    type V = Seq<Event>;
-
-    closed spec fn view(&self) -> Seq<Event> {
-        match self.kept {
-            Some(kept) => kept@.map_values(|e: Event<usize>| event_of(e)),
-            None => self.unkept@,
-        }
-    }
-}
-
-impl Log {
-    pub fn off() -> (log: Log)
-        ensures
-            log@ == Seq::<Event>::empty(),
-    {
-        Log { kept: None, unkept: Ghost(Seq::empty()) }
-    }
-
-    pub fn say(&mut self, e: Event<usize>)
+    fn say(&mut self, e: Event<usize>)
         ensures
             final(self)@ == old(self)@.push(event_of(e)),
-    {
-        match &mut self.kept {
-            Some(kept) => {
-                let ghost before = kept@;
-                kept.push(e);
-                assert(before.push(e).map_values(|e: Event<usize>| event_of(e))
-                    =~= before.map_values(|e: Event<usize>| event_of(e)).push(event_of(e)));
-            },
-            None => {
-                self.unkept = Ghost(self.unkept@.push(event_of(e)));
-            },
-        }
+    ;
+}
+
+/// A log that keeps them.
+pub struct Kept(pub Vec<Event<usize>>);
+
+impl Log for Kept {
+    open spec fn view(&self) -> Seq<Event> {
+        self.0@.map_values(|e: Event<usize>| event_of(e))
+    }
+
+    fn say(&mut self, e: Event<usize>) {
+        let ghost before = self.0@;
+        self.0.push(e);
+        assert(before.push(e).map_values(|e: Event<usize>| event_of(e)) =~= before.map_values(
+            |e: Event<usize>| event_of(e),
+        ).push(event_of(e)));
+    }
+}
+
+/// A log that keeps nothing, so play that does not ask for events pays nothing
+/// for them.
+pub struct Unkept(pub Ghost<Seq<Event>>);
+
+impl Log for Unkept {
+    open spec fn view(&self) -> Seq<Event> {
+        self.0@
+    }
+
+    // Only the proof reads what is not kept.
+    #[allow(unused_variables)]
+    fn say(&mut self, e: Event<usize>) {
+        self.0 = Ghost(self.0@.push(event_of(e)));
+    }
+}
+
+impl View for Event<usize> {
+    type V = Event;
+
+    open spec fn view(&self) -> Event {
+        event_of(*self)
     }
 }
 
@@ -247,10 +254,10 @@ pub open spec fn from_hand(p: Player, card: nat) -> Option<Player> {
 
 /// What a permanent notes as a damage step deals: `afresh` for the defending
 /// player's, whose assigned damage each step divides again.
-pub open spec fn noted(cards: Seq<Face>, afresh: bool) -> spec_fn(Permanent<nat>) -> Permanent<nat> {
+pub open spec fn noted(cards: Seq<Face>, phase: Phase, afresh: bool) -> spec_fn(Permanent<nat>) -> Permanent<nat> {
     |p: Permanent<nat>|
         Permanent {
-            struck_early: cards[p.card as int].keywords.first_strike || p.granted.first_strike,
+            struck_early: strike_note(phase, cards, p),
             touched: false,
             combat: match p.combat {
                 Combat::Blocking { attacker, .. } if afresh => Combat::Blocking {
@@ -391,11 +398,11 @@ pub open spec fn record(s: State, e: Event) -> Option<Step<State>> {
                 State {
                     a: all_permanents(
                         s.a,
-                        noted(s.cards, s.phase is EarlyDamage && s.active == Side::B),
+                        noted(s.cards, s.phase, s.phase is EarlyDamage && s.active == Side::B),
                     ),
                     b: all_permanents(
                         s.b,
-                        noted(s.cards, s.phase is EarlyDamage && s.active == Side::A),
+                        noted(s.cards, s.phase, s.phase is EarlyDamage && s.active == Side::A),
                     ),
                     ..s
                 },
@@ -498,6 +505,96 @@ pub open spec fn replay(s: State, events: Seq<Event>) -> Option<Step<State>>
             },
             None => None,
         }
+    }
+}
+
+// ---- Refusing what disagrees with the state. ----
+
+/// What replay remembers of a move to check its later events against: a
+/// permanent sacrificed to pay for an ability, and the object resolving.
+// Only the proof builds one.
+#[allow(dead_code)]
+pub ghost struct Memory {
+    pub sacrificed: Option<(Side, nat, nat)>,
+    pub resolving: Option<StackItem<nat>>,
+}
+
+pub open spec fn blank() -> Memory {
+    Memory { sacrificed: None, resolving: None }
+}
+
+/// Whether the object resolving is this player's spell of this card.
+pub open spec fn resolving_spell(m: Memory, side: Side, card: nat) -> bool {
+    m.resolving matches Some(item) && item.ability is None && item.controller == side && item.card
+        == card
+}
+
+/// Whether the event's player and card agree with the state.
+pub open spec fn fits(s: State, m: Memory, e: Event) -> bool {
+    match e {
+        Event::Untapped(side) => side == s.active,
+        Event::Drawn(side, _) => side == s.active,
+        Event::Discarded(side, _) => side == s.actor(),
+        Event::LandPlayed(side, _, _) => side == s.actor(),
+        Event::SpellCast(side, _, _) => side == s.actor(),
+        Event::ManaSpent(side, _) => side == s.actor(),
+        Event::ManaAdded(side, _) => side == match m.resolving {
+            Some(item) => item.controller,
+            None => s.actor(),
+        },
+        Event::Activation(side, number, card, ability, _) => {
+            let field = s.player(side).battlefield;
+            &&& side == s.actor()
+            &&& (on_field(field, number) && field[find(field, number)].card == card)
+                || m.sacrificed == Some((side, number, card))
+            &&& ability < s.cards[card as int].abilities.len()
+        },
+        Event::Entering(side, card, _) => resolving_spell(m, side, card),
+        Event::PutInGraveyard(side, card) => resolving_spell(m, side, card),
+        Event::Lost(side, Loss::NoLife) => s.player(side).life == 0,
+        Event::Lost(side, Loss::EmptyLibrary) => side == s.active && s.player(side).library.len()
+            == 0,
+        _ => true,
+    }
+}
+
+/// What is remembered after the event. Every move that goes on ends by saying
+/// who moves, and what it remembered ends with it.
+pub open spec fn note(m: Memory, s: State, e: Event) -> Memory {
+    match e {
+        Event::Sacrificed(side, number, card) => Memory {
+            sacrificed: Some((side, number, card)),
+            ..m
+        },
+        Event::Resolving => Memory {
+            resolving: if s.stack.len() > 0 {
+                Some(s.stack.last())
+            } else {
+                None
+            },
+            ..m
+        },
+        Event::GivenPriority(..) => blank(),
+        Event::Await(..) => blank(),
+        _ => m,
+    }
+}
+
+/// Whether every event fits the state the ones before it lead to.
+pub open spec fn check(s: State, m: Memory, events: Seq<Event>) -> bool
+    decreases events.len(),
+{
+    events.len() > 0 ==> fits(s, m, events[0]) && (record(s, events[0]) matches Some(
+        Step::Next(t),
+    ) ==> check(t, note(m, s, events[0]), events.drop_first()))
+}
+
+/// What the events lead to, if each fits.
+pub open spec fn rebuild(s: State, events: Seq<Event>) -> Option<Step<State>> {
+    if check(s, blank(), events) {
+        replay(s, events)
+    } else {
+        None
     }
 }
 
@@ -912,20 +1009,6 @@ pub open spec fn events(s: State, m: Move) -> Seq<Event> {
         } else {
             grant_events(after, s.active, false)
         },
-    }
-}
-
-#[cfg(test)]
-impl Log {
-    pub fn on() -> Log {
-        Log { kept: Some(Vec::new()), ..Log::off() }
-    }
-
-    pub fn kept(&self) -> &[Event<usize>] {
-        match &self.kept {
-            Some(kept) => kept.as_slice(),
-            None => &[],
-        }
     }
 }
 

@@ -339,9 +339,57 @@ pub(super) proof fn lemma_step_events(s: State)
     hide(finish_turn_events);
 }
 
+/// The parts of an ability's cost, as `pay`, `tap` and `sacrifice`.
+pub(super) fn report_cost(
+    item: StackItem<usize>,
+    spend: Five<usize>,
+    mana: bool,
+    taps: bool,
+    sacrifices: bool,
+    log: &mut dyn Log,
+)
+    ensures
+        final(log)@ == old(log)@ + (if mana {
+            seq![event_of(Event::ManaSpent(item.controller, spend))]
+        } else {
+            Seq::empty()
+        }) + (if taps {
+            seq![event_of(Event::BecameTapped(item.source))]
+        } else {
+            Seq::empty()
+        }) + (if sacrifices {
+            seq![event_of(Event::Sacrificed(item.controller, item.source, item.card))]
+        } else {
+            Seq::empty()
+        }),
+{
+    if mana {
+        log.say(Event::ManaSpent(item.controller, spend));
+    }
+    if taps {
+        log.say(Event::BecameTapped(item.source));
+    }
+    if sacrifices {
+        log.say(Event::Sacrificed(item.controller, item.source, item.card));
+    }
+    assert(final(log)@ =~= old(log)@ + (if mana {
+        seq![event_of(Event::ManaSpent(item.controller, spend))]
+    } else {
+        Seq::empty()
+    }) + (if taps {
+        seq![event_of(Event::BecameTapped(item.source))]
+    } else {
+        Seq::empty()
+    }) + (if sacrifices {
+        seq![event_of(Event::Sacrificed(item.controller, item.source, item.card))]
+    } else {
+        Seq::empty()
+    }));
+}
+
 impl Table {
     /// The events `m` starts with, `side` being the player who makes it.
-    pub(super) fn report_opening(&self, side: Side, m: &Action, log: &mut Log)
+    pub(super) fn report_opening(&self, side: Side, m: &Action, log: &mut dyn Log)
         requires
             fits(*self),
             side == state_of(*self).actor(),
@@ -385,7 +433,7 @@ impl Table {
     }
 
     /// The creatures of that seat that die.
-    pub(super) fn report_deaths(&self, k: usize, log: &mut Log)
+    pub(super) fn report_deaths(&self, k: usize, log: &mut dyn Log)
         requires
             shaped(*self),
             k < 2,
@@ -481,7 +529,7 @@ impl Table {
         item: StackItem<usize>,
         effect: Deed,
         target: Target<usize>,
-        log: &mut Log,
+        log: &mut dyn Log,
     )
         requires
             shaped(*self),
@@ -550,7 +598,7 @@ impl Table {
         to: Target<usize>,
         amount: usize,
         touches: bool,
-        log: &mut Log,
+        log: &mut dyn Log,
     )
         ensures
             final(log)@ == old(log)@ + dealt(
@@ -615,7 +663,7 @@ impl Table {
 
     /// What one attacker deals: to its blockers, then what is over to the
     /// player.
-    fn report_attacker(&self, mine: usize, theirs: usize, p: Permanent<usize>, log: &mut Log)
+    fn report_attacker(&self, mine: usize, theirs: usize, p: Permanent<usize>, log: &mut dyn Log)
         requires
             self.fit_to_add(),
             mine == place(self.active),
@@ -729,7 +777,7 @@ impl Table {
     }
 
     /// What one of the defending player's creatures deals to what it blocks.
-    fn report_blocker(&self, mine: usize, q: Permanent<usize>, log: &mut Log)
+    fn report_blocker(&self, mine: usize, q: Permanent<usize>, log: &mut dyn Log)
         requires
             self.fit_to_add(),
             mine == place(self.active),
@@ -761,7 +809,7 @@ impl Table {
     }
 
     /// Each attacker's damage, in the order they entered.
-    fn report_attackers(&self, mine: usize, theirs: usize, log: &mut Log)
+    fn report_attackers(&self, mine: usize, theirs: usize, log: &mut dyn Log)
         requires
             self.fit_to_add(),
             mine == place(self.active),
@@ -811,7 +859,7 @@ impl Table {
     }
 
     /// Each blocker's damage, in the order they entered.
-    fn report_blockers(&self, mine: usize, theirs: usize, log: &mut Log)
+    fn report_blockers(&self, mine: usize, theirs: usize, log: &mut dyn Log)
         requires
             self.fit_to_add(),
             mine == place(self.active),
@@ -862,7 +910,7 @@ impl Table {
 
     /// A damage step: the gains, A's first, then each attacker's damage and
     /// each blocker's.
-    pub(super) fn report_combat(&self, log: &mut Log)
+    pub(super) fn report_combat(&self, log: &mut dyn Log)
         requires
             self.fit_to_add(),
         ensures
@@ -893,7 +941,7 @@ impl Table {
     }
 
     /// What each side gains, A's first.
-    fn report_gains(&self, log: &mut Log)
+    fn report_gains(&self, log: &mut dyn Log)
         requires
             self.fit_to_add(),
         ensures
@@ -919,7 +967,7 @@ impl Table {
     }
 
     /// The mana of each of a mana ability's effects.
-    pub(super) fn report_mana(&self, item: StackItem<usize>, log: &mut Log)
+    pub(super) fn report_mana(&self, item: StackItem<usize>, log: &mut dyn Log)
         requires
             shaped(*self),
             item.card < self.catalog.cards@.len(),
@@ -983,7 +1031,7 @@ impl Table {
     }
 
     /// The others of the kept permanent's card go to the graveyard.
-    pub(super) fn report_legends(&self, k: usize, i: usize, log: &mut Log)
+    pub(super) fn report_legends(&self, k: usize, i: usize, log: &mut dyn Log)
         requires
             shaped(*self),
             k < 2,

@@ -1049,12 +1049,23 @@ pub open spec fn touched_by_blockers(
         && combat_power(cards, field[j], phase) > 0 && (cards[field[j].card as int].keywords.deathtouch || field[j].granted.deathtouch)
 }
 
+/// What a permanent notes about first strike as a damage step deals: whether it
+/// has it or double strike, in the first such step; the note lasts until cleanup.
+pub open spec fn strike_note(phase: Phase, cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    if phase is EarlyDamage {
+        cards[p.card as int].keywords.first_strike || cards[p.card as int].keywords.double_strike
+            || p.granted.first_strike
+    } else {
+        p.struck_early
+    }
+}
+
 pub open spec fn struck_attacker(
     phase: Phase,
     cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>,
 ) -> Permanent<nat> {
     Permanent {
-        struck_early: cards[p.card as int].keywords.first_strike || p.granted.first_strike,
+        struck_early: strike_note(phase, cards, p),
         damage: p.damage + blocking_power(phase, cards, field, p),
         touched: p.combat is Attacking && touched_by_blockers(phase, cards, field, p.number, field.len() as int),
         ..p
@@ -1075,7 +1086,7 @@ pub open spec fn struck_blocker(
         _ => q.combat,
     };
     Permanent { damage: q.damage + amount, touched, combat,
-        struck_early: cards[q.card as int].keywords.first_strike || q.granted.first_strike, ..q }
+        struck_early: strike_note(phase, cards, q), ..q }
 }
 
 /// A blocked attacker has no recipient if all its blockers have left.
