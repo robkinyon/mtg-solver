@@ -17,7 +17,7 @@ use crate::rules::*;
 #[cfg(verus_only)]
 use crate::statements::*;
 
-use crate::sums::lemma_total_positive;
+use crate::sums::*;
 #[cfg(verus_only)]
 use turn_game::Side;
 #[cfg(verus_only)]

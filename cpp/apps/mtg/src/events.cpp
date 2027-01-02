@@ -69,8 +69,7 @@ struct Applying {
         if (state.awaits == Awaits::priority) {
             return memory.resolving ? state.active : state.priority;
         }
-        const bool keeping =
-            state.awaits == Awaits::legend_a || state.awaits == Awaits::legend_b;
+        const bool keeping = state.awaits == Awaits::legend_a || state.awaits == Awaits::legend_b;
         return keeping ? state.priority : state.active;
     }
 

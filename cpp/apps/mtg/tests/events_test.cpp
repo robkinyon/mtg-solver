@@ -600,8 +600,8 @@ TEST_CASE("events: an event that does not fit is refused") {
     CHECK(accepts(mtg::LifeGained{.player = Player::a, .amount = 1}));
     CHECK_FALSE(accepts(mtg::LifeGained{.player = Player::b, .amount = 1}));
     CHECK(accepts(mtg::Await{.player = Player::a, .what = mtg::Awaited::keep}));
-    CHECK_FALSE(accepts(
-        mtg::Await{.player = Player::a, .what = mtg::Awaited::keep, .then = Player::b}));
+    CHECK_FALSE(
+        accepts(mtg::Await{.player = Player::a, .what = mtg::Awaited::keep, .then = Player::b}));
     CHECK_FALSE(accepts(mtg::Await{.player = Player::b, .what = mtg::Awaited::keep}));
 }
 

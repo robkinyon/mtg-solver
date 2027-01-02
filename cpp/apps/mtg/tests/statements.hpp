@@ -2012,8 +2012,7 @@ struct Order {
         if (step == Phase::draw && state.turn > 1) {
             const Library library = side_of(state, active).library;
             if (library.empty()) {
-                return events.is(
-                           mtg::Lost{.player = active, .rule = mtg::Loss::empty_library}) &&
+                return events.is(mtg::Lost{.player = active, .rule = mtg::Loss::empty_library}) &&
                        events.done();
             }
             return events.is(mtg::Drawn{.player = active, .card = library.front()}) &&
