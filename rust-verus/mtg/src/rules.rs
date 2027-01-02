@@ -1060,6 +1060,15 @@ pub open spec fn strike_note(phase: Phase, cards: Seq<Face>, p: Permanent<nat>) 
     }
 }
 
+/// Once a step's damage is dealt no division is left. The block itself lasts
+/// through combat.
+pub open spec fn unassigned(combat: Combat<nat>) -> Combat<nat> {
+    match combat {
+        Combat::Blocking { attacker, .. } => Combat::Blocking { attacker, assigned: 0 },
+        _ => combat,
+    }
+}
+
 pub open spec fn struck_attacker(
     phase: Phase,
     cards: Seq<Face>, field: Seq<Permanent<nat>>, p: Permanent<nat>,
@@ -1079,13 +1088,7 @@ pub open spec fn struck_blocker(
     let amount = dealt_to(phase, cards, attackers, field, q);
     let touched = q.combat matches Combat::Blocking { attacker, .. } && amount > 0
         && (cards[attackers[find(attackers, attacker)].card as int].keywords.deathtouch || attackers[find(attackers, attacker)].granted.deathtouch);
-    // Assignment is per step. The block itself persists through combat.
-    let combat = match q.combat {
-        Combat::Blocking { attacker, .. } if phase is EarlyDamage =>
-            Combat::Blocking { attacker, assigned: 0 },
-        _ => q.combat,
-    };
-    Permanent { damage: q.damage + amount, touched, combat,
+    Permanent { damage: q.damage + amount, touched, combat: unassigned(q.combat),
         struck_early: strike_note(phase, cards, q), ..q }
 }
 

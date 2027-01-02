@@ -1941,7 +1941,7 @@ pub open spec fn LOG_1_1() -> bool {
         )
     // What disagrees with the state is refused: a source that is not there and
     // was not sacrificed, a draw by another player, a card entering that is not
-    // resolving.
+    // resolving, and any other player the state does not call for.
     &&& forall|s: State, side: Side, number: nat, card: nat, ability: nat, target: Option<
         Target<nat>,
     >|
@@ -1955,6 +1955,31 @@ pub open spec fn LOG_1_1() -> bool {
         #[trigger] rebuild(s, seq![Event::Entering(side, card, number)]) is None
     &&& forall|s: State|
         s.stack.len() == 0 ==> #[trigger] rebuild(s, seq![Event::Resolving]) is None
+    &&& forall|s: State, side: Side, what: Awaited|
+        #[trigger] rebuild(s, seq![Event::Await(side, what)]) is Some ==> match what {
+            Awaited::Keep(_) => chooser(s) == Some(side),
+            Awaited::Blocks => side == s.active.spec_other(),
+            _ => side == s.active,
+        }
+    &&& forall|s: State, turn: nat, side: Side|
+        #[trigger] rebuild(s, seq![Event::TurnBegun(turn, side)]) is Some ==> side
+            == s.active.spec_other()
+    &&& forall|s: State, side: Side|
+        #[trigger] rebuild(s, seq![Event::PoolEmptied(side)]) is Some ==> s.player(side).pool
+            != no_mana()
+    &&& forall|s: State, side: Side, passed: bool|
+        #[trigger] rebuild(s, seq![Event::GivenPriority(side, passed)]) is Some ==> side
+            == if passed {
+            s.actor().spec_other()
+        } else {
+            holder(s, blank())
+        }
+    &&& forall|s: State, side: Side, amount: nat|
+        #[trigger] rebuild(s, seq![Event::Resolving, Event::LifeGained(side, amount)]) is Some
+            ==> s.stack.len() > 0 && side == s.stack.last().controller
+    // A gain in combat is of a player with a creature there with lifelink.
+    &&& forall|s: State, side: Side, amount: nat|
+        #[trigger] rebuild(s, seq![Event::LifeGained(side, amount)]) is Some ==> lifelinking(s, side)
 }
 
 /// A game's moves from `start`: where it has come to and what they reported.

@@ -16,6 +16,8 @@ use crate::invariants::*;
 use crate::rules::*;
 #[cfg(verus_only)]
 use crate::statements::*;
+
+use crate::sums::lemma_total_positive;
 #[cfg(verus_only)]
 use turn_game::Side;
 #[cfg(verus_only)]
@@ -125,10 +127,19 @@ pub open spec fn keeps(s: State, m: Memory, events: Seq<Event>) -> bool {
 /// The events that name no player or card to disagree with, and are not
 /// remembered.
 pub open spec fn free(e: Event) -> bool {
-    e is StepBegun || e is TurnBegun || e is PoolEmptied || e is BecameTapped || e is LifeGained
-        || e is Damaged || e is CombatDealt || e is Pumped || e is Granting || e is Destroyed
-        || e is IllegalTarget || e is Declared || e is Blocked || e is Assigned || e is CombatEnded
-        || e is Died || e is CleanedUp
+    e is BecameTapped || e is Damaged || e is CombatDealt || e is Pumped || e is Granting
+        || e is Destroyed || e is IllegalTarget || e is Declared || e is Blocked || e is Assigned
+        || e is CombatEnded || e is CleanedUp || (e matches Event::Died(_, _, _, why) && !(why
+        is Legend))
+}
+
+/// Whether that player is the one to receive priority.
+pub open spec fn handed(s: State, m: Memory, side: Side, passed: bool) -> bool {
+    side == if passed {
+        s.actor().spec_other()
+    } else {
+        holder(s, m)
+    }
 }
 
 // Spec: LOG-1.1, the same.
@@ -175,6 +186,43 @@ pub proof fn lemma_check_free(s: State, m: Memory, events: Seq<Event>)
     lemma_check_steady(s, m, events);
 }
 
+// Spec: LOG-1.1, the same.
+// Why: the legends that go are remembered as one kept.
+pub proof fn lemma_check_legends(s: State, m: Memory, events: Seq<Event>)
+    requires
+        replay(s, events) matches Some(Step::Next(_)),
+        events.len() > 0,
+        forall|k: int|
+            0 <= k < events.len() ==> (#[trigger] events[k] matches Event::Died(_, _, _, why)
+                && why is Legend),
+    ensures
+        check(s, m, events),
+        recall(s, m, events) == (Memory { begun: true, ..m }),
+    decreases events.len(),
+{
+    let e = events[0];
+    assert(e is Died);
+    let rest = events.drop_first();
+    assert forall|k: int| 0 <= k < rest.len() implies (#[trigger] rest[k] matches Event::Died(
+        _,
+        _,
+        _,
+        why,
+    ) && why is Legend) by {
+        assert(rest[k] == events[k + 1]);
+    }
+    if let Some(Step::Next(u)) = record(s, e) {
+        if rest.len() > 0 {
+            lemma_check_legends(u, note(m, s, e), rest);
+        } else {
+            reveal_with_fuel(check, 1);
+            reveal_with_fuel(recall, 1);
+        }
+    }
+    reveal_with_fuel(check, 1);
+    reveal_with_fuel(recall, 1);
+}
+
 // Spec: LOG-1.1, `mana` for a mana ability.
 // Why: its controller is the player moving.
 pub proof fn lemma_check_mana(s: State, m: Memory, side: Side, events: Seq<Event>)
@@ -209,6 +257,7 @@ pub proof fn lemma_effects_plain(s: State, item: StackItem<nat>, effects: Seq<Ef
             0 <= k < effect_events(s, item, effects).len() ==> {
                 let e = #[trigger] effect_events(s, item, effects)[k];
                 free(e) || (e matches Event::ManaAdded(by, _) && by == item.controller)
+                    || (e matches Event::LifeGained(by, _) && by == item.controller)
             },
     decreases effects.len(),
 {
@@ -219,7 +268,10 @@ pub proof fn lemma_effects_plain(s: State, item: StackItem<nat>, effects: Seq<Ef
         let last = act_events(run_effects(s, item, less), item, effects.last());
         assert forall|k: int| 0 <= k < (first + last).len() implies {
             let e = #[trigger] (first + last)[k];
-            free(e) || (e matches Event::ManaAdded(by, _) && by == item.controller)
+            free(e) || (e matches Event::ManaAdded(by, _) && by == item.controller) || (e matches Event::LifeGained(
+                by,
+                _,
+            ) && by == item.controller)
         } by {
             if k < first.len() {
                 assert((first + last)[k] == first[k]);
@@ -605,7 +657,8 @@ pub proof fn lemma_grant(s: State, side: Side, passed: bool)
             settle(State { priority: Some(side), passed, ..s }),
         ),
         fair(s, grant_events(s, side, passed)),
-        forall|m: Memory| #[trigger] settles(s, m, grant_events(s, side, passed)),
+        forall|m: Memory|
+            handed(s, m, side, passed) ==> #[trigger] settles(s, m, grant_events(s, side, passed)),
 {
     if s.a.life == 0 {
         lemma_one(s, Event::Lost(Side::A, Loss::NoLife));
@@ -635,7 +688,11 @@ pub proof fn lemma_grant(s: State, side: Side, passed: bool)
         lemma_fair_one(u, last);
         lemma_fair_then(s, first + second, seq![last], u);
     }
-    assert forall|m: Memory| #[trigger] settles(s, m, grant_events(s, side, passed)) by {
+    assert forall|m: Memory| handed(s, m, side, passed) implies #[trigger] settles(
+        s,
+        m,
+        grant_events(s, side, passed),
+    ) by {
         if s.a.life == 0 {
             lemma_check_one(s, m, Event::Lost(Side::A, Loss::NoLife));
         } else if s.b.life == 0 {
@@ -754,7 +811,12 @@ pub proof fn lemma_then_grant(s: State, said: Seq<Event>, u: State, after: State
         ),
         fair(s, said + grant_events(after, after.priority->0, after.passed)),
         forall|m: Memory|
-            check(s, m, said) ==> #[trigger] settles(s, m, said + grant_events(after, after.priority->0, after.passed)),
+            check(s, m, said) && handed(u, recall(s, m, said), after.priority->0, after.passed)
+                ==> #[trigger] settles(
+                s,
+                m,
+                said + grant_events(after, after.priority->0, after.passed),
+            ),
 {
     let side = after.priority->0;
     assert(apart(u));
@@ -764,10 +826,20 @@ pub proof fn lemma_then_grant(s: State, said: Seq<Event>, u: State, after: State
     assert((State { priority: Some(side), passed: after.passed, ..u }) == after);
     lemma_then(s, said, grant_events(after, side, after.passed), u);
     lemma_fair_then(s, said, grant_events(after, side, after.passed), u);
-    assert forall|m: Memory| check(s, m, said) implies #[trigger] settles(s, m, said + grant_events(after, side, after.passed)) by {
+    assert forall|m: Memory|
+        check(s, m, said) && handed(u, recall(s, m, said), side, after.passed) implies #[trigger] settles(
+        s,
+        m,
+        said + grant_events(after, side, after.passed),
+    ) by {
         assert(settles(u, recall(s, m, said), grant_events(u, side, after.passed)));
         lemma_check_then(s, m, said, grant_events(after, side, after.passed), u);
     }
+}
+
+/// Every event fits, and that a step has begun is remembered after the last.
+pub open spec fn begins(s: State, m: Memory, events: Seq<Event>) -> bool {
+    check(s, m, events) && recall(s, m, events) == (Memory { begun: true, ..m })
 }
 
 // Spec: LOG-1, the step ends: `empty` for A and then B, `step` for the next one.
@@ -779,7 +851,7 @@ pub proof fn lemma_enter(s: State, phase: Phase)
                 State { phase, attacked: !(phase is DeclareAttackers) && s.attacked, ..drained(s) },
             ),
         ),
-        forall|m: Memory| #[trigger] keeps(s, m, enter_events(s, phase)),
+        forall|m: Memory| #[trigger] begins(s, m, enter_events(s, phase)),
 {
     let first: Seq<Event> = if s.a.pool == no_mana() {
         Seq::empty()
@@ -806,9 +878,26 @@ pub proof fn lemma_enter(s: State, phase: Phase)
     lemma_then(s, first + second, seq![Event::StepBegun(phase)], drained(s));
     lemma_one(drained(s), Event::StepBegun(phase));
     let said = enter_events(s, phase);
-    assert forall|m: Memory| #[trigger] keeps(s, m, said) by {
-        assert forall|k: int| 0 <= k < said.len() implies free(#[trigger] said[k]) by {}
-        lemma_check_free(s, m, said);
+    assert forall|m: Memory| #[trigger] begins(s, m, said) by {
+        assert(check(s, m, first) && recall(s, m, first) == m) by {
+            if s.a.pool != no_mana() {
+                lemma_check_one(s, m, Event::PoolEmptied(Side::A));
+            } else {
+                reveal_with_fuel(check, 1);
+                reveal_with_fuel(recall, 1);
+            }
+        }
+        assert(check(t, m, second) && recall(t, m, second) == m) by {
+            if s.b.pool != no_mana() {
+                lemma_check_one(t, m, Event::PoolEmptied(Side::B));
+            } else {
+                reveal_with_fuel(check, 1);
+                reveal_with_fuel(recall, 1);
+            }
+        }
+        lemma_check_then(s, m, first, second, t);
+        lemma_check_one(drained(s), m, Event::StepBegun(phase));
+        lemma_check_then(s, m, first + second, seq![Event::StepBegun(phase)], drained(s));
     }
 }
 
@@ -858,18 +947,24 @@ pub proof fn lemma_turn_ends(s: State)
     lemma_then_grant(s, begun + enter_events(s, Phase::Upkeep), w, after);
     assert forall|m: Memory| #[trigger] settles(s, m, finish_turn_events(s)) by {
         let cleaned = seq![Event::CleanedUp, Event::TurnBegun(s.turn + 1, other)];
+        let turned = seq![Event::TurnBegun(s.turn + 1, other)];
         let untap = Event::Untapped(other);
         assert(replay(s, cleaned) == Some(Step::Next(u))) by {
             assert(cleaned.drop_first() =~= seq![Event::TurnBegun(s.turn + 1, other)]);
             reveal_with_fuel(replay, 3);
         }
-        assert forall|k: int| 0 <= k < cleaned.len() implies free(#[trigger] cleaned[k]) by {}
-        lemma_check_free(s, m, cleaned);
+        assert(cleaned =~= seq![Event::CleanedUp] + turned);
+        assert(replay(s, seq![Event::CleanedUp]) == Some(Step::Next(t))) by {
+            lemma_one(s, Event::CleanedUp);
+        }
+        lemma_check_one(s, m, Event::CleanedUp);
+        lemma_check_one(t, m, Event::TurnBegun(s.turn + 1, other));
+        lemma_check_then(s, m, seq![Event::CleanedUp], turned, t);
         lemma_check_one(u, m, untap);
         lemma_check_then(s, m, cleaned, seq![untap], u);
         assert(begun =~= cleaned + seq![untap]);
         let entering = enter_events(s, Phase::Upkeep);
-        assert(keeps(v, m, entering));
+        assert(begins(v, m, entering));
         lemma_check_then(s, m, begun, entering, v);
     }
 }
@@ -1242,7 +1337,8 @@ pub proof fn lemma_resolves(s: State)
                 done[k],
             ) && note(r, t, done[k]) == r by {
                 if runs {
-                    assert(free(effect_events(u, item, effects)[k]) || done[k] is ManaAdded);
+                    assert(free(effect_events(u, item, effects)[k]) || done[k] is ManaAdded
+                        || done[k] is LifeGained);
                 }
             }
             lemma_check_steady(u, r, done);
@@ -1256,6 +1352,7 @@ pub proof fn lemma_resolves(s: State)
             }
         }
         assert(check(u, r, middle));
+        assert(recall(u, r, middle) == r);
         lemma_check_then(s, m, first, middle, u);
         assert(resolve_events(s) =~= first + middle + grant_events(resolve(s), s.active, false));
     }
@@ -2366,20 +2463,14 @@ pub proof fn lemma_combat(s: State)
     ensures
         replay(s, combat_events(s)) == Some(Step::Next(combat_damage(s))),
         quiet(combat_events(s)),
-        forall|m: Memory| #[trigger] keeps(s, m, combat_events(s)),
+        forall|m: Memory| m.resolving is None ==> #[trigger] keeps(s, m, combat_events(s)),
 {
     let side = s.active;
     let other = side.spec_other();
     let first = seq![Event::CombatDealt];
     let v = State {
-        a: all_permanents(
-            s.a,
-            noted(s.cards, s.phase, s.phase is EarlyDamage && s.active == Side::B),
-        ),
-        b: all_permanents(
-            s.b,
-            noted(s.cards, s.phase, s.phase is EarlyDamage && s.active == Side::A),
-        ),
+        a: all_permanents(s.a, noted(s.cards, s.phase)),
+        b: all_permanents(s.b, noted(s.cards, s.phase)),
         ..s
     };
     lemma_one(s, Event::CombatDealt);
@@ -2452,18 +2543,41 @@ pub proof fn lemma_combat(s: State)
     assert(y.player(side) == z.player(side));
     assert(y.player(other) == z.player(other));
     assert(y == z);
-    assert forall|m: Memory| #[trigger] keeps(s, m, combat_events(s)) by {
-        assert forall|k: int| 0 <= k < combat_events(s).len() implies free(
-            #[trigger] combat_events(s)[k],
-        ) by {
-            let before = first + gained(Side::A, ga) + gained(Side::B, gb);
-            assert(combat_events(s) =~= before + hits);
-            if k >= before.len() {
-                assert(combat_events(s)[k] == hits[k - before.len()]);
-                assert(lands(x, hits[k - before.len()]));
+    assert forall|m: Memory| m.resolving is None implies #[trigger] keeps(s, m, combat_events(s)) by {
+        lemma_check_one(s, m, Event::CombatDealt);
+        assert(check(v, m, gained(Side::A, ga)) && recall(v, m, gained(Side::A, ga)) == m) by {
+            if ga > 0 {
+                let powers = s.a.battlefield.map_values(
+                    |p: Permanent<nat>| linked_power(s, Side::A, p),
+                );
+                let k = lemma_total_positive(powers);
+                assert(linked_there(v.cards, v.a.battlefield[k]));
+                lemma_check_one(v, m, Event::LifeGained(Side::A, ga));
+            } else {
+                reveal_with_fuel(check, 1);
+                reveal_with_fuel(recall, 1);
             }
         }
-        lemma_check_free(s, m, combat_events(s));
+        assert(check(w, m, gained(Side::B, gb)) && recall(w, m, gained(Side::B, gb)) == m) by {
+            if gb > 0 {
+                let powers = s.b.battlefield.map_values(
+                    |p: Permanent<nat>| linked_power(s, Side::B, p),
+                );
+                let k = lemma_total_positive(powers);
+                assert(linked_there(w.cards, w.b.battlefield[k]));
+                lemma_check_one(w, m, Event::LifeGained(Side::B, gb));
+            } else {
+                reveal_with_fuel(check, 1);
+                reveal_with_fuel(recall, 1);
+            }
+        }
+        assert forall|k: int| 0 <= k < hits.len() implies free(#[trigger] hits[k]) by {
+            assert(lands(x, hits[k]));
+        }
+        lemma_check_free(x, m, hits);
+        lemma_check_then(s, m, first, gained(Side::A, ga), v);
+        lemma_check_then(s, m, first + gained(Side::A, ga), gained(Side::B, gb), w);
+        lemma_check_then(s, m, first + gained(Side::A, ga) + gained(Side::B, gb), hits, x);
     }
 }
 
@@ -2476,7 +2590,12 @@ pub proof fn lemma_strike(s: State)
     ensures
         replay(s, strike_events(s)) == Some(settle(give(combat_damage(s), s.active))),
         fair(s, strike_events(s)),
-        forall|m: Memory| #[trigger] settles(s, m, strike_events(s)),
+        forall|m: Memory|
+            m.resolving is None && holder(s, m) == s.active ==> #[trigger] settles(
+                s,
+                m,
+                strike_events(s),
+            ),
 {
     lemma_combat(s);
     let after = give(combat_damage(s), s.active);
@@ -2484,7 +2603,12 @@ pub proof fn lemma_strike(s: State)
     lemma_quiet(s, combat_events(s));
     lemma_then_grant(s, combat_events(s), combat_damage(s), after);
     assert(strike_events(s) =~= combat_events(s) + grant_events(after, s.active, false));
-    assert forall|m: Memory| #[trigger] settles(s, m, strike_events(s)) by {
+    assert forall|m: Memory|
+        m.resolving is None && holder(s, m) == s.active implies #[trigger] settles(
+        s,
+        m,
+        strike_events(s),
+    ) by {
         assert(keeps(s, m, combat_events(s)));
     }
 }
@@ -2524,12 +2648,22 @@ pub proof fn lemma_given(s: State, after: State)
     ensures
         replay(s, grant_events(after, after.priority->0, after.passed)) == Some(settle(after)),
         fair(s, grant_events(after, after.priority->0, after.passed)),
-        forall|m: Memory| #[trigger] settles(s, m, grant_events(after, after.priority->0, after.passed)),
+        forall|m: Memory|
+            handed(s, m, after.priority->0, after.passed) ==> #[trigger] settles(
+                s,
+                m,
+                grant_events(after, after.priority->0, after.passed),
+            ),
 {
     lemma_then_grant(s, Seq::empty(), s, after);
     assert(Seq::<Event>::empty() + grant_events(after, after.priority->0, after.passed)
         =~= grant_events(after, after.priority->0, after.passed));
-    assert forall|m: Memory| #[trigger] settles(s, m, grant_events(after, after.priority->0, after.passed)) by {
+    assert forall|m: Memory|
+        handed(s, m, after.priority->0, after.passed) implies #[trigger] settles(
+        s,
+        m,
+        grant_events(after, after.priority->0, after.passed),
+    ) by {
         assert(check(s, m, Seq::<Event>::empty()));
     }
 }
@@ -2558,7 +2692,7 @@ pub proof fn lemma_begin(s: State, phase: Phase)
     lemma_quiet(s, enter_events(s, phase));
     lemma_then_grant(s, enter_events(s, phase), enter(s, phase), after);
     assert forall|m: Memory| #[trigger] settles(s, m, enter_events(s, phase) + grant_events(after, s.active, false)) by {
-        assert(keeps(s, m, enter_events(s, phase)));
+        assert(begins(s, m, enter_events(s, phase)));
     }
 }
 
@@ -2619,7 +2753,7 @@ pub proof fn lemma_after_upkeep(s: State)
     assert forall|m: Memory| #[trigger] settles(s, m, advance_events(s)) by {
         let entering = enter_events(s, Phase::Draw);
         if t.turn != 1 {
-            assert(keeps(s, m, entering));
+            assert(begins(s, m, entering));
             let u = enter(s, Phase::Draw);
             if p.library.len() == 0 {
                 let lost = Event::Lost(t.active, Loss::EmptyLibrary);
@@ -2656,7 +2790,7 @@ pub proof fn lemma_to_damage(s: State)
             },
         ),
         fair(s, advance_events(s)),
-        forall|m: Memory| #[trigger] settles(s, m, advance_events(s)),
+        forall|m: Memory| m.resolving is None ==> #[trigger] settles(s, m, advance_events(s)),
 {
     lemma_parts(s);
     assert forall|phase: Phase| #[trigger] quiet(enter_events(s, phase)) by {}
@@ -2704,9 +2838,10 @@ pub proof fn lemma_to_damage(s: State)
         lemma_quiet(s, enter_events(s, phase));
         lemma_fair_then(s, enter_events(s, phase), strike_events(t), t);
     }
-    assert forall|m: Memory| #[trigger] settles(s, m, advance_events(s)) by {
+    assert forall|m: Memory|
+        m.resolving is None implies #[trigger] settles(s, m, advance_events(s)) by {
         let entering = enter_events(s, phase);
-        assert(keeps(s, m, entering));
+        assert(begins(s, m, entering));
         if left_to_give(t) > 0 {
             let e = Event::Await(s.active, Awaited::Division);
             lemma_check_one(t, m, e);
@@ -2772,7 +2907,7 @@ pub proof fn lemma_after_combat(s: State)
     );
     assert forall|m: Memory| #[trigger] settles(s, m, advance_events(s)) by {
         let entering = enter_events(s, Phase::SecondMain);
-        assert(keeps(s, m, entering));
+        assert(begins(s, m, entering));
         lemma_check_one(u, m, Event::CombatEnded);
         lemma_check_then(s, m, entering, seq![Event::CombatEnded], u);
     }
@@ -2822,7 +2957,7 @@ pub proof fn lemma_after_end(s: State)
     }
     assert forall|m: Memory| #[trigger] settles(s, m, advance_events(s)) by {
         let entering = enter_events(s, Phase::Cleanup);
-        assert(keeps(s, m, entering));
+        assert(begins(s, m, entering));
         if t.player(t.active).hand.len() > HAND_LIMIT {
             let e = Event::Await(t.active, Awaited::Discard);
             lemma_check_one(t, m, e);
@@ -2855,7 +2990,7 @@ pub proof fn lemma_steps(s: State)
             },
         ),
         fair(s, advance_events(s)),
-        forall|m: Memory| #[trigger] settles(s, m, advance_events(s)),
+        forall|m: Memory| m.resolving is None ==> #[trigger] settles(s, m, advance_events(s)),
 {
     lemma_parts(s);
     assert forall|phase: Phase| #[trigger] quiet(enter_events(s, phase)) by {}
@@ -2874,7 +3009,7 @@ pub proof fn lemma_steps(s: State)
             lemma_quiet(s, enter_events(s, Phase::DeclareAttackers) + seq![e]);
             assert forall|m: Memory| #[trigger] settles(s, m, advance_events(s)) by {
                 let entering = enter_events(s, Phase::DeclareAttackers);
-                assert(keeps(s, m, entering));
+                assert(begins(s, m, entering));
                 lemma_check_one(u, m, e);
                 lemma_check_then(s, m, entering, seq![e], u);
             }
@@ -2890,7 +3025,7 @@ pub proof fn lemma_steps(s: State)
             lemma_quiet(s, enter_events(s, Phase::DeclareBlockers) + seq![e]);
             assert forall|m: Memory| #[trigger] settles(s, m, advance_events(s)) by {
                 let entering = enter_events(s, Phase::DeclareBlockers);
-                assert(keeps(s, m, entering));
+                assert(begins(s, m, entering));
                 lemma_check_one(u, m, e);
                 lemma_check_then(s, m, entering, seq![e], u);
             }
@@ -3576,8 +3711,13 @@ pub proof fn lemma_on_keep(s: State, m: Move)
     assert(me.battlefield.filter(goes).map_values(its_card())
         =~= me.battlefield.filter(goes).map_values(|x: Permanent<nat>| x.card));
     let dying = me.battlefield.filter(goes).map_values(said);
-    assert forall|k: int| 0 <= k < dying.len() implies free(#[trigger] dying[k]) by {}
-    lemma_check_free(s, blank(), dying);
+    assert(dying.len() > 0) by {
+        let j = choose|j: int|
+            0 <= j < field.len() && j != i && (#[trigger] field[j]).card == card;
+        assert(goes(field[j]));
+        field.lemma_filter_contains(goes, j);
+    }
+    lemma_check_legends(s, blank(), dying);
     lemma_then_grant(s, dying, u, after);
 
 }

@@ -252,20 +252,13 @@ pub open spec fn from_hand(p: Player, card: nat) -> Option<Player> {
     }
 }
 
-/// What a permanent notes as a damage step deals: `afresh` for the defending
-/// player's, whose assigned damage each step divides again.
-pub open spec fn noted(cards: Seq<Face>, phase: Phase, afresh: bool) -> spec_fn(Permanent<nat>) -> Permanent<nat> {
+/// What a permanent notes as a damage step deals.
+pub open spec fn noted(cards: Seq<Face>, phase: Phase) -> spec_fn(Permanent<nat>) -> Permanent<nat> {
     |p: Permanent<nat>|
         Permanent {
             struck_early: strike_note(phase, cards, p),
             touched: false,
-            combat: match p.combat {
-                Combat::Blocking { attacker, .. } if afresh => Combat::Blocking {
-                    attacker,
-                    assigned: 0,
-                },
-                _ => p.combat,
-            },
+            combat: unassigned(p.combat),
             ..p
         }
 }
@@ -396,14 +389,8 @@ pub open spec fn record(s: State, e: Event) -> Option<Step<State>> {
         Event::CombatDealt => next(
             Some(
                 State {
-                    a: all_permanents(
-                        s.a,
-                        noted(s.cards, s.phase, s.phase is EarlyDamage && s.active == Side::B),
-                    ),
-                    b: all_permanents(
-                        s.b,
-                        noted(s.cards, s.phase, s.phase is EarlyDamage && s.active == Side::A),
-                    ),
+                    a: all_permanents(s.a, noted(s.cards, s.phase)),
+                    b: all_permanents(s.b, noted(s.cards, s.phase)),
                     ..s
                 },
             ),
@@ -511,16 +498,41 @@ pub open spec fn replay(s: State, events: Seq<Event>) -> Option<Step<State>>
 // ---- Refusing what disagrees with the state. ----
 
 /// What replay remembers of a move to check its later events against: a
-/// permanent sacrificed to pay for an ability, and the object resolving.
+/// permanent sacrificed to pay for an ability, the object resolving, and
+/// whether a step has begun or a legend been kept.
 // Only the proof builds one.
 #[allow(dead_code)]
 pub ghost struct Memory {
     pub sacrificed: Option<(Side, nat, nat)>,
     pub resolving: Option<StackItem<nat>>,
+    pub begun: bool,
 }
 
 pub open spec fn blank() -> Memory {
-    Memory { sacrificed: None, resolving: None }
+    Memory { sacrificed: None, resolving: None, begun: false }
+}
+
+/// Who receives priority, other than by a pass: the player whose turn it is
+/// after a step, a resolution, a legend kept or a move awaited without
+/// priority, and otherwise the player who moved.
+pub open spec fn holder(s: State, m: Memory) -> Side {
+    match s.priority {
+        Some(side) if !m.begun && m.resolving is None => side,
+        _ => s.active,
+    }
+}
+
+/// Whether a creature of that player with lifelink attacks or blocks.
+pub open spec fn lifelinking(s: State, side: Side) -> bool {
+    exists|i: int|
+        0 <= i < s.player(side).battlefield.len() && linked_there(
+            s.cards,
+            #[trigger] s.player(side).battlefield[i],
+        )
+}
+
+pub open spec fn linked_there(cards: Seq<Face>, p: Permanent<nat>) -> bool {
+    !(p.combat is Idle) && (cards[p.card as int].keywords.lifelink || p.granted.lifelink)
 }
 
 /// Whether the object resolving is this player's spell of this card.
@@ -532,6 +544,22 @@ pub open spec fn resolving_spell(m: Memory, side: Side, card: nat) -> bool {
 /// Whether the event's player and card agree with the state.
 pub open spec fn fits(s: State, m: Memory, e: Event) -> bool {
     match e {
+        Event::GivenPriority(side, passed) => side == if passed {
+            s.actor().spec_other()
+        } else {
+            holder(s, m)
+        },
+        Event::Await(side, what) => match what {
+            Awaited::Keep(after) => chooser(s) == Some(side) && after == holder(s, m),
+            Awaited::Blocks => side == s.active.spec_other(),
+            _ => side == s.active,
+        },
+        Event::TurnBegun(_, side) => side == s.active.spec_other(),
+        Event::PoolEmptied(side) => s.player(side).pool != no_mana(),
+        Event::LifeGained(side, _) => match m.resolving {
+            Some(item) => item.controller == side,
+            None => lifelinking(s, side),
+        },
         Event::Untapped(side) => side == s.active,
         Event::Drawn(side, _) => side == s.active,
         Event::Discarded(side, _) => side == s.actor(),
@@ -574,6 +602,7 @@ pub open spec fn note(m: Memory, s: State, e: Event) -> Memory {
             },
             ..m
         },
+        Event::StepBegun(_) | Event::Died(_, _, _, Death::Legend) => Memory { begun: true, ..m },
         Event::GivenPriority(..) => blank(),
         Event::Await(..) => blank(),
         _ => m,

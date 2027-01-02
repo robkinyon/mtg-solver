@@ -1228,9 +1228,7 @@ impl Table {
             struck.struck_early = self.strike_noted(q);
             struck.touched = false;
             if let Combat::Blocking { attacker, assigned } = q.combat {
-                if matches!(self.phase, Phase::EarlyDamage) {
-                    struck.combat = Combat::Blocking { attacker, assigned: 0 };
-                }
+                struck.combat = Combat::Blocking { attacker, assigned: 0 };
                 let j = find_on(self.seats[mine].battlefield.as_slice(), attacker);
                 // Its attacker may have left the battlefield.
                 if j < self.seats[mine].battlefield.len() && matches!(

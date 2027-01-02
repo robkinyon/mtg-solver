@@ -3535,6 +3535,53 @@ pub proof fn log_1_1()
     ) is None by {
         lemma_one(s, Event::Resolving);
     }
+    assert forall|s: State, side: Side, what: Awaited| #[trigger] rebuild(
+        s,
+        seq![Event::Await(side, what)],
+    ) is Some implies match what {
+        Awaited::Keep(_) => chooser(s) == Some(side),
+        Awaited::Blocks => side == s.active.spec_other(),
+        _ => side == s.active,
+    } by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State, turn: nat, side: Side| #[trigger] rebuild(
+        s,
+        seq![Event::TurnBegun(turn, side)],
+    ) is Some implies side == s.active.spec_other() by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State, side: Side| #[trigger] rebuild(
+        s,
+        seq![Event::PoolEmptied(side)],
+    ) is Some implies s.player(side).pool != no_mana() by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State, side: Side, passed: bool| #[trigger] rebuild(
+        s,
+        seq![Event::GivenPriority(side, passed)],
+    ) is Some implies side == if passed {
+        s.actor().spec_other()
+    } else {
+        holder(s, blank())
+    } by {
+        reveal_with_fuel(check, 2);
+    }
+    assert forall|s: State, side: Side, amount: nat| #[trigger] rebuild(
+        s,
+        seq![Event::Resolving, Event::LifeGained(side, amount)],
+    ) is Some implies s.stack.len() > 0 && side == s.stack.last().controller by {
+        let said = seq![Event::Resolving, Event::LifeGained(side, amount)];
+        assert(said.drop_first() =~= seq![Event::LifeGained(side, amount)]);
+        reveal_with_fuel(check, 3);
+        reveal_with_fuel(replay, 2);
+    }
+    assert forall|s: State, side: Side, amount: nat| #[trigger] rebuild(
+        s,
+        seq![Event::LifeGained(side, amount)],
+    ) is Some implies lifelinking(s, side) by {
+        reveal_with_fuel(check, 2);
+    }
 }
 
 // Spec: LOG-1.2
