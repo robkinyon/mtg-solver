@@ -472,9 +472,13 @@ def Player.struck (player : Player) (phase : Phase) (damage : Permanent → Stri
 
 /-- Grant life before saturating the net loss at zero. -/
 def State.deal (state : State) : State :=
-  (state.update state.active (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
-    state.active.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
-      (state.playerHits.map Prod.snd).sum)
+  let struck :=
+    (state.update state.active
+      (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+      state.active.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
+        (state.playerHits.map Prod.snd).sum)
+  -- The damage is dealt, and no division of it is left.
+  { struck with assigned := [] }
 
 /-! ## Steps -/
 

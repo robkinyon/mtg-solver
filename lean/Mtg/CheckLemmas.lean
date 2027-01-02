@@ -1,4 +1,5 @@
 import Mtg.EventLemmas
+import Mtg.TurnLemmas
 
 /-! Replay refuses none of the events a move reports (LOG-1). Checked by Lean; nothing here needs
 review. -/
@@ -114,7 +115,7 @@ theorem State.checked_steady {state mid : State} {memory : Memory} {events : Lis
 
 /-- The events that name no player or card to disagree with, and are not remembered. -/
 noncomputable def Event.free : Event → Bool
-  | .step _ | .turn .. | .empty _ | .tap _ | .gain .. | .damage .. | .combatDamage
+  | .tap _ | .damage .. | .combatDamage
   | .pump .. | .grant .. | .destroy .. | .illegalTarget | .attack _ | .block .. | .assign _
   | .endCombat | .die .. | .cleanup => true
   | _ => false
@@ -135,10 +136,28 @@ theorem State.checked_free {state mid : State} {memory : Memory} {events : List 
 
 /-! ## Priority and steps -/
 
+/-- Spec: KEY-1.10.
+Why: dropping the dead makes no legend shared, so nobody has one to choose. -/
+theorem State.nobody_chooses {state : State}
+    (single : ∀ side, (state.player side).conflicted = false) :
+    (state.both Player.sweep).chooser = none := by
+  unfold State.chooser
+  rw [List.find?_eq_none]
+  intro side _
+  have same : (state.both Player.sweep).player side = (state.player side).sweep := by
+    cases side <;> rfl
+  rw [same, Player.conflicted_sublist (first := (state.player side).sweep)
+    (List.Sublist.map _ List.filter_sublist) (single side)]
+  exact Bool.false_ne_true
+
 /-- Spec: events.md, "Priority".
-Why: saying who moves ends what was remembered. -/
+Why: saying who moves ends what was remembered. A pass gives it to the other player, who has no
+legend to choose first. -/
 theorem State.checked_grant {state : State} (tidy : Tidy state) (memory : Memory) (side : Side)
-    (passed : Bool) : state.Checked memory (state.grantEvents side passed) {} := by
+    (passed : Bool)
+    (holds : side = if passed && (state.both Player.sweep).chooser.isNone then state.acting.other
+      else state.holder memory) :
+    state.Checked memory (state.grantEvents side passed) {} := by
   unfold State.grantEvents
   split
   · rename_i none
@@ -160,24 +179,31 @@ theorem State.checked_grant {state : State} (tidy : Tidy state) (memory : Memory
     List.append_assoc]
   refine State.checked_append first (State.checked_free (dies _ _) first)
     (State.checked_append second (State.checked_free (dies _ _) second) ?_)
-  split <;> exact State.checked_cons rfl rfl (State.checked_nil _ _)
+  have swept : (state.update .a Player.sweep).update .b Player.sweep = state.both Player.sweep := rfl
+  have kept : (state.both Player.sweep).holder memory = state.holder memory := rfl
+  have acting : (state.both Player.sweep).acting = state.acting := rfl
+  rw [swept]
+  cases chosen : (state.both Player.sweep).chooser with
+  | some owner =>
+    rw [chosen] at holds
+    simp only [Option.isNone_some, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at holds
+    refine State.checked_cons ?_ rfl (State.checked_nil _ _)
+    simp [State.fits, chosen, kept, holds]
+  | none =>
+    rw [chosen] at holds
+    simp only [Option.isNone_none, Bool.and_true] at holds
+    refine State.checked_cons ?_ rfl (State.checked_nil _ _)
+    simp only [State.fits, kept, acting, decide_eq_true_eq]
+    exact holds
 
 /-- Spec: chapter 5, "the pools empty".
-Why: a change of step or phase. -/
+Why: a change of step or phase; only a pool with mana is said to empty. -/
 theorem State.checked_enter (state : State) (memory : Memory) (phase : Phase) :
-    state.Checked memory (state.enterEvents phase) memory := by
-  refine State.checked_free (fun event inside => ?_) (State.replay_enter state phase)
-  simp only [State.enterEvents, List.mem_append, List.mem_singleton] at inside
-  rcases inside with (a | b) | rfl
-  · split at a
-    · cases a
-    · cases List.mem_singleton.mp a
-      rfl
-  · split at b
-    · cases b
-    · cases List.mem_singleton.mp b
-      rfl
-  · rfl
+    state.Checked memory (state.enterEvents phase) { memory with stepped := true } := by
+  unfold State.enterEvents
+  cases first : state.a.pool.isEmpty <;> cases second : state.b.pool.isEmpty <;>
+    simp [State.Checked, State.check, State.recall, State.record, State.fits, Memory.note,
+      State.player, State.update, first, second]
 
 /-- Spec: events.md, "Entering cleanup".
 Why: the end of a turn. -/
@@ -196,9 +222,10 @@ theorem State.checked_finishTurn {state : State} (tidy : Tidy state) (memory : M
     cases state.active <;> rfl
   have first : state.Checked memory [.cleanup, .turn (state.turn + 1) state.active.other,
       .untap state.active.other] memory := by
-    refine State.checked_cons rfl rfl (State.checked_cons rfl rfl
+    refine State.checked_cons rfl rfl (State.checked_cons ?_ rfl
       (State.checked_cons ?_ rfl (State.checked_nil _ _)))
-    simp [State.fits]
+    · simp [State.fits, State.both]
+    · simp [State.fits]
   have entered := State.replay_enter next .upkeep
   have tidied := (tidy.replay begun).replay entered
   unfold State.finishTurnEvents
@@ -206,22 +233,12 @@ theorem State.checked_finishTurn {state : State} (tidy : Tidy state) (memory : M
   rw [List.append_assoc]
   exact State.checked_append begun first
     (State.checked_append entered (State.checked_enter next memory .upkeep)
-      (State.checked_grant tidied _ _ _))
+      (State.checked_grant tidied _ _ _ rfl))
 
 /-! ## Combat damage -/
 
-/-- Spec: events.md, `gain`.
-Why: a gain names no one it could disagree with. -/
-theorem gained_free {side : Side} {amount : Nat} {event : Event}
-    (inside : event ∈ gained side amount) : event.free = true := by
-  unfold gained at inside
-  split at inside
-  · cases inside
-  · cases List.mem_singleton.mp inside
-    rfl
-
 /-- Spec: events.md, `damage`.
-Why: nor does damage. -/
+Why: damage names no one to disagree with. -/
 theorem dealt_free {source : Source} {to : Target} {amount : Nat} {keywords : List Keyword}
     {event : Event} (inside : event ∈ dealt source to amount keywords) : event.free = true := by
   unfold dealt at inside
@@ -230,47 +247,140 @@ theorem dealt_free {source : Source} {to : Target} {amount : Nat} {keywords : Li
   · cases List.mem_singleton.mp inside
     rfl
 
+/-- Spec: events.md, `gain`.
+Why: a gain of combat damage comes from that player's creature with lifelink. -/
+theorem State.lifelinked {state : State} {side : Side}
+    (some_ : lifelinkGain (if side = state.active then state.attackerHits else state.blockerHits)
+      ≠ 0) : state.lifelinking side = true := by
+  obtain ⟨hit, member, linked⟩ : ∃ hit ∈ (if side = state.active then state.attackerHits
+      else state.blockerHits), Keyword.lifelink ∈ hit.1.keywords := by
+    unfold lifelinkGain at some_
+    generalize (if side = state.active then state.attackerHits else state.blockerHits) = hits
+      at some_ ⊢
+    cases held : hits.filter fun hit => decide (.lifelink ∈ hit.1.keywords) with
+    | nil => rw [held] at some_; exact absurd rfl some_
+    | cons hit rest =>
+      have among := List.mem_filter.mp (held ▸ List.mem_cons_self (a := hit) (l := rest))
+      exact ⟨hit, among.1, by simpa using among.2⟩
+  unfold State.lifelinking
+  rw [List.any_eq_true]
+  have attacks : ∀ p ∈ state.attacking, Keyword.lifelink ∈ p.keywords →
+      ∃ x ∈ (state.player state.active).battlefield,
+        (decide (.lifelink ∈ x.keywords) &&
+          if state.active = state.active then decide (x.number ∈ state.attackers)
+          else state.blocks.any (·.1 = x.number)) = true := by
+    intro p attacking has
+    have among := List.mem_filter.mp attacking
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at among
+    exact ⟨p, among.1, by simp [has, among.2.2]⟩
+  split at member
+  · rename_i mine
+    subst mine
+    rcases List.mem_append.mp member with over | blocked
+    · obtain ⟨p, attacking, rfl⟩ := List.mem_map.mp over
+      exact attacks p attacking linked
+    · obtain ⟨blocker, _, among⟩ := List.mem_flatMap.mp blocked
+      obtain ⟨attacker, attacking, made⟩ := List.mem_filterMap.mp among
+      dsimp only at made
+      split at made
+      · cases made
+        exact attacks attacker attacking linked
+      · cases made
+  · rename_i theirs
+    have other : side = state.active.other := by
+      revert theirs; cases side <;> cases state.active <;> simp [Side.other]
+    subst other
+    obtain ⟨attacker, _, among⟩ := List.mem_flatMap.mp member
+    unfold State.toAttacker at among
+    split at among
+    · obtain ⟨p, blocking, same⟩ := List.mem_map.mp among
+      cases same
+      have held := List.mem_filter.mp blocking
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at held
+      refine ⟨p, held.1, ?_⟩
+      rw [ite_eq_right theirs]
+      simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true]
+      exact ⟨linked, _, held.2.2, rfl⟩
+    · cases among
+
 /-- Spec: events.md, "Combat damage".
-Why: a deal's events name no one to disagree with. -/
-theorem State.deal_free (state : State) : ∀ event ∈ state.dealEvents, event.free = true := by
-  intro event inside
-  unfold State.dealEvents at inside
-  simp only [List.mem_append, List.mem_singleton] at inside
-  rcases inside with (((rfl | a) | b) | attacking) | blocking
-  · rfl
-  · exact gained_free a
-  · exact gained_free b
-  · obtain ⟨attacker, _, among⟩ := List.mem_flatMap.mp attacking
-    unfold State.attackerEvents at among
-    rcases List.mem_append.mp among with blockers | over
-    · obtain ⟨_, _, hits⟩ := List.mem_flatMap.mp blockers
-      obtain ⟨_, _, reported⟩ := List.mem_flatMap.mp hits
-      split at reported
-      · exact dealt_free reported
-      · cases reported
-    · exact dealt_free over
-  · obtain ⟨_, _, among⟩ := List.mem_flatMap.mp blocking
-    unfold State.blockerEvents at among
-    obtain ⟨_, _, hits⟩ := List.mem_flatMap.mp among
-    obtain ⟨_, _, reported⟩ := List.mem_flatMap.mp hits
-    split at reported
-    · exact dealt_free reported
-    · cases reported
+Why: each gain is its player's, and damage names no one to disagree with. -/
+theorem State.checked_deal {state : State} (tidy : Tidy state) (memory : Memory)
+    (quiet : memory.resolving = none) : state.Checked memory state.dealEvents memory := by
+  let cleared : Player → Player := fun player =>
+    { player with battlefield := player.battlefield.map fun (permanent : Permanent) =>
+        { permanent with struckEarly := permanent.note state.phase, touched := false } }
+  let begun : State := { state.both cleared with assigned := [] }
+  let amount : Side → Nat := fun side =>
+    lifelinkGain (if side = state.active then state.attackerHits else state.blockerHits)
+  have first : state.replay [.combatDamage] = some (.next begun) := State.replay_one rfl
+  have second := State.replay_gain begun .a (amount .a)
+  let between := begun.update .a fun player => { player with life := player.life + amount .a }
+  have third := State.replay_gain between .b (amount .b)
+  have unchanged : ∀ (now : State), now.active = state.active → now.blocks = state.blocks →
+      now.attackers = state.attackers →
+      (∀ side, (now.player side).battlefield = (begun.player side).battlefield) →
+      ∀ side, now.lifelinking side = state.lifelinking side := by
+    intro now active blocks attackers field side
+    have was : (begun.player side).battlefield = (cleared (state.player side)).battlefield := by
+      cases side <;> rfl
+    unfold State.lifelinking
+    rw [field, was, active, blocks, attackers]
+    simp only [cleared, List.any_map]
+    rfl
+  have gains : ∀ (now : State) (side : Side), now.lifelinking side = state.lifelinking side →
+      now.Checked memory (gained side (amount side)) memory := by
+    intro now side same
+    unfold gained
+    split
+    · exact now.checked_nil _
+    · rename_i some_
+      refine State.checked_cons ?_ rfl (State.checked_nil _ _)
+      simp only [State.fits, quiet, same]
+      exact State.lifelinked some_
+  have damaged : ∀ event ∈ state.damageEvents, event.free = true := by
+    intro event inside
+    obtain ⟨_, _, _, _, rfl, _⟩ := State.damage_only state event inside
+    rfl
+  have whole := State.replay_deal tidy
+  have shape : state.dealEvents = [.combatDamage] ++ (gained .a (amount .a)
+      ++ (gained .b (amount .b) ++ state.damageEvents)) := by
+    unfold State.dealEvents State.damageEvents
+    simp only [amount, List.append_assoc]
+  rw [shape] at whole ⊢
+  rw [State.replay_append _ first, State.replay_append _ second,
+    State.replay_append _ third] at whole
+  exact State.checked_append first
+    (State.checked_cons rfl rfl (State.checked_nil _ _))
+    (State.checked_append second (gains begun .a (unchanged begun rfl rfl rfl (fun _ => rfl) .a))
+      (State.checked_append third (gains between .b (unchanged between rfl rfl rfl
+        (fun side => by cases side <;> rfl) .b))
+        (State.checked_free damaged whole)))
 
 /-- Spec: events.md, "combat damage and priority".
 Why: a deal and the priority after it. -/
-theorem State.checked_strike {state : State} (tidy : Tidy state) (memory : Memory) :
+theorem State.checked_strike {state : State} (tidy : Tidy state) (memory : Memory)
+    (quiet : memory.resolving = none) (holds : state.holder memory = state.active) :
     state.Checked memory state.strikeEvents {} := by
   have dealing := State.replay_deal tidy
-  exact State.checked_append dealing (State.checked_free state.deal_free dealing)
-    (State.checked_grant (tidy.replay dealing) _ _ _)
+  have kept : state.deal.holder memory = state.holder memory := by
+    have stage : state.deal.stage = state.stage ∧ state.deal.acting = state.acting := by
+      unfold State.deal
+      cases state.active <;> exact ⟨rfl, rfl⟩
+    unfold State.holder
+    rw [stage.1, stage.2, (State.deal_next state).2.2.1]
+  exact State.checked_append dealing (State.checked_deal tidy memory quiet)
+    (State.checked_grant (tidy.replay dealing) _ _ _ (by
+      rw [kept, holds]
+      rfl))
 
 /-! ## Steps -/
 
 /-- Spec: events.md, "Second pass, stack empty".
 Why: what a step or phase begins with. -/
 theorem State.checked_begin {state : State} (tidy : Tidy state) (memory : Memory)
-    (phase : Phase) : state.Checked memory (state.beginEvents phase) {} := by
+    (quiet : memory.resolving = none) (phase : Phase) :
+    state.Checked memory (state.beginEvents phase) {} := by
   have entering := State.replay_enter state phase
   have entered := tidy.replay entering
   unfold State.beginEvents
@@ -278,13 +388,14 @@ theorem State.checked_begin {state : State} (tidy : Tidy state) (memory : Memory
   refine State.checked_append entering (State.checked_enter state memory phase) ?_
   generalize state.enter phase = now at entered ⊢
   have waits : ∀ (side : Side) (stage : Stage),
-      now.Checked memory [.await side stage] {} := fun _ _ =>
-    State.checked_cons rfl rfl (State.checked_nil _ _)
+      now.fits { memory with stepped := true } (.await side stage) = true →
+      now.Checked { memory with stepped := true } [.await side stage] {} := fun _ _ fits =>
+    State.checked_cons fits rfl (State.checked_nil _ _)
   cases phase with
   | draw =>
     dsimp only
     split
-    · exact State.checked_grant entered _ _ _
+    · exact State.checked_grant entered _ _ _ rfl
     split
     · rename_i card rest drawn cards drew
       have step : now.record (.draw now.active card)
@@ -292,6 +403,7 @@ theorem State.checked_begin {state : State} (tidy : Tidy state) (memory : Memory
         simp only [State.record, cards, ↓reduceIte, drew, Option.map_some]
       refine State.checked_cons (by simp [State.fits]) step ?_
       exact State.checked_grant (entered.record step) _ _ _
+        (State.update_rest now now.active fun _ => drawn).2.2.1.symm
     · rename_i none
       refine State.checked_lost ?_ rfl
       have empty : (now.player now.active).library.cards = [] := by
@@ -308,42 +420,43 @@ theorem State.checked_begin {state : State} (tidy : Tidy state) (memory : Memory
               cases cards
             · cases drew
       simp [State.fits, empty]
-  | attackers => exact waits _ _
-  | blockers => exact waits _ _
+  | attackers => exact waits _ _ (by simp [State.fits])
+  | blockers => exact waits _ _ (by simp [State.fits])
   | damage early =>
     dsimp only
     split
-    · exact State.checked_strike entered _
-    · exact waits _ _
+    · exact State.checked_strike entered _ quiet rfl
+    · exact waits _ _ (by simp [State.fits])
   | secondMain =>
     dsimp only
     refine State.checked_cons rfl (show now.record .endCombat
       = some (.next { now with attackers := [], blocks := [], assigned := [] }) from rfl) ?_
-    exact State.checked_grant (entered.record (event := .endCombat) rfl) _ _ _
+    exact State.checked_grant (entered.record (event := .endCombat) rfl) _ _ _ rfl
   | cleanup =>
     dsimp only
     split
-    · exact waits _ _
+    · exact waits _ _ (by simp [State.fits])
     · exact State.checked_finishTurn entered _
-  | _ => exact State.checked_grant entered _ _ _
+  | _ => exact State.checked_grant entered _ _ _ rfl
 
 /-- Spec: events.md, the same.
 Why: the end of a step or phase. -/
-theorem State.checked_advance {state : State} (tidy : Tidy state) (memory : Memory) :
-    state.Checked memory state.advanceEvents {} := by
+theorem State.checked_advance {state : State} (tidy : Tidy state) (memory : Memory)
+    (quiet : memory.resolving = none) : state.Checked memory state.advanceEvents {} := by
   unfold State.advanceEvents
   split
   · exact State.checked_finishTurn tidy _
-  · exact State.checked_begin tidy _ _
+  · exact State.checked_begin tidy _ quiet _
 
 /-! ## Resolving -/
 
 /-- Spec: events.md, "Effects".
-Why: an effect's events are free, or mana for the controller. -/
+Why: an effect's events are free, or mana or life for the controller. -/
 theorem State.effect_events {controller : Side} {source : Source} {traits : List Keyword}
     {target : Option Target} {effects : List Effect} {state : State} {event : Event}
     (inside : event ∈ state.effectEvents controller source traits target effects) :
-    event.free = true ∨ ∃ colors, event = .mana controller colors := by
+    event.free = true ∨ (∃ colors, event = .mana controller colors)
+      ∨ ∃ amount, event = .gain controller amount := by
   induction effects generalizing state with
   | nil => cases inside
   | cons effect rest ih =>
@@ -351,15 +464,16 @@ theorem State.effect_events {controller : Side} {source : Source} {traits : List
     rcases List.mem_append.mp inside with here | later
     · unfold State.actEvents at here
       split at here
-      · exact .inr ⟨_, List.mem_singleton.mp here⟩
+      · exact .inr (.inl ⟨_, List.mem_singleton.mp here⟩)
       split at here
       · split at here
-        · refine .inl ?_
-          unfold State.affectEvents at here
+        · unfold State.affectEvents at here
           split at here
           · rcases List.mem_append.mp here with gain | hit
-            · exact gained_free gain
-            · exact dealt_free hit
+            · unfold gained at gain
+              exact .inr (.inr ⟨_, List.mem_singleton.mp (List.mem_ite_nil_left.mp gain).2⟩)
+            · exact .inl (dealt_free hit)
+          all_goals refine .inl ?_
           · cases List.mem_singleton.mp here
             rfl
           · cases List.mem_singleton.mp here
@@ -391,8 +505,9 @@ theorem State.resolve_steady (state : State) (object : Object) :
     intro source traits effects target among
     unfold State.attemptEvents at among
     split at among
-    · rcases State.effect_events among with free | ⟨colors, rfl⟩
+    · rcases State.effect_events among with free | ⟨colors, rfl⟩ | ⟨amount, rfl⟩
       · exact Event.free_steady free _ _
+      · exact ⟨by cases object <;> simp [State.fits, Object.controller], rfl⟩
       · exact ⟨by cases object <;> simp [State.fits, Object.controller], rfl⟩
     · cases List.mem_singleton.mp among
       exact ⟨rfl, rfl⟩
@@ -409,20 +524,60 @@ theorem State.resolve_steady (state : State) (object : Object) :
         exact ⟨by simp [State.fits, Memory.spell], rfl⟩
   | ability controller source effects target => exact tried _ _ _ _ inside
 
+/-- Spec: chapter 7, "resolving".
+Why: resolving changes neither who is to receive priority nor whose turn it is. -/
+theorem State.resolve_stage (state : State) (object : Object) :
+    (state.resolve object).stage = state.stage ∧ (state.resolve object).active = state.active := by
+  have tried : ∀ (controller : Side) (traits : List Keyword) (effects : List Effect)
+      (target : Option Target),
+      (state.attempt controller traits effects target).stage = state.stage ∧
+        (state.attempt controller traits effects target).active = state.active := by
+    intro controller traits effects target
+    refine State.attempt_induct (fun after => after.stage = state.stage ∧
+      after.active = state.active) controller traits ?_ state effects target
+      (fun s colors _ holds => by cases controller <;> exact holds) ⟨rfl, rfl⟩
+    intro s effect target _ holds
+    have linked : (s.linked controller traits effect).stage = state.stage ∧
+        (s.linked controller traits effect).active = state.active := by
+      cases controller <;> exact holds
+    generalize s.linked controller traits effect = now at linked ⊢
+    unfold State.affect
+    split
+    · rename_i side _
+      cases side <;> exact linked
+    · exact linked
+    · exact linked
+    · exact linked
+    · split <;> exact linked
+    · exact linked
+  cases object with
+  | spell controller card target =>
+    unfold State.resolve
+    dsimp only
+    split
+    · cases controller <;> exact ⟨rfl, rfl⟩
+    · have done := tried controller card.keywords card.effects target
+      cases controller <;> exact done
+  | ability controller source effects target => exact tried _ _ _ _
+
 /-- Spec: events.md, "First pass" and "Second pass".
 Why: passing. -/
-theorem State.checked_pass {state : State} (tidy : Tidy state) :
+theorem State.checked_pass {state : State} (tidy : Tidy state)
+    (single : (∃ passed, state.stage = .priority passed) →
+      ∀ side, (state.player side).conflicted = false) :
     state.Checked {} state.passEvents {} := by
   unfold State.passEvents
   cases stage : state.stage with
   | attacking | blocking | dividing | discarding | keeping => exact state.checked_nil _
   | priority passed =>
     cases passed with
-    | false => exact State.checked_grant tidy _ _ _
+    | false =>
+      have nobody := State.nobody_chooses (single ⟨_, stage⟩)
+      exact State.checked_grant tidy _ _ _ (by rw [nobody]; rfl)
     | true =>
     dsimp only
     cases stack : state.stack with
-    | nil => exact State.checked_advance tidy _
+    | nil => exact State.checked_advance tidy _ rfl
     | cons top rest =>
       have popped : state.record .resolve
           = some (.next { state with stage := .priority true, stack := rest }) := by
@@ -430,13 +585,17 @@ theorem State.checked_pass {state : State} (tidy : Tidy state) :
       have resolved := State.replay_resolve (tidy.record popped) top
       have noted : Memory.note {} state .resolve = { resolving := some top } := by
         simp [Memory.note, stack]
+      have kept := State.resolve_stage { state with stage := .priority true, stack := rest } top
       dsimp only
       rw [List.cons_append]
       refine State.checked_cons rfl popped ?_
       rw [noted]
-      exact State.checked_append resolved
+      refine State.checked_append resolved
         (State.checked_steady (State.resolve_steady _ top) resolved)
-        (State.checked_grant ((tidy.record popped).replay resolved) _ _ _)
+        (State.checked_grant ((tidy.record popped).replay resolved) _ _ _ ?_)
+      unfold State.holder
+      rw [kept.1, kept.2]
+      rfl
 
 /-! ## Moves -/
 
@@ -462,7 +621,7 @@ theorem State.checked_paying {state : State} (tidy : Tidy state) (number : Nat) 
     (replayed : state.replay (state.activateEvents number permanent ability spent target)
       = some (.next (state.used permanent ability target after))) :
     ∃ memory, state.Checked {} (state.activateEvents number permanent ability spent target)
-      memory := by
+      memory ∧ memory.resolving = none ∧ memory.stepped = false := by
   have spending : ∀ (now : State), now.acting = state.acting → ∀ (memory : Memory),
       now.Checked memory
         (if ability.cost.any Component.isMana then [.spend state.acting spent] else []) memory ∧
@@ -526,6 +685,9 @@ theorem State.checked_paying {state : State} (tidy : Tidy state) (number : Nat) 
   have quiet : sacrificed.resolving = none := by
     simp only [sacrificed]
     split <;> rfl
+  have unstepped : sacrificed.stepped = false := by
+    simp only [sacrificed]
+    split <;> rfl
   unfold State.activateEvents at replayed ⊢
   obtain ⟨three, paid, rest⟩ := State.replay_prefix replayed
   rw [List.append_assoc] at paid ⊢
@@ -572,14 +734,14 @@ theorem State.checked_paying {state : State} (tidy : Tidy state) (number : Nat) 
   | true =>
     rw [kind] at rest
     simp only [↓reduceIte] at rest ⊢
-    exact ⟨sacrificed, glue _ _ (State.checked_manas _ _ _ _ quiet threeActing)⟩
+    exact ⟨sacrificed, glue _ _ (State.checked_manas _ _ _ _ quiet threeActing), quiet, unstepped⟩
   | false =>
     rw [kind] at rest
     simp only [Bool.false_eq_true, ↓reduceIte] at rest ⊢
     refine ⟨_, glue _ _ (State.checked_cons ?_
       (show three.record (.activate state.acting number permanent.card ability target)
         = some (.next (state.used permanent ability target after)) from ?_)
-      (State.checked_nil _ _))⟩
+      (State.checked_nil _ _)), quiet, unstepped⟩
     · simp only [State.fits, threeActing, decide_true, Bool.true_and, Bool.and_eq_true,
         Bool.or_eq_true, decide_eq_true_eq]
       refine ⟨?_, held⟩
@@ -638,7 +800,9 @@ theorem State.checked_paying {state : State} (tidy : Tidy state) (number : Nat) 
 
 /-- Spec: events.md, LOG-1.1, "disagrees with the state".
 Why: nothing a legal move reports is refused. -/
-theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
+theorem State.checked_events {state : State} (tidy : Tidy state)
+    (single : (∃ passed, state.stage = .priority passed) →
+      ∀ side, (state.player side).conflicted = false) {move : Move}
     (legal : move ∈ state.moves) : state.Checked {} (state.events move) {} := by
   have offered := State.offered legal
   have replayed := State.replay_events tidy legal
@@ -648,6 +812,11 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
         = some (state.update state.acting fun player =>
             change { player with hand := player.hand.erase card }) :=
     fun card change held => ite_eq_left held
+  have moved : ∀ (passed : Bool), state.stage = .priority passed → ∀ (now : State)
+      (memory : Memory), now.stage = state.stage → now.acting = state.acting →
+      memory.resolving = none → memory.stepped = false → state.acting = now.holder memory := by
+    intro passed stage now memory staged acting quiet unstepped
+    simp [State.holder, staged, acting, stage, quiet, unstepped]
   cases move with
   | land card =>
     have step : state.record (.land state.acting card state.number)
@@ -659,8 +828,14 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
       rfl
     unfold State.events
     dsimp only
+    obtain ⟨⟨passed, stage⟩, _⟩ := State.land_mem legal
+    have rest := State.update_rest state state.acting fun player =>
+      { player.enter state.number card with
+        hand := player.hand.erase card
+        landsPlayed := player.landsPlayed + 1 }
     exact State.checked_cons (by simp [State.fits]) step
-      (State.checked_grant (tidy.record step) _ _ _)
+      (State.checked_grant (tidy.record step) _ _ _
+        (moved passed stage _ {} rest.2.2.2.2.1 rest.2.2.2.1 rfl rfl))
   | cast card spent target =>
     let held : State := { state.update state.acting (fun player =>
       { player with hand := player.hand.erase card }) with
@@ -681,7 +856,13 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
     dsimp only
     refine State.checked_cons (by simp [State.fits]) first
       (State.checked_cons (by simp [State.fits, same]) second ?_)
+    obtain ⟨⟨passed, stage⟩, _⟩ := State.cast_mem legal
+    have rest := State.update_rest state state.acting fun player =>
+      { player with
+        hand := player.hand.erase card
+        pool := spent.foldl List.erase player.pool }
     exact State.checked_grant ((tidy.record first).record second) _ _ _
+      (moved passed stage _ {} rest.2.2.2.2.1 rest.2.2.2.1 rfl rfl)
   | activate number ability spent target =>
     obtain ⟨p, there, held⟩ := offered
     unfold State.events
@@ -693,11 +874,18 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
     | some after =>
       dsimp only
       have paying := State.replay_paying tidy number ability spent target there used
-      obtain ⟨memory, checked⟩ :=
+      obtain ⟨memory, checked, quiet, unstepped⟩ :=
         State.checked_paying tidy number ability spent target there used held paying
+      obtain ⟨⟨passed, stage⟩, _⟩ := State.activate_mem legal
+      have same : (state.used p ability target after).stage = state.stage ∧
+          (state.used p ability target after).acting = state.acting := by
+        unfold State.used
+        dsimp only
+        split <;> cases acting : state.acting <;> simp [State.update, acting]
       exact State.checked_append paying checked
-        (State.checked_grant (tidy.replay paying) _ _ _)
-  | pass => exact State.checked_pass tidy
+        (State.checked_grant (tidy.replay paying) _ _ _
+          (moved passed stage _ memory same.1 same.2 quiet unstepped))
+  | pass => exact State.checked_pass tidy single
   | attack number =>
     refine State.checked_free (fun event inside => ?_) replayed
     unfold State.events at inside
@@ -713,11 +901,12 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
     exact State.checked_cons rfl rfl (State.checked_nil _ _)
   | done =>
     unfold State.events
-    cases state.stage with
+    cases stage : state.stage with
     | priority => exact state.checked_nil _
-    | attacking | blocking => exact State.checked_grant tidy _ _ _
-    | dividing => exact State.checked_strike tidy _
-    | discarding | keeping => exact State.checked_advance tidy _
+    | attacking | blocking =>
+      exact State.checked_grant tidy _ _ _ (by simp [State.holder, stage])
+    | dividing => exact State.checked_strike tidy _ rfl (by simp [State.holder, stage])
+    | discarding | keeping => exact State.checked_advance tidy _ rfl
   | assign blocker =>
     have step : state.record (.assign blocker)
         = some (.next { state with assigned := blocker :: state.assigned }) := rfl
@@ -725,7 +914,8 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
     dsimp only
     refine State.checked_cons rfl step ?_
     split
-    · exact State.checked_strike (tidy.record step) _
+    · exact State.checked_strike (tidy.record step) _ rfl
+        (by simp [State.holder, (State.assign_mem legal).1])
     · exact State.checked_nil _ _
   | discard card =>
     have step : state.record (.discard state.acting card)
@@ -739,15 +929,17 @@ theorem State.checked_events {state : State} (tidy : Tidy state) {move : Move}
     refine State.checked_cons (by simp [State.fits]) step ?_
     split
     · exact State.checked_nil _ _
-    · exact State.checked_advance (tidy.record step) _
+    · exact State.checked_advance (tidy.record step) _ rfl
   | keep number =>
     unfold State.events
-    cases state.stage with
+    cases stage : state.stage with
     | priority | attacking | blocking | dividing | discarding => exact state.checked_nil _
     | keeping side =>
       have kept := State.replay_keep tidy number
+      have rest := State.update_rest state state.acting (·.keep number)
       refine State.checked_append kept (State.checked_free (fun event inside => ?_) kept)
-        (State.checked_grant (tidy.replay kept) _ _ _)
+        (State.checked_grant (tidy.replay kept) _ _ _
+          (by simp [State.holder, rest.2.2.2.2.1, stage]))
       unfold State.keepEvents at inside
       dsimp only at inside
       split at inside

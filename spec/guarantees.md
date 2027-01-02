@@ -108,7 +108,16 @@ What is not promised or not built, as of milestone 7A.
   sampled states and moves.
 - In Rust with Verus replaying events, and refusing those that disagree with the
   state, is proved about the rules as written out for the proofs. The program
-  has no replay of its own to run.
+  has no replay of its own to run, so it does not rebuild the games of the
+  shared test vectors from their events.
+- Rust with Verus's shared turn-game layer reports a move's events but cannot
+  apply them to a state, so its other test game does not check that they
+  reproduce it.
+- Events are reported for a whole move. The steps inside it report nothing
+  separately.
+- Replay checks the players and cards an event names, not amounts. In combat
+  where both players have lifelink, it accepts one player's gain reported as
+  the other's.
 - [goals.md](goals.md) splits guarantees into clauses. That the clauses cover
   their guarantee is a person's judgement.
 

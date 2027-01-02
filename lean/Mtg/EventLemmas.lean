@@ -305,7 +305,10 @@ theorem Tidy.record {state next : State} (tidy : Tidy state) {event : Event}
     exact kept side _ rfl rfl
   | combatDamage =>
     cases done
-    exact tidy.both _ (fun _ => by simp [Function.comp_def]) (fun _ => rfl)
+    have := tidy.both (fun player => { player with battlefield := player.battlefield.map fun p =>
+        { p with struckEarly := p.note state.phase, touched := false } })
+      (fun _ => by simp [Function.comp_def]) (fun _ => rfl)
+    exact ⟨this.distinct, this.numbered, this.sortedA, this.sortedB⟩
   | pump number power toughness =>
     cases done
     exact tidy.alter _ _ fun _ => rfl
@@ -990,11 +993,11 @@ theorem State.replay_deal {state : State} (tidy : Tidy state) :
   let cleared : Player → Player := fun player =>
     { player with battlefield := player.battlefield.map fun (permanent : Permanent) =>
         { permanent with struckEarly := permanent.note state.phase, touched := false } }
-  have first : state.replay [.combatDamage] = some (.next (state.both cleared)) :=
-    State.replay_one rfl
-  have second := State.replay_gain (state.both cleared) .a
+  let begun : State := { state.both cleared with assigned := [] }
+  have first : state.replay [.combatDamage] = some (.next begun) := State.replay_one rfl
+  have second := State.replay_gain begun .a
     (lifelinkGain (if Side.a = state.active then state.attackerHits else state.blockerHits))
-  have third := State.replay_gain ((state.both cleared).update .a fun player =>
+  have third := State.replay_gain (begun.update .a fun player =>
       { player with life := player.life +
           lifelinkGain (if Side.a = state.active then state.attackerHits else state.blockerHits) })
     .b (lifelinkGain (if Side.b = state.active then state.attackerHits else state.blockerHits))
@@ -1024,8 +1027,8 @@ theorem State.replay_deal {state : State} (tidy : Tidy state) :
     (lifelinkGain state.blockerHits) (state.playerHits.map Prod.snd).sum
     (by rw [hit, landed_sum]) (fun p own => State.into_defender tidy own)
   have players : ∀ {first first' second second' : Player}, first = first' → second = second' →
-      ({ state with a := first, b := second } : State)
-        = { state with a := first', b := second' } := by
+      ({ state with a := first, b := second, assigned := [] } : State)
+        = { state with a := first', b := second', assigned := [] } := by
     rintro _ _ _ _ rfl rfl
     rfl
   unfold State.deal

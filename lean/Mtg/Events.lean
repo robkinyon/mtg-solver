@@ -141,9 +141,10 @@ def State.record (state : State) : Event → Option (Outcome State)
   | .gain side amount =>
     some (.next (state.update side fun player => { player with life := player.life + amount }))
   | .combatDamage =>
-    some (.next (state.both fun player =>
+    let struck := state.both fun player =>
       { player with battlefield := player.battlefield.map fun permanent =>
-          { permanent with struckEarly := permanent.note state.phase, touched := false } }))
+          { permanent with struckEarly := permanent.note state.phase, touched := false } }
+    some (.next { struck with assigned := [] })
   | .pump number power toughness =>
     some (.next (state.alter number fun permanent =>
       { permanent with
@@ -179,10 +180,11 @@ def State.replay (state : State) : List Event → Option (Outcome State)
 /-! ## What replay refuses -/
 
 /-- What replay remembers of a move to check its later events against: a permanent sacrificed to
-pay for an ability, and the object resolving. -/
+pay for an ability, the object resolving, and whether a step has begun. -/
 structure Memory where
   sacrificed : Option (Side × Nat × Card) := none
   resolving : Option Object := none
+  stepped : Bool := false
 
 noncomputable def Object.controller : Object → Side
   | .spell controller .. => controller
@@ -194,8 +196,40 @@ def Memory.spell (memory : Memory) (side : Side) (card : Card) : Bool :=
   | some (.spell controller cast _) => controller = side && cast = card
   | _ => false
 
+/-- Who receives priority, other than by a pass: the player whose turn it is after a step, a
+resolution or a move awaited without priority; after a choice of legend the one it was due to; and
+otherwise the player who moved. -/
+def State.holder (state : State) (memory : Memory) : Side :=
+  if memory.stepped then state.active
+  else
+    match state.stage with
+    | .keeping side => side
+    | .priority _ => if memory.resolving.isSome then state.active else state.acting
+    | _ => state.active
+
+/-- Whether this player's creature with lifelink is in combat. -/
+def State.lifelinking (state : State) (side : Side) : Bool :=
+  (state.player side).battlefield.any fun p =>
+    decide (.lifelink ∈ p.keywords) &&
+      if side = state.active then decide (p.number ∈ state.attackers)
+      else state.blocks.any (·.1 = p.number)
+
 /-- Whether the event's player and card agree with the state. -/
 def State.fits (state : State) (memory : Memory) : Event → Bool
+  | .priority side passed =>
+    side = if passed then state.acting.other else state.holder memory
+  | .await side stage =>
+    match stage with
+    | .attacking | .dividing | .discarding => side = state.active
+    | .blocking => side = state.active.other
+    | .keeping next => state.chooser = some side && next = state.holder memory
+    | .priority _ => false
+  | .turn _ side => side = state.active.other
+  | .empty side => !(state.player side).pool.isEmpty
+  | .gain side _ =>
+    match memory.resolving with
+    | some (.spell controller ..) | some (.ability controller ..) => side = controller
+    | none => state.lifelinking side
   | .untap side => side = state.active
   | .draw side _ => side = state.active
   | .discard side _ => side = state.acting
@@ -222,6 +256,7 @@ it remembered ends with it. -/
 def Memory.note (memory : Memory) (state : State) : Event → Memory
   | .sacrifice side number card => { memory with sacrificed := some (side, number, card) }
   | .resolve => { memory with resolving := state.stack.head? }
+  | .step _ => { memory with stepped := true }
   | .priority .. => {}
   | .await .. => {}
   | _ => memory

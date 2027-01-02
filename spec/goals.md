@@ -270,7 +270,7 @@ The game's rules, which sampling and exact solving both rest on.
 
 | ID | From | Claim | Lean | Dafny |
 |---|---|---|---|---|
-| LOG-1.1 | 3 | Every function of the rules that changes the state reports events that, applied to the state it was given, give its result. | proved | none |
+| LOG-1.1 | 3 | Every call that starts a game or makes a move reports events that, applied to the state it was given, give its result. | proved | none |
 | LOG-1.2 | 3 | The events of a game's moves, applied in order to its start, give each state the game passes through, and its winner. | proved | none |
 | LOG-1.3 | 3 | Each move reports the events that the order in events.md gives for it, in that order, and no others, including those that change nothing. | proved | none |
 | LOG-1.4 | 3 | The rule on `die` and `lose` is the one that applied, and the `source` of `damage` is the permanent that dealt it, by its ability or in combat, or the instant that did. | proved | none |

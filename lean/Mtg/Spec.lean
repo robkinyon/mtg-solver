@@ -512,7 +512,10 @@ def TURN_5_1 : Prop :=
       (∃ permanent ∈ me.battlefield, permanent.tapped = false ∧
         { permanent with tapped := true } ∈ after.battlefield) ∨
       after.battlefield.length + 1 = me.battlefield.length ∨
-      (∃ blocker, next.assigned = blocker :: state.assigned) ∨
+      -- A point given; after the last the damage is dealt, and no division is left.
+      (∃ blocker, let divided := { state with assigned := blocker :: state.assigned }
+        next.assigned = divided.assigned ∨
+          divided.divisions = [] ∧ divided.deal.grant state.active false = .next next) ∨
       (∃ pair, next.blocks = pair :: state.blocks) ∨
       (∃ number, number ∉ state.attackers ∧ next.attackers = number :: state.attackers) ∨
       ∃ number, move = .keep number ∧ after.battlefield.length < me.battlefield.length
@@ -995,8 +998,9 @@ inductive Logged (start : State) : State → List Event → Prop where
 /-- Every change to a game is made by a move. The call that makes it gives its events with the
 result, and a legal move's events, applied to the state it is made in, give that same result:
 the same state, or the same winner. Of states reached from the deal, where no two permanents
-share a number. Replay refuses an event that disagrees with the state on who acts, which
-permanent or ability is used, or which spell resolves. -/
+share a number. Replay refuses an event that disagrees with the state on who acts, draws, is
+awaited, receives priority, gains life or empties a pool, whose turn begins, which permanent or
+ability is used, or which spell resolves. -/
 def LOG_1_1 : Prop :=
   (∀ (first : Side) (mine theirs : List Card) (state : State),
     Reachable (State.start first mine theirs) state → ∀ move ∈ state.moves,
@@ -1011,7 +1015,29 @@ def LOG_1_1 : Prop :=
     state.rebuild [.draw side card] ≠ none → side = state.active) ∧
   (∀ (state : State) (side : Side) (card : Card) (number : Nat),
     state.rebuild [.resolve, .enter side card number] ≠ none →
-      ∃ target rest, state.stack = .spell side card target :: rest)
+      ∃ target rest, state.stack = .spell side card target :: rest) ∧
+  -- The player an event names is the one the state calls for.
+  (∀ (state : State) (side : Side) (stage : Stage), state.rebuild [.await side stage] ≠ none →
+    match stage with
+    | .attacking | .dividing | .discarding => side = state.active
+    | .blocking => side = state.active.other
+    | .keeping _ => state.chooser = some side
+    | .priority _ => False) ∧
+  (∀ (state : State) (turn : Nat) (side : Side),
+    state.rebuild [.turn turn side] ≠ none → side = state.active.other) ∧
+  (∀ (state : State) (side : Side),
+    state.rebuild [.empty side] ≠ none → (state.player side).pool ≠ []) ∧
+  (∀ (state : State) (side : Side) (passed : Bool),
+    state.rebuild [.priority side passed] ≠ none →
+      side = if passed then state.acting.other else state.holder {}) ∧
+  (∀ (state : State) (side : Side) (amount : Nat),
+    state.rebuild [.resolve, .gain side amount] ≠ none →
+      ∃ object rest, state.stack = object :: rest ∧ side = object.controller) ∧
+  -- A gain in combat is of a player with a creature there with lifelink.
+  (∀ (state : State) (side : Side) (amount : Nat), state.rebuild [.gain side amount] ≠ none →
+    ∃ p ∈ (state.player side).battlefield, .lifelink ∈ p.keywords ∧
+      if side = state.active then p.number ∈ state.attackers
+      else ∃ pair ∈ state.blocks, pair.1 = p.number)
 
 /-- The events of all a game's moves, applied in order to its start, give each state it passes
 through, and its winner. -/
@@ -1271,7 +1297,7 @@ def Justified (state : State) : Event → Prop
   | _ => True
 
 /-- The rule a `die`, `destroy` or `lose` reports applies where it is reported. The source of
-resolving damage is the instant, or the creature whose ability it is; that of combat damage is a
+resolving damage is the instant, or the permanent whose ability it is; that of combat damage is a
 creature on the battlefield, and `deathtouch` says whether it has it. -/
 def LOG_1_4 : Prop :=
   (∀ (first : Side) (mine theirs : List Card) (state : State),

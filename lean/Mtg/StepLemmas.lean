@@ -244,17 +244,18 @@ Why: dealing it marks damage and changes life, and nothing else. -/
 theorem State.deal_next (state : State) :
     state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧
       state.deal.active = state.active ∧ state.deal.stack = state.stack ∧
-      state.deal.blocks = state.blocks ∧ state.deal.assigned = state.assigned ∧
+      state.deal.blocks = state.blocks ∧ state.deal.assigned = [] ∧
       state.deal.attackers = state.attackers ∧ ∀ s, Kept (state.player s) (state.deal.player s) := by
   have shape : ∀ side, state.active = side →
-      state.deal = (state.update side (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
-        side.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
-          (state.playerHits.map Prod.snd).sum) := by
+      state.deal = { (state.update side
+          (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+            side.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
+              (state.playerHits.map Prod.snd).sum) with assigned := [] } := by
     rintro side rfl
     rfl
   have rest : state.deal.turn = state.turn ∧ state.deal.phase = state.phase ∧
       state.deal.active = state.active ∧ state.deal.stack = state.stack ∧
-      state.deal.blocks = state.blocks ∧ state.deal.assigned = state.assigned ∧
+      state.deal.blocks = state.blocks ∧ state.deal.assigned = [] ∧
       state.deal.attackers = state.attackers := by
     rw [shape _ rfl]
     cases side : state.active <;> exact ⟨rfl, rfl, side, rfl, rfl, rfl, rfl⟩
@@ -265,7 +266,14 @@ theorem State.deal_next (state : State) :
     have one := Kept.permanents player (fun p => p.mark state.phase (damage p)) (fun _ => rfl) (fun _ => rfl)
     exact ⟨one.pool, one.hand, one.library, one.allowance, one.landsPlayed,
       one.cards, one.numbers⟩
-  rw [shape _ rfl, State.update_player, State.update_player, State.update_player]
+  have outside : ∀ s, state.deal.player s = ((state.update state.active
+        (·.struck state.phase state.toAttacker (lifelinkGain state.attackerHits) 0)).update
+          state.active.other (·.struck state.phase state.toBlocker (lifelinkGain state.blockerHits)
+            (state.playerHits.map Prod.snd).sum)).player s := by
+    intro s
+    rw [shape _ rfl]
+    cases s <;> rfl
+  rw [outside, State.update_player, State.update_player, State.update_player]
   have differ : ∀ side : Side, side.other ≠ side := fun side => by cases side <;> nofun
   by_cases defends : s = state.active.other
   · subst defends

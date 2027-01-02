@@ -1159,10 +1159,10 @@ theorem turn_5_1 : Spec.TURN_5_1 := by
     simp only [State.apply] at moved
     refine .inr (.inr (.inr (.inl ⟨blocker, ?_⟩)))
     split at moved
-    · obtain ⟨_, _, _, _, _, _, assigned, _⟩ := State.grant_next moved
-      rw [assigned, (State.deal_next _).2.2.2.2.2.1]
+    · rename_i last
+      exact .inr ⟨List.isEmpty_iff.mp last, moved⟩
     · cases moved
-      rfl
+      exact .inl rfl
   | discard card =>
     obtain ⟨stage, has⟩ := State.discard_mem legal
     refine .inl ⟨card, ?_⟩
@@ -2917,12 +2917,24 @@ theorem hold_1_1 : Spec.HOLD_1_1 := by
 /-- Spec: LOG-1.1.
 Why: what a move reports is all it does, so a game can be shown or resumed from its events. -/
 theorem log_1_1 : Spec.LOG_1_1 := by
+  have alone : ∀ (state : State) (event : Event), state.rebuild [event] ≠ none →
+      state.fits {} event = true := by
+    intro state event ok
+    unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      exact fits.1
+    · exact absurd rfl ok
   refine ⟨fun _ _ _ _ reached move legal => ?_, fun state side number card ability target ok => ?_,
-    fun state side card ok => ?_, fun state side card number ok => ?_⟩
+    fun state side card ok => ?_, fun state side card number ok => ?_,
+    fun state side stage ok => ?_, fun state turn side ok => ?_, fun state side ok => ?_,
+    fun state side passed ok => ?_, fun state side amount ok => ?_,
+    fun state side amount ok => ?_⟩
   · have tidy := Tidy.reachable reached
     refine ⟨rfl, ?_⟩
     show (if _ then _ else none) = _
-    rw [ite_eq_left (State.checked_events tidy legal).1]
+    rw [ite_eq_left (State.checked_events tidy (Inv.reached reached).single legal).1]
     exact State.replay_events tidy legal
   · unfold State.rebuild at ok
     split at ok
@@ -2962,6 +2974,35 @@ theorem log_1_1 : Spec.LOG_1_1 := by
           simp only [Memory.spell, Bool.and_eq_true, decide_eq_true_eq] at spell
           exact ⟨target, rest, by rw [spell.1, spell.2]⟩
     · exact absurd rfl ok
+  · have fits := alone _ _ ok
+    cases stage <;> simp_all [State.fits]
+  · simpa [State.fits] using alone _ _ ok
+  · simpa [State.fits] using alone _ _ ok
+  · simpa [State.fits] using alone _ _ ok
+  · unfold State.rebuild at ok
+    split at ok
+    · rename_i fits
+      simp only [State.check, Bool.and_eq_true] at fits
+      have later := fits.2
+      cases stack : state.stack with
+      | nil => exact absurd (by simp [State.replay, State.record, stack]) ok
+      | cons object rest =>
+        simp only [State.record, stack, State.fits, Memory.note, List.head?_cons,
+          Bool.and_eq_true] at later
+        have gains := later.1
+        refine ⟨object, rest, rfl, ?_⟩
+        cases object <;> simpa [Object.controller] using gains
+    · exact absurd rfl ok
+  · have fits := alone _ _ ok
+    simp only [State.fits, State.lifelinking, List.any_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq] at fits
+    obtain ⟨p, member, linked, there⟩ := fits
+    refine ⟨p, member, linked, ?_⟩
+    split
+    · rename_i mine
+      simpa [mine] using there
+    · rename_i theirs
+      simpa [theirs] using there
 
 /-- Spec: LOG-1.2.
 Why: a whole game, replayed from its start. -/
@@ -2985,13 +3026,15 @@ theorem log_1_2 : Spec.LOG_1_2 := by
       have done := State.replay_events tidy legal
       rw [applied] at done
       exact ⟨.move reached legal applied, by rw [State.replay_append _ replayed, done], _,
-        State.checked_append replayed checked (State.checked_events tidy legal), rfl⟩
+        State.checked_append replayed checked
+          (State.checked_events tidy (Inv.reached reached).single legal), rfl⟩
   obtain ⟨reached, replayed, _, checked, rfl⟩ := whole
   refine ⟨?_, fun move legal winner won => ?_⟩
   · unfold State.rebuild
     rw [ite_eq_left checked.1, replayed]
   · have tidy := Tidy.reachable reached
-    have both := State.checked_append replayed checked (State.checked_events tidy legal)
+    have both := State.checked_append replayed checked
+      (State.checked_events tidy (Inv.reached reached).single legal)
     unfold State.rebuild
     rw [ite_eq_left both.1, State.replay_append _ replayed, State.replay_events tidy legal, won]
 
