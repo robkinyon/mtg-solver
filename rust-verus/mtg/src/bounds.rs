@@ -1338,6 +1338,53 @@ pub proof fn lemma_added(effects: Seq<Effect>)
     }
 }
 
+// Spec: TURN-5, every action uses something up.
+// Why: tapping or sacrificing is a use, and paying only takes from the pool.
+#[verifier::spinoff_prover]
+proof fn lemma_activation_pays(me: Player, cost: Seq<Part>, i: int, spend: Five<nat>)
+    requires
+        0 <= i < me.battlefield.len(),
+        taps_in(cost) > 0 || sacrifices_in(cost) > 0,
+        taps_in(cost) > 0 ==> !me.battlefield[i].tapped,
+        pays_mana(me.pool, spend, mana_in(cost)),
+    ensures
+        used(pay(me, cost, i, spend)) >= used(me) + 1,
+        mana_total(pay(me, cost, i, spend).pool) <= mana_total(me.pool),
+{
+    let p = pay(me, cost, i, spend);
+    if sacrifices_in(cost) > 0 {
+        lemma_sum_remove(me.battlefield, i, tapped_one());
+    } else {
+        lemma_sum_update(me.battlefield, i, Permanent { tapped: true, ..me.battlefield[i] }, tapped_one());
+    }
+}
+
+// Spec: SAFE-1, no number overflows.
+// Why: an ability put on the stack is one more item, no spell and well formed.
+#[verifier::spinoff_prover]
+proof fn lemma_activation_waits(s: State, t: State, item: StackItem<nat>)
+    requires
+        bounded(s),
+        item.ability is Some,
+        item_ok(s.cards, item),
+        t.cards == s.cards,
+        t.stack == s.stack.push(item),
+    ensures
+        total(t.stack.map_values(spell_one())) == total(s.stack.map_values(spell_one())),
+        total(t.stack.map_values(spell_of(Side::A))) == total(s.stack.map_values(spell_of(Side::A))),
+        total(t.stack.map_values(spell_of(Side::B))) == total(s.stack.map_values(spell_of(Side::B))),
+        forall|k: int| 0 <= k < t.stack.len() ==> item_ok(t.cards, #[trigger] t.stack[k]),
+{
+    lemma_sum_push(s.stack, item, spell_one());
+    lemma_sum_push(s.stack, item, spell_of(Side::A));
+    lemma_sum_push(s.stack, item, spell_of(Side::B));
+    assert forall|k: int| 0 <= k < t.stack.len() implies item_ok(t.cards, #[trigger] t.stack[k]) by {
+        if k < s.stack.len() {
+            assert(t.stack[k] == s.stack[k]);
+        }
+    }
+}
+
 // Spec: SAFE-1, no number overflows.
 // Why: this move keeps the numbers within bounds.
 #[verifier::spinoff_prover]
@@ -1372,18 +1419,7 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     assert(small_list(used_ability.effects));
     lemma_added(used_ability.effects);
     let p = pay(me, used_ability.cost, i, spend);
-    if sacrifices_in(used_ability.cost) > 0 {
-        lemma_sum_remove(me.battlefield, i, tapped_one());
-    } else {
-        lemma_sum_update(
-            me.battlefield,
-            i,
-            Permanent { tapped: true, ..me.battlefield[i] },
-            tapped_one(),
-        );
-    }
-    assert(used(p) >= used(me) + 1);
-    assert(mana_total(p.pool) <= mana_total(me.pool));
+    lemma_activation_pays(me, used_ability.cost, i, spend);
     let waits: nat = if mana_only(used_ability.effects) {
         n
     } else {
@@ -1391,18 +1427,7 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
     };
     let item = StackItem { controller: side, card, ability: Some(ability), source: number, target };
     if !mana_only(used_ability.effects) {
-        lemma_sum_push(s.stack, item, spell_one());
-        lemma_sum_push(s.stack, item, spell_of(Side::A));
-        lemma_sum_push(s.stack, item, spell_of(Side::B));
-        assert(item_ok(s.cards, item));
-        assert forall|k: int| 0 <= k < t.stack.len() implies item_ok(
-            t.cards,
-            #[trigger] t.stack[k],
-        ) by {
-            if k < s.stack.len() {
-                assert(t.stack[k] == s.stack[k]);
-            }
-        }
+        lemma_activation_waits(s, t, item);
     }
     let has = budget(t);
     assert(has >= b + 1);
@@ -1422,7 +1447,15 @@ proof fn lemma_bounded_activate(s: State, number: nat, ability: nat, spend: Five
             waits,
         );
     }
-        
+    assert(zones(t, Side::A) <= MOST_CARDS && zones(t, Side::B) <= MOST_CARDS);
+    assert(t.stack.len() == waits && waits <= has);
+    assert forall|k: int| 0 <= k < t.stack.len() implies item_ok(t.cards, #[trigger] t.stack[k]) by {
+        if k < s.stack.len() {
+            assert(t.stack[k] == s.stack[k]);
+        }
+    }
+    assert(mana_total(t.a.pool) + MOST_ADDED * waits <= MOST_ADDED * has);
+    assert(mana_total(t.b.pool) + MOST_ADDED * waits <= MOST_ADDED * has);
 }
 
 // Spec: SAFE-1, no number overflows.

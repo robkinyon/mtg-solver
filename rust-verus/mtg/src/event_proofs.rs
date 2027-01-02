@@ -869,7 +869,7 @@ pub proof fn lemma_turn_ends(s: State)
         lemma_check_then(s, m, cleaned, seq![untap], u);
         assert(begun =~= cleaned + seq![untap]);
         let entering = enter_events(s, Phase::Upkeep);
-        assert(check(v, m, entering));
+        assert(keeps(v, m, entering));
         lemma_check_then(s, m, begun, entering, v);
     }
 }

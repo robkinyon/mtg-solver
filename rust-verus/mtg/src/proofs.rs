@@ -3747,10 +3747,15 @@ pub proof fn log_1_3()
 }
 
 // Spec: LOG-1.4
-// Why: each move's rules are said where they apply, and each hit is listed under
-// what deals it.
-pub proof fn log_1_4()
-    ensures LOG_1_4(),
+// Why: each move's rules are said where they apply.
+#[verifier::spinoff_prover]
+proof fn lemma_logged_justified()
+    ensures
+        forall|s: State, m: Move, k: int|
+            playable(s) && calm(s) && legal(s, m) && 0 <= k < events(s, m).len() ==> (#[trigger] replay(
+                s,
+                events(s, m).take(k),
+            ) matches Some(Step::Next(mid)) && justified(mid, events(s, m)[k])),
 {
     assert forall|s: State, m: Move, k: int|
         playable(s) && calm(s) && legal(s, m) && 0 <= k < events(s, m).len() implies (
@@ -3761,6 +3766,21 @@ pub proof fn log_1_4()
         lemma_replays(s, m);
         lemma_fair_prefix(s, events(s, m), k);
     }
+}
+
+// Spec: LOG-1.4
+// Why: what resolves deals its own damage.
+#[verifier::spinoff_prover]
+proof fn lemma_resolving_sources()
+    ensures
+        forall|s: State, i: int|
+            s.stack.len() > 0 && 0 <= i < resolve_events(s).len() ==> (#[trigger] resolve_events(s)[i]
+                matches Event::Damaged(source, _, _, _) ==> source == if s.stack.last().ability is None {
+                Source::Spell(s.stack.last().card)
+            } else {
+                Source::Permanent(s.stack.last().source)
+            }),
+{
     assert forall|s: State, i: int|
         s.stack.len() > 0 && 0 <= i < resolve_events(s).len() implies (#[trigger] resolve_events(
         s,
@@ -3771,6 +3791,23 @@ pub proof fn log_1_4()
     }) by {
         lemma_resolving_source(s, i);
     }
+}
+
+// Spec: LOG-1.4
+// Why: each hit of combat is listed under what deals it.
+#[verifier::spinoff_prover]
+proof fn lemma_combat_sources()
+    ensures
+        forall|s: State, i: int|
+            0 <= i < combat_events(s).len() && (#[trigger] combat_events(s)[i]) is Damaged ==> exists|
+                p: Permanent<nat>,
+            |
+                {
+                    &&& s.a.battlefield.contains(p) || s.b.battlefield.contains(p)
+                    &&& !(p.combat is Idle)
+                    &&& #[trigger] dealt_by(s.cards, p, combat_events(s)[i])
+                },
+{
     assert forall|s: State, i: int|
         0 <= i < combat_events(s).len() && (#[trigger] combat_events(s)[i]) is Damaged implies exists|
         p: Permanent<nat>,
@@ -3783,6 +3820,16 @@ pub proof fn log_1_4()
         let p = lemma_combat_source(s, i);
         assert(dealt_by(s.cards, p, combat_events(s)[i]));
     }
+}
+
+// Spec: LOG-1.4
+// Why: the three above are its first clauses; legality gives the others.
+pub proof fn log_1_4()
+    ensures LOG_1_4(),
+{
+    lemma_logged_justified();
+    lemma_resolving_sources();
+    lemma_combat_sources();
 }
 
 } // verus!

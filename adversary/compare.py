@@ -36,9 +36,11 @@ def pool(rng):
                                                             ''.join(rng.choice(color) for _ in range(rng.randint(2, 3)))})
                                   for c in color]})
     for n in range(rng.randint(1, 4)):
+        # A pump of 0/0 is refused.
+        power = rng.randint(0, 4)
         effect = rng.choice([
             {'damage': rng.randint(1, 5), 'target': 'any'},
-            {'pump': [rng.randint(0, 4), rng.randint(0, 4)], 'target': 'creature'},
+            {'pump': [power, rng.randint(0 if power else 1, 4)], 'target': 'creature'},
             {'destroy': True, 'target': 'creature', **({'nonblack': True} if rng.random() < 0.5 else {})}])
         if rng.random() < 0.25:
             effect = {'add_mana': rng.choice(['R', 'RR', 'BBB', 'GG', 'WB', 'RG'])}
